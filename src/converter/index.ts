@@ -1,5 +1,9 @@
 import { calculateActions } from './action-calculator.js';
-import { expandChoiceElement, isChoiceElement } from './choice-handler.js';
+import {
+  collapseChoiceTypeSlicing,
+  expandChoiceElement,
+  isChoiceElement,
+} from './choice-handler.js';
 import { transformElement } from './element-transformer.js';
 import { enrichPath, parsePath } from './path-parser.js';
 import { applyActions } from './apply-actions.js';
@@ -220,7 +224,7 @@ export function translate(
   }
 
   const header = buildSchemaHeader(structureDefinition, context);
-  const elements = getDifferential(structureDefinition);
+  const elements = collapseChoiceTypeSlicing(getDifferential(structureDefinition));
 
   // Root element constraints — captured into FHIRSchema.constraint at top level.
   // Root element is the differential entry whose path has no dot (e.g. "Patient",
@@ -277,8 +281,13 @@ export function translate(
     const transformedElement = transformElement(element, structureDefinition, {
       explicitMaxCardinality: context?.explicitMaxCardinality,
       preserveSource: context?.preserveSource,
-    });
-    const elementWithIndex: Record<string, unknown> = { ...transformedElement, index: index++ };
+    }) as Record<string, unknown>;
+    // Slicing metadata from collapsed choice type slicing becomes plain slicing
+    // on the choice declaration (rules/discriminator, no slices)
+    const { _choiceSlicing, ...transformedRest } = transformedElement;
+    const elementWithIndex: Record<string, unknown> = _choiceSlicing
+      ? { ...transformedRest, slicing: _choiceSlicing, index: index++ }
+      : { ...transformedRest, index: index++ };
 
     // Apply actions
     stack = applyActions(stack, actions, elementWithIndex);
