@@ -45,3 +45,222 @@ tests:
       gender: male
     issues:
       - { code: fs902, path: [extension, 0, extension] }
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: 'rh/validation_test::test_validation_result_aggregation: bare Patient under us-core-patient → identifier, name, gender all reported'
+    schemas: []
+    _applyProfileUrl: http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+    data:
+      resourceType: Patient
+      id: example
+    issues:
+      - code: fs301
+        path:
+          - gender
+      - code: fs301
+        path:
+          - identifier
+      - code: fs301
+        path:
+          - name
+  - desc: 'rh/enhanced_cardinality_test::test_array_with_mixed_completeness: two identifiers, only the second lacks system → fs301 on that item only'
+    schemas: []
+    data:
+      resourceType: Patient
+      id: example
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      identifier:
+        - system: http://hospital.example.org
+          value: '12345'
+        - value: '67890'
+      name:
+        - family: Doe
+          given:
+            - John
+      gender: male
+    issues:
+      - code: fs301
+        path:
+          - identifier
+          - 1
+          - system
+  - desc: 'rh/extension_test::test_simple_extension_validation: us-core-birthsex with valueCode → valid'
+    schemas: []
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      extension:
+        - url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex
+          valueCode: M
+      identifier:
+        - system: http://example.org
+          value: '12345'
+      name:
+        - family: Doe
+          given:
+            - John
+      gender: male
+    valid: true
+  - desc: 'rh/extension_test::test_missing_extension_value: us-core-birthsex with url only (no value[x]) → fs301'
+    schemas: []
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      extension:
+        - url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex
+      identifier:
+        - system: http://example.org
+          value: '12345'
+      name:
+        - family: Doe
+          given:
+            - John
+      gender: male
+    issues:
+      - code: fs301
+        path:
+          - extension
+          - 0
+          - value
+  - desc: 'rh/extension_test::test_extension_missing_url: extension without url → fs301'
+    schemas: []
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      extension:
+        - valueCode: M
+      identifier:
+        - system: http://example.org
+          value: '12345'
+      name:
+        - family: Doe
+          given:
+            - John
+      gender: male
+    issues:
+      - code: fs301
+        path:
+          - extension
+          - 0
+          - url
+  - desc: 'rh/extension_test::test_multiple_extensions: birthsex + race + ethnicity together → valid'
+    schemas: []
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      extension:
+        - url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex
+          valueCode: F
+        - url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race
+          extension:
+            - {url: ombCategory, valueCoding: {system: urn:oid:2.16.840.1.113883.6.238, code: 2054-5, display: Black or African American}}
+            - {url: text, valueString: Black or African American}
+        - url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity
+          extension:
+            - {url: ombCategory, valueCoding: {system: urn:oid:2.16.840.1.113883.6.238, code: 2186-5, display: Not Hispanic or Latino}}
+            - {url: text, valueString: Not Hispanic or Latino}
+      identifier:
+        - system: http://example.org
+          value: '12345'
+      name:
+        - family: Smith
+          given:
+            - Jane
+      gender: female
+    valid: true
+    skip: true
+    _skipReason: >-
+      FINDING: three different US Core extensions on one Patient are valid (each slice is 0..1), but we emit fs302 at [extension] (expected 1, got 3).
+      The us-core-patient fixture carries `max: 1` and `url: …us-core-race` on the `extension` element itself (the first slice's cardinality is hoisted
+      onto the whole array), so any Patient with more than one extension fails. rh has the same defect and masks it in this test by filtering
+      "Cardinality violation at 'Patient.extension'".
+  - desc: 'rh/path_resolution_test::test_mixed_arrays_and_objects: two identifiers (use/period), two names, address with two lines → valid'
+    schemas: []
+    data:
+      resourceType: Patient
+      id: example
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      identifier:
+        - use: official
+          system: http://example.org
+          value: '123'
+          period:
+            start: '2020-01-01'
+        - use: temp
+          system: http://temp.org
+          value: '456'
+      name:
+        - use: official
+          family: Doe
+          given:
+            - John
+            - Q
+          prefix:
+            - Mr.
+        - use: nickname
+          given:
+            - Johnny
+      gender: male
+      address:
+        - use: home
+          line:
+            - 123 Main St
+            - Apt 4
+          city: Springfield
+          state: IL
+          postalCode: '62701'
+    valid: true
+  - desc: 'rh/slicing_test::test_telecom_slicing: phone + email telecom (system/value present) → valid'
+    schemas: []
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      identifier:
+        - system: http://hospital.example.org/mrn
+          value: '12345'
+      telecom:
+        - system: phone
+          value: 555-1234
+          use: home
+        - system: email
+          value: john@example.com
+      name:
+        - family: Doe
+          given:
+            - John
+      gender: male
+    valid: true
+  - desc: >-
+      rh/profile_discovery_test::test_multiple_profiles_merge_results: meta.profile lists the base Patient and us-core-patient → us-core rules still
+      apply: identifier is missing (rh only checks that at least one profile is applied)
+    schemas: []
+    data:
+      resourceType: Patient
+      id: example
+      meta:
+        profile:
+          - http://hl7.org/fhir/StructureDefinition/Patient
+          - http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+      name:
+        - family: Doe
+          given:
+            - John
+      gender: male
+    issues:
+      - code: fs301
+        path:
+          - identifier

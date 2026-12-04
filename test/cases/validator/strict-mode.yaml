@@ -75,3 +75,99 @@ tests:
       resourceType: NotARealResource
       foo: 1
     valid: true
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: >-
+      rh/slicing_test::test_versioned_profile_url_resolves_unversioned_registered_profile: profile URL with a |version suffix resolves to the registered
+      unversioned profile and its rules apply (rh: profile requires status; here it requires subject, because R4 Observation already requires status)
+    schemas: []
+    registry:
+      - url: http://example.org/fhir/StructureDefinition/versioned-observation
+        name: VersionedObservation
+        type: Observation
+        kind: resource
+        class: profile
+        base: http://hl7.org/fhir/StructureDefinition/Observation
+        required:
+          - subject
+    data:
+      resourceType: Observation
+      meta:
+        profile:
+          - http://example.org/fhir/StructureDefinition/versioned-observation|1.0.0
+      status: final
+      code:
+        text: x
+    issues:
+      - code: fs301
+        path:
+          - subject
+    skip: true
+    _skipReason: >-
+      FINDING: `meta.profile` = "<url>|1.0.0" is looked up verbatim, the registered profile "<url>" is not found, and (non-strict) the profile is
+      silently not applied — we return valid. Without the "|1.0.0" suffix the same data gives fs301 at [subject]; with options.strict we emit fs701
+      instead of applying the profile.
+  - desc: 'rh/validation_test::test_validate_with_profile_not_found: unknown profile → still valid, with exactly one WARNING that the profile was not checked'
+    schemas: []
+    _applyProfileUrl: http://example.com/StructureDefinition/fake-profile
+    data:
+      resourceType: Patient
+      id: example
+    issues:
+      - code: fs701
+        path:
+          - meta
+          - profile
+        severity: warning
+    skip: true
+    _skipReason: >-
+      FINDING (by-design divergence): rh — like the Java validator ("Profile reference … has not been checked because it could not be found") — reports
+      a warning for an unresolvable profile. We are silent in non-strict mode (no issue at all) and emit fs701 as an ERROR with options.strict; there is
+      no warning level. See DESIGN §5.1.
+  - desc: >-
+      rh/profile_discovery_test::test_unknown_profile_still_reports_base_profile_errors: unknown profiles in meta.profile do not switch off base
+      validation: status missing, statusX unknown (rh also asserts the not-checked warning — see test_validate_with_profile_not_found)
+    schemas: []
+    data:
+      resourceType: ValueSet
+      id: lipid-panel
+      meta:
+        profile:
+          - http://hl7.org/fhir/uv/crmi/StructureDefinition/crmi-shareablevalueset
+          - http://hl7.org/fhir/uv/crmi/StructureDefinition/crmi-computablevalueset
+      url: http://example.org/fhir/ValueSet/lipid-panel
+      version: 1.0.0
+      name: LipidPanel
+      title: Lipid Panel
+      statusX: active
+      experimental: false
+      date: '2026-02-27'
+      publisher: Example Organization
+      description: LOINC lipid panel codes
+      compose:
+        include:
+          - system: http://loinc.org
+            concept: [{code: 24331-1, display: Lipid 1996 panel - Serum or Plasma}]
+    issues:
+      - code: fs301
+        path:
+          - status
+      - code: fs201
+        path:
+          - statusX
+  - desc: >-
+      rh/integration_test::test_basic_validation_missing_resource_type: resource without resourceType is invalid (run with options.strict, the mode in
+      which we report unresolvable types)
+    schemas: []
+    options:
+      strict: true
+    data:
+      id: test
+    issues:
+      - code: fs701
+        path: []
+    skip: true
+    _skipReason: >-
+      FINDING: rh rejects a resource that has no resourceType. With no input schema and no resourceType we have nothing to validate against and return
+      valid with zero issues — even with options.strict (strict only reports a resourceType that is present but unknown). A non-object root with no
+      schema behaves the same (rh/integration_test::test_basic_validation_not_json_object).
