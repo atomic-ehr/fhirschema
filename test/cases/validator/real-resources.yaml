@@ -489,3 +489,78 @@ tests:
       address: [{ text: t1 }, { text: t2 }, { text: t3 }, { text: t4 }]
     issues:
       - { code: fs302, path: [address] }
+
+  # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
+  - desc: 'aidbox/validation-c/Complex types (L832): boolean where a complex type (Money) is expected, plus the four missing required elements'
+    schemas: []
+    data:
+      resourceType: PaymentNotice
+      amount: true
+    issues:
+      - code: fs202
+        path:
+          - amount
+      - code: fs301
+        path:
+          - created
+      - code: fs301
+        path:
+          - recipient
+      - code: fs301
+        path:
+          - payment
+      - code: fs301
+        path:
+          - status
+  - desc: >-
+      aidbox/required-choice-element-narrowed-by-profile (L3677): profile makes Claim.item.location[x] required without restating its types;
+      locationCodeableConcept satisfies it — no error about location (the fs301 listed are the base Claim elements the sample omits; the Aidbox test
+      filters them out)
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-claim
+        name: profile-claim
+        type: Claim
+        base: http://hl7.org/fhir/StructureDefinition/Claim
+        elements:
+          item:
+            required:
+              - location
+    data:
+      resourceType: Claim
+      meta:
+        profile:
+          - http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-claim
+      status: active
+      use: preauthorization
+      item:
+        - sequence: 1
+          locationCodeableConcept:
+            coding:
+              - {system: https://www.cms.gov/Medicare/Coding/place-of-service-codes/Place_of_Service_Code_Set, code: '11'}
+    issues:
+      - code: fs301
+        path:
+          - created
+      - code: fs301
+        path:
+          - insurance
+      - code: fs301
+        path:
+          - patient
+      - code: fs301
+        path:
+          - priority
+      - code: fs301
+        path:
+          - provider
+      - code: fs301
+        path:
+          - type
+      - code: fs301
+        path:
+          - item
+          - 0
+          - productOrService

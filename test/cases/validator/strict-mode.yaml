@@ -171,3 +171,46 @@ tests:
       FINDING: rh rejects a resource that has no resourceType. With no input schema and no resourceType we have nothing to validate against and return
       valid with zero issues — even with options.strict (strict only reports a resourceType that is present but unknown). A non-object root with no
       schema behaves the same (rh/integration_test::test_basic_validation_not_json_object).
+
+  # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
+  - desc: >-
+      aidbox/unknown-schemas-test/extension/without strict mode/unknown extension (L3098): extension with an unresolvable URL (and a nested
+      sub-extension) is not an error by default
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: http://unresolvable-extension
+          extension:
+            - url: species
+              valueCodeableConcept: {coding: [{code: code}]}
+    valid: true
+  - desc: >-
+      aidbox/unknown-schemas-test/extension/with strict mode/unknown extension (L3117): with strict extension resolution the unresolvable extension and
+      its nested sub-extension are both errors
+    schemas: []
+    options:
+      strict: true
+    data:
+      resourceType: Patient
+      extension:
+        - url: http://unresolvable-extension
+          extension:
+            - url: species
+              valueCodeableConcept: {coding: [{code: code}]}
+    issues:
+      - code: fs1101
+        path:
+          - extension
+          - 0
+      - code: fs1101
+        path:
+          - extension
+          - 0
+          - extension
+          - 0
+    skip: true
+    _skipReason: >-
+      FINDING (no such mode): Aidbox has `:strict-extension-resolution`, under which unknown-extension is an ERROR at extension[0] and at
+      extension[0].extension[0]. We emit fs1101 once, at [extension,0], always as a WARNING; `options.strict` does not change it and the nested
+      sub-extension is not reported.

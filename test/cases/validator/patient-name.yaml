@@ -63,3 +63,18 @@ tests:
             - { url: test, valueString: qwerty }
     issues:
       - { code: fs902, path: [extension, 0, extension] }
+
+  # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
+  - desc: >-
+      aidbox/validation-c/extension (L867): patient-animal with the required species sub-extension → valid (same data as unknown-schemas-test "known
+      extension", L3089)
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: http://hl7.org/fhir/StructureDefinition/patient-animal
+          extension:
+            - url: species
+              valueCodeableConcept: {coding: [{code: code}]}
+      active: true
+    valid: true

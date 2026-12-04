@@ -170,3 +170,188 @@ tests:
             - null
             - id: shadow-b
     valid: true
+
+  # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
+  - desc: >-
+      aidbox/primitive-extensions-test (L2390): extension allows valueString|valueMarkdown, the profile slice narrows it to valueMarkdown; data has
+      valueString → wrong choice type
+    schemas: []
+    registry:
+      - url: my-ext
+        name: my-ext
+        type: Extension
+        kind: complex-type
+        class: extension
+        base: http://hl7.org/fhir/StructureDefinition/Extension
+        elements:
+          value:
+            choices:
+              - valueString
+              - valueMarkdown
+      - kind: resource
+        class: profile
+        url: my-pat
+        name: my-pat
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          extension:
+            slicing:
+              slices: {my-ext: {min: 1, schema: {elements: {value: {choices: [valueMarkdown]}}}, match: {url: my-ext}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - my-pat
+      extension:
+        - url: my-ext
+          valueString: a
+    issues:
+      - code: fs801
+        path:
+          - extension
+          - 0
+          - valueString
+  - desc: >-
+      aidbox/primitive-extensions-test/underscore property extension as object when primitive schema awaits array (L2546): known extension inside
+      _given[0] with a value type it does not allow (humanname-own-prefix takes valueString) → wrong choice type
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - a
+          _given:
+            - extension: [{url: http://hl7.org/fhir/StructureDefinition/humanname-own-prefix, valueCode: code}]
+    issues:
+      - code: fs801
+        path:
+          - name
+          - 0
+          - _given
+          - 0
+          - extension
+          - 0
+          - valueCode
+  - desc: >-
+      aidbox/primitive-extensions-test/underscore property extension as object when primitive schema awaits array (L2546): unknown key inside a _given
+      item → unknown element
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - a
+          _given:
+            - foo: test
+    issues:
+      - code: fs201
+        path:
+          - name
+          - 0
+          - _given
+          - 0
+          - foo
+  - desc: >-
+      aidbox/primitive-extensions-test/as array with nulls (L2592): _given longer than given (1 value, 3 entries incl. a null) is accepted by Aidbox.
+      NOTE: the Java validator rejects this kind of misalignment — see fhir-tests/patient-hs-1 (skip) in fhir-tests-r4-bad.yaml; the two sources
+      disagree
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - a
+          _given:
+            - id: test
+            - null
+            - id: test
+    valid: true
+  - desc: >-
+      aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): null value whose _given counterpart carries an extension →
+      valid
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - null
+            - test
+          _given:
+            - extension: [{url: test, valueCode: test}]
+            - null
+    valid: true
+  - desc: >-
+      aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): given: [null] with _given: [null, null] — a null with no
+      extension behind it → exactly one error (Aidbox asserts only the count; the code is our nearest one)
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - null
+          _given:
+            - null
+            - null
+    issues:
+      - code: fs117
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports one error (matcher `[{} nil?]`); we return valid — a null item in a primitive array is accepted even when its `_field`
+      counterpart is null too. There is no fsNNN code for "null with nothing in its place"; fs117 (invalid-string, empty) is the nearest.
+  - desc: >-
+      aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): null value whose _given counterpart has only an `id` (no
+      extension) → empty value
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - null
+            - test
+          _given:
+            - id: test
+            - null
+    issues:
+      - code: fs117
+        path:
+          - name
+          - 0
+          - given
+          - 0
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports empty-value at name[0].given[0] (an Element with only `id` does not stand in for a missing value); we return valid. There
+      is no fsNNN code for "null with nothing in its place"; fs117 (invalid-string, empty) is the nearest.
+  - desc: >-
+      aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): _given[0] is a string instead of an Element, and given[0] is
+      null → both reported
+    schemas: []
+    data:
+      resourceType: Patient
+      name:
+        - given:
+            - null
+            - test
+          _given:
+            - test
+            - null
+            - id: test
+    issues:
+      - code: fs117
+        path:
+          - name
+          - 0
+          - given
+          - 0
+      - code: fs401
+        path:
+          - name
+          - 0
+          - _given
+          - 0
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports two errors (empty-value at name[0].given[0] and underscore-keys-should-be-element-type at name[0]._given[0]); we emit only
+      fs401 at [name,0,_given,0] — the null with nothing behind it is not reported. There is no fsNNN code for "null with nothing in its place"; fs117
+      (invalid-string, empty) is the nearest.
