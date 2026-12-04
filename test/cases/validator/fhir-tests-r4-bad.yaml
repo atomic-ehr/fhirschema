@@ -206,3 +206,349 @@ tests:
   - code: fs301
   - code: fs301
   - code: fs301
+- desc: 'fhir-tests/valueset-expansion-parameter-no-name: expansion.parameter without name → fs301'
+  schemas: []
+  data:
+    resourceType: ValueSet
+    url: http://example.org/ValueSet/x
+    status: draft
+    expansion:
+      identifier: urn:uuid:00000000-0000-0000-0000-000000000001
+      timestamp: '2026-11-02T00:00:00Z'
+      parameter:
+        - valueString: x
+  issues:
+    - code: fs301
+      path:
+        - expansion
+        - parameter
+        - 0
+        - name
+- desc: >-
+    fhir-tests/valueset-expansion-parameter-empty: expansion.parameter: [{}] → fs208 + fs301 (Java: "Object must have some content" + ele-1 + minimum
+    required)
+  schemas: []
+  data:
+    resourceType: ValueSet
+    url: http://example.org/ValueSet/x
+    status: draft
+    expansion:
+      identifier: urn:uuid:00000000-0000-0000-0000-000000000001
+      timestamp: '2026-11-02T00:00:00Z'
+      parameter:
+        - {}
+  issues:
+    - code: fs208
+      path:
+        - expansion
+        - parameter
+        - 0
+    - code: fs301
+      path:
+        - expansion
+        - parameter
+        - 0
+        - name
+- desc: 'fhir-tests/parameters-no-name: Parameters.parameter without name → fs301'
+  schemas: []
+  data:
+    resourceType: Parameters
+    parameter:
+      - valueString: x
+  issues:
+    - code: fs301
+      path:
+        - parameter
+        - 0
+        - name
+- desc: 'fhir-tests/base64-ws-bad-char: illegal character inside line-wrapped base64 → fs104'
+  schemas: []
+  data:
+    resourceType: Parameters
+    id: base64-ws-bad-char
+    parameter:
+      - name: attachment
+        valueAttachment:
+          contentType: text/plain
+          data: "VGhpcyBpcyB0aGUgY29udGVudCBvZi!BhIHRlc3QgYXR0YWNobWVudC4gSXQgaXMgbG9uZyBlbm9\r\n1Z2ggdGhhdCBpdHMgYmFzZTY0IGZvcm0gaXMgd3JhcHBlZCBvbnRvIG1vcmUgdGhhbiBvbmUgbGl\r\nuZS4="
+          size: 116
+          hash: 0TUjD0LsI0HVJR71SRAloD71d+o=
+  issues:
+    - code: fs104
+      path:
+        - parameter
+        - 0
+        - valueAttachment
+        - data
+- desc: 'fhir-tests/base64-ws-bad-padding: padding (==) in the middle of line-wrapped base64 → fs104'
+  schemas: []
+  data:
+    resourceType: Parameters
+    id: base64-ws-bad-padding
+    parameter:
+      - name: attachment
+        valueAttachment:
+          contentType: text/plain
+          data: "VGhpcyBpcyB0aGUgY29udGVudCBvZiBhIHRlc3QgYXR0YWNobWVudA==\r\nLiBJdCBpcyBsb25nIGVub3VnaCB0aGF0IGl0cyBiYXNlNjQgZm9ybSBpcyB3cmFwcGVkIG9udG8g\r\nbW9yZSB0aGFuIG9uZSBsaW5lLg=="
+          size: 116
+          hash: 0TUjD0LsI0HVJR71SRAloD71d+o=
+  issues:
+    - code: fs104
+      path:
+        - parameter
+        - 0
+        - valueAttachment
+        - data
+  skip: true
+  _skipReason: 'FINDING: Java reports "not valid base64: incorrect ending byte" (error); we accept padding in the middle of the value and return no issue.'
+- desc: 'fhir-tests/base64-ws-bad-length: base64 that is not a whole number of quads → fs104'
+  schemas: []
+  data:
+    resourceType: Parameters
+    id: base64-ws-bad-length
+    parameter:
+      - name: attachment
+        valueAttachment:
+          contentType: text/plain
+          data: "VGhpcyBpcyB0aGUgY29udGVudCBvZiBhIHRlc3QgYXR0YWNobWudC4gSXQgaXMgbG9uZyBlbm91Z\r\n2ggdGhhdCBpdHMgYmFzZTY0IGZvcm0gaXMgd3JhcHBlZCBvbnRvIG1vcmUgdGhhbiBvbmUgbGluZ\r\nS4="
+          size: 116
+          hash: 0TUjD0LsI0HVJR71SRAloD71d+o=
+  issues:
+    - code: fs104
+      path:
+        - parameter
+        - 0
+        - valueAttachment
+        - data
+  skip: true
+  _skipReason: 'FINDING: Java reports "not a valid Base64 value" (error); once whitespace is removed the length is not a multiple of 4, we return no issue.'
+- desc: 'fhir-tests/patient-id-bad-1 / R4: Patient.id with "_" → fs110'
+  schemas: []
+  data:
+    resourceType: Patient
+    id: bad-id_1
+  issues:
+    - code: fs110
+      path:
+        - id
+  skip: true
+  _skipReason: >-
+    R4 translator gap: Resource.id typed `string` (typeCode extension not lifted), so the id regex is not applied; the R5 twin in fhir-tests-misc.yaml
+    passes. We return no issue. (DESIGN §15 → "R4 Resource.id typing")
+- desc: 'fhir-tests/patient-id-bad-3 / R4: Patient.id longer than 64 chars → fs110'
+  schemas: []
+  data:
+    resourceType: Patient
+    id: bad-id-too-long-very-long-very-long-very-long-very-long-very-long-very-long-very-long-very-long-very-long-very-long
+  issues:
+    - code: fs110
+      path:
+        - id
+  skip: true
+  _skipReason: Same R4 Resource.id typing gap as patient-id-bad-1 / R4; we return no issue. (DESIGN §15 → "R4 Resource.id typing")
+- desc: 'fhir-tests/patient-hs-1: given has 1 item, _given has 2 (index 1 is null in both) → fs402'
+  schemas: []
+  data:
+    resourceType: Patient
+    name:
+      - given:
+          - a
+        _given:
+          - id: test
+          - null
+  issues:
+    - code: fs402
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports "The JSON array is invalid at index 1 - must have at least one valid value" (error) at Patient.name[0].given; we return no
+    issue. fs402 (misaligned-arrays) is declared in DESIGN §13 but never emitted by the validator.
+- desc: 'fhir-tests/json-empty-primitive-array: empty array of primitives (given: []) → fs209'
+  schemas: []
+  data:
+    resourceType: Patient
+    name:
+      - family: Chalmers
+        given: []
+  issues:
+    - code: fs209
+      path:
+        - name
+        - 0
+        - given
+- desc: 'fhir-tests/json-empty-primitive-array-both: given: [] and _given: [] → one fs209 (Java reports one error at name[0].given)'
+  schemas: []
+  data:
+    resourceType: Patient
+    name:
+      - family: Chalmers
+        given: []
+        _given: []
+  issues:
+    - code: fs209
+- desc: 'fhir-tests/json-empty-primitive-array-ext: _given: [] with no given → fs209'
+  schemas: []
+  data:
+    resourceType: Patient
+    name:
+      - family: Chalmers
+        _given: []
+  issues:
+    - code: fs209
+  skip: true
+  _skipReason: 'FINDING: Java reports "Array cannot be empty" (error) at Patient.name[0].given; an empty `_given` array is not checked by us — no issue.'
+- desc: 'fhir-tests/json-empty-primitive-array-ext-only: given: ["Peter"] with _given: [] → fs209'
+  schemas: []
+  data:
+    resourceType: Patient
+    name:
+      - family: Chalmers
+        given:
+          - Peter
+        _given: []
+  issues:
+    - code: fs209
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports "Array cannot be empty" (error) at Patient.name[0].given; an empty `_given` array next to a populated `given` is not checked
+    by us — no issue.
+- desc: 'fhir-tests/Observation-ex-pain.json: `value` inside a primitive extension object (_valueInteger: {value: 0}) → fs201, plus missing code → fs301'
+  schemas: []
+  data:
+    resourceType: Observation
+    id: ex-pain
+    status: final
+    _valueInteger:
+      value: 0
+  issues:
+    - code: fs301
+      path:
+        - code
+    - code: fs201
+      path:
+        - _valueInteger
+        - value
+- desc: 'fhir-tests/pat-dob-ext: unknown extension on a primitive (_birthDate) is an error for Java'
+  schemas: []
+  data:
+    resourceType: Patient
+    identifier:
+      - system: http://covidcare.au/app/patient
+        value: '11'
+      - system: http://covidcare.au/app/prescription
+        value: 4b7cf1b3-9198-4ca2-87c6-639e0db4a18a
+    name:
+      - given:
+          - Steve
+    gender: male
+    birthDate: '1975'
+    _birthDate:
+      extension:
+        - url: http://validitron.unimelb.edu.au/fhir/StructureDefinition/age
+          valueAge:
+            value: 45
+            code: a
+            system: http://unitsofmeasure.org
+    telecom:
+      - system: phone
+        value: '0409181361'
+        use: mobile
+      - system: email
+        value: s.priest@gmail.com
+        use: home
+    address:
+      - use: home
+        type: postal
+        postalCode: '3164'
+        country: AU
+    generalPractitioner:
+      - reference: Organization/2342
+  issues:
+    - code: fs1101
+      path:
+        - _birthDate
+        - extension
+        - 0
+      severity: error
+  skip: true
+  _skipReason: >-
+    FINDING (by-design divergence): Java reports "The extension … could not be found so is not allowed here" as an ERROR; we emit fs1101 at the same
+    path with severity WARNING (DESIGN §13 fs11xx).
+- desc: 'fhir-tests/versioned-extension: extension url carrying |version → fs206 (url is fixed); extension without url → fs301'
+  schemas: []
+  data:
+    resourceType: Patient
+    id: example
+    extension:
+      - url: http://hl7.org/fhir/StructureDefinition/patient-interpreterRequired
+        valueBoolean: true
+      - url: http://hl7.org/fhir/StructureDefinition/patient-congregation|4.0.0
+        valueString: Just the local temple
+      - valueString: Checking on the validator
+  issues:
+    - code: fs206
+      path:
+        - extension
+        - 1
+        - url
+    - code: fs301
+      path:
+        - extension
+        - 2
+        - url
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports the extension URL with a version suffix (`…/patient-congregation|4.0.0`) twice ("must not contain a version" + "Value is …
+    but is fixed to …"); we only emit fs301 for the extension without url and nothing for the versioned url.
+- desc: 'fhir-tests/synthea: reasonCode object where an array is required → fs203; status not in the required value set → fs501'
+  schemas: []
+  data:
+    resourceType: Encounter
+    id: f003
+    class:
+      system: http://terminology.hl7.org/CodeSystem/v3-ActCode
+      code: AMB
+    text:
+      status: generated
+      div: <div xmlns="http://www.w3.org/1999/xhtml"><p><b>Generated Narrative with Details</b></p></div>
+    identifier:
+      - use: official
+        system: http://www.bmc.nl/zorgportal/identifiers/encounters
+        value: v6751
+    status: completed
+    subject:
+      reference: Patient/f001
+      display: P. van de Heuvel
+    reasonCode:
+      extension:
+        - url: http://hl7.org/fhir/StructureDefinition/iso21090-nullFlavor
+          valueCode: UNK
+    serviceProvider:
+      reference: Organization/f001
+  issues:
+    - code: fs203
+      path:
+        - reasonCode
+    - code: fs501
+      path:
+        - status
+  skip: true
+  _skipReason: >-
+    Needs a terminology evaluator: Encounter.status = "completed" is not in the required EncounterStatus value set (Java error); this suite has no
+    terminology wired, so we only emit fs203 for reasonCode.
+- desc: 'fhir-tests/patient-id-extensions: extension on Resource.id (_id) is not allowed'
+  schemas: []
+  data:
+    resourceType: Patient
+    id: pat-good
+    _id:
+      extension:
+        - url: http://hl7.org/fhir/StructureDefinition/data-absent-reason
+          valueCode: masked
+  issues:
+    - code: fs401
+      path:
+        - _id
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports "Extensions are not allowed on Resource.id" (error) at Patient.id; we accept `_id.extension` and return no issue. There is
+    no dedicated fsNNN code — fs401 (invalid-primitive-extension) is the nearest one.

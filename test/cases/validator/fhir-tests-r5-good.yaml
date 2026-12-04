@@ -1150,3 +1150,17 @@ tests:
     experimental: false
     content: not-present
   valid: true
+- desc: 'fhir-tests/base64-ws-clean: R5 Attachment: size is integer64 (JSON string), data without whitespace'
+  schemas: []
+  data:
+    resourceType: Parameters
+    id: base64-ws-clean
+    parameter:
+      - name: attachment
+        valueAttachment:
+          contentType: text/plain
+          data: >-
+            VGhpcyBpcyB0aGUgY29udGVudCBvZiBhIHRlc3QgYXR0YWNobWVudC4gSXQgaXMgbG9uZyBlbm91Z2ggdGhhdCBpdHMgYmFzZTY0IGZvcm0gaXMgd3JhcHBlZCBvbnRvIG1vcmUgdGhhbiBvbmUgbGluZS4=
+          size: '116'
+          hash: 0TUjD0LsI0HVJR71SRAloD71d+o=
+  valid: true

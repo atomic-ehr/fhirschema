@@ -38,3 +38,185 @@ tests:
   - code: fs201
   skip: true
   _skipReason: 'Same as comments-4: fhir_comments tolerated by us, Java strict-mode fs201 missing. (DESIGN §15 → "fhir_comments non-string entries")'
+- desc: 'fhir-tests/patient-ig-ig: canonical ending in "|" (ImplementationGuide.dependsOn.uri) → fs105'
+  schemas: []
+  data:
+    resourceType: ImplementationGuide
+    extension:
+      - url: http://hl7.org/fhir/StructureDefinition/structuredefinition-standards-status
+        valueCode: informative
+      - url: http://hl7.org/fhir/StructureDefinition/structuredefinition-wg
+        valueCode: fhir
+      - url: http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm
+        valueInteger: 0
+    url: http://hl7.org/fhir/test/ImplementationGuide/patient-ig-ig
+    status: active
+    name: TestPatientIg
+    date: '2019-08-26T00:00:00+10:00'
+    publisher: HL7 International / FHIR Infrastructure
+    contact:
+      - telecom:
+          - system: url
+            value: http://www.hl7.org/Special/committees/fiwg
+    packageId: hl7.fhir.test.ig-ig
+    fhirVersion:
+      - 4.0.1
+    dependsOn:
+      - uri: http://somewhere.org/fhir/uv/myig-data/ImplementationGuide/example.fhir.uv.myig-data|
+        packageId: example.fhir.uv.myig-data
+        version: current
+    global:
+      - type: Patient
+        profile: http://hl7.org/fhir/test/StructureDefinition/patient-ig-sd
+  issues:
+    - code: fs105
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports "The canonical URL cannot end in '|'" (error) at ImplementationGuide.dependsOn[0]; we accept the canonical and return no
+    error.
+- desc: 'fhir-tests/bundle-bad-empty: Bundle.entry.fullUrl = "" → fs120 (Java: "value cannot be empty" + ele-1, one problem)'
+  schemas: []
+  data:
+    resourceType: Bundle
+    id: bundle
+    type: collection
+    entry:
+      - fullUrl: ''
+        resource:
+          resourceType: Patient
+          id: pat1
+          link:
+            - type: refer
+              other:
+                reference: Patient/pat2
+      - fullUrl: http://acme.com/Patient/pat2
+        resource:
+          resourceType: Patient
+          id: pat2
+  issues:
+    - code: fs120
+      path:
+        - entry
+        - 0
+        - fullUrl
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports one problem (empty value) at Bundle.entry[0].fullUrl; we report it twice — fs120 and fs1003 (fullurl-not-absolute) at the
+    same path.
+- desc: 'fhir-tests/list-extension2: unknown valueCodeX in an extension → fs201 + ext-1; fhir_comments ×2 → fs201 (Java)'
+  schemas: []
+  data:
+    resourceType: List
+    fhir_comments:
+      - ' this is all valid '
+    id: val1
+    _id:
+      fhir_comments:
+        - ' another comment '
+    status: current
+    _status:
+      extension:
+        - url: http://acme.com/some_url
+          valueCodeX: code
+    mode: changes
+  issues:
+    - code: fs201
+    - code: fs201
+    - code: fs201
+      path:
+        - _status
+        - extension
+        - 0
+        - valueCodeX
+    - code: fs601
+      expected: ext-1
+  skip: true
+  _skipReason: >-
+    Same as list-extension1: fhir_comments is tolerated by us (Java: 2 errors). ext-1 needs FHIRPath, which this suite does not wire. We emit only
+    fs201 for valueCodeX. (DESIGN §15 → "fhir_comments non-string entries")
+- desc: 'fhir-tests/obs-decimal: decimals outside the 18-digit / exponent limits → fs109 ×3'
+  schemas: []
+  data:
+    resourceType: Observation
+    id: decimal
+    text:
+      status: generated
+      div: >-
+        <div xmlns="http://www.w3.org/1999/xhtml"><p><b>Generated Narrative: Observation</b><a name="decimal"> </a></p><div style="display:
+        inline-block; background-color: #d9e0e7; padding: 6px; margin: 4px; border: 1px solid #8da1b4; border-radius: 5px; line-height: 60%"><p
+        style="margin-bottom: 0px">Resource Observation &quot;decimal&quot; </p></div><p><b>status</b>: final</p><p><b>code</b>: Decimal Testing
+        Observation <span style="background: LightGoldenRodYellow; margin: 4px; border: 1px solid khaki">
+        ()</span></p><blockquote><p><b>component</b></p><p><b>code</b>: Component <span style="background: LightGoldenRodYellow; margin: 4px; border:
+        1px solid khaki"> ()</span></p><p><b>value</b>: 1.0 g</p></blockquote><blockquote><p><b>component</b></p><p><b>code</b>: Component <span
+        style="background: LightGoldenRodYellow; margin: 4px; border: 1px solid khaki"> ()</span></p><p><b>value</b>: 1.00
+        g</p></blockquote><blockquote><p><b>component</b></p><p><b>code</b>: Component <span style="background: LightGoldenRodYellow; margin: 4px;
+        border: 1px solid khaki"> ()</span></p><p><b>value</b>: 1.0 g</p></blockquote><blockquote><p><b>component</b></p><p><b>code</b>: Component
+        <span style="background: LightGoldenRodYellow; margin: 4px; border: 1px solid khaki"> ()</span></p><p><b>value</b>: 1E-22
+        g</p></blockquote><blockquote><p><b>component</b></p><p><b>code</b>: Component <span style="background: LightGoldenRodYellow; margin: 4px;
+        border: 1px solid khaki"> ()</span></p><p><b>value</b>: 1000000000000000000
+        g</p></blockquote><blockquote><p><b>component</b></p><p><b>code</b>: Component <span style="background: LightGoldenRodYellow; margin: 4px;
+        border: 1px solid khaki"> ()</span></p><p><b>value</b>: 1.000000000000000000E-24
+        g</p></blockquote><blockquote><p><b>component</b></p><p><b>code</b>: Component <span style="background: LightGoldenRodYellow; margin: 4px;
+        border: 1px solid khaki"> ()</span></p><p><b>value</b>: -1.000000000000000000E+245 g</p></blockquote></div>
+    status: final
+    code:
+      text: Decimal Testing Observation
+    component:
+      - code:
+          text: Component
+        valueQuantity:
+          value: 1
+          unit: g
+      - code:
+          text: Component
+        valueQuantity:
+          value: 1
+          unit: g
+      - code:
+          text: Component
+        valueQuantity:
+          value: 1
+          unit: g
+      - code:
+          text: Component
+        valueQuantity:
+          value: 1.e-22
+          unit: g
+      - code:
+          text: Component
+        valueQuantity:
+          value: 1000000000000000000
+          unit: g
+      - code:
+          text: Component
+        valueQuantity:
+          value: 1.e-24
+          unit: g
+      - code:
+          text: Component
+        valueQuantity:
+          value: -1e+245
+          unit: g
+  issues:
+    - code: fs109
+      path:
+        - component
+        - 4
+        - valueQuantity
+        - value
+    - code: fs109
+      path:
+        - component
+        - 5
+        - valueQuantity
+        - value
+    - code: fs109
+      path:
+        - component
+        - 6
+        - valueQuantity
+        - value
+  skip: true
+  _skipReason: >-
+    FINDING: Java rejects 1000000000000000000, 1.000000000000000000E-24 and -1.000000000000000000E+245 against the decimal regex (max 18 digits,
+    bounded exponent); we validate the parsed JSON number, where the lexical form is gone, and return no issue.
