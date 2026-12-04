@@ -410,3 +410,205 @@ tests:
       FINDING: all five expected issues are emitted, plus a sixth that is wrong: fs601 bdl-12 ("A message must have a MessageHeader as the first
       resource") on a document Bundle. bdl-12 and bdl-11 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant
       is reported as violated — so both fire for every Bundle, whatever its type.
+
+  # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
+  - desc: 'aidbox/constraints-test/constraint on bundled resource (L119): message Bundle, MedicationRequest with timing.repeat.period = 0 → valid'
+    schemas: []
+    data:
+      resourceType: Bundle
+      type: message
+      entry:
+        - resource:
+            resourceType: MessageHeader
+            source:
+              endpoint: test
+            eventUri: test
+        - resource:
+            resourceType: MedicationRequest
+            subject:
+              reference: loh
+            medicationReference:
+              reference: loh
+            intent: proposal
+            status: active
+            dosageInstruction:
+              - {timing: {repeat: {period: 0, periodUnit: d}}}
+    valid: true
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports no errors; we emit 4 false errors on the Bundle: fs601 bdl-12 and bdl-11 at [], bdl-8 at [entry,0] and [entry,1]. Root
+      cause of the extra errors: bdl-11/bdl-12 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant is reported
+      as violated; bdl-8 (`fullUrl.contains(…).not()`) yields empty for an entry without fullUrl, and an empty result is reported as violated.
+  - desc: >-
+      aidbox/constraints-test/constraint on bundled resource (L119): period = -1 → exactly one error: tim-5 on the Timing.repeat inside the bundled
+      resource
+    schemas: []
+    data:
+      resourceType: Bundle
+      type: message
+      entry:
+        - resource:
+            resourceType: MessageHeader
+            source:
+              endpoint: test
+            eventUri: test
+        - resource:
+            resourceType: MedicationRequest
+            subject:
+              reference: loh
+            medicationReference:
+              reference: loh
+            intent: proposal
+            status: active
+            dosageInstruction:
+              - {timing: {repeat: {period: -1, periodUnit: d}}}
+    issues:
+      - code: fs601
+        path:
+          - entry
+          - 1
+          - resource
+          - dosageInstruction
+          - 0
+          - timing
+          - repeat
+        expected: tim-5
+    skip: true
+    _skipReason: >-
+      FINDING: tim-5 IS reported at the expected path, but together with the same 4 false Bundle errors (bdl-12, bdl-11, bdl-8 ×2) as the valid case
+      above. Root cause of the extra errors: bdl-11/bdl-12 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant
+      is reported as violated; bdl-8 (`fullUrl.contains(…).not()`) yields empty for an entry without fullUrl, and an empty result is reported as
+      violated.
+  - desc: >-
+      aidbox/constraints-test/constraint on bundled resource (L119): profile adds an invariant on Patient.contact.extension
+      (`value.ofType(boolean).exists()`); bundled Patient satisfies it → valid
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: btest
+        name: btest
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        required:
+          - birthDate
+        elements:
+          contact:
+            elements:
+              extension: {constraint: {e1: {severity: error, expression: value.ofType(boolean).exists()}}}
+    data:
+      resourceType: Bundle
+      type: message
+      entry:
+        - resource:
+            resourceType: MessageHeader
+            source:
+              endpoint: test
+            eventUri: test
+        - resource:
+            resourceType: Patient
+            deceasedBoolean: true
+            birthDate: '2024'
+            contact:
+              - {name: {family: test}, extension: [{url: test, valueBoolean: true}]}
+            meta:
+              profile: [btest]
+    valid: true
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports no errors; we emit fs601 e1 at [entry,1,resource,contact,0,extension,0] (`ofType(boolean)` throws in fhirpath.js without a
+      FHIR model → reported as violated) plus the 4 false Bundle errors (bdl-12, bdl-11, bdl-8 ×2). Root cause of the extra errors: bdl-11/bdl-12 use
+      `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant is reported as violated; bdl-8
+      (`fullUrl.contains(…).not()`) yields empty for an entry without fullUrl, and an empty result is reported as violated.
+  - desc: >-
+      aidbox/dom-3-contained-references-perfomance (L3723): reduced from the 179-Observation fixture: one contained Observation is referenced from
+      result, the other only from its sibling (hasMember) → dom-3 satisfied, valid
+    schemas: []
+    data:
+      resourceType: DiagnosticReport
+      status: final
+      code:
+        text: panel
+      result:
+        - reference: '#obs-with-sibling-ref'
+      contained:
+        - resourceType: Observation
+          id: obs-with-sibling-ref
+          status: final
+          code:
+            text: a
+          hasMember:
+            - reference: '#obs-referenced-by-sibling'
+        - resourceType: Observation
+          id: obs-referenced-by-sibling
+          status: final
+          code:
+            text: b
+    valid: true
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports no errors; we emit fs601 dom-3 at []. The R4 dom-3 expression uses `.as(canonical)`, which throws in fhirpath.js without a
+      FHIR model, and a throwing invariant is reported as violated — dom-3 fires for every resource with `contained` (same root cause as
+      fhir-tests/hakan-se-2).
+  - desc: >-
+      aidbox/constraint-on-primitive-element (L3341): invariant on a primitive element inside a slice (telecom:phone.value startsWith('+')); value
+      '+888' → valid
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: test-profile
+        name: test-profile
+        type: Patient
+        derivation: constraint
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          telecom:
+            slicing:
+              rules: open
+              discriminator: [{path: system, type: value}]
+              slices: {phone: {match: {system: phone}, schema: {elements: {value: {constraint: {phone-1: {human: Phone number should start with +, severity: error, expression: startsWith('+')}}}, system: {fixed: {type: code, value: phone}}}}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - test-profile
+      telecom:
+        - system: phone
+          value: '+888'
+    valid: true
+  - desc: 'aidbox/constraint-on-primitive-element (L3341): same profile, value ''888'' → the invariant fails'
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: test-profile
+        name: test-profile
+        type: Patient
+        derivation: constraint
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          telecom:
+            slicing:
+              rules: open
+              discriminator: [{path: system, type: value}]
+              slices: {phone: {match: {system: phone}, schema: {elements: {value: {constraint: {phone-1: {human: Phone number should start with +, severity: error, expression: startsWith('+')}}}, system: {fixed: {type: code, value: phone}}}}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - test-profile
+      telecom:
+        - system: phone
+          value: '888'
+    issues:
+      - code: fs601
+        path:
+          - telecom
+          - 0
+          - value
+        expected: phone-1
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports constraint-error; we return valid. A `constraint` attached to a primitive element is never evaluated (checked also outside
+      slicing: `elements.value.constraint` on a plain string element is ignored) — invariants run only on object nodes.

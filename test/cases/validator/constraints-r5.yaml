@@ -1,0 +1,52 @@
+suite: 'FHIRPath constraints on R5 — %context / %resource / %rootResource (aidbox constraints-test)'
+# aidbox `constraints-test` builds its context from hl7.fhir.r5.core plus the
+# handwritten fixture contained-invariant-profile.json; the profile below is that
+# StructureDefinition translated to FHIRSchema (only the `index` keys removed).
+defaults:
+  usePackages:
+    - hl7.fhir.r5.core
+  useFhirpath: true
+
+tests:
+  - desc: >-
+      aidbox/constraints-test/contained-invariant-profile (L109): invariants cont-1/2/3 check that %context, %resource and %rootResource are set
+      correctly on a contained resource, its child and a sibling element → valid
+    schemas: []
+    registry:
+      - name: MyContainedProfile
+        type: Patient
+        kind: resource
+        class: profile
+        url: http://hl7.org//fhir/test/StructureDefinition/contained-invariant-profile
+        version: 1.0.0
+        derivation: constraint
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          contained:
+            type: Practitioner
+            constraint:
+              cont-1: {expression: '%context.type().name.trace(''cont-1-context:'') = ''Practitioner'' and %resource.type().name.trace(''cont-1-resource'') = ''Patient'' and %rootResource.type().name.trace(''cont-1-root'') = ''Patient''', human: Check context variables are set correctly, severity: error}
+            elements:
+              name: {constraint: {cont-2: {expression: '%context.type().name.trace(''cont-2-context:'') = ''HumanName'' and %resource.type().name.trace(''cont-2-resource'') = ''Practitioner'' and %rootResource.type().name.trace(''cont-2-rootResource'') = ''Patient''', human: Check context variables are set correctly, severity: error}}}
+          generalPractitioner:
+            constraint:
+              cont-3: {expression: '%context.type().name.trace(''cont-3-context'') = ''Reference'' and %resource.type().name.trace(''cont-3-resource'') = ''Patient'' and %rootResource.type().name.trace(''cont-3-rootresource'') = ''Patient''', human: Check context variables are set correctly, severity: error}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://hl7.org//fhir/test/StructureDefinition/contained-invariant-profile
+      generalPractitioner:
+        - reference: Practitioner/1
+      contained:
+        - resourceType: Practitioner
+          name:
+            - family: a
+    valid: true
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports no errors; we emit 5: fs601 cont-1 at [contained,0], cont-2 at [contained,0,name,0], cont-3 at [generalPractitioner,0],
+      and dom-3 at [] twice. cont-2/cont-3 compare `%context.type().name` with a datatype name (HumanName, Reference); without a FHIR model fhirpath.js
+      answers "Object". cont-1 expects %resource = Patient for the `contained` element; we pass the contained Practitioner (with %resource = Patient the
+      expression is true). dom-3 throws without a model and is reported as violated — twice, because the profile and the base both put the root schema
+      into the schema set.
