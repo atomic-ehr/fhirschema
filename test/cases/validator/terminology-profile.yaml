@@ -1,0 +1,49 @@
+suite: 'required binding added by a profile on a contentReference element (aidbox invoice-vdds-rz-test, L3450)'
+# Aidbox: hl7.fhir.r4b.core + the invoice-vdds-rz fixture profile, whose only rule
+# is a required binding on Invoice.totalPriceComponent.code, and a terminology mock
+# that fails exactly that value set. Here: R4 core (Invoice has the same shape —
+# totalPriceComponent is a contentReference to lineItem.priceComponent), the profile
+# inlined, and the runner's test value set urn:vs:colors standing in for the
+# mocked one (the runner's evaluator answers "unknown" for every other value set,
+# i.e. no error — like the mock's "ok").
+defaults:
+  useR4: true
+  useTerminology: true
+
+tests:
+  - desc: >-
+      aidbox/invoice-vdds-rz-test (L3450): CodeableConcept not in the value set the profile binds → exactly one binding error, at
+      totalPriceComponent[0].code
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: http://www.solutio.de/charly9/solutiodb/StructureDefinition/invoice-vdds-rz
+        name: invoice-vdds-rz
+        type: Invoice
+        base: http://hl7.org/fhir/StructureDefinition/Invoice
+        elements:
+          totalPriceComponent:
+            type: BackboneElement
+            elements:
+              code: {binding: {strength: required, valueSet: urn:vs:colors}}
+    data:
+      resourceType: Invoice
+      status: active
+      meta:
+        profile:
+          - http://www.solutio.de/charly9/solutiodb/StructureDefinition/invoice-vdds-rz
+      totalPriceComponent:
+        - type: base
+          amount:
+            value: 10
+            currency: денег
+          code:
+            coding:
+              - {code: test, system: test}
+    issues:
+      - code: fs501
+        path:
+          - totalPriceComponent
+          - 0
+          - code

@@ -56,7 +56,11 @@ const terminologyAdapter: TerminologyEvaluator = {
     if (typeof value === 'string') code = value;
     else if (value && typeof value === 'object') {
       const v = value as Record<string, unknown>;
-      code = v.code; // Coding.code or CodeableConcept.coding[0].code (simplified)
+      code = v.code; // Coding.code
+      if (code === undefined && Array.isArray(v.coding)) {
+        // CodeableConcept.coding[0].code (simplified)
+        code = (v.coding[0] as { code?: unknown } | undefined)?.code;
+      }
     }
     if (typeof code !== 'string') return 'unknown';
     return vs.has(code) ? 'in' : 'not-in';
