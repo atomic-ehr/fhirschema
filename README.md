@@ -65,13 +65,19 @@ const ctx = {
   resolve: (canonical) => schemaCache[canonical],   // your registry
 };
 
-const result = validate(ctx, [patientProfile], resource);
+const result = await validate(ctx, [patientProfile], resource);
 if (!result.valid) {
   for (const issue of result.issues) {
     console.log(issue.code, issue.path.join('.'), issue.message);
   }
 }
 ```
+
+`validate` is **async**. FHIRPath invariants are evaluated by default with
+[`@atomic-ehr/fhirpath`](https://github.com/atomic-ehr/fhirpath); its type model
+is your `ctx.resolve`, so nothing is downloaded. Pass `{ fhirpath: false }` to
+skip invariants, or `{ fhirpath: myEngine }` to use another engine. The
+terminology and reference-resolver hooks may answer with a Promise.
 
 The validator iterates over **data**, not schema; inheritance and type
 references resolve at runtime via `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).

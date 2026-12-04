@@ -1,12 +1,13 @@
 suite: 'FHIRPath constraints (fs601)'
 # Constraints are FHIRPath expressions attached to schemas/elements. The
-# validator evaluates them via a pluggable engine (`options.fhirpath`).
-# Without a configured engine, constraints are silently skipped (matches
-# the deferred-validation pattern). With HL7 fhirpath.js (used in this
-# suite), expressions evaluate at the relevant node.
+# validator evaluates them on its default engine, @atomic-ehr/fhirpath, whose
+# type model is the suite's schema resolver; `options.fhirpath` swaps the
+# engine, `fhirpath: false` turns invariants off.
+#
+# An invariant the engine cannot evaluate is fs602 (warning), not a violation.
 
-# The runner picks up `options.useFhirpath: true` and constructs an
-# adapter around HL7 fhirpath.js for this suite.
+# The runner evaluates invariants only in suites with `useFhirpath: true`
+# (it passes `fhirpath: false` everywhere else).
 defaults:
   useFhirpath: true
   useR4: true
@@ -128,13 +129,14 @@ tests:
   # different UX. %resource / %rootResource / %context env vars are now
   # threaded into the engine so dom-3 evaluates correctly.
 
-  - desc: 'aidbox/constraints-test: nested contained Practitioner → dom-2 + dom-3'
-    # Three issues from the same data:
-    # - dom-2 at [] (outer Patient: contained.contained.empty() = false)
-    # - dom-3 at [] (outer Patient: Practitioner is contained but not referenced)
-    # - dom-3 at [contained, 0] (inner Practitioner: its own contained Patient
-    #   is not referenced from inside the Practitioner). The inner-resource
-    #   walk re-runs constraints with the Practitioner as %resource.
+  - desc: 'aidbox/constraints-test: nested contained Practitioner → dom-2'
+    # Exactly one error, as the Aidbox test asserts: dom-2 at [] (outer Patient:
+    # contained.contained.empty() = false).
+    # dom-3 does NOT fire: the contained resources have no `id`, so `'#'+id` is
+    # empty and the published expression does not select them. This case used
+    # to expect dom-3 twice as well — an artifact of the previous test engine
+    # (HL7 fhirpath.js without a model) throwing on dom-3, which the validator
+    # then counted as a violation.
     schemas: []
     data:
       resourceType: Patient
@@ -144,8 +146,6 @@ tests:
             - resourceType: Patient
     issues:
       - { code: fs601, path: [], expected: dom-2 }
-      - { code: fs601, path: [], expected: dom-3 }
-      - { code: fs601, path: [contained, 0], expected: dom-3 }
 
   - desc: 'aidbox/constraints-test: contained Practitioner with no incoming reference → dom-3'
     schemas: []
@@ -279,11 +279,6 @@ tests:
           id: options
           status: draft
     valid: true
-    skip: true
-    _skipReason: >-
-      FINDING: we emit fs601 dom-3 at [] although the contained ValueSet is referenced. The R4 dom-3 expression uses `.as(canonical)`, which needs a
-      FHIR model; the runner calls fhirpath.js without one, the engine throws, and the validator reports a throwing invariant as violated — so dom-3
-      fires for every resource with `contained` (same root cause as fhir-tests/hakan-se-2, which covers the Reference "#id" form).
   - desc: >-
       rh/conformance_quick_wins_test::period_invariant_accepts_ordered_same_precision_start_end: Period with start < end at the same precision → per-1
       satisfied
@@ -405,11 +400,6 @@ tests:
       - code: fs601
         path: []
         expected: bdl-10
-    skip: true
-    _skipReason: >-
-      FINDING: all five expected issues are emitted, plus a sixth that is wrong: fs601 bdl-12 ("A message must have a MessageHeader as the first
-      resource") on a document Bundle. bdl-12 and bdl-11 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant
-      is reported as violated — so both fire for every Bundle, whatever its type.
 
   # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
   - desc: 'aidbox/constraints-test/constraint on bundled resource (L119): message Bundle, MedicationRequest with timing.repeat.period = 0 → valid'
@@ -436,9 +426,9 @@ tests:
     valid: true
     skip: true
     _skipReason: >-
-      FINDING: Aidbox reports no errors; we emit 4 false errors on the Bundle: fs601 bdl-12 and bdl-11 at [], bdl-8 at [entry,0] and [entry,1]. Root
-      cause of the extra errors: bdl-11/bdl-12 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant is reported
-      as violated; bdl-8 (`fullUrl.contains(…).not()`) yields empty for an entry without fullUrl, and an empty result is reported as violated.
+      FINDING: Aidbox reports no errors; we emit 2 false errors on the Bundle. bdl-8 (`fullUrl.contains('/_history/').not()`) evaluates to empty for
+      an entry that has no fullUrl, and the validator reports an empty invariant result as violated — so fs601 bdl-8 fires at [entry,0] and [entry,1].
+      (With the default engine the earlier false bdl-11/bdl-12 are gone: `.is(<Type>)` is answered from the schema model.)
   - desc: >-
       aidbox/constraints-test/constraint on bundled resource (L119): period = -1 → exactly one error: tim-5 on the Timing.repeat inside the bundled
       resource
@@ -475,10 +465,9 @@ tests:
         expected: tim-5
     skip: true
     _skipReason: >-
-      FINDING: tim-5 IS reported at the expected path, but together with the same 4 false Bundle errors (bdl-12, bdl-11, bdl-8 ×2) as the valid case
-      above. Root cause of the extra errors: bdl-11/bdl-12 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant
-      is reported as violated; bdl-8 (`fullUrl.contains(…).not()`) yields empty for an entry without fullUrl, and an empty result is reported as
-      violated.
+      FINDING: tim-5 IS reported at the expected path, but together with 2 false Bundle errors. bdl-8 (`fullUrl.contains('/_history/').not()`)
+      evaluates to empty for an entry that has no fullUrl, and the validator reports an empty invariant result as violated — so fs601 bdl-8 fires at
+      [entry,0] and [entry,1]. (With the default engine the earlier false bdl-11/bdl-12 are gone: `.is(<Type>)` is answered from the schema model.)
   - desc: >-
       aidbox/constraints-test/constraint on bundled resource (L119): profile adds an invariant on Patient.contact.extension
       (`value.ofType(boolean).exists()`); bundled Patient satisfies it → valid
@@ -516,10 +505,10 @@ tests:
     valid: true
     skip: true
     _skipReason: >-
-      FINDING: Aidbox reports no errors; we emit fs601 e1 at [entry,1,resource,contact,0,extension,0] (`ofType(boolean)` throws in fhirpath.js without a
-      FHIR model → reported as violated) plus the 4 false Bundle errors (bdl-12, bdl-11, bdl-8 ×2). Root cause of the extra errors: bdl-11/bdl-12 use
-      `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant is reported as violated; bdl-8
-      (`fullUrl.contains(…).not()`) yields empty for an entry without fullUrl, and an empty result is reported as violated.
+      FINDING: Aidbox reports no errors; the profile invariant e1 now passes, but we still emit 2 false errors on the Bundle. bdl-8
+      (`fullUrl.contains('/_history/').not()`) evaluates to empty for an entry that has no fullUrl, and the validator reports an empty invariant
+      result as violated — so fs601 bdl-8 fires at [entry,0] and [entry,1]. (With the default engine the earlier false bdl-11/bdl-12 are gone:
+      `.is(<Type>)` is answered from the schema model.)
   - desc: >-
       aidbox/dom-3-contained-references-perfomance (L3723): reduced from the 179-Observation fixture: one contained Observation is referenced from
       result, the other only from its sibling (hasMember) → dom-3 satisfied, valid
@@ -545,11 +534,6 @@ tests:
           code:
             text: b
     valid: true
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports no errors; we emit fs601 dom-3 at []. The R4 dom-3 expression uses `.as(canonical)`, which throws in fhirpath.js without a
-      FHIR model, and a throwing invariant is reported as violated — dom-3 fires for every resource with `contained` (same root cause as
-      fhir-tests/hakan-se-2).
   - desc: >-
       aidbox/constraint-on-primitive-element (L3341): invariant on a primitive element inside a slice (telecom:phone.value startsWith('+')); value
       '+888' → valid

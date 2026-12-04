@@ -35,17 +35,18 @@ export interface ValidateOptions {
    */
   strict?: boolean;
   /**
-   * Pluggable FHIRPath evaluator for `constraint.expression` evaluation.
-   * If absent, all FHIRPath constraints are silently skipped (DESIGN §12
-   * deferred-validation pattern). Callers wire a real implementation
-   * (HL7 fhirpath.js, atomic-ehr/fhirpath, or a custom adapter).
+   * FHIRPath engine for `constraint.expression` evaluation (fs601).
+   *
+   * - omitted — the default engine, `@atomic-ehr/fhirpath`, with its type model
+   *   served from `ValidateContext.resolve` (see fhirpath-atomic.ts);
+   * - an evaluator — your own engine (HL7 fhirpath.js, a custom adapter, …);
+   * - `false` — invariants are not evaluated at all.
    */
-  fhirpath?: FHIRPathEvaluator;
+  fhirpath?: FHIRPathEvaluator | false;
   /**
    * Pluggable terminology validator for `binding.valueSet` checks. If
-   * absent, all bindings are silently skipped. The callback is sync; for
-   * real terminology servers wrap an in-memory cache or batch via a
-   * future deferred-mode API.
+   * absent, all bindings are silently skipped. May answer synchronously or
+   * with a Promise (a real terminology server).
    */
   terminology?: TerminologyEvaluator;
   /**
@@ -59,7 +60,10 @@ export interface ValidateOptions {
 export type ReferenceVerdict = 'resolved' | 'unresolved' | 'unknown';
 
 export interface ReferenceResolver {
-  resolve(reference: string, ctx: { from: (string | number)[] }): ReferenceVerdict;
+  resolve(
+    reference: string,
+    ctx: { from: (string | number)[] },
+  ): ReferenceVerdict | Promise<ReferenceVerdict>;
 }
 
 /**
@@ -96,16 +100,21 @@ export interface TerminologyEvaluator {
     valueSet: string,
     value: unknown,
     ctx: { type?: string; strength: string },
-  ): TerminologyResult;
+  ): TerminologyResult | Promise<TerminologyResult>;
 }
 
 /**
  * Minimal interface for a pluggable FHIRPath engine. `evaluate` returns the
- * FHIRPath result collection (an array). Constraint satisfaction is judged
- * truthy when the array is non-empty AND its first element is not `false`.
+ * FHIRPath result collection (an array), directly or as a Promise. Constraint
+ * satisfaction is judged truthy when the array is non-empty AND its first
+ * element is not `false`.
  */
 export interface FHIRPathEvaluator {
-  evaluate(expression: string, root: unknown, context?: Record<string, unknown>): unknown[];
+  evaluate(
+    expression: string,
+    root: unknown,
+    context?: Record<string, unknown>,
+  ): unknown[] | Promise<unknown[]>;
 }
 
 export type IssueSeverity = 'error' | 'warning' | 'information';
@@ -142,6 +151,13 @@ interface Ctx {
   resolve: (ref: SchemaRef) => FHIRSchema | undefined;
   settings: ValidateSettings;
   opts: ValidateOptions;
+  // The FHIRPath engine in effect for this call: the caller's, the default one,
+  // or none (`fhirpath: false`).
+  fhirpath?: FHIRPathEvaluator;
+  // Invariants the engine could not evaluate, already reported (fs602) in this
+  // call. That is a property of the engine and the expression, not of a node,
+  // so it is reported once per validation — shared with inner-resource walks.
+  notEvaluated: Set<string>;
   issues: ValidationIssue[];
   resource: unknown;
   rootResource: unknown;
@@ -169,24 +185,26 @@ type SchemaNode = {
 
 // ─── entry point ───────────────────────────────────────────────────────────
 
-export function validate(
+export async function validate(
   ctx: ValidateContext,
   schemas: InputSchema[],
   data: unknown,
   options?: ValidateOptions,
-): ValidationResult {
+): Promise<ValidationResult> {
   // Build the per-call session from the system context + options.
   const session: Ctx = {
     resolve: ctx.resolve,
     settings: ctx.settings ?? {},
     opts: options ?? {},
+    fhirpath: await fhirpathFor(ctx, options),
+    notEvaluated: new Set(),
     issues: [],
     resource: data,
     rootResource: data,
     currentResourceType: resourceTypeOf(data),
   };
 
-  runValidation(session, schemas, data);
+  await runValidation(session, schemas, data);
 
   // Normalize severity: default 'error' if not set by emit site.
   for (const i of session.issues) {
@@ -196,12 +214,30 @@ export function validate(
   return { valid: session.issues.every((i) => i.severity !== 'error'), issues: session.issues };
 }
 
+// The default engine is built once per schema resolver: its type model is that
+// resolver, so it can be shared by every validation that uses the same one.
+const defaultEngines = new WeakMap<ValidateContext['resolve'], Promise<FHIRPathEvaluator>>();
+
+async function fhirpathFor(
+  ctx: ValidateContext,
+  options: ValidateOptions | undefined,
+): Promise<FHIRPathEvaluator | undefined> {
+  if (options?.fhirpath === false) return undefined;
+  if (options?.fhirpath) return options.fhirpath;
+  let engine = defaultEngines.get(ctx.resolve);
+  if (!engine) {
+    engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(ctx.resolve));
+    defaultEngines.set(ctx.resolve, engine);
+  }
+  return engine;
+}
+
 // Collect the SchemaSet and walk, into the given session. Reused for inner
 // resources (Bundle.entry, contained) with a child session.
-function runValidation(ctx: Ctx, schemas: InputSchema[], data: unknown): void {
+async function runValidation(ctx: Ctx, schemas: InputSchema[], data: unknown): Promise<void> {
   const schemaSet = collectSchemaSet(ctx, schemas, data);
   if (schemaSet.length > 0) {
-    walkObject(ctx, schemaSet, data, [], true);
+    await walkObject(ctx, schemaSet, data, [], true);
   }
 }
 
@@ -214,12 +250,12 @@ function runValidation(ctx: Ctx, schemas: InputSchema[], data: unknown): void {
 // The outer schemaSet are inherited into the inner walk, so a constraint a
 // Bundle/profile imposes on this resource slot still applies to the inner
 // resource (then re-pathed under the current scope).
-function tryInnerResource(
+async function tryInnerResource(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
-): boolean {
+): Promise<boolean> {
   if (typeof obj.resourceType !== 'string') return false;
   const type = pickType(schemaSet);
   if (!type || !isResourceType(ctx, type)) return false;
@@ -232,7 +268,7 @@ function tryInnerResource(
     currentResourceType: obj.resourceType,
   };
   const innerOverlays = collectSchemaSet(innerCtx, [], obj);
-  walkObject(innerCtx, [...schemaSet, ...innerOverlays], obj, [], true);
+  await walkObject(innerCtx, [...schemaSet, ...innerOverlays], obj, [], true);
   for (const i of innerCtx.issues) {
     addIssue(ctx, { ...i, path: [...path, ...i.path] });
   }
@@ -374,7 +410,12 @@ function collectChain(
 
 // ─── core walker ───────────────────────────────────────────────────────────
 
-function walk(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string | number)[]): void {
+async function walk(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  value: unknown,
+  path: (string | number)[],
+): Promise<void> {
   if (schemaSet.length === 0) return;
 
   // Resolve `elementReference`: an element-def may point to another schema's
@@ -396,7 +437,7 @@ function walk(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string |
       return;
     }
     checkArrayCardinality(ctx, resolvedSchemas, value, path);
-    walkArrayItems(ctx, resolvedSchemas, value, path);
+    await walkArrayItems(ctx, resolvedSchemas, value, path);
     return;
   }
 
@@ -414,7 +455,7 @@ function walk(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string |
 
   // Terminology bindings (fs5xx). Pluggable; skipped if no engine wired.
   if (ctx.opts.terminology) {
-    checkBindings(ctx, resolvedSchemas, value, path);
+    await checkBindings(ctx, resolvedSchemas, value, path);
   }
 
   // primitive / null / object
@@ -451,16 +492,16 @@ function walk(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string |
     return;
   }
 
-  walkObject(ctx, resolvedSchemas, value as Record<string, unknown>, path, false);
+  await walkObject(ctx, resolvedSchemas, value as Record<string, unknown>, path, false);
 }
 
-function walkObject(
+async function walkObject(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   data: unknown,
   path: (string | number)[],
   atRoot: boolean,
-): void {
+): Promise<void> {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     // A non-object always fails here — including at root. (Previously root
     // returned silently, letting an array/scalar resource pass unvalidated.)
@@ -471,7 +512,7 @@ function walkObject(
 
   // Inner-resource walk (Bundle.entry.resource, contained[], Parameters
   // .parameter.resource). Handled before the rest of the scope.
-  if (!atRoot && tryInnerResource(ctx, schemaSet, obj, path)) return;
+  if (!atRoot && (await tryInnerResource(ctx, schemaSet, obj, path))) return;
 
   // Corner-case dispatch by current resource type (e.g. Bundle integrity +
   // entry.fullUrl), at the resource root. Keeps walkObject generic.
@@ -492,11 +533,11 @@ function walkObject(
   // Reference target type check (fs1001) + resolver (fs1002). Operates on
   // schemaSet before expansion — `refers` lives on the parent element-def,
   // not on Reference's own elements.
-  checkReferenceTarget(ctx, schemaSet, obj, path);
+  await checkReferenceTarget(ctx, schemaSet, obj, path);
 
-  // FHIRPath constraints (fs601). Skipped if no evaluator wired.
-  if (ctx.opts.fhirpath) {
-    checkConstraints(ctx, expanded, obj, path);
+  // FHIRPath constraints (fs601). Skipped with `fhirpath: false`.
+  if (ctx.fhirpath) {
+    await checkConstraints(ctx, expanded, obj, path);
   }
 
   // Empty composite check (only at non-root). Continue afterwards — a
@@ -630,11 +671,11 @@ function walkObject(
       // (id + extension[]). Extension's own elements are resolved via the
       // standard expandTypeSchemas path.
       const isArrayPrimitive = childSchemas.some((o) => o.el.array === true);
-      validateShadowPayload(ctx, obj[key], [...path, key], isArrayPrimitive);
+      await validateShadowPayload(ctx, obj[key], [...path, key], isArrayPrimitive);
       continue;
     }
 
-    walk(ctx, childSchemas, obj[key], [...path, key]);
+    await walk(ctx, childSchemas, obj[key], [...path, key]);
   }
 }
 
@@ -738,12 +779,12 @@ const ELEMENT_SCHEMA: SchemaNode = {
   source: undefined,
 };
 
-function validateShadowPayload(
+async function validateShadowPayload(
   ctx: Ctx,
   payload: unknown,
   path: (string | number)[],
   isArrayPrimitive: boolean,
-): void {
+): Promise<void> {
   // Walking into the Element shape requires the Extension type to be
   // resolvable in ctx (R4 loaded). Otherwise shape-check only.
   const deep = ctx.resolve('Extension') !== undefined;
@@ -771,7 +812,7 @@ function validateShadowPayload(
         continue;
       }
       if (deep) {
-        walkObject(ctx, [ELEMENT_SCHEMA], item, [...path, i], false);
+        await walkObject(ctx, [ELEMENT_SCHEMA], item, [...path, i], false);
       }
     }
     return;
@@ -786,7 +827,7 @@ function validateShadowPayload(
     return;
   }
   if (deep) {
-    walkObject(ctx, [ELEMENT_SCHEMA], payload, path, false);
+    await walkObject(ctx, [ELEMENT_SCHEMA], payload, path, false);
   }
 }
 
@@ -848,7 +889,11 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
   return { el: cursor as FHIRSchemaElement, source: o.source };
 }
 
-function expandTypeSchemas(ctx: Ctx, schemaSet: SchemaNode[], path: (string | number)[]): SchemaNode[] {
+function expandTypeSchemas(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  path: (string | number)[],
+): SchemaNode[] {
   const out: SchemaNode[] = [...schemaSet];
   for (const o of schemaSet) {
     const type = o.el.type;
@@ -1058,7 +1103,12 @@ function effectiveMatch(def: SliceDef, sliceName?: string): unknown | undefined 
   return undefined;
 }
 
-function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path: (string | number)[]): void {
+async function walkArrayItems(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  arr: unknown[],
+  path: (string | number)[],
+): Promise<void> {
   // Item-level schemaSet: strip `array` and the slicing block (slicing applies
   // at the array level, not per item).
   const itemSchemas = schemaSet.map((o) => ({
@@ -1070,7 +1120,7 @@ function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path:
 
   if (!slicing) {
     for (let i = 0; i < arr.length; i++) {
-      walk(ctx, itemSchemas, arr[i], [...path, i]);
+      await walk(ctx, itemSchemas, arr[i], [...path, i]);
     }
     return;
   }
@@ -1093,7 +1143,7 @@ function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path:
         expected: 'one matching slice',
         got: matched,
       });
-      walk(ctx, itemSchemas, item, [...path, i]);
+      await walk(ctx, itemSchemas, item, [...path, i]);
       continue;
     }
 
@@ -1103,12 +1153,7 @@ function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path:
       // closed-rule fs901 error.
       if (defaultSlice) {
         counts.set('@default', (counts.get('@default') ?? 0) + 1);
-        walk(
-          ctx,
-          withSliceSchema(itemSchemas, defaultSlice.schema),
-          item,
-          [...path, i],
-        );
+        await walk(ctx, withSliceSchema(itemSchemas, defaultSlice.schema), item, [...path, i]);
         continue;
       }
       if (slicing.rules === 'closed') {
@@ -1120,7 +1165,7 @@ function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path:
       }
       // open / openAtEnd without @default: validate against base element only.
       sawUnmatched = true;
-      walk(ctx, itemSchemas, item, [...path, i]);
+      await walk(ctx, itemSchemas, item, [...path, i]);
       continue;
     }
 
@@ -1155,7 +1200,7 @@ function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path:
       }
     }
 
-    walk(ctx, withSliceSchema(itemSchemas, slice.schema), item, [...path, i]);
+    await walk(ctx, withSliceSchema(itemSchemas, slice.schema), item, [...path, i]);
   }
 
   // Per-slice cardinality
@@ -1180,7 +1225,10 @@ function walkArrayItems(ctx: Ctx, schemaSet: SchemaNode[], arr: unknown[], path:
   }
 }
 
-function withSliceSchema(schemaSet: SchemaNode[], schema: FHIRSchemaElement | undefined): SchemaNode[] {
+function withSliceSchema(
+  schemaSet: SchemaNode[],
+  schema: FHIRSchemaElement | undefined,
+): SchemaNode[] {
   if (!schema) return schemaSet;
   return [
     ...schemaSet,
@@ -1387,13 +1435,13 @@ function forEachReference(
   }
 }
 
-function checkConstraints(
+async function checkConstraints(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
-): void {
-  const engine = ctx.opts.fhirpath;
+): Promise<void> {
+  const engine = ctx.fhirpath;
   if (!engine) return;
 
   // R5 constraint.suppress: a suppression on any schema-set node silences that key
@@ -1420,14 +1468,27 @@ function checkConstraints(
         // %rootResource (outermost — e.g. Bundle for Bundle.entry), %context
         // (current node being validated). Constraints like dom-3 reference
         // %resource explicitly.
-        result = engine.evaluate(c.expression, obj, {
+        result = await engine.evaluate(c.expression, obj, {
           resource: ctx.resource ?? obj,
           rootResource: ctx.rootResource ?? ctx.resource ?? obj,
           context: obj,
         });
-      } catch {
-        // Engine threw — treat as failing constraint to surface the issue.
-        result = [];
+      } catch (e) {
+        // The engine could not evaluate the expression. That says nothing about
+        // the data, so it is not reported as a violation: surface it as a
+        // warning (fs602), once per invariant, and move on.
+        const seen = `${key}\u0000${c.expression}`;
+        if (ctx.notEvaluated.has(seen)) continue;
+        ctx.notEvaluated.add(seen);
+        addIssue(ctx, {
+          code: FS.INVARIANT_NOT_EVALUATED,
+          severity: 'warning',
+          path,
+          schema: o.source,
+          expected: key,
+          message: `${key} was not evaluated: ${e instanceof Error ? e.message : String(e)}`,
+        });
+        continue;
       }
       if (!isFHIRPathTruthy(result)) {
         const sev: IssueSeverity =
@@ -1469,12 +1530,12 @@ function isFHIRPathTruthy(result: unknown[]): boolean {
  * Deferred follow-up (DESIGN §12): `fs1002` unresolved-reference would
  * require actually fetching the target. Out of scope for the pure validator.
  */
-function checkReferenceTarget(
+async function checkReferenceTarget(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
-): void {
+): Promise<void> {
   const resolver = ctx.opts.referenceResolver;
   const ref = obj.reference;
   if (typeof ref !== 'string') return;
@@ -1501,7 +1562,7 @@ function checkReferenceTarget(
 
   // fs1002 — resolver-side existence check. Fragment / URN skipped.
   if (resolver && !ref.startsWith('#') && !ref.startsWith('urn:')) {
-    const verdict = resolver.resolve(ref, { from: [...path, 'reference'] });
+    const verdict = await resolver.resolve(ref, { from: [...path, 'reference'] });
     if (verdict === 'unresolved') {
       addIssue(ctx, {
         code: FS.UNRESOLVED_REFERENCE,
@@ -1537,7 +1598,12 @@ function canonicalTail(canonical: string): string {
 
 // ─── terminology bindings ────────────────────────────────────────────────
 
-function checkBindings(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string | number)[]): void {
+async function checkBindings(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  value: unknown,
+  path: (string | number)[],
+): Promise<void> {
   const engine = ctx.opts.terminology;
   if (!engine) return;
   for (const o of schemaSet) {
@@ -1545,7 +1611,7 @@ function checkBindings(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: 
     if (!b?.valueSet || !b.strength) continue;
     if (b.strength === 'example') continue; // examples never validated
     const type = (o.el as { type?: string }).type;
-    const raw = engine.validateCode(b.valueSet, value, {
+    const raw = await engine.validateCode(b.valueSet, value, {
       type,
       strength: b.strength,
     });
@@ -1624,7 +1690,11 @@ function checkValueConstraints(
   for (const o of schemaSet) {
     const el = o.el as Record<string, unknown>;
 
-    if (typeof el.maxLength === 'number' && typeof value === 'string' && value.length > el.maxLength) {
+    if (
+      typeof el.maxLength === 'number' &&
+      typeof value === 'string' &&
+      value.length > el.maxLength
+    ) {
       addIssue(ctx, {
         code: FS.STRING_TOO_LONG,
         path,
@@ -1637,12 +1707,24 @@ function checkValueConstraints(
     if (typeof value !== 'number') continue;
     for (const k of NUMERIC_MIN_KEYS) {
       if (typeof el[k] === 'number' && value < (el[k] as number)) {
-        addIssue(ctx, { code: FS.VALUE_BELOW_MINIMUM, path, schema: o.source, expected: el[k], got: value });
+        addIssue(ctx, {
+          code: FS.VALUE_BELOW_MINIMUM,
+          path,
+          schema: o.source,
+          expected: el[k],
+          got: value,
+        });
       }
     }
     for (const k of NUMERIC_MAX_KEYS) {
       if (typeof el[k] === 'number' && value > (el[k] as number)) {
-        addIssue(ctx, { code: FS.VALUE_ABOVE_MAXIMUM, path, schema: o.source, expected: el[k], got: value });
+        addIssue(ctx, {
+          code: FS.VALUE_ABOVE_MAXIMUM,
+          path,
+          schema: o.source,
+          expected: el[k],
+          got: value,
+        });
       }
     }
   }
@@ -1650,7 +1732,12 @@ function checkValueConstraints(
 
 // ─── fixed[X] strict equality ─────────────────────────────────────────────
 
-function checkFixed(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string | number)[]): void {
+function checkFixed(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  value: unknown,
+  path: (string | number)[],
+): void {
   for (const o of schemaSet) {
     const f = (o.el as { fixed?: { type: string; value: unknown } }).fixed;
     if (!f) continue;
@@ -1688,7 +1775,12 @@ function deepEqual(a: unknown, b: unknown): boolean {
 
 // ─── pattern ─────────────────────────────────────────────────────────────
 
-function checkPatterns(ctx: Ctx, schemaSet: SchemaNode[], value: unknown, path: (string | number)[]): void {
+function checkPatterns(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  value: unknown,
+  path: (string | number)[],
+): void {
   for (const o of schemaSet) {
     const p = o.el.pattern;
     if (!p) continue;

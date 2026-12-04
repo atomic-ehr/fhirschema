@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import { parsePath } from '../../src/converter/path-parser.js';
-import { validate, type ValidateContext } from '../../src/validator/index.js';
+import { type ValidateContext, validate } from '../../src/validator/index.js';
 import {
   buildResolverMap,
   loadPackageFixtures,
@@ -24,14 +24,18 @@ describe('parsePath', () => {
 const hasR4 = packageFixturesAvailable('hl7.fhir.r4.core');
 
 describe('playground: validate() direct call', () => {
-  it.skipIf(!hasR4)('quick smoke: valid Patient.name', () => {
+  it.skipIf(!hasR4)('quick smoke: valid Patient.name', async () => {
     const base = buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'));
     const ctx: ValidateContext = { resolve: (ref) => base.get(ref) };
-    const r = validate(ctx, [], {
+    const r = await validate(ctx, [], {
       resourceType: 'Patient',
       name: [{ family: 'Smith', given: ['John', 'A.'] }],
     });
     expect(r.valid).toBe(true);
-    expect(r.issues).toEqual([]);
+    // Invariants run by default: a Patient without narrative gets the dom-6
+    // best-practice warning, and nothing else.
+    expect(r.issues.map((i) => `${i.severity} ${i.code} ${i.expected}`)).toEqual([
+      'warning fs601 dom-6',
+    ]);
   });
 });

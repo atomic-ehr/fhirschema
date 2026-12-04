@@ -24,14 +24,14 @@ Ported cases are named `rh/<file>::<test>: …` in the YAML.
 
 ## Roll-up
 
-30 YAML cases from 29 rh tests (21 passing, 9 `skip: true`):
+30 YAML cases from 29 rh tests (23 passing, 7 `skip: true`):
 28 validator cases + 2 translator cases.
 
 | file | tests | ✅ | ⏸ | 🟰 | ➖ | ⛔ |
 |---|---:|---:|---:|---:|---:|---:|
 | `binding_extraction_test` | 4 | 0 | 0 | 0 | 0 | 4 |
 | `binding_validation_test` | 10 | 0 | 0 | 2 | 0 | 8 |
-| `conformance_quick_wins_test` | 72 | 5 | 4 | 17 | 2 | 44 |
+| `conformance_quick_wins_test` | 72 | 7 | 2 | 17 | 2 | 44 |
 | `contained_test` | 1 | 0 | 0 | 1 | 0 | 0 |
 | `context_handling_test` | 7 | 0 | 0 | 5 | 0 | 2 |
 | `enhanced_cardinality_test` | 5 | 1 | 0 | 3 | 1 | 0 |
@@ -53,15 +53,13 @@ Ported cases are named `rh/<file>::<test>: …` in the YAML.
 | `type_validation_test` | 9 | 0 | 0 | 9 | 0 | 0 |
 | `validation_test` | 13 | 1 | 1 | 7 | 3 | 1 |
 | `valueset_test` | 9 | 0 | 0 | 0 | 0 | 9 |
-| **all** | **234** | **20** | **9** | **74** | **13** | **118** |
+| **all** | **234** | **22** | **7** | **74** | **13** | **118** |
 
 ## Findings (the ⏸ rows)
 
 - `extension_test::test_multiple_extensions` → `us-core.yaml`: FINDING: three different US Core extensions on one Patient are valid (each slice is 0..1), but we emit fs302 at [extension] (expected 1, got 3). The us-core-patient fixture carries `max: 1` and `url: …us-core-race` on the `extension` element itself (the first slice's cardinality is hoisted onto the whole array), so any Patient with more than one extension fails. The rh test itself filters out "Cardinality violation at 'Patient.extension'" before asserting, so rh does not check this point either (rh was not run).
 - `invariant_scoping_test::test_multiple_extension_instances` → `constraints.yaml`: FINDING: an Extension with only `url` (no value[x], no nested extension) violates ext-1 (the rh test asserts it). ext-1 is in DROPPED_CONSTRAINTS and there is no structural replacement for an extension whose URL has no definition, so we return no error (only fs1101 warnings).
-- `conformance_quick_wins_test::questionnaire_answer_valueset_satisfies_contained_dom3` → `constraints.yaml`: FINDING: we emit fs601 dom-3 at [] although the contained ValueSet is referenced. The R4 dom-3 expression uses `.as(canonical)`, which needs a FHIR model; the runner calls fhirpath.js without one, the engine throws, and the validator reports a throwing invariant as violated — so dom-3 fires for every resource with `contained` (same root cause as fhir-tests/hakan-se-2, which covers the Reference "#id" form).
 - `conformance_quick_wins_test::questionnaire_multiple_enable_when_requires_enable_behavior` → `constraints.yaml`: FINDING: rh and the Java validator (fhir-test-cases questionnaire-enableWhen-dw) report que-12 for two enableWhen. The expression published in R4 4.0.1 is `enableWhen.count() > 2 implies enableBehavior.exists()` (off by one against its own text "more than one"); we evaluate it as published and return no error.
-- `conformance_quick_wins_test::document_bundle_duplicate_fullurl_is_reported` → `constraints.yaml`: FINDING: all five expected issues are emitted, plus a sixth that is wrong: fs601 bdl-12 ("A message must have a MessageHeader as the first resource") on a document Bundle. bdl-12 and bdl-11 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant is reported as violated — so both fire for every Bundle, whatever its type.
 - `conformance_quick_wins_test::reference_target_profile_rejects_wrong_reference_type` → `references.yaml`: FINDING: a profile cannot narrow Reference targets. `refers` is collected as the UNION over all overlays, so the base DocumentReference.subject list (Patient|Practitioner|Group|Device) keeps Device allowed and no fs1001 is emitted — only fs301 for content. Second problem on the same path: a `refers` entry that is a profile URL is compared by its last path segment ("patient-target"), not by the type the profile constrains.
 - `slicing_test::test_versioned_profile_url_resolves_unversioned_registered_profile` → `strict-mode.yaml`: FINDING: `meta.profile` = "<url>|1.0.0" is looked up verbatim, the registered profile "<url>" is not found, and (non-strict) the profile is silently not applied — we return valid. Without the "|1.0.0" suffix the same data gives fs301 at [subject]; with options.strict we emit fs701 instead of applying the profile.
 - `validation_test::test_validate_with_profile_not_found` → `strict-mode.yaml`: FINDING (by-design divergence): rh — like the Java validator ("Profile reference … has not been checked because it could not be found") — reports a warning for an unresolvable profile. We are silent in non-strict mode (no issue at all) and emit fs701 as an ERROR with options.strict; there is no warning level. See DESIGN §5.1.
@@ -93,13 +91,13 @@ invariants are evaluated and reported twice.
 | `conformance_quick_wins_test` | security_checks_enabled_reports_error (L24) | ⛔ | — | security checks |
 | `conformance_quick_wins_test` | narrative_rejects_invalid_named_xhtml_entity (L48) | ⛔ | — | needs an XHTML parser |
 | `conformance_quick_wins_test` | r4_rejects_fhir_comments_property (L75) | 🟰 | `fhir-tests-r4-bad.yaml` | same check as `fhir-tests/comments-4` (existing ⏸: fhir_comments is tolerated by us) |
-| `conformance_quick_wins_test` | document_bundle_duplicate_fullurl_is_reported (L95) | ⏸ | `constraints.yaml` | FINDING: all five expected issues are emitted, plus a sixth that is wrong: fs601 bdl-12 ("A message must have a MessageHeader as the first resource") on a document Bundle. bdl-12 and bdl-11 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant is reported as violated — so both fire for every Bundle, whatever its type. |
+| `conformance_quick_wins_test` | document_bundle_duplicate_fullurl_is_reported (L95) | ✅ | `constraints.yaml` | all five expected issues, nothing else. Passes since the default engine (@atomic-ehr/fhirpath with the schema model) answers `.is(<Type>)`, so bdl-12 no longer fires on a document Bundle |
 | `conformance_quick_wins_test` | document_bundle_versioned_reference_allows_duplicate_identity (L128) | 🟰 | `bundle-integrity.yaml` | two entries with identical fullUrl and identity → no duplicate error |
 | `conformance_quick_wins_test` | bundle_signature_accepts_who_uri (L174) | ⛔ | — | signature checks |
 | `conformance_quick_wins_test` | searchset_signature_payload_is_not_fatal (L210) | ⛔ | — | signature checks |
 | `conformance_quick_wins_test` | valueset_system_extension_satisfies_contained_dom3 (L249) | ➖ | `constraints.yaml` | same check as `questionnaire_answer_valueset_satisfies_contained_dom3` (dom-3 satisfied through a canonical "#id"); same finding |
 | `conformance_quick_wins_test` | questionnaire_response_questionnaire_satisfies_contained_dom3 (L294) | ➖ | `constraints.yaml` | same check as `questionnaire_answer_valueset_satisfies_contained_dom3` (dom-3 satisfied through a canonical "#id"); same finding |
-| `conformance_quick_wins_test` | questionnaire_answer_valueset_satisfies_contained_dom3 (L316) | ⏸ | `constraints.yaml` | FINDING: we emit fs601 dom-3 at [] although the contained ValueSet is referenced. The R4 dom-3 expression uses `.as(canonical)`, which needs a FHIR model; the runner calls fhirpath.js without one, the engine throws, and the validator reports a throwing invariant as violated — so dom-3 fires for every resource with `contained` (same root cause as fhir-tests/hakan-se-2, which covers the Reference "#id" form). |
+| `conformance_quick_wins_test` | questionnaire_answer_valueset_satisfies_contained_dom3 (L316) | ✅ | `constraints.yaml` | contained ValueSet referenced through answerValueSet → valid. Passes since the default engine (@atomic-ehr/fhirpath with the schema model) evaluates dom-3; it was ⏸ while the test engine threw on `.as(canonical)` |
 | `conformance_quick_wins_test` | bundle_fullurl_accepts_uin_uuid_scheme (L344) | 🟰 | `fhir-tests-r4-good.yaml` | same check as `fhir-tests/ref-policy-default-r4` (existing ⏸): rh/Java accept fullUrl `uin:uuid:…`, we emit fs1003 |
 | `conformance_quick_wins_test` | bundle_duplicate_resource_identity_is_reported (L370) | 🟰 | `bundle-integrity.yaml` | same Type/id under two fullUrls → fs1201 ×2 |
 | `conformance_quick_wins_test` | bundle_entry_immunization_rejects_invalid_status (L403) | ⛔ | — | needs ValueSet/CodeSystem content or a terminology server |

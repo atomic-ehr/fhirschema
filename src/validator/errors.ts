@@ -60,6 +60,9 @@ export const FS = {
 
   // fs6xx — constraints
   INVARIANT_VIOLATED: 'fs601',
+  // The engine could not evaluate the expression (unsupported function, type
+  // error). Not a verdict on the data, so it is a warning, never an error.
+  INVARIANT_NOT_EVALUATED: 'fs602',
 
   // fs7xx — profiles / schema refs
   PROFILE_NOT_FOUND: 'fs701',

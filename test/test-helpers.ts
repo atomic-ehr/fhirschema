@@ -68,7 +68,7 @@ export type ValidatorSuite = {
     useR4?: boolean;
     /** Generic: load any number of prepared packages by id. */
     usePackages?: string[];
-    /** Wire HL7 fhirpath.js into `options.fhirpath` for constraint eval. */
+    /** Evaluate invariants (default engine, @atomic-ehr/fhirpath). Off unless set. */
     useFhirpath?: boolean;
     /** Wire a test terminology evaluator (urn:vs:colors → red/green/blue). */
     useTerminology?: boolean;

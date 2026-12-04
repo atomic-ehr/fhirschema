@@ -1,53 +1,59 @@
 // SD -> FHIRSchema translator (stateless)
 export { translate } from './converter/index.js';
+export type {
+  SnapshotGenerationOptions,
+  StructureDefinitionResolver,
+} from './converter/snapshot.js';
+export { generateSnapshot } from './converter/snapshot.js';
 // FHIRSchema -> SD reverse converter + differential-based snapshot generation
 export { toStructureDefinition } from './converter/to-structure-definition.js';
-export { generateSnapshot } from './converter/snapshot.js';
-export type { SnapshotGenerationOptions, StructureDefinitionResolver } from './converter/snapshot.js';
 export type {
   Action,
   ConversionContext,
-  PathComponent,
-  StructureDefinition,
-  StructureDefinitionElement,
-  FHIRSchema,
-  FHIRSchemaElement,
-  OperationOutcome,
-  OperationOutcomeIssue,
-  Resource,
-  // FHIR datatype interfaces (canonical source — was duplicated in src/types.ts)
-  FHIRValue,
+  FHIRAddress,
+  FHIRAge,
+  FHIRAnnotation,
+  FHIRAttachment,
   FHIRCodeableConcept,
   FHIRCoding,
-  FHIRQuantity,
-  FHIRReference,
-  FHIRIdentifier,
-  FHIRPeriod,
-  FHIRRange,
-  FHIRRatio,
-  FHIRAttachment,
   FHIRContactPoint,
-  FHIRHumanName,
-  FHIRAddress,
-  FHIRTiming,
-  FHIRSignature,
-  FHIRAnnotation,
-  FHIRMoney,
-  FHIRAge,
   FHIRCount,
   FHIRDistance,
   FHIRDuration,
+  FHIRHumanName,
+  FHIRIdentifier,
+  FHIRMoney,
+  FHIRPeriod,
+  FHIRQuantity,
+  FHIRRange,
+  FHIRRatio,
+  FHIRReference,
+  FHIRSchema,
+  FHIRSchemaElement,
+  FHIRSignature,
+  FHIRTiming,
+  // FHIR datatype interfaces (canonical source — was duplicated in src/types.ts)
+  FHIRValue,
+  OperationOutcome,
+  OperationOutcomeIssue,
+  PathComponent,
+  Resource,
+  StructureDefinition,
+  StructureDefinitionElement,
 } from './converter/types.js';
-
-// Validator (single-pass, data-driven, snapshot-less)
-export { validate } from './validator/index.js';
+// The default FHIRPath engine, for callers that want to build or share one themselves.
+export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
 export type {
+  FHIRPathEvaluator,
+  ReferenceResolver,
+  TerminologyEvaluator,
   ValidateContext,
   ValidateOptions,
   ValidationIssue,
   ValidationResult,
 } from './validator/index.js';
-
-// FHIR OperationOutcome adapter for ValidationIssue[] (FHIR-facing APIs)
-export { toOperationOutcome, FS_CODE_SYSTEM } from './validator/operation-outcome.js';
+// Validator (single-pass, data-driven, snapshot-less)
+export { validate } from './validator/index.js';
 export type { OperationOutcomeOptions } from './validator/operation-outcome.js';
+// FHIR OperationOutcome adapter for ValidationIssue[] (FHIR-facing APIs)
+export { FS_CODE_SYSTEM, toOperationOutcome } from './validator/operation-outcome.js';

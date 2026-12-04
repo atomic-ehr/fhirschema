@@ -43,10 +43,3 @@ tests:
           name:
             - family: a
     valid: true
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports no errors; we emit 5: fs601 cont-1 at [contained,0], cont-2 at [contained,0,name,0], cont-3 at [generalPractitioner,0],
-      and dom-3 at [] twice. cont-2/cont-3 compare `%context.type().name` with a datatype name (HumanName, Reference); without a FHIR model fhirpath.js
-      answers "Object". cont-1 expects %resource = Patient for the `contained` element; we pass the contained Practitioner (with %resource = Patient the
-      expression is true). dom-3 throws without a model and is reported as violated — twice, because the profile and the base both put the root schema
-      into the schema set.

@@ -1,9 +1,11 @@
 // Sync HTTP terminology adapter for tx.fhir.org (or any FHIR terminology
 // server exposing `ValueSet/$validate-code`). Implements `TerminologyEvaluator`.
 //
-// Why sync: the validator is sync. We block on HTTP via `Bun.spawnSync` +
-// curl (Java reference validator does the equivalent — synchronous HTTP in
-// the validation hot loop). In-process cache keeps repeat queries cheap.
+// This adapter is synchronous for historical reasons: it was written when the
+// validator was sync and blocks on HTTP via `Bun.spawnSync` + curl. The
+// validator is async now and `validateCode` may return a Promise, so a
+// fetch-based adapter is possible; this one still works unchanged. In-process
+// cache keeps repeat queries cheap.
 //
 // What we check: Coding and CodeableConcept (system + code), and plain
 // `code` strings WITHOUT a system. For bare codes the server tries to

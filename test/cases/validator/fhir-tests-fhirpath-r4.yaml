@@ -20,6 +20,12 @@ tests:
         - prediction
         - 0
       expected: ras-2
+  skip: true
+  _skipReason: >-
+    FINDING: Java fails ras-2 (probability 101 > 100). The engine cannot evaluate `probability is decimal implies (probability as decimal) <= 100` —
+    its analyzer rejects it with "Operator '<=' cannot be applied to types decimal[] and Integer" — so we report fs602 (warning: not evaluated)
+    instead of fs601. That is a limit of the default engine (@atomic-ehr/fhirpath 0.1.6), not a verdict on the data. This case used to pass only
+    because the previous test engine also threw here and a throwing invariant was counted as violated.
 - desc: 'fhir-tests/hakan-se-nofetch: local reference (#id) with no contained resource → ref-1, plus fs301 medication[x] and fs108 authoredOn'
   schemas: []
   data:
@@ -78,7 +84,8 @@ tests:
   skip: true
   _skipReason: >-
     FINDING: Java fails per-1 (start "2023-06-21" and end "2023-06-21T06:20:00Z" have different precision, so `start <= end` is empty, not true). The
-    runner calls fhirpath.js without a FHIR model, start/end are compared as plain strings, the result is true and we return no error.
+    default engine (@atomic-ehr/fhirpath, with the schema model) evaluates `start <= end` to true for this pair, the invariant passes and we return no
+    error.
 - desc: 'fhir-tests/contained-resource-bad-id: contained resource with a 65-char id that nobody references → fs110 + dom-3'
   schemas: []
   data:
@@ -168,11 +175,6 @@ tests:
           type:
             - code: string
   valid: true
-  skip: true
-  _skipReason: >-
-    FINDING: Java reports no errors; with FHIRPath wired we emit fs601 eld-19 as an ERROR on every differential.element (4×). The eld-19 expression
-    contains a regex that the JS engine rejects ("invalid escaped character for Unicode pattern"), fhirpath.js throws, and the validator reports a
-    throwing invariant as violated — so eld-19 fires for every ElementDefinition, in R4 and R5.
 - desc: 'fhir-tests/hakan-se-2: contained Practitioner referenced as #id is fine; only fs301 medication[x] + fs108 authoredOn'
   schemas: []
   data:
@@ -200,12 +202,6 @@ tests:
     - code: fs108
       path:
         - authoredOn
-  skip: true
-  _skipReason: >-
-    FINDING: Java reports exactly 2 errors (medication[x] missing, dateTime without timezone). With FHIRPath wired we add a third: fs601 dom-3 at []
-    although requester.reference points at the contained Practitioner. dom-3 uses `.as(canonical)`, which needs a FHIR model; the runner calls
-    fhirpath.js without one, the engine throws (model.availableTypes) and a throwing invariant is reported as violated — so dom-3 fires for every
-    resource that has `contained`, in R4 and R5.
 - desc: 'fhir-tests/obs-temp: Observation whose subject is an identifier-only Reference (no `reference`) is valid'
   schemas: []
   data:

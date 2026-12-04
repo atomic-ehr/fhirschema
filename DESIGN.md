@@ -386,13 +386,18 @@ Implementation: [src/validator/index.ts](src/validator/index.ts).
 ### 5.1 Contract
 
 ```ts
-function validate(
+async function validate(
   ctx: ValidateContext,
   schemas: InputSchema[],
   data: unknown,
   options?: ValidateOptions,
-): ValidationResult
+): Promise<ValidationResult>
 ```
+
+`validate` is async end to end: the walk awaits the FHIRPath engine, the
+terminology check and the reference resolver, so each of them may do I/O.
+Issues are emitted in walk order (a node, then its children), not in the
+order the awaited calls happen to complete.
 
 `ValidateContext`:
 
@@ -420,16 +425,23 @@ interface ValidateOptions {
   SchemaSet. Matches reference validators' permissive default.
 - `strict: true` — both emit `fs701` profile-not-found. Use in pipelines
   that demand declared profiles to be loaded.
-- `fhirpath?: FhirpathEvaluator` — pluggable FHIRPath engine for
-  `constraint.expression` evaluation. If absent, all constraints are
-  silently skipped (deferred-validation pattern). Wire HL7 fhirpath.js
-  via a 1-line adapter:
-  ```ts
-  import fhirpath from 'fhirpath';
-  validate(ctx, schemas, data, {
-    fhirpath: { evaluate: (expr, root) => fhirpath.evaluate(root, expr) }
-  });
-  ```
+- `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
+  `constraint.expression` evaluation.
+  - **omitted** — the default engine, `@atomic-ehr/fhirpath`
+    ([src/validator/fhirpath-atomic.ts](src/validator/fhirpath-atomic.ts)).
+    Its type model is `ctx.resolve` — the same schemas the walk uses — so
+    `is(Composition)`, `ofType(canonical)` and `children()` need no package
+    download. One engine is built per `ctx.resolve` and reused across calls;
+    the package is imported lazily.
+  - **an evaluator** — any other engine; `evaluate` may return the result
+    collection or a Promise of it.
+  - **`false`** — invariants are not evaluated.
+
+  An expression the engine cannot evaluate (unknown function, type error)
+  is **not** a violation: it is reported once per validation as `fs602`
+  (warning) and the resource stays valid. R4 invariants written against
+  FHIRPath STU1 call the function form `as(T)` on a collection (dom-3 does);
+  the default engine retries those with `ofType(T)`, which is what STU1 meant.
 - `terminology?: TerminologyEvaluator` — pluggable value-set check.
   Returns `'in' | 'not-in' | 'unknown'`. fs50x emitted per binding
   strength (required→fs501 error; extensible→fs503 warning; preferred→
@@ -1073,6 +1085,7 @@ fs504.
 | Code  | Name               | Severity      | Description |
 |-------|--------------------|---------------|-------------|
 | fs601 | invariant-violated | error/warning | FHIRPath constraint false (severity from definition) |
+| fs602 | invariant-not-evaluated | warning | The FHIRPath engine could not evaluate the expression (unsupported function, type error). Not a verdict on the data; once per invariant per validation |
 
 ### fs7xx — Profiles
 
@@ -1202,8 +1215,9 @@ implementation.
     `bun:test`, files run with `bun run`. TypeScript is checked with
     `bunx tsc --noEmit`.
 14. **No dependencies in core.** Translator + validator have no runtime
-    deps beyond the FHIR types. Terminology, reference, FHIRPath are
-    pluggable.
+    deps beyond the FHIR types and the default FHIRPath engine
+    (`@atomic-ehr/fhirpath`, imported lazily, replaceable). Terminology,
+    reference resolution and FHIRPath are pluggable.
 15. **Two test suites.** Translator tests (golden + unit) and validator
     tests (semantic, one rule at a time) are independent and reusable for
     other-language implementations.
@@ -1395,7 +1409,7 @@ expected outcome:
 | Excluded keys (`max: 0` → `excluded[]`, fs207) | done | hand-crafted; translator hoists `max="0"` to parent's `excluded[]` |
 | Ordered slicing (fs903) | done | hand-crafted; aidbox `slicing-validation/ordered slicing` needs profile fixtures |
 | `@default` slice (fallback overlay for unmatched items) | done | hand-crafted; aidbox `slicing-validation/@default slice` needs profile fixtures |
-| FHIRPath constraints (fs601) — pluggable engine | done | hand-crafted (7) + aidbox `Patient.contact pat-1` + `Organization org-1` |
+| FHIRPath constraints (fs601, fs602) — default engine `@atomic-ehr/fhirpath`, pluggable | done | hand-crafted (7) + aidbox `Patient.contact pat-1` + `Organization org-1` |
 | Top-level root constraints (translator gap) | done | unlocks R4 invariants on root (dom-*, org-*, etc.) |
 | Issue severity (`'error' \| 'warning' \| 'information'`) | done | constraints carry their declared severity; runner asserts only errors by default |
 | Terminology bindings (fs501/502/503) — pluggable | done | hand-crafted (7) |

@@ -21,24 +21,15 @@
 import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import { relative } from 'node:path';
-// @ts-ignore — fhirpath ships JS + .d.ts; default-import works fine
-import fhirpath from 'fhirpath';
 import type { FHIRSchema } from '../src/converter/types.js';
 import {
   validate,
-  type FHIRPathEvaluator,
   type ReferenceResolver,
   type TerminologyEvaluator,
   type ValidateContext,
   type ValidationIssue,
 } from '../src/validator/index.js';
 import { TxFhirOrgAdapter } from '../src/validator/tx-adapter.js';
-
-const fhirpathAdapter: FHIRPathEvaluator = {
-  evaluate: (expr, root, env) =>
-    // HL7 fhirpath.js: 3rd arg is env vars; keys WITHOUT the `%` prefix.
-    fhirpath.evaluate(root, expr, env ?? {}) as unknown[],
-};
 
 const TEST_VALUESETS: Record<string, Set<string>> = {
   'urn:vs:colors': new Set(['red', 'green', 'blue']),
@@ -186,7 +177,7 @@ for (const file of files) {
         continue;
       }
 
-      it(t.desc, () => {
+      it(t.desc, async () => {
         // `_loadProfile: ["validator/some-profile.json", ...]` — read each
         // SD from fhir-test-cases, translate on the fly, register in ctx.
         const profileLoaded: FHIRSchema[] = [];
@@ -253,13 +244,16 @@ for (const file of files) {
         };
         const ctx = makeCtx(registry, effectiveBase, settings);
         const suiteOpts: Record<string, unknown> = {};
-        if (d?.useFhirpath === true) suiteOpts.fhirpath = fhirpathAdapter;
+        // Invariants run on the default engine (@atomic-ehr/fhirpath) only in
+        // suites that ask for it; the rest of the suite is about structure and
+        // would otherwise pick up every core invariant.
+        if (d?.useFhirpath !== true) suiteOpts.fhirpath = false;
         if (d?.useTerminology === true) suiteOpts.terminology = terminologyAdapter;
         if (d?.useTxServer === true) suiteOpts.terminology = txAdapter;
         if (d?.useReferenceResolver === true)
           suiteOpts.referenceResolver = referenceResolverAdapter;
         const opts = { ...suiteOpts, ...(t.options ?? {}) };
-        const result = validate(ctx, t.schemas as FHIRSchema[], mungedData, opts);
+        const result = await validate(ctx, t.schemas as FHIRSchema[], mungedData, opts);
 
         // By default, tests assert only on ERROR-severity issues. Warnings
         // and information surface in result but are invisible to the

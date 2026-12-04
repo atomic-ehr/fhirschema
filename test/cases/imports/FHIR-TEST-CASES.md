@@ -163,8 +163,8 @@ Cases whose Java outcome contains `Constraint failed: <key>` went to two new
 files that wire FHIRPath (`defaults.useFhirpath: true`):
 [fhir-tests-fhirpath-r4.yaml](../validator/fhir-tests-fhirpath-r4.yaml) and
 [fhir-tests-fhirpath-r5.yaml](../validator/fhir-tests-fhirpath-r5.yaml). The
-existing good/bad files run without a FHIRPath engine, and adding one there
-would change what their existing cases assert.
+existing good/bad files run with invariants off (`fhirpath: false` in the
+runner), and turning them on there would change what their existing cases assert.
 
 `expected` is what the Java outcome asserts, mapped to our codes. A ⏸ case
 keeps that expectation and is skipped because the validator answers
@@ -211,7 +211,7 @@ differently — the note says how.
 | structuremap-import-no-value | general | R4 | ✅ | r4-good | valid | StructureMap.import repetition with only an extension must not crash |
 | structuremap-dependent-input-no-mode | general | R4 | ⛔ N/A | — | — | 1 of 3 Java errors maps (fs301 group.input.mode, which we do emit); the other 2 are StructureMap semantic rules with no fsNNN code |
 | resource-invalid-eid-2 | general | R4 | ⛔ N/A | — | — | 1.2 MB input (element id longer than 1 MB) — too large to inline |
-| risk-assessment-probability-range | general | R4 | ✅ | fhirpath-r4 | fs601(ras-2) | probabilityDecimal 101 → ras-2 |
+| risk-assessment-probability-range | general | R4 | ⏸ skip | fhirpath-r4 | fs601(ras-2) | FINDING: Java fails ras-2; the default engine (@atomic-ehr/fhirpath) cannot evaluate the expression, so we report fs602 (warning: not evaluated) instead of fs601 ("Operator '<=' cannot be applied to types decimal[] and Integer") |
 | contained-resource-duplicate | general | R4 | ⛔ N/A | — | — | duplicate id among contained resources — no fsNNN code, not implemented; we return no issue (and a false dom-3 with FHIRPath, see hakan-se-2) |
 | base64-ws-clean | general | R4 | ✅ | r4-good | valid | Attachment.data without whitespace |
 | base64-ws-linebreaks | general | R4 | ✅ | r4-good | valid | line-wrapped base64 (CRLF inside the value) is accepted; Java warns only |
@@ -255,18 +255,18 @@ differently — the note says how.
 | patient-id-bad-2 / R5 | general | R5 | ✅ (earlier) | — | — | already imported as `patient-id-bad-2` in fhir-tests-misc.yaml |
 | patient-ig-ig | general | R5 | ⏸ skip | r5-bad | fs105 | FINDING: Java reports "The canonical URL cannot end in '\|'" (error) at ImplementationGuide.dependsOn[0]; we accept the canonical and return no error. |
 | dr-bad-att-hash | general | R5 | ⛔ N/A | — | — | Attachment.size / hash checks — no fsNNN code, not implemented |
-| issue-2771-cm-valueset-first | general | R5 | ⏸ skip | fhirpath-r5 | fs601(cmd-6) | FINDING: Java fails cmd-6 ("One of value[x] or valueSet must exist, but not both"); the runner's fhirpath.js engine is called without a FHIR model, so `value` does not resolve to `valueString`, the invariant evaluates to true and we return no error. |
+| issue-2771-cm-valueset-first | general | R5 | ✅ | fhirpath-r5 | fs601(cmd-6) | dependsOn with both valueSet and valueString → cmd-6 |
 | issue-2771-cm-valuestring-first | general | R5 | ➖ duplicate | — | — | same data as issue-2771-cm-valueset-first with JSON keys swapped |
 | issue-2771-cm-valueset-only | general | R5 | ✅ | fhirpath-r5 | valid | dependsOn with only valueSet satisfies cmd-6 (valueSet is not a value[x] variant) |
 | parameters-no-name | general | R5 | ➖ duplicate | — | — | R5 twin of R4 parameters-no-name (same data, same check) |
-| encounter-period | invariants | R4 | ⏸ skip | fhirpath-r4 | fs601(per-1) | FINDING: Java fails per-1 (start "2023-06-21" and end "2023-06-21T06:20:00Z" have different precision, so `start <= end` is empty, not true). The runner calls fhirpath.js without a FHIR model, start/end are compared as plain strings, the result is true and we return no error. |
-| fhirpath-bad | invariants | R5 | ✅ | fhirpath-r5 | fs601(ctm-1) | onBehalfOf with a member that is not a Practitioner → ctm-1 |
-| fhirpath-null | invariants | R5 | ✅ | fhirpath-r5 | fs601(ctm-1) | member cannot be resolved → ctm-1 |
+| encounter-period | invariants | R4 | ⏸ skip | fhirpath-r4 | fs601(per-1) | FINDING: Java fails per-1 (date vs dateTime of the same day have different precision, so `start <= end` is empty); the default engine (@atomic-ehr/fhirpath) evaluates it to true and we return no error |
+| fhirpath-bad | invariants | R5 | ⏸ skip | fhirpath-r5 | fs601(ctm-1) | FINDING: Java fails ctm-1; the default engine (@atomic-ehr/fhirpath) cannot evaluate the expression, so we report fs602 (warning: not evaluated) instead of fs601 ("Unknown function: resolve") |
+| fhirpath-null | invariants | R5 | ⏸ skip | fhirpath-r5 | fs601(ctm-1) | FINDING: Java fails ctm-1; the default engine (@atomic-ehr/fhirpath) cannot evaluate the expression, so we report fs602 (warning: not evaluated) instead of fs601 ("Unknown function: resolve") |
 | bundle-document-versioned-references-bad | references | R4 | ⛔ N/A | — | — | Bundle versioned-reference resolution. Observed divergence, not imported: Java reports 3 errors (multiple matches / cannot find `_history/3`); we emit 2 fs1004 WARNINGS and no error. One of the three has no fsNNN code |
 | parameters-reference-bad | references | R4 | ⛔ N/A | — | — | needs `validateReference: CHECK_EXISTS_AND_TYPE` (reference fetching policy) |
 | hakan-se | references | R4 | ➖ duplicate | — | — | same file as hakan-se-nofetch (imported); differs only by `fetcher: standalone` |
 | hakan-se-nofetch | references | R4 | ✅ | fhirpath-r4 | fs301 + fs108 + fs601(ref-1) | local reference (#id) with no contained resource → ref-1, plus fs301 medication[x] and fs108 authoredOn |
-| hakan-se-2 | references | R4 | ⏸ skip | fhirpath-r4 | fs301 + fs108 | FINDING: Java reports exactly 2 errors (medication[x] missing, dateTime without timezone). With FHIRPath wired we add a third: fs601 dom-3 at [] although requester.reference points at the contained Practitioner. dom-3 uses `.as(canonical)`, which needs a FHIR model; the runner calls fhirpath.js without one, the engine throws (model.availableTypes) and a throwing invariant is reported as violated — so dom-3 fires for every resource that has `contained`, in R4 and R5. |
+| hakan-se-2 | references | R4 | ✅ | fhirpath-r4 | fs301 + fs108 | contained Practitioner referenced as #id; exactly fs301 medication[x] + fs108 authoredOn (dom-3 evaluates on the default engine) |
 | target-ref-profile-empty | references | R4 | ⛔ N/A | — | — | `fetcher: standalone` (network) + 8 unknown-extension errors |
 | contained-resource-bad-id | references | R4 | ⏸ skip | fhirpath-r4 | fs110 + fs601(dom-3) | R4 Resource.id typing gap: the 65-char contained id is not rejected, we only emit fs601 dom-3 at []. (DESIGN §15 → "R4 Resource.id typing") |
 | bundle-conditional-reference-bad | references | R5 | ⛔ N/A | — | — | conditional-reference query syntax — no fsNNN code, not implemented |
@@ -275,7 +275,7 @@ differently — the note says how.
 | obs-unit-profile | sd | R4 | ⛔ N/A | — | — | StructureDefinition authoring checks (invalid differential path, snapshot generation) |
 | ext-ccuk | sd | R4 | ⛔ N/A | — | — | StructureDefinition authoring checks (slicing at root, snapshot generation) |
 | obs-mz | sd | R4 | ⛔ N/A | — | — | snapshot generation error |
-| sd-xml-namespace | sd | R4 | ⏸ skip | fhirpath-r4 | valid | FINDING: Java reports no errors; with FHIRPath wired we emit fs601 eld-19 as an ERROR on every differential.element (4×). The eld-19 expression contains a regex that the JS engine rejects ("invalid escaped character for Unicode pattern"), fhirpath.js throws, and the validator reports a throwing invariant as violated — so eld-19 fires for every ElementDefinition, in R4 and R5. |
+| sd-xml-namespace | sd | R4 | ✅ | fhirpath-r4 | valid | logical-model StructureDefinition with xml-namespace extensions is valid (eld-19 evaluates on the default engine) |
 | ext-stds-status-normative | sd | R5 | ⛔ N/A | — | — | StructureDefinition authoring checks (standards-status, extension context) |
 | ext-stds-status-deprecated | sd | R5 | ⛔ N/A | — | — | StructureDefinition authoring checks |
 | sd-logical-no-derivation | sd | R5 | ✅ | fhirpath-r5 | fs601(sdf-4) + fs601(sdf-6) | logical model without baseDefinition/differential → sdf-4 + sdf-6 (a third Java message, "must have a baseDefinition and a derivation", is a Java-only rule with no fsNNN code) |
@@ -290,17 +290,20 @@ differently — the note says how.
 
 Validator answers differently from the Java outcome:
 
-- **Throwing FHIRPath invariant = violation.** `evaluate()` errors are
-  reported as a failed constraint. With the runner's `fhirpath.js` (called
-  without a FHIR model) this makes `dom-3` fire for every resource that has
-  `contained` (`.as(canonical)` needs a model), and `eld-19` fire for every
-  ElementDefinition (its regex is rejected by the JS engine). Cases:
-  `hakan-se-2`, `sd-xml-namespace`.
+- **Invariant the engine cannot evaluate = fs602, not a violation.** Since the
+  validator runs invariants on its default engine (`@atomic-ehr/fhirpath`,
+  model = the schema resolver), `dom-3`, `eld-19` and `cmd-6` evaluate and
+  `hakan-se-2`, `sd-xml-namespace`, `issue-2771-cm-valueset-first` pass. What
+  that engine cannot evaluate is reported as a warning: `resolve()` is not
+  implemented (`ctm-1`: `fhirpath-bad`, `fhirpath-null`) and its analyzer rejects
+  `(probability as decimal) <= 100` (`ras-2`: `risk-assessment-probability-range`).
+  Those three passed before only because the old test engine threw too and a
+  throw was counted as a violation.
 - **Empty FHIRPath result = violation.** R4 `ref-1` yields empty for a
   Reference without `reference`. Case: `obs-temp`.
-- **FHIRPath without a model**: `value` does not resolve to `valueString`,
-  so `cmd-6` passes. Case: `issue-2771-cm-valueset-first`. Date/dateTime
-  precision comparison in `per-1` also differs from Java: `encounter-period`.
+- **Date/dateTime precision.** `per-1` compares a date with a dateTime of the
+  same day; Java gets empty (different precision), the engine gets true. Case:
+  `encounter-period`.
 - **Primitive extension arrays**: an empty `_given: []` is not reported
   (`json-empty-primitive-array-ext`, `-ext-only`); `given`/`_given` of
   different length is not reported, fs402 is never emitted (`patient-hs-1`).
@@ -344,8 +347,8 @@ Counted from the YAML files on 2026-12-04 (258 cases, of 1311 in the manifest):
 
 | file | cases | active | `skip: true` |
 |---|---:|---:|---:|
-| [fhir-tests-fhirpath-r4.yaml](../validator/fhir-tests-fhirpath-r4.yaml) | 7 | 2 | 5 |
-| [fhir-tests-fhirpath-r5.yaml](../validator/fhir-tests-fhirpath-r5.yaml) | 5 | 4 | 1 |
+| [fhir-tests-fhirpath-r4.yaml](../validator/fhir-tests-fhirpath-r4.yaml) | 7 | 3 | 4 |
+| [fhir-tests-fhirpath-r5.yaml](../validator/fhir-tests-fhirpath-r5.yaml) | 5 | 3 | 2 |
 | [fhir-tests-ig-r4.yaml](../validator/fhir-tests-ig-r4.yaml) | 23 | 10 | 13 |
 | [fhir-tests-misc.yaml](../validator/fhir-tests-misc.yaml) | 17 | 17 | 0 |
 | [fhir-tests-profile-r4.yaml](../validator/fhir-tests-profile-r4.yaml) | 62 | 41 | 21 |
