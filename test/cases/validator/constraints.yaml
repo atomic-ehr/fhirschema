@@ -234,7 +234,7 @@ tests:
         expected: ext-1
     skip: true
     _skipReason: >-
-      FINDING: an Extension with only `url` (no value[x], no nested extension) violates ext-1 (rh and the Java validator report it). ext-1 is in
+      FINDING: an Extension with only `url` (no value[x], no nested extension) violates ext-1 (the rh test asserts it). ext-1 is in
       DROPPED_CONSTRAINTS and there is no structural replacement for an extension whose URL has no definition, so we return no error (only fs1101
       warnings).
   - desc: >-

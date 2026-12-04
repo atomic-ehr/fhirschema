@@ -284,7 +284,7 @@ differently — the note says how.
 | sd-card-slice | sd | R5 | ⛔ N/A | — | — | slice cardinality consistency — authoring check |
 | sd-card-child | sd | R5 | ⛔ N/A | — | — | cardinality consistency — authoring check |
 | sd-canonical-implements-wrong-target | sd | R5 | ⛔ N/A | — | — | `implements` canonical target type — authoring check |
-| obs-temp | profile | R4 | ⏸ skip | fhirpath-r4 | valid | FINDING: Java reports no errors. With FHIRPath wired we emit fs601 ref-1 at [subject]: the R4 ref-1 expression evaluates to empty (not true) when Reference.reference is absent, and an empty result is reported as a violation. R5 fixed the expression (`reference.exists() implies …`); Java special-cases the R4 one. |
+| obs-temp | profile | R4 | ⏸ skip | fhirpath-r4 | valid | FINDING: Java reports no errors. With FHIRPath wired we emit fs601 ref-1 at [subject]: the R4 ref-1 expression evaluates to empty (not true) when Reference.reference is absent, and an empty result is reported as a violation. R5 changed the expression to `reference.exists() implies …`, which is true for this data. |
 
 ### Findings from this refresh (all ⏸ above)
 

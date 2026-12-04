@@ -2,9 +2,7 @@
 
 Source: `box/libs/fhir-clj/test/fhir/validator/core_test.clj` in the Aidbox
 source tree (the `sansara` repository; `box/libs/fhir-clj` is a git
-submodule). Last checked 2026-12-04 against submodule commit
-`4ff20c57b0f0e57695ecf7ff6c9b210ac877e4e6` (2026-09-20): 3764 lines, 29
-`deftest`s. Clojure validator with `matcho` matchers, running on real FHIR
+submodule). Last checked 2026-12-04 with the submodule at `cf2c792c30cae4b6b4ced9ee6adf3f475a976929` (2026-10-20); the file itself was last changed in `4ff20c57b0f0e57695ecf7ff6c9b210ac877e4e6` (2026-09-20): 3764 lines, 29 `deftest`s. Clojure validator with `matcho` matchers, running on real FHIR
 R4/R5 packages. Line numbers below are for that revision; comments inside
 older YAML files still carry line numbers of the revision they were ported from.
 
@@ -130,9 +128,7 @@ validator answers differently, see `_skipReason` and "Findings" · 🟡 partial
 
 All 15 blocks that were ⏳ pending and the 5 `deftest`s missing from the
 registry are resolved: no ⏳ rows are left. Result: **36 YAML cases added**
-(35 validator + 1 translator), 22 passing and 14 `skip: true`. 5 blocks
-are ⛔ (3 need IG packages we do not load, 1 has no assertion, 1 needs a schema
-flag we do not have). Two rows were already imported in full (`base open,
+(35 validator + 1 translator), 22 passing and 14 `skip: true`. 6 blocks are ⛔ (4 need IG packages we do not load, 1 has no assertion, 1 needs a schema flag we do not have); in three more, one part was left out (the JMH benchmark, the 4th union-type sub-test, 5 repeated matches of L2601). Two rows were already imported in full (`base open,
 child closed`, `_ key as primitive type`) and three in part (`slice is
 constraining` L1818, `_ extension as object…` first match, `as array` L2583);
 the registry was simply stale there.

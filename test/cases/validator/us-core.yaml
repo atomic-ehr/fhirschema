@@ -182,8 +182,7 @@ tests:
     _skipReason: >-
       FINDING: three different US Core extensions on one Patient are valid (each slice is 0..1), but we emit fs302 at [extension] (expected 1, got 3).
       The us-core-patient fixture carries `max: 1` and `url: …us-core-race` on the `extension` element itself (the first slice's cardinality is hoisted
-      onto the whole array), so any Patient with more than one extension fails. rh has the same defect and masks it in this test by filtering
-      "Cardinality violation at 'Patient.extension'".
+      onto the whole array), so any Patient with more than one extension fails. The rh test itself filters out "Cardinality violation at 'Patient.extension'" before asserting, so rh does not check this point either (rh was not run).
   - desc: 'rh/path_resolution_test::test_mixed_arrays_and_objects: two identifiers (use/period), two names, address with two lines → valid'
     schemas: []
     data:
