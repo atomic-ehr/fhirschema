@@ -165,3 +165,248 @@ tests:
     data: { resourceType: Organization }
     issues:
       - { code: fs601, path: [], expected: org-1 }
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: 'rh/fhirpath_host::boolean_primitive_invariant_reports_false: expression that evaluates to the boolean value false → fs601'
+    schemas:
+      - elements:
+          active:
+            type: boolean
+        constraint:
+          a-1:
+            expression: active
+            human: The patient must be active
+            severity: error
+    data:
+      active: false
+    issues:
+      - code: fs601
+        path: []
+        expected: a-1
+  - desc: 'rh/fhirpath_host::boolean_primitive_invariant_reports_false: (second iteration) boolean value true → satisfied'
+    schemas:
+      - elements:
+          active:
+            type: boolean
+        constraint:
+          a-1:
+            expression: active
+            human: The patient must be active
+            severity: error
+    data:
+      active: true
+    valid: true
+  - desc: 'rh/invariant_scoping_test::test_resource_level_invariant: duplicate Questionnaire linkId → que-2 at the resource'
+    schemas: []
+    data:
+      resourceType: Questionnaire
+      status: draft
+      item:
+        - linkId: '1'
+          type: string
+          text: First question
+        - linkId: '1'
+          type: string
+          text: Duplicate linkId
+    issues:
+      - code: fs601
+        path: []
+        expected: que-2
+  - desc: >-
+      rh/invariant_scoping_test::test_multiple_extension_instances: three extensions, the middle one has neither value[x] nor nested extensions →
+      exactly one ext-1, at extension[1]
+    schemas: []
+    data:
+      resourceType: Patient
+      id: test-patient
+      active: true
+      extension:
+        - url: http://example.org/test1
+          valueString: valid1
+        - url: http://example.org/test-invalid
+        - url: http://example.org/test2
+          valueString: valid2
+    issues:
+      - code: fs601
+        path:
+          - extension
+          - 1
+        expected: ext-1
+    skip: true
+    _skipReason: >-
+      FINDING: an Extension with only `url` (no value[x], no nested extension) violates ext-1 (rh and the Java validator report it). ext-1 is in
+      DROPPED_CONSTRAINTS and there is no structural replacement for an extension whose URL has no definition, so we return no error (only fs1101
+      warnings).
+  - desc: >-
+      rh/invariant_validation_comprehensive_test::test_error_severity_invariant: contained resource with meta.versionId → dom-4 (plus dom-3: it is not
+      referenced, and org-1 on the contained Organization)
+    schemas: []
+    data:
+      resourceType: Patient
+      id: test-errors
+      contained:
+        - resourceType: Organization
+          id: org1
+          meta:
+            versionId: '1'
+      name:
+        - family: Test
+    issues:
+      - code: fs601
+        path: []
+        expected: dom-4
+      - code: fs601
+        path: []
+        expected: dom-3
+      - code: fs601
+        path:
+          - contained
+          - 0
+        expected: org-1
+  - desc: >-
+      rh/conformance_quick_wins_test::questionnaire_answer_valueset_satisfies_contained_dom3: contained ValueSet referenced through a canonical
+      (answerValueSet "#options") → no dom-3
+    schemas: []
+    data:
+      resourceType: Questionnaire
+      status: draft
+      item:
+        - linkId: q1
+          type: choice
+          answerValueSet: '#options'
+      contained:
+        - resourceType: ValueSet
+          id: options
+          status: draft
+    valid: true
+    skip: true
+    _skipReason: >-
+      FINDING: we emit fs601 dom-3 at [] although the contained ValueSet is referenced. The R4 dom-3 expression uses `.as(canonical)`, which needs a
+      FHIR model; the runner calls fhirpath.js without one, the engine throws, and the validator reports a throwing invariant as violated — so dom-3
+      fires for every resource with `contained` (same root cause as fhir-tests/hakan-se-2, which covers the Reference "#id" form).
+  - desc: >-
+      rh/conformance_quick_wins_test::period_invariant_accepts_ordered_same_precision_start_end: Period with start < end at the same precision → per-1
+      satisfied
+    schemas: []
+    data:
+      resourceType: Encounter
+      status: unknown
+      class:
+        system: http://terminology.hl7.org/CodeSystem/v3-ActCode
+        code: AMB
+      period:
+        start: '2023-06-21T05:20:00Z'
+        end: '2023-06-21T06:20:00Z'
+    valid: true
+  - desc: >-
+      rh/conformance_quick_wins_test::questionnaire_multiple_enable_when_requires_enable_behavior: item with two enableWhen and no enableBehavior →
+      que-12 at item[2]
+    schemas: []
+    data:
+      resourceType: Questionnaire
+      status: draft
+      item:
+        - linkId: q1
+          type: integer
+        - linkId: q2
+          type: integer
+        - linkId: q3
+          type: integer
+          enableWhen:
+            - {question: q1, operator: '=', answerInteger: 1}
+            - {question: q2, operator: '=', answerInteger: 1}
+    issues:
+      - code: fs601
+        path:
+          - item
+          - 2
+        expected: que-12
+    skip: true
+    _skipReason: >-
+      FINDING: rh and the Java validator (fhir-test-cases questionnaire-enableWhen-dw) report que-12 for two enableWhen. The expression published in R4
+      4.0.1 is `enableWhen.count() > 2 implies enableBehavior.exists()` (off by one against its own text "more than one"); we evaluate it as published
+      and return no error.
+  - desc: 'rh/conformance_quick_wins_test::questionnaire_multiple_enable_when_accepts_enable_behavior: two enableWhen with enableBehavior → valid'
+    schemas: []
+    data:
+      resourceType: Questionnaire
+      status: draft
+      item:
+        - linkId: q1
+          type: integer
+        - linkId: q2
+          type: integer
+        - linkId: q3
+          type: integer
+          enableBehavior: all
+          enableWhen:
+            - {question: q1, operator: '=', answerInteger: 1}
+            - {question: q2, operator: '=', answerInteger: 1}
+    valid: true
+  - desc: >-
+      rh/conformance_quick_wins_test::expression_datatype_requires_language_and_expression_or_reference: Expression with only a description → language
+      required + exp-1, both under Measure.group.population.criteria
+    schemas: []
+    data:
+      resourceType: Measure
+      url: http://example.org/Measure/example
+      status: draft
+      group:
+        - population:
+            - {criteria: {description: Missing language and expression}}
+    issues:
+      - code: fs301
+        path:
+          - group
+          - 0
+          - population
+          - 0
+          - criteria
+          - language
+      - code: fs601
+        path:
+          - group
+          - 0
+          - population
+          - 0
+          - criteria
+        expected: exp-1
+  - desc: >-
+      rh/conformance_quick_wins_test::document_bundle_duplicate_fullurl_is_reported: document Bundle with the same fullUrl on two different resources →
+      bdl-7 (plus what else is wrong with this document: no Composition first, no identifier, no timestamp)
+    schemas: []
+    data:
+      resourceType: Bundle
+      type: document
+      entry:
+        - fullUrl: http://example.org/Patient/p1
+          resource:
+            resourceType: Patient
+            id: p1
+        - fullUrl: http://example.org/Patient/p1
+          resource:
+            resourceType: Patient
+            id: p2
+    issues:
+      - code: fs601
+        path: []
+        expected: bdl-7
+      - code: fs1202
+        path:
+          - entry
+          - 0
+          - resource
+      - code: fs601
+        path: []
+        expected: bdl-11
+      - code: fs601
+        path: []
+        expected: bdl-9
+      - code: fs601
+        path: []
+        expected: bdl-10
+    skip: true
+    _skipReason: >-
+      FINDING: all five expected issues are emitted, plus a sixth that is wrong: fs601 bdl-12 ("A message must have a MessageHeader as the first
+      resource") on a document Bundle. bdl-12 and bdl-11 use `.is(<Type>)`, which throws in fhirpath.js without a FHIR model, and a throwing invariant
+      is reported as violated — so both fire for every Bundle, whatever its type.
