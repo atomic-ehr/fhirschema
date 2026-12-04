@@ -1,0 +1,109 @@
+suite: Graham fhir-test-cases — R5 cases that need FHIRPath invariants
+# Same conventions as fhir-tests-r5-good/bad.yaml, plus `useFhirpath` so that
+# Java "Constraint failed: <key>" maps to fs601 with `expected: <key>`.
+defaults:
+  usePackages:
+  - hl7.fhir.r5.core
+  useFhirpath: true
+tests:
+- desc: 'fhir-tests/fhirpath-bad: onBehalfOf with a member that is not a Practitioner → ctm-1'
+  schemas: []
+  data:
+    resourceType: CareTeam
+    participant:
+      - member:
+          reference: Practitioner/notprac
+        onBehalfOf:
+          reference: Organization/2
+  issues:
+    - code: fs601
+      path:
+        - participant
+        - 0
+      expected: ctm-1
+- desc: 'fhir-tests/fhirpath-null: member cannot be resolved → ctm-1'
+  schemas: []
+  data:
+    resourceType: CareTeam
+    participant:
+      - member:
+          reference: Practitioner/x
+        onBehalfOf:
+          reference: Organization/2
+  issues:
+    - code: fs601
+      path:
+        - participant
+        - 0
+      expected: ctm-1
+- desc: 'fhir-tests/issue-2771-cm-valueset-only: dependsOn with only valueSet satisfies cmd-6 (valueSet is not a value[x] variant)'
+  schemas: []
+  data:
+    resourceType: ConceptMap
+    status: draft
+    additionalAttribute:
+      - code: p
+        type: string
+    group:
+      - element:
+          - code: a
+            target:
+              - code: b
+                relationship: equivalent
+                dependsOn:
+                  - attribute: p
+                    valueSet: http://x/vs
+  valid: true
+- desc: 'fhir-tests/issue-2771-cm-valueset-first: dependsOn with both valueSet and valueString → cmd-6'
+  schemas: []
+  data:
+    resourceType: ConceptMap
+    status: draft
+    additionalAttribute:
+      - code: p
+        type: string
+    group:
+      - element:
+          - code: a
+            target:
+              - code: b
+                relationship: equivalent
+                dependsOn:
+                  - attribute: p
+                    valueSet: http://x/vs
+                    valueString: v
+  issues:
+    - code: fs601
+      path:
+        - group
+        - 0
+        - element
+        - 0
+        - target
+        - 0
+        - dependsOn
+        - 0
+      expected: cmd-6
+  skip: true
+  _skipReason: >-
+    FINDING: Java fails cmd-6 ("One of value[x] or valueSet must exist, but not both"); the runner's fhirpath.js engine is called without a FHIR
+    model, so `value` does not resolve to `valueString`, the invariant evaluates to true and we return no error.
+- desc: >-
+    fhir-tests/sd-logical-no-derivation: logical model without baseDefinition/differential → sdf-4 + sdf-6 (a third Java message, "must have a
+    baseDefinition and a derivation", is a Java-only rule with no fsNNN code)
+  schemas: []
+  data:
+    resourceType: StructureDefinition
+    url: http://example.org/StructureDefinition/L
+    name: L
+    status: draft
+    kind: logical
+    abstract: false
+    type: http://example.org/StructureDefinition/L
+  issues:
+    - code: fs601
+      path: []
+      expected: sdf-4
+    - code: fs601
+      path: []
+      expected: sdf-6

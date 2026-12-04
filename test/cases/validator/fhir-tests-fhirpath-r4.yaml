@@ -1,0 +1,245 @@
+suite: Graham fhir-test-cases — R4 cases that need FHIRPath invariants
+# Same conventions as fhir-tests-r4-good/bad.yaml, plus `useFhirpath` so that
+# Java "Constraint failed: <key>" maps to fs601 with `expected: <key>`.
+defaults:
+  useR4: true
+  useFhirpath: true
+tests:
+- desc: 'fhir-tests/risk-assessment-probability-range: probabilityDecimal 101 → ras-2'
+  schemas: []
+  data:
+    resourceType: RiskAssessment
+    status: final
+    subject:
+      reference: Patient/1625
+    prediction:
+      - probabilityDecimal: 101
+  issues:
+    - code: fs601
+      path:
+        - prediction
+        - 0
+      expected: ras-2
+- desc: 'fhir-tests/hakan-se-nofetch: local reference (#id) with no contained resource → ref-1, plus fs301 medication[x] and fs108 authoredOn'
+  schemas: []
+  data:
+    resourceType: MedicationRequest
+    meta:
+      versionId: '1'
+      profile:
+        - http://electronichealth.se/fhir/StructureDefinition/NLLMedicationRequest
+    status: active
+    intent: plan
+    subject:
+      reference: Patient/21e495cf-aab6-482e-b630-cdd87b437cab
+    authoredOn: '2020-11-11T10:58:14.768528'
+    requester:
+      reference: '#1505724e-2d13-4790-ab25-e9ae2fa8d272'
+  issues:
+    - code: fs301
+      path:
+        - medication
+    - code: fs108
+      path:
+        - authoredOn
+    - code: fs601
+      path:
+        - requester
+      expected: ref-1
+- desc: 'fhir-tests/encounter-period: period.start (date) vs period.end (dateTime) of the same day → per-1'
+  schemas: []
+  data:
+    resourceType: Encounter
+    id: e1ROhluOalPIMvQ6iOXOINQ40Te8Rfz.3DCjEkUpKtpc3
+    identifier:
+      - use: usual
+        system: urn:oid:1.2.840.114350.1.13.5325.1.7.3.698084.8
+        value: '10001466261'
+    status: unknown
+    class:
+      system: urn:oid:1.2.840.114350.1.72.1.7.7.10.696784.13260
+      code: '1'
+      display: Surgery Case
+    subject:
+      reference: Patient/eNO3wqOfAltfnWMfWBQ1WmQ3
+      display: Test, Emily FHIR
+    period:
+      start: '2023-06-21'
+      end: '2023-06-21T06:20:00Z'
+    location:
+      - location:
+          reference: Location/eZq-E51GdFzpYxmfoRNU8pRvm2xL.sTjR8Beh3hPnIBE3
+          display: OR LOCATION
+  issues:
+    - code: fs601
+      path:
+        - period
+      expected: per-1
+  skip: true
+  _skipReason: >-
+    FINDING: Java fails per-1 (start "2023-06-21" and end "2023-06-21T06:20:00Z" have different precision, so `start <= end` is empty, not true). The
+    runner calls fhirpath.js without a FHIR model, start/end are compared as plain strings, the result is true and we return no error.
+- desc: 'fhir-tests/contained-resource-bad-id: contained resource with a 65-char id that nobody references → fs110 + dom-3'
+  schemas: []
+  data:
+    resourceType: Condition
+    subject:
+      reference: http://some.random.reference.that.doesnt.matter.com/yeah
+    contained:
+      - resourceType: Practitioner
+        id: '12345678901234567890123456789012345678901234567890123456789012345'
+        name:
+          - family: Person
+            given:
+              - Patricia
+  issues:
+    - code: fs110
+      path:
+        - contained
+        - 0
+        - id
+    - code: fs601
+      path: []
+      expected: dom-3
+  skip: true
+  _skipReason: 'R4 Resource.id typing gap: the 65-char contained id is not rejected, we only emit fs601 dom-3 at []. (DESIGN §15 → "R4 Resource.id typing")'
+- desc: 'fhir-tests/sd-xml-namespace: logical-model StructureDefinition with xml-namespace extensions is valid'
+  schemas: []
+  data:
+    resourceType: StructureDefinition
+    id: sd-xml-namespace
+    extension:
+      - url: http://hl7.org/fhir/tools/StructureDefinition/xml-namespace
+        valueUri: noNamespace
+    url: http://example.org/fhir/StructureDefinition/sd-xml-namespace
+    name: SdXmlNamespace
+    status: draft
+    fhirVersion: 4.0.1
+    description: >-
+      Logical model for XML formats: the model has the xml-namespace extension with the special value noNamespace, an attribute is in the XML Schema
+      instance namespace, and two elements are in namespaces that the test fetcher does not resolve (http://hl7.org/fhir/invalid/...), one with the
+      xml-namespace extension and one with the older elementdefinition-namespace extension.
+    kind: logical
+    abstract: false
+    type: http://example.org/fhir/StructureDefinition/Message
+    baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+    derivation: specialization
+    differential:
+      element:
+        - id: Message
+          path: Message
+          short: Message
+          definition: Root element of the XML document.
+          min: 0
+          max: '*'
+        - id: Message.noNamespaceSchemaLocation
+          extension:
+            - url: http://hl7.org/fhir/tools/StructureDefinition/xml-namespace
+              valueUri: http://www.w3.org/2001/XMLSchema-instance
+          path: Message.noNamespaceSchemaLocation
+          representation:
+            - xmlAttr
+          short: xsi:noNamespaceSchemaLocation
+          definition: Location of the XML schema.
+          min: 0
+          max: '1'
+          type:
+            - code: string
+        - id: Message.text
+          extension:
+            - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-namespace
+              valueUri: http://hl7.org/fhir/invalid/xml-namespace-old
+          path: Message.text
+          short: Text
+          definition: Text of the message.
+          min: 0
+          max: '1'
+          type:
+            - code: string
+        - id: Message.code
+          extension:
+            - url: http://hl7.org/fhir/tools/StructureDefinition/xml-namespace
+              valueUri: http://hl7.org/fhir/invalid/xml-namespace
+          path: Message.code
+          short: Code
+          definition: Code of the message.
+          min: 0
+          max: '1'
+          type:
+            - code: string
+  valid: true
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports no errors; with FHIRPath wired we emit fs601 eld-19 as an ERROR on every differential.element (4×). The eld-19 expression
+    contains a regex that the JS engine rejects ("invalid escaped character for Unicode pattern"), fhirpath.js throws, and the validator reports a
+    throwing invariant as violated — so eld-19 fires for every ElementDefinition, in R4 and R5.
+- desc: 'fhir-tests/hakan-se-2: contained Practitioner referenced as #id is fine; only fs301 medication[x] + fs108 authoredOn'
+  schemas: []
+  data:
+    resourceType: MedicationRequest
+    meta:
+      versionId: '1'
+      profile:
+        - http://electronichealth.se/fhir/StructureDefinition/NLLMedicationRequest
+    status: active
+    intent: plan
+    subject:
+      reference: Patient/21e495cf-aab6-482e-b630-cdd87b437cab
+    authoredOn: '2020-11-11T10:58:14.768528'
+    requester:
+      reference: '#1505724e-2d13-4790-ab25-e9ae2fa8d272'
+    contained:
+      - resourceType: Practitioner
+        id: 1505724e-2d13-4790-ab25-e9ae2fa8d272
+        name:
+          - text: name
+  issues:
+    - code: fs301
+      path:
+        - medication
+    - code: fs108
+      path:
+        - authoredOn
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports exactly 2 errors (medication[x] missing, dateTime without timezone). With FHIRPath wired we add a third: fs601 dom-3 at []
+    although requester.reference points at the contained Practitioner. dom-3 uses `.as(canonical)`, which needs a FHIR model; the runner calls
+    fhirpath.js without one, the engine throws (model.availableTypes) and a throwing invariant is reported as violated — so dom-3 fires for every
+    resource that has `contained`, in R4 and R5.
+- desc: 'fhir-tests/obs-temp: Observation whose subject is an identifier-only Reference (no `reference`) is valid'
+  schemas: []
+  data:
+    resourceType: Observation
+    meta:
+      profile:
+        - https://fhir.cambio.se/StructureDefinition/ObservationBodyTemperaturePrehospital/v1
+      versionId: '1234'
+    id: body-temperature-observation
+    status: final
+    category:
+      - coding:
+          - system: http://terminology.hl7.org/CodeSystem/observation-category
+            code: vital-signs
+    code:
+      coding:
+        - system: http://loinc.org
+          code: 8310-5
+        - system: http://snomed.info/sct
+          code: '276885007'
+    subject:
+      identifier:
+        use: official
+        value: 19930514-2383
+        system: urn:oid:1.2.752.129.2.1.3.1
+    effectiveDateTime: '2020-06-30T09:50:55.300Z'
+    valueQuantity:
+      value: 36
+      unit: Cel
+      system: http://unitsofmeasure.org
+      code: Cel
+  valid: true
+  skip: true
+  _skipReason: >-
+    FINDING: Java reports no errors. With FHIRPath wired we emit fs601 ref-1 at [subject]: the R4 ref-1 expression evaluates to empty (not true) when
+    Reference.reference is absent, and an empty result is reported as a violation. R5 fixed the expression (`reference.exists() implies …`); Java
+    special-cases the R4 one.
