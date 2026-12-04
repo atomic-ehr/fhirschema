@@ -528,7 +528,20 @@ function addElementTree(
     const elementPath = `${parentPath}.${name}`;
     const isRequired = requiredSet.has(name);
 
-    if (child.choices && child.choices.length > 0) {
+    // A choice declaration lists its variants in `choices` only when the source gave an
+    // explicit type ceiling. A type-sliced root without one (collapseChoiceTypeSlicing)
+    // has no `choices`, yet its variants are still siblings marked `choiceOf: <name>` —
+    // pick those up too, or the variants and their children are lost on the way back.
+    const declaredChoices = child.choices ?? [];
+    const siblingVariants = Object.entries(elementMap)
+      .filter(([, sibling]) => sibling.choiceOf === name)
+      .map(([siblingName]) => siblingName);
+    const choiceVariantNames = [
+      ...declaredChoices,
+      ...siblingVariants.filter((variant) => !declaredChoices.includes(variant)),
+    ];
+
+    if (choiceVariantNames.length > 0) {
       const choiceElement = buildBaseElement(
         `${parentPath}.${name}[x]`,
         child,
@@ -536,9 +549,11 @@ function addElementTree(
         rootType,
         rootUrl,
       );
-      choiceElement.type = child.choices.map((choiceName) => ({
-        code: choiceVariantToType(name, choiceName),
-      }));
+      if (declaredChoices.length > 0) {
+        choiceElement.type = declaredChoices.map((choiceName) => ({
+          code: choiceVariantToType(name, choiceName),
+        }));
+      }
       elements.push(choiceElement);
 
       const choiceDisabled = choiceElement.max === '0';
@@ -548,7 +563,7 @@ function addElementTree(
         continue;
       }
 
-      for (const choiceName of child.choices) {
+      for (const choiceName of choiceVariantNames) {
         const choiceVariant = elementMap[choiceName];
         if (!choiceVariant) {
           continue;
