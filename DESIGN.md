@@ -1425,12 +1425,17 @@ A subset of imported tests references real FHIR R4 resources (`Patient`,
 the build pipeline downloads and translates `hl7.fhir.r4.core` on demand:
 
 - Script: [scripts/prepare-fixtures.ts](scripts/prepare-fixtures.ts).
-- Auto-run on `bun test` via the `pretest` hook. Idempotent — skips if
-  `test/fixtures/hl7.fhir.r4.core/` is populated.
+- Auto-run on `bun run test` via the `pretest` hook.
 - Output goes to `test/fixtures/<pkgId>/<schemaId>.fs.json` (gitignored).
+- The output is a cache of `translate()`: each dir has a `.cache-key`
+  (`v<CACHE_VERSION> converter:<hash of src/converter/**> package:<id>@<version>`,
+  see [scripts/fixture-cache.ts](scripts/fixture-cache.ts)). A dir is rebuilt when
+  its key does not match; the test loader refuses a dir with a stale key.
+- Package tarballs are stored in `.cache/fhir-packages/` and reused.
 - Tests load via `loadPackageFixtures('hl7.fhir.r4.core')` from
   [test/test-helpers.ts](test/test-helpers.ts).
-- Refresh: `rm -rf test/fixtures && bun run prepare-fixtures`.
+- Refresh: automatic when the translator changes; by hand with
+  `bun run prepare-fixtures --force` or by bumping `CACHE_VERSION`.
 
 Current PACKAGES list ([scripts/prepare-fixtures.ts](scripts/prepare-fixtures.ts)):
 - `hl7.fhir.r4.core@4.0.1` — 638 schemas (used by most aidbox imports)

@@ -41,8 +41,18 @@ against real FHIR packages. Those packages are translated to FHIRSchema fixtures
 under `test/fixtures/<pkg>[@version]/` (gitignored) by
 `scripts/prepare-fixtures.ts`.
 
+* The fixtures are a **cache of `translate()` output**. Each fixture dir has a
+  `.cache-key` = cache version + hash of `src/converter/**` + package id@version
+  (`scripts/fixture-cache.ts`). `prepare-fixtures` rebuilds every dir whose key
+  no longer matches, so editing the translator refreshes the fixtures by itself.
+  Bump `CACHE_VERSION` there to force a rebuild for any other reason;
+  `bun run prepare-fixtures --force` rebuilds everything once.
+* Downloaded package tarballs are kept in `.cache/fhir-packages/` (gitignored),
+  so a rebuild does not hit the network.
 * `bun run test` runs `prepare-fixtures` first (the `pretest` hook); plain
-  `bun test` does **not** — it uses whatever fixtures already exist.
+  `bun test` does **not**. If the fixtures on disk were built by a different
+  translator, plain `bun test` **fails** with "Fixtures … are stale" instead of
+  testing against old schemas — run `bun run prepare-fixtures`.
 * A case whose package/profile fixtures are **absent is skipped, not failed**
   (so a clean checkout is green). On CI/a fresh machine you'll see ~74
   deliberate `skip: true` cases plus any unprepared ones.

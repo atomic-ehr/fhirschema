@@ -1,23 +1,26 @@
-// Download FHIR core packages and translate every StructureDefinition into a
+// Download FHIR packages and translate every StructureDefinition into a
 // FHIRSchema fixture for tests. Output goes to test/fixtures/<package>/.
 //
-// Auto-runs on `bun test` via the `pretest` hook. To force a refresh:
-//   rm -rf test/fixtures && bun run prepare-fixtures
+// test/fixtures is a CACHE of translate() output, so every fixture dir carries a
+// key (`.cache-key`, see fixture-cache.ts) and is rebuilt when it no longer matches:
 //
-// The output dir is gitignored.
+//   key = CACHE_VERSION + hash of src/converter/** + package id@version
+//
+// - Editing the translator changes the hash → all fixtures rebuild on the next
+//   `bun run test`, no manual `rm -rf` needed.
+// - Bump CACHE_VERSION (fixture-cache.ts) to force a rebuild for a reason the hash
+//   cannot see (fixture layout changed, a filter in this script changed, …).
+// - Downloaded package tarballs are kept in .cache/fhir-packages/ and reused, so
+//   a rebuild does not hit the network.
+//
+// Auto-runs on `bun run test` via the `pretest` hook. `--force` rebuilds everything.
+// Both output dirs are gitignored.
 
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { translate } from '../src/converter/index.ts';
 import type { StructureDefinition } from '../src/converter/types.ts';
+import { CACHE_VERSION, KEY_FILE, cacheKey, converterHash, readKey } from './fixture-cache.ts';
 
 type Pkg = {
   id: string;
@@ -30,6 +33,7 @@ type Pkg = {
 const ROOT = join(import.meta.dir, '..');
 const FIXTURES_ROOT = join(ROOT, 'test', 'fixtures');
 const TMP = join(ROOT, '.tmp-fhir-packages');
+const TARBALLS = join(ROOT, '.cache', 'fhir-packages');
 
 const PACKAGES: Pkg[] = [
   {
@@ -99,24 +103,37 @@ const PACKAGES: Pkg[] = [
     localTgz: '../fhir-test-cases/validator/mimic/mimic-0.1.2.tgz' },
 ];
 
-async function downloadAndExtract(pkg: Pkg, dest: string): Promise<void> {
-  const tgz = join(dest, `${pkg.id}.tgz`);
-  mkdirSync(dest, { recursive: true });
-
+/**
+ * The package tarball, from the local store when present. Remote packages are
+ * downloaded once into .cache/fhir-packages/; local ones are read in place.
+ */
+async function tarballFor(pkg: Pkg): Promise<string> {
   if (pkg.localTgz) {
     const src = join(ROOT, pkg.localTgz);
     if (!existsSync(src)) throw new Error(`local tgz not found: ${src}`);
-    console.log(`[prepare-fixtures] copying ${pkg.id}@${pkg.version} from ${pkg.localTgz} ...`);
-    await Bun.write(tgz, Bun.file(src));
-  } else {
-    if (!pkg.url) throw new Error(`${pkg.id}: neither url nor localTgz`);
-    console.log(`[prepare-fixtures] downloading ${pkg.id}@${pkg.version} ...`);
-    const res = await fetch(pkg.url);
-    if (!res.ok) throw new Error(`fetch ${pkg.url} → ${res.status} ${res.statusText}`);
-    await Bun.write(tgz, await res.arrayBuffer());
+    return src;
   }
+  if (!pkg.url) throw new Error(`${pkg.id}: neither url nor localTgz`);
 
-  console.log('[prepare-fixtures] extracting ...');
+  const stored = join(TARBALLS, `${pkg.id}@${pkg.version}.tgz`);
+  if (existsSync(stored)) return stored;
+
+  console.log(`[prepare-fixtures] downloading ${pkg.id}@${pkg.version} ...`);
+  const res = await fetch(pkg.url);
+  if (!res.ok) throw new Error(`fetch ${pkg.url} → ${res.status} ${res.statusText}`);
+  mkdirSync(TARBALLS, { recursive: true });
+  // Write under a temp name first: an interrupted download must not be mistaken
+  // for a complete tarball on the next run.
+  const partial = `${stored}.partial`;
+  await Bun.write(partial, await res.arrayBuffer());
+  const mv = Bun.spawnSync(['mv', partial, stored]);
+  if (mv.exitCode !== 0) throw new Error(`could not store ${stored}`);
+  return stored;
+}
+
+async function extractPackage(pkg: Pkg, dest: string): Promise<void> {
+  const tgz = await tarballFor(pkg);
+  mkdirSync(dest, { recursive: true });
   const tar = Bun.spawnSync(['tar', 'xzf', tgz, '-C', dest]);
   if (tar.exitCode !== 0) {
     throw new Error(`tar failed: ${new TextDecoder().decode(tar.stderr)}`);
@@ -158,14 +175,6 @@ function translatePackage(srcDir: string, outDir: string): { written: number; sk
   return { written, skipped };
 }
 
-function fixturesPresent(dir: string): boolean {
-  try {
-    return statSync(dir).isDirectory() && readdirSync(dir).length > 0;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Pick a per-fixture directory name. For core packages (single version) we
  * keep the bare `pkg.id` for backwards compatibility with existing tests
@@ -182,32 +191,55 @@ function fixtureDirName(pkg: Pkg): string {
 }
 
 async function main(): Promise<void> {
+  const force = process.argv.includes('--force');
+  const converter = converterHash();
+  let fresh = 0;
+  let rebuilt = 0;
+
   for (const pkg of PACKAGES) {
     const dirName = fixtureDirName(pkg);
     const out = join(FIXTURES_ROOT, dirName);
-    if (fixturesPresent(out)) {
-      console.log(
-        `[prepare-fixtures] ${dirName} already prepared (${readdirSync(out).length} files), skipping`,
-      );
+    const key = cacheKey(pkg.id, pkg.version);
+    const found = readKey(out);
+
+    if (!force && found === key) {
+      fresh++;
       continue;
     }
 
+    const why = force
+      ? 'forced'
+      : found === undefined
+        ? existsSync(out)
+          ? 'no cache key'
+          : 'missing'
+        : 'stale';
+
     const tmp = join(TMP, dirName);
     rmSync(tmp, { recursive: true, force: true });
-    await downloadAndExtract(pkg, tmp);
+    await extractPackage(pkg, tmp);
 
     const srcDir = join(tmp, 'package');
     if (!existsSync(srcDir)) {
       throw new Error(`expected ${srcDir} after extract`);
     }
 
+    // Drop the old output first: a schema the translator no longer emits must not
+    // linger. The key is written LAST, so an interrupted run leaves a dir without
+    // a key and it is rebuilt next time.
+    rmSync(out, { recursive: true, force: true });
     const { written, skipped } = translatePackage(srcDir, out);
+    writeFileSync(join(out, KEY_FILE), `${key}\n`);
+    rebuilt++;
     console.log(
-      `[prepare-fixtures] ${pkg.id}: ${written} schemas written, ${skipped} skipped → ${out}`,
+      `[prepare-fixtures] ${dirName}: rebuilt (${why}) — ${written} schemas, ${skipped} skipped`,
     );
   }
 
   rmSync(TMP, { recursive: true, force: true });
+  console.log(
+    `[prepare-fixtures] ${fresh} up to date, ${rebuilt} rebuilt (cache v${CACHE_VERSION}, converter ${converter})`,
+  );
 }
 
 await main();

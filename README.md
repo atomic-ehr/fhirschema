@@ -90,8 +90,16 @@ bun run build           # build dist/
 
 The data-driven validator cases run against real FHIR packages, translated to
 fixtures under `test/fixtures/` (gitignored). Cases whose fixtures aren't
-prepared **skip** rather than fail, so a clean checkout is green. To run the
-full suite:
+prepared **skip** rather than fail, so a clean checkout is green.
+
+The fixtures are a cache of translator output: each directory carries a key
+(cache version + hash of `src/converter/**` + package version) and
+`prepare-fixtures` rebuilds the ones whose key no longer matches. Package
+tarballs are kept in `.cache/fhir-packages/`, so a rebuild is offline. Fixtures
+built by a different translator make `bun test` fail with a "stale" message
+rather than run against old schemas.
+
+To run the full suite:
 
 ```bash
 git clone --depth 1 https://github.com/FHIR/fhir-test-cases ../fhir-test-cases

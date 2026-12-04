@@ -138,6 +138,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types.js';
 import { translate } from '../src/converter/index.js';
 import { XMLParser } from 'fast-xml-parser';
+import { isFresh } from '../scripts/fixture-cache.js';
 
 const FIXTURES_ROOT = join(import.meta.dir, 'fixtures');
 
@@ -168,6 +169,13 @@ export function loadPackageFixtures(pkgId: string): FHIRSchema[] {
   } catch {
     throw new Error(
       `Fixtures for ${pkgId} not prepared. Run: bun run prepare-fixtures`,
+    );
+  }
+  // Fixtures are a cache of translate() output: refuse ones built by another
+  // translator (or cache version) instead of silently testing against old schemas.
+  if (!isFresh(dir)) {
+    throw new Error(
+      `Fixtures for ${pkgId} are stale (built by a different translator or cache version). Run: bun run prepare-fixtures`,
     );
   }
   const out: FHIRSchema[] = [];
