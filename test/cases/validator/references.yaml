@@ -181,3 +181,76 @@ tests:
         - reference: 'Patient/other'
     issues:
       - { code: fs1001, path: [generalPractitioner, 0, reference] }
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: >-
+      rh/conformance_quick_wins_test::reference_target_profile_rejects_wrong_reference_type: profile narrows DocumentReference.subject to a Patient
+      profile; subject = Device/foo → fs1001 (content is also missing → fs301)
+    schemas: []
+    registry:
+      - url: http://example.org/StructureDefinition/patient-target
+        name: patient-target
+        type: Patient
+        kind: resource
+        class: profile
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+      - url: http://example.org/StructureDefinition/documentreference-target
+        name: documentreference-target
+        type: DocumentReference
+        kind: resource
+        class: profile
+        base: http://hl7.org/fhir/StructureDefinition/DocumentReference
+        required:
+          - subject
+        elements:
+          subject:
+            type: Reference
+            refers: [http://example.org/StructureDefinition/patient-target]
+    _applyProfileUrl: http://example.org/StructureDefinition/documentreference-target
+    data:
+      resourceType: DocumentReference
+      status: current
+      subject:
+        reference: Device/foo
+    issues:
+      - code: fs1001
+        path:
+          - subject
+          - reference
+      - code: fs301
+        path:
+          - content
+    skip: true
+    _skipReason: >-
+      FINDING: a profile cannot narrow Reference targets. `refers` is collected as the UNION over all overlays, so the base DocumentReference.subject
+      list (Patient|Practitioner|Group|Device) keeps Device allowed and no fs1001 is emitted — only fs301 for content. Second problem on the same path:
+      a `refers` entry that is a profile URL is compared by its last path segment ("patient-target"), not by the type the profile constrains.
+  - desc: >-
+      rh/conformance_quick_wins_test::reference_target_profile_resource_allows_any_resource_type: target profile is a profile on Resource → any
+      reference type is accepted
+    schemas: []
+    registry:
+      - url: http://example.org/StructureDefinition/resource-target
+        name: resource-target
+        type: Resource
+        kind: resource
+        class: profile
+        base: http://hl7.org/fhir/StructureDefinition/Resource
+      - url: http://example.org/StructureDefinition/communication-target
+        name: communication-target
+        type: Communication
+        kind: resource
+        class: profile
+        base: http://hl7.org/fhir/StructureDefinition/Communication
+        elements:
+          about:
+            type: Reference
+            array: true
+            refers: [http://example.org/StructureDefinition/resource-target]
+    _applyProfileUrl: http://example.org/StructureDefinition/communication-target
+    data:
+      resourceType: Communication
+      status: completed
+      about:
+        - reference: Patient/example
+    valid: true

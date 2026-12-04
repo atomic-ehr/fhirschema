@@ -55,3 +55,26 @@ tests:
                   answerBoolean: true
               type: decimal
     valid: true
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: >-
+      rh/conformance_quick_wins_test::base_profile_rejects_unknown_deeply_nested_backbone_property: unknown property two levels down a contentReference
+      recursion (PlanDefinition.action.action.relatedAction) → fs201
+    schemas: []
+    data:
+      resourceType: PlanDefinition
+      status: draft
+      action:
+        - id: parent
+          action:
+            - {id: child, relatedAction: [{actionId: other-action, relationship: before-start, description: R4 relatedAction has no description field}]}
+    issues:
+      - code: fs201
+        path:
+          - action
+          - 0
+          - action
+          - 0
+          - relatedAction
+          - 0
+          - description

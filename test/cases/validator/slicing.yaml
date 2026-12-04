@@ -288,3 +288,49 @@ tests:
         - code: { coding: [{ code: '8480-6' }] }
     issues:
       - { code: fs902, path: [component] }   # diastolic min not met
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: >-
+      rh/slicing_test::test_closed_value_slicing_uses_slice_patterns: closed slicing discriminated by a CodeableConcept pattern: two components land in
+      two distinct slices → valid
+    schemas:
+      - elements:
+          component:
+            type: ObservationComponent
+            array: true
+            slicing: {rules: closed, slices: {a: {match: {code: {coding: [{system: http://example.org/codes, code: a}]}}, min: 1, max: 1}, b: {match: {code: {coding: [{system: http://example.org/codes, code: b}]}}, min: 1, max: 1}}}
+    registry:
+      - url: ObservationComponent
+        name: ObservationComponent
+        type: ObservationComponent
+        kind: complex-type
+        class: complex-type
+        elements:
+          code:
+            type: CodeableConcept
+      - url: CodeableConcept
+        name: CodeableConcept
+        type: CodeableConcept
+        kind: complex-type
+        class: complex-type
+        elements:
+          coding:
+            type: Coding
+            array: true
+      - url: Coding
+        name: Coding
+        type: Coding
+        kind: complex-type
+        class: complex-type
+        elements:
+          system:
+            type: uri
+          code:
+            type: code
+    data:
+      component:
+        - code:
+            coding: [{system: http://example.org/codes, code: a}]
+        - code:
+            coding: [{system: http://example.org/codes, code: b}]
+    valid: true

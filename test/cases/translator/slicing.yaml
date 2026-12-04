@@ -42,3 +42,93 @@ tests:
                 match: { a: s1 }
               s2:
                 match: { a: s2 }
+
+  # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
+  - desc: >-
+      rh/slicing_test::same_named_slices_in_sibling_branches_have_separate_constraints: a slice named `work` under two sibling parent slices keeps its
+      own discriminator value in each branch
+    sd:
+      derivation: constraint
+      type: Patient
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
+      differential:
+        element:
+          - id: Patient.contact
+            path: Patient.contact
+            slicing:
+              discriminator: [{type: value, path: gender}]
+              rules: open
+          - id: Patient.contact:female
+            path: Patient.contact
+            sliceName: female
+          - id: Patient.contact:female.gender
+            path: Patient.contact.gender
+            fixedCode: female
+          - id: Patient.contact:female.telecom
+            path: Patient.contact.telecom
+            slicing:
+              discriminator: [{type: value, path: system}]
+              rules: open
+          - id: Patient.contact:female.telecom:work
+            path: Patient.contact.telecom
+            sliceName: work
+          - id: Patient.contact:female.telecom:work.system
+            path: Patient.contact.telecom.system
+            sliceName: work
+            fixedCode: phone
+          - id: Patient.contact:male
+            path: Patient.contact
+            sliceName: male
+          - id: Patient.contact:male.gender
+            path: Patient.contact.gender
+            fixedCode: male
+          - id: Patient.contact:male.telecom
+            path: Patient.contact.telecom
+            slicing:
+              discriminator: [{type: value, path: system}]
+              rules: open
+          - id: Patient.contact:male.telecom:work
+            path: Patient.contact.telecom
+            sliceName: work
+          - id: Patient.contact:male.telecom:work.system
+            path: Patient.contact.telecom.system
+            sliceName: work
+            fixedCode: email
+    expected:
+      elements:
+        contact:
+          slicing:
+            slices:
+              female: {match: {gender: female}, schema: {elements: {telecom: {slicing: {slices: {work: {match: {system: phone}}}}}}}}
+              male: {match: {gender: male}, schema: {elements: {telecom: {slicing: {slices: {work: {match: {system: email}}}}}}}}
+  - desc: 'rh/slicing_test::slice_name_fallback_supports_missing_element_ids: slices are built from path + sliceName when ElementDefinition.id is missing'
+    sd:
+      derivation: constraint
+      type: Patient
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
+      differential:
+        element:
+          - id: Patient.telecom
+            path: Patient.telecom
+            slicing:
+              discriminator: [{type: value, path: system}]
+              rules: open
+          - path: Patient.telecom
+            sliceName: phone
+          - id: Patient.telecom:phone.system
+            path: Patient.telecom.system
+            sliceName: phone
+            fixedCode: phone
+          - id: Patient.telecom:email
+            path: Patient.telecom
+            sliceName: email
+          - path: Patient.telecom.system
+            sliceName: email
+            fixedCode: email
+    expected:
+      elements:
+        telecom:
+          slicing:
+            slices:
+              phone: {match: {system: phone}}
+              email: {match: {system: email}}
