@@ -1,0 +1,95 @@
+suite: 'slicing by the variant of a choice element (aidbox slicing-by-union-type-test, L3213)'
+# Aidbox: `match: { type: union-type, value: contentAttachment }` — an item falls
+# into the slice when it carries that variant of content[x]. Our match is a
+# deep-partial pattern, so the complex variant is written `{ contentAttachment: {} }`
+# ("has an object under contentAttachment"). A primitive variant (contentString)
+# has no such pattern — a deep-partial match needs the exact value — so the
+# `contentString` slice (max 1) and the fourth Aidbox case ("second string payload
+# exceeds the contentString slice") are not expressible and are not ported.
+defaults:
+  useR4: true
+
+tests:
+  - desc: 'aidbox/slicing-by-union-type-test (L3213): attachment payload matches the contentAttachment slice → valid'
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: payload-sliced-by-type
+        name: payload-sliced-by-type
+        type: Communication
+        base: http://hl7.org/fhir/StructureDefinition/Communication
+        elements:
+          payload:
+            array: true
+            min: 1
+            slicing:
+              rules: open
+              slices: {contentAttachment: {min: 1, match: {contentAttachment: {}}}}
+    data:
+      resourceType: Communication
+      meta:
+        profile:
+          - payload-sliced-by-type
+      status: completed
+      payload:
+        - contentAttachment:
+            contentType: application/pdf
+            title: results.pdf
+    valid: true
+  - desc: 'aidbox/slicing-by-union-type-test (L3213): string payload alone leaves the required contentAttachment slice empty → slice cardinality'
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: payload-sliced-by-type
+        name: payload-sliced-by-type
+        type: Communication
+        base: http://hl7.org/fhir/StructureDefinition/Communication
+        elements:
+          payload:
+            array: true
+            min: 1
+            slicing:
+              rules: open
+              slices: {contentAttachment: {min: 1, match: {contentAttachment: {}}}}
+    data:
+      resourceType: Communication
+      meta:
+        profile:
+          - payload-sliced-by-type
+      status: completed
+      payload:
+        - contentString: message text
+    issues:
+      - code: fs902
+        path:
+          - payload
+  - desc: 'aidbox/slicing-by-union-type-test (L3213): attachment and string payloads together → valid'
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: payload-sliced-by-type
+        name: payload-sliced-by-type
+        type: Communication
+        base: http://hl7.org/fhir/StructureDefinition/Communication
+        elements:
+          payload:
+            array: true
+            min: 1
+            slicing:
+              rules: open
+              slices: {contentAttachment: {min: 1, match: {contentAttachment: {}}}}
+    data:
+      resourceType: Communication
+      meta:
+        profile:
+          - payload-sliced-by-type
+      status: completed
+      payload:
+        - contentAttachment:
+            contentType: application/pdf
+            title: results.pdf
+        - contentString: message text
+    valid: true

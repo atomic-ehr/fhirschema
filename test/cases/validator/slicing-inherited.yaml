@@ -122,3 +122,225 @@ tests:
           text: foo
     issues:
       - { code: fs901, path: [address, 0] }
+
+  # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
+  - desc: >-
+      aidbox/slicing-validation/slice is constraining -- required slices in a repeating parent must not miscount across its elements (L1859): child
+      makes s1 and s2 required; both are present in every contact, at different indexes → valid
+    schemas: []
+    registry:
+      - url: http://example.com/test/slicing/foo
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          contact:
+            type: BackboneElement
+            array: true
+            elements:
+              extension: {type: Extension, array: true, slicing: {rules: open, slices: {s1: {min: 0, match: {url: http://example.org/s1}}, s2: {min: 0, match: {url: http://example.org/s2}}}}}
+      - url: http://example.com/test/slicing/bar
+        type: Patient
+        base: http://example.com/test/slicing/foo
+        elements:
+          contact:
+            type: BackboneElement
+            array: true
+            elements:
+              extension: {type: Extension, array: true, slicing: {slices: {s1: {sliceIsConstraining: true, min: 1}, s2: {sliceIsConstraining: true, min: 1}}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://example.com/test/slicing/bar
+      contact:
+        - telecom:
+            - system: phone
+              value: '1'
+          extension:
+            - url: http://example.org/s1
+              valueString: a
+            - url: http://example.org/s2
+              valueString: b
+        - telecom:
+            - system: phone
+              value: '2'
+          extension:
+            - url: http://example.org/pad
+              valueString: p
+            - url: http://example.org/s1
+              valueString: a
+            - url: http://example.org/s2
+              valueString: b
+    valid: true
+  - desc: >-
+      aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): parent slice matches {use: home} (min 1), child constrains it
+      with {text: some} (min 1); item {use: work, text: some} satisfies neither → two slice-cardinality errors
+    schemas: []
+    registry:
+      - url: http://example.com/test/slicing/foo
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          address:
+            type: Address
+            array: true
+            slicing:
+              slices: {homeaddress: {min: 1, match: {use: home}}}
+      - url: http://example.com/test/slicing/bar
+        type: Patient
+        base: http://example.com/test/slicing/foo
+        elements:
+          address:
+            type: Address
+            array: true
+            slicing:
+              slices: {homeaddress: {sliceIsConstraining: true, min: 1, match: {text: some}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://example.com/test/slicing/bar
+      address:
+        - use: work
+          text: some
+    issues:
+      - code: fs902
+        path:
+          - address
+      - code: fs902
+        path:
+          - address
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports invalid-slice-cardinality twice (parent rule and child rule); we return valid. For a `sliceIsConstraining` slice the child
+      `match` REPLACES the parent one ({...parent, ...child}) instead of being added to it, so {use: work, text: some} matches the merged slice and the
+      parent's {use: home} requirement is lost.
+  - desc: >-
+      aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): item {use: home, text: invlid} satisfies the parent pattern but
+      not the child one → one slice-cardinality error
+    schemas: []
+    registry:
+      - url: http://example.com/test/slicing/foo
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          address:
+            type: Address
+            array: true
+            slicing:
+              slices: {homeaddress: {min: 1, match: {use: home}}}
+      - url: http://example.com/test/slicing/bar
+        type: Patient
+        base: http://example.com/test/slicing/foo
+        elements:
+          address:
+            type: Address
+            array: true
+            slicing:
+              slices: {homeaddress: {sliceIsConstraining: true, min: 1, match: {text: some}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://example.com/test/slicing/bar
+      address:
+        - use: home
+          text: invlid
+    issues:
+      - code: fs902
+        path:
+          - address
+  - desc: 'aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): item {use: home, text: some} satisfies both → valid'
+    schemas: []
+    registry:
+      - url: http://example.com/test/slicing/foo
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          address:
+            type: Address
+            array: true
+            slicing:
+              slices: {homeaddress: {min: 1, match: {use: home}}}
+      - url: http://example.com/test/slicing/bar
+        type: Patient
+        base: http://example.com/test/slicing/foo
+        elements:
+          address:
+            type: Address
+            array: true
+            slicing:
+              slices: {homeaddress: {sliceIsConstraining: true, min: 1, match: {text: some}}}
+    data:
+      resourceType: Patient
+      meta:
+        profile:
+          - http://example.com/test/slicing/bar
+      address:
+        - use: home
+          text: some
+    valid: true
+  - desc: >-
+      aidbox/slicing-validation/constraint existing extension (L1624): profile forbids the `breed` sub-extension of patient-animal (slice max 0 inside
+      the slice schema); breed present → slice-cardinality error
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: http://example.com/test/slicing/my-profile
+        name: my-profile
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          extension:
+            slicing:
+              slices: {custom-animal: {min: 1, match: {url: http://hl7.org/fhir/StructureDefinition/patient-animal}, schema: {type: Extension, elements: {extension: {slicing: {slices: {breed: {max: 0}}}}}}}}
+    data:
+      resourceType: Patient
+      id: animal
+      meta:
+        profile:
+          - http://example.com/test/slicing/my-profile
+      extension:
+        - url: http://hl7.org/fhir/StructureDefinition/patient-animal
+          extension:
+            - url: species
+              valueCodeableConcept: {coding: [{system: http://hl7.org/fhir/animal-species, code: canislf, display: Dog}]}
+            - url: breed
+              valueCodeableConcept: {coding: [{system: http://snomed.info/sct, code: '58108001', display: Golden retriever}, {system: http://example.org/fhir/CodeSystem/animal-breed, code: gret, display: Golden Retriever}]}
+    issues:
+      - code: fs902
+        path:
+          - extension
+          - 0
+          - extension
+    skip: true
+    _skipReason: >-
+      FINDING: Aidbox reports invalid-slice-cardinality (breed max 0, actual 1) at extension[0].extension; we return valid. A slicing block nested in a
+      slice `schema` on `extension` (tightening a slice that the extension's own definition declares) is not applied — other keys of the same slice
+      schema (`required`, `excluded`) are.
+  - desc: 'aidbox/slicing-validation/constraint existing extension (L1624): same profile, only `species` present → valid'
+    schemas: []
+    registry:
+      - kind: resource
+        class: profile
+        url: http://example.com/test/slicing/my-profile
+        name: my-profile
+        type: Patient
+        base: http://hl7.org/fhir/StructureDefinition/Patient
+        elements:
+          extension:
+            slicing:
+              slices: {custom-animal: {min: 1, match: {url: http://hl7.org/fhir/StructureDefinition/patient-animal}, schema: {type: Extension, elements: {extension: {slicing: {slices: {breed: {max: 0}}}}}}}}
+    data:
+      resourceType: Patient
+      id: animal
+      meta:
+        profile:
+          - http://example.com/test/slicing/my-profile
+      extension:
+        - url: http://hl7.org/fhir/StructureDefinition/patient-animal
+          extension:
+            - url: species
+              valueCodeableConcept: {coding: [{system: http://hl7.org/fhir/animal-species, code: canislf, display: Dog}]}
+    valid: true
