@@ -92,12 +92,13 @@ The data-driven validator cases run against real FHIR packages, translated to
 fixtures under `test/fixtures/` (gitignored). Cases whose fixtures aren't
 prepared **skip** rather than fail, so a clean checkout is green.
 
-The fixtures are a cache of translator output: each directory carries a key
-(cache version + hash of `src/converter/**` + package version) and
-`prepare-fixtures` rebuilds the ones whose key no longer matches. Package
-tarballs are kept in `.cache/fhir-packages/`, so a rebuild is offline. Fixtures
-built by a different translator make `bun test` fail with a "stale" message
-rather than run against old schemas.
+The fixtures are a cache of translator output: each directory records the
+`CONVERTER_VERSION` (`src/converter/index.ts`) it was built with, and
+`prepare-fixtures` rebuilds the ones built with a different version. Bump that
+constant by hand when you change what `translate()` emits. Package tarballs are
+kept in `.cache/fhir-packages/`, so a rebuild is offline. Fixtures built with
+another version make `bun test` fail with a "stale" message rather than run
+against old schemas.
 
 To run the full suite:
 

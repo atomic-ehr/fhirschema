@@ -171,11 +171,11 @@ export function loadPackageFixtures(pkgId: string): FHIRSchema[] {
       `Fixtures for ${pkgId} not prepared. Run: bun run prepare-fixtures`,
     );
   }
-  // Fixtures are a cache of translate() output: refuse ones built by another
-  // translator (or cache version) instead of silently testing against old schemas.
+  // Fixtures are a cache of translate() output: refuse ones built with another
+  // CONVERTER_VERSION instead of silently testing against old schemas.
   if (!isFresh(dir)) {
     throw new Error(
-      `Fixtures for ${pkgId} are stale (built by a different translator or cache version). Run: bun run prepare-fixtures`,
+      `Fixtures for ${pkgId} are stale (built with another CONVERTER_VERSION). Run: bun run prepare-fixtures`,
     );
   }
   const out: FHIRSchema[] = [];

@@ -1,15 +1,12 @@
 // Download FHIR packages and translate every StructureDefinition into a
 // FHIRSchema fixture for tests. Output goes to test/fixtures/<package>/.
 //
-// test/fixtures is a CACHE of translate() output, so every fixture dir carries a
-// key (`.cache-key`, see fixture-cache.ts) and is rebuilt when it no longer matches:
+// test/fixtures is a CACHE of translate() output. Every fixture dir records the
+// CONVERTER_VERSION (src/converter/index.ts) it was built with, in `.cache-version`.
+// A dir whose recorded version differs from the current one is rebuilt.
 //
-//   key = CACHE_VERSION + hash of src/converter/** + package id@version
-//
-// - Editing the translator changes the hash → all fixtures rebuild on the next
-//   `bun run test`, no manual `rm -rf` needed.
-// - Bump CACHE_VERSION (fixture-cache.ts) to force a rebuild for a reason the hash
-//   cannot see (fixture layout changed, a filter in this script changed, …).
+// - Changed what translate() emits? Bump CONVERTER_VERSION by hand; the fixtures
+//   rebuild on the next `bun run test`.
 // - Downloaded package tarballs are kept in .cache/fhir-packages/ and reused, so
 //   a rebuild does not hit the network.
 //
@@ -18,9 +15,9 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { translate } from '../src/converter/index.ts';
+import { CONVERTER_VERSION, translate } from '../src/converter/index.ts';
 import type { StructureDefinition } from '../src/converter/types.ts';
-import { CACHE_VERSION, KEY_FILE, cacheKey, converterHash, readKey } from './fixture-cache.ts';
+import { readVersion, writeVersion } from './fixture-cache.ts';
 
 type Pkg = {
   id: string;
@@ -192,17 +189,15 @@ function fixtureDirName(pkg: Pkg): string {
 
 async function main(): Promise<void> {
   const force = process.argv.includes('--force');
-  const converter = converterHash();
   let fresh = 0;
   let rebuilt = 0;
 
   for (const pkg of PACKAGES) {
     const dirName = fixtureDirName(pkg);
     const out = join(FIXTURES_ROOT, dirName);
-    const key = cacheKey(pkg.id, pkg.version);
-    const found = readKey(out);
+    const found = readVersion(out);
 
-    if (!force && found === key) {
+    if (!force && found === CONVERTER_VERSION) {
       fresh++;
       continue;
     }
@@ -211,9 +206,9 @@ async function main(): Promise<void> {
       ? 'forced'
       : found === undefined
         ? existsSync(out)
-          ? 'no cache key'
+          ? 'no recorded version'
           : 'missing'
-        : 'stale';
+        : `built with converter v${found}`;
 
     const tmp = join(TMP, dirName);
     rmSync(tmp, { recursive: true, force: true });
@@ -225,11 +220,11 @@ async function main(): Promise<void> {
     }
 
     // Drop the old output first: a schema the translator no longer emits must not
-    // linger. The key is written LAST, so an interrupted run leaves a dir without
-    // a key and it is rebuilt next time.
+    // linger. The version is written LAST, so an interrupted run leaves a dir
+    // without one and it is rebuilt next time.
     rmSync(out, { recursive: true, force: true });
     const { written, skipped } = translatePackage(srcDir, out);
-    writeFileSync(join(out, KEY_FILE), `${key}\n`);
+    writeVersion(out);
     rebuilt++;
     console.log(
       `[prepare-fixtures] ${dirName}: rebuilt (${why}) — ${written} schemas, ${skipped} skipped`,
@@ -238,7 +233,7 @@ async function main(): Promise<void> {
 
   rmSync(TMP, { recursive: true, force: true });
   console.log(
-    `[prepare-fixtures] ${fresh} up to date, ${rebuilt} rebuilt (cache v${CACHE_VERSION}, converter ${converter})`,
+    `[prepare-fixtures] ${fresh} up to date, ${rebuilt} rebuilt (converter v${CONVERTER_VERSION})`,
   );
 }
 

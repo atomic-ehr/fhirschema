@@ -212,6 +212,14 @@ function normalizeSchema(schema: unknown, visited = new WeakSet<object>()): unkn
   return schema;
 }
 
+/**
+ * Version of translate()'s output. Bump it BY HAND whenever a change to the
+ * converter alters the FHIRSchema that translate() produces. Whatever is cached
+ * from that output — the test fixtures under test/fixtures — records the version
+ * it was built with and is rebuilt when this number changes.
+ */
+export const CONVERTER_VERSION = 1;
+
 export function translate(
   structureDefinition: StructureDefinition,
   context?: ConversionContext,
