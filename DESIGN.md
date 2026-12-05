@@ -404,6 +404,7 @@ order the awaited calls happen to complete.
 ```ts
 interface ValidateContext {
   resolve(ref: string): FHIRSchema | undefined
+  settings?: ValidateSettings     // switches, see §5.7
 }
 ```
 
@@ -457,6 +458,7 @@ interface ValidateOptions {
 interface ValidationResult {
   valid: boolean                  // == issues.every(severity!='error')
   issues: ValidationIssue[]
+  notChecked?: NotChecked[]       // rules the settings skipped, see §5.7
 }
 interface ValidationIssue {
   code: string                    // 'fs101' etc, see §13
@@ -464,6 +466,7 @@ interface ValidationIssue {
   path: (string | number)[]       // data path
   schemaPath?: (string | number)[] // path inside the schema that fired
   schema?: string                 // source canonical URL
+  rule: RuleAddress               // the rule that was broken, see §5.7
   message?: string                // human-readable, not machine-parsed
   expected?: unknown
   got?: unknown
@@ -561,6 +564,59 @@ return { valid: issues.every(i => i.severity != 'error'), issues }
 `walkBaseChain` recursively follows `schema.base` via `ctx.resolve`, pushing
 each ancestor's body into the overlay list. Unresolved bases emit `fs701`.
 
+### 5.7 Configuration: `settings.skip` and `settings.severity`
+
+Which rules run is configuration, not code. Full reference:
+[docs/validator-config.md](docs/validator-config.md). Implementation:
+[src/validator/config.ts](src/validator/config.ts).
+
+The model: every check is a **rule** with a type (one of 19 — `binding`,
+`constraint`, `required`, …; each `fs…` code belongs to exactly one) and an
+**address** — the schema the rule is written in, the place inside it, and for
+some types a key.
+
+```ts
+interface RuleAddress {
+  rule: RuleType
+  schema?: string   // canonical of the schema the rule is written in
+  path?: string     // place in that schema: 'address.state', 'component:FlowRate.code'
+  key?: string      // invariant key, slice name, extension / profile url
+}
+interface ValidateSettings {
+  skip?: RuleSelector[]          // RuleAddress whose fields may be lists; omitted = any
+  severity?: (RuleSelector & { level: 'error' | 'warning' | 'information' })[]
+  metaProfiles?: boolean         // false: do not apply meta.profile
+}
+```
+
+Decisions:
+
+- **One mechanism.** There are no separate "aspects", issue-code filters and
+  invariant switches: a whole type is an entry with no address.
+- **`skip` is a set and nothing can be switched back on.** No order, no
+  precedence, no `run` action. A different set of rules is a different
+  configuration. The caller's list *replaces* `DEFAULT_CONFIG`'s.
+- **The address is a place in the schema, not in the data.** That keeps a lookup
+  to one table hit (rule type → schema) and lets an entry be verified: an entry
+  that names a schema is checked against it at compile time, and one that can
+  select nothing throws. A typo cannot quietly leave a rule on.
+- **The same address is reported.** Every issue carries `rule`, and skipped
+  rules are listed in `result.notChecked` by address with a count, so an entry
+  can be copied from a result into `skip`.
+- **Skipping saves the work** where the work is expensive: FHIRPath, the
+  terminology call, the reference resolver and the Bundle pass are not run.
+- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1'] }]`.
+  Both restate JSON-shape rules the walk enforces in code (§6.1), and FHIR
+  inherits them into every element.
+
+To support this each SchemaNode knows its address: `declared` (schema url) and
+`at` (path inside it), extended on every step down — child key, slice
+(`:name`), `elementReference` (the referenced place), type (a new schema, path
+starts over).
+
+`constraint.suppress` inside a schema is a different thing: it is the
+profile's own data, not a setting, and keeps working as before.
+
 ---
 
 ## 6. Primitives
@@ -611,8 +667,9 @@ translator strips:
 - empty arrays (`[]`) → `fs209` (unexpected-empty-array); a too-few non-empty
   array (`length < min`) is `fs303`
 
-The translator should drop `constraint`s on `Element`/`BackboneElement` that
-encode this same rule (e.g. `ele-1`) to avoid double-firing. See §14.
+The invariants that encode this same rule (`ele-1`, `ext-1`) stay in the
+schema but are not evaluated: `DEFAULT_CONFIG` skips them (§5.7), which avoids
+double-firing and a FHIRPath call per node. See §14.
 
 ### 6.2 Two-level validation
 
@@ -1195,7 +1252,8 @@ implementation.
    versions).
 7. **FHIR's "no empty values" rule is baked into the validator.** Empty
    strings (`""`), empty objects, and empty arrays with `min>0` all error.
-   Translator strips the equivalent FHIRPath constraints (e.g. `ele-1`).
+   The equivalent FHIRPath constraints (`ele-1`, `ext-1`) are skipped by the
+   default rules (§5.7), not stripped from the schema.
 8. **Primitive extensions paired in one pass.** `field` and `_field` are
    matched up while walking; `_field` on non-primitive errors as `fs401`.
 9. **No XML.** The IR and validator are JSON-shaped. FHIR's XML side leaks

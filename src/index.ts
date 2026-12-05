@@ -45,15 +45,23 @@ export type {
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
 export type {
   FHIRPathEvaluator,
+  NotChecked,
   ReferenceResolver,
+  RuleAddress,
+  RuleSelector,
+  RuleType,
+  SeverityLevel,
+  SeverityOverride,
   TerminologyEvaluator,
   ValidateContext,
   ValidateOptions,
+  ValidateSettings,
   ValidationIssue,
   ValidationResult,
+  ValidatorConfig,
 } from './validator/index.js';
 // Validator (single-pass, data-driven, snapshot-less)
-export { validate } from './validator/index.js';
+export { DEFAULT_CONFIG, RULE_TYPES, validate } from './validator/index.js';
 export type { OperationOutcomeOptions } from './validator/operation-outcome.js';
 // FHIR OperationOutcome adapter for ValidationIssue[] (FHIR-facing APIs)
 export { FS_CODE_SYSTEM, toOperationOutcome } from './validator/operation-outcome.js';

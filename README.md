@@ -79,6 +79,28 @@ is your `ctx.resolve`, so nothing is downloaded. Pass `{ fhirpath: false }` to
 skip invariants, or `{ fhirpath: myEngine }` to use another engine. The
 terminology and reference-resolver hooks may answer with a Promise.
 
+Which rules run is configurable. Every issue carries the address of the rule it
+broke (`issue.rule`), and the same address goes into `ctx.settings.skip` to
+switch the rule off, or into `ctx.settings.severity` to re-grade it:
+
+```ts
+import { DEFAULT_CONFIG, validate } from '@atomic-ehr/fhirschema';
+
+const ctx = {
+  resolve,
+  settings: {
+    skip: [
+      ...DEFAULT_CONFIG.skip,
+      // every value-set binding written in this profile
+      { rule: 'binding', schema: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient' },
+    ],
+    severity: [{ rule: 'unknown-element', level: 'warning' }],
+  },
+};
+```
+
+See [docs/validator-config.md](docs/validator-config.md).
+
 The validator iterates over **data**, not schema; inheritance and type
 references resolve at runtime via `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
 

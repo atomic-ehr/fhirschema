@@ -1,0 +1,410 @@
+# Validator configuration
+
+Which rules the validator runs, and how loud each one is.
+
+- [Model](#model)
+- [Where it goes](#where-it-goes)
+- [Rule address](#rule-address)
+- [`skip`](#skip)
+- [`severity`](#severity)
+- [`path`: nested elements, slices, types](#path-nested-elements-slices-types)
+- [Rule types](#rule-types)
+- [Default configuration](#default-configuration)
+- [What the result reports](#what-the-result-reports)
+- [Errors in the configuration](#errors-in-the-configuration)
+- [`metaProfiles`](#metaprofiles)
+- [Recipes](#recipes)
+- [Limits](#limits)
+
+Implementation: [`src/validator/config.ts`](../src/validator/config.ts).
+Tests: [`test/unit/validator-config.test.ts`](../test/unit/validator-config.test.ts).
+
+## Model
+
+Every check the validator makes is a **rule**. A rule has a **type** (`binding`,
+`constraint`, `required`, …) and an **address**: the schema it is written in and
+the place inside that schema.
+
+The configuration is two lists of addresses:
+
+```jsonc
+{
+  "skip":     [ /* these rules are not run */ ],
+  "severity": [ /* these run, but report at another level */ ]
+}
+```
+
+There is no way to switch a rule back on. A configuration only removes rules or
+re-grades them; to get a different set, write a different configuration.
+
+## Where it goes
+
+The configuration is plain JSON and lives in `ValidateContext.settings`, next to
+`resolve`. The engines (FHIRPath, terminology, reference resolver) stay functions
+in `ValidateOptions`.
+
+```ts
+import { DEFAULT_CONFIG, validate } from '@atomic-ehr/fhirschema';
+
+const ctx = {
+  resolve,
+  settings: {
+    skip: [
+      ...DEFAULT_CONFIG.skip,
+      { rule: 'binding', schema: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient' },
+    ],
+    severity: [{ rule: 'unknown-element', level: 'warning' }],
+  },
+};
+
+const result = await validate(ctx, [], resource);
+```
+
+Settings are compiled once per settings object (and resolver) into lookup
+tables. They are part of the immutable system context: build a new object to
+change them, do not mutate the old one.
+
+## Rule address
+
+| Field | Meaning | When omitted |
+|---|---|---|
+| `rule` | rule type, one of the 19 in [Rule types](#rule-types) | required |
+| `schema` | canonical URL of the schema the rule is **written in** | any schema |
+| `path` | place inside that schema — see [`path`](#path-nested-elements-slices-types) | any place |
+| `key` | name inside the rule: invariant key, slice name, extension or profile URL | any |
+
+- An entry selects a rule when the type matches and every field the entry fills
+  matches. Any of `schema`, `path`, `key` may be a list — "any of these".
+- `path` matches **exactly**. An entry for `address` does not cover
+  `address.state`.
+- "Written in" is literal. A rule a profile inherits from its base is addressed
+  by the base schema, not by the profile.
+- Not every rule type has every field; the [Rule types](#rule-types) table says
+  which. Using a field a type does not have is an error.
+
+## `skip`
+
+```json
+{ "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "path": "address.state" }
+```
+
+- A skipped rule is not run. For the expensive rules the work itself is not
+  done: FHIRPath is not called, the terminology service and the reference
+  resolver are not asked, the Bundle pass does not run.
+- `skip` is a set: the order of entries does not matter.
+- A rule written in several schemas of the set is several rules. `gender` is
+  bound in both `Patient` and `us-core-patient`; skipping one leaves the other.
+  To drop it everywhere, omit `schema`: `{ "rule": "binding", "path": "gender" }`.
+- An entry with only `rule` skips the whole type: `{ "rule": "reference" }`.
+
+What "not run" means for each type:
+
+| Rule | Effect of skipping |
+|---|---|
+| `constraint` | the expression is not evaluated |
+| `binding` | the terminology service is not asked |
+| `reference` | the target type is not checked and the resolver is not asked |
+| `format` | the lexical form is not checked; the JSON type (`type`) still is |
+| `pattern`, `fixed` | the comparison is not made |
+| `cardinality` | that schema's `min` / `max` takes no part in the tightest bound |
+| `required` | the element is not required by that schema |
+| `choice` | that schema's `choices` list does not narrow the allowed variants |
+| `excluded` | the element is an ordinary element again and is validated |
+| `extension` | the extension definition is not looked up; the element is still checked as a base `Extension` |
+| `bundle` | the Bundle integrity pass is not run |
+| `type`, `empty`, `value-limit`, `slicing`, `primitive-extension`, `unknown-element`, `profile` | the check is cheap and still runs; its issue is not reported |
+
+## `severity`
+
+```json
+{ "rule": "constraint", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "key": "us-core-6", "level": "warning" }
+```
+
+- The rule runs; a violation is reported at `level` (`error`, `warning`,
+  `information`) instead of its own level. It can lower or raise.
+- `valid` is computed after re-grading: an error turned into a warning no longer
+  makes the resource invalid.
+- `skip` wins over `severity`.
+- Two entries on one rule: the entry that fills more of `schema` / `path` / `key`
+  wins; on a tie, the stricter level. Order does not matter.
+- `fs602` (the engine could not evaluate an invariant) is never re-graded: it is
+  not a verdict on the data.
+
+## `path`: nested elements, slices, types
+
+`path` is a place in the **schema**, not in the data. It has no array indexes.
+
+| Nesting | Written as | Example |
+|---|---|---|
+| inside one schema | element names joined by `.` | `ImplementationGuide`, `definition.resource.reference` |
+| inside a slice | `:` + slice name, as in a FHIR element id | `us-core-pulse-oximetry`, `component:FlowRate.code` |
+| a profile's extension | a slice of `extension` | `us-core-patient`, `extension:race` |
+| through a type | the path **ends at the type boundary**; the rest is in the type's schema | `HumanName`, `use` |
+| a recursive element | the path of the element it refers to | `Questionnaire`, `item.type` (not `item.item.type`) |
+| a choice variant | the variant's own name | `Observation`, `valueQuantity` |
+
+The type boundary is the one to remember. The binding of `Patient.name.use` is
+written in `HumanName`, so its address is schema `HumanName`, path `use`:
+
+```json
+{ "rule": "binding", "schema": "http://hl7.org/fhir/StructureDefinition/HumanName", "path": "use" }
+```
+
+It follows that this entry skips the binding wherever `HumanName` is used, not
+only in `Patient.name`.
+
+Where the rule sits relative to the path depends on the type:
+
+- `binding`, `pattern`, `fixed`, `format`, `type`, `value-limit`, `cardinality`,
+  `reference`, `empty` — the path of the element that carries the rule.
+- `required`, `excluded` — the path of the **required / excluded element**
+  (`identifier`), not of the parent that lists it.
+- `choice` — the path of the choice parent (`value`), not of a variant.
+- `constraint` — the path of the element the invariant is declared on, plus
+  `key`. An invariant declared on the root of a schema has no path.
+- `slicing` — the path of the sliced element, plus `key` = slice name.
+
+## Rule types
+
+Every issue code belongs to exactly one type.
+
+| `rule` | Codes | Checks | Addressed by |
+|---|---|---|---|
+| `type` | fs101–fs103, fs202–fs204 | JSON type; object / array / primitive shape | schema, path |
+| `format` | fs104–fs123 | lexical form of a primitive: date, id, code, non-empty string | schema, path |
+| `unknown-element` | fs201 | key that no schema knows | — |
+| `pattern` | fs205 | `pattern[x]` | schema, path |
+| `fixed` | fs206 | `fixed[x]` | schema, path |
+| `excluded` | fs207 | forbidden element (`max = 0`) | schema, path |
+| `empty` | fs208, fs209 | empty object or array | schema, path |
+| `value-limit` | fs210–fs212 | `maxLength`, `minValue[x]`, `maxValue[x]` | schema, path |
+| `required` | fs301 | required element | schema, path |
+| `cardinality` | fs302, fs303 | array `min` / `max` | schema, path |
+| `primitive-extension` | fs401, fs402 | `_field` shape | schema, path |
+| `binding` | fs501–fs504 | value set binding, display | schema, path |
+| `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
+| `profile` | fs701 | profile, base or type not found | key (canonical) |
+| `choice` | fs801, fs802 | `value[x]` variants | schema, path |
+| `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
+| `reference` | fs1001, fs1002 | reference target type, resolver | schema, path |
+| `bundle` | fs1003–fs1005, fs1201, fs1202 | Bundle integrity, `fullUrl` | — |
+| `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |
+
+## Default configuration
+
+```ts
+DEFAULT_CONFIG = {
+  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }],
+  severity: [],
+}
+```
+
+`ele-1` and `ext-1` restate JSON-shape rules the walk enforces in code, and FHIR
+inherits them into every element, so each would cost a FHIRPath call per node.
+
+- With no settings, the default configuration is in effect.
+- **A caller's list replaces the default list — it is not added to it.**
+  `skip: []` runs `ele-1` and `ext-1` on every node.
+- To keep the defaults, spread them: `skip: [...DEFAULT_CONFIG.skip, …]`.
+- The two lists are independent: settings that give only `severity` keep the
+  default `skip`.
+
+## What the result reports
+
+Every issue carries the address of the rule it broke, in `issue.rule`. It is the
+same object that goes into `skip` or `severity`.
+
+```jsonc
+{
+  "code": "fs503",
+  "severity": "warning",
+  "path": ["address", 0, "state"],                 // where in the data
+  "rule": {                                        // which rule, where in the schema
+    "rule": "binding",
+    "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient",
+    "path": "address.state"
+  },
+  "expected": "http://hl7.org/fhir/us/core/ValueSet/us-core-usps-state",
+  "got": "XX"
+}
+```
+
+Note the two paths: `issue.path` is a place in the data, `issue.rule.path` is a
+place in the schema.
+
+Skipped rules are listed in `result.notChecked`, grouped by address with a count:
+
+```json
+[
+  { "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/Element", "key": "ele-1", "count": 8 },
+  { "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "path": "address.state", "count": 1 }
+]
+```
+
+- `notChecked` is absent when nothing was skipped for this resource. With the
+  default configuration it is present for almost every FHIR resource, because
+  `ele-1` is skipped on every element.
+- `valid` does not account for it. `valid: true` speaks only for the rules that
+  ran.
+- The count means "times the rule was passed over" for the rules whose work is
+  skipped, and "issues not reported" for the cheap ones (last row of the table
+  in [`skip`](#skip)).
+
+## Errors in the configuration
+
+A wrong configuration throws from `validate()` — it is never silently ignored.
+
+Shape errors:
+
+| Settings | Message |
+|---|---|
+| `{ "aspects": {} }` | `unknown setting "aspects"` |
+| `{ "skip": [{ "rule": "bindings" }] }` | `skip[0].rule "bindings" is not a rule type (known: …)` |
+| `{ "skip": [{ "rule": "binding", "element": "gender" }] }` | `skip[0] has an unknown field "element"` |
+| `{ "skip": [{ "rule": "bundle", "schema": "…/Bundle" }] }` | `skip[0]: rule "bundle" has no address, remove "schema"` |
+| `{ "severity": [{ "rule": "binding", "level": "off" }] }` | `severity[0].level must be one of error, warning, information` |
+
+**An entry that names a `schema` is checked against that schema**: the schema
+must resolve, the path must exist, and a rule of that type must be written
+there. An entry that can select nothing is an error, so a typo in a path cannot
+quietly leave a rule on.
+
+| Entry | Message |
+|---|---|
+| `binding`, schema `…/us-core-pacient` | `schema not found: …/us-core-pacient` |
+| `binding`, schema `us-core-patient`, path `adress.state` | `schema USCorePatientProfile has no element "adress"` |
+| `binding`, schema `Patient`, path `name.use` | `schema Patient has no element "name.use": "name" is of type HumanName, so its rules are written in schema http://hl7.org/fhir/StructureDefinition/HumanName, path "use"` |
+| `pattern`, schema `us-core-pulse-oximetry`, path `component:Flow.code` | `element "component" of schema USCorePulseOximetryProfile has no slice "Flow"` |
+| `binding`, schema `us-core-pulse-oximetry`, path `component:FlowRate.code` | `no binding at "component:FlowRate.code" in schema USCorePulseOximetryProfile` |
+| `constraint`, schema `us-core-patient`, key `dom-6` | `schema USCorePatientProfile has no constraint "dom-6"` |
+
+An entry **without** `schema` cannot be checked — there is nothing to check it
+against — and is accepted as written.
+
+## `metaProfiles`
+
+```json
+{ "metaProfiles": false }
+```
+
+Profiles the data claims in `meta.profile` are not applied. This is a choice of
+input schemas, not a rule, so it is a setting of its own and not part of `skip`.
+Each profile left out is listed in `notChecked` as
+`{ "rule": "profile", "key": "<canonical>" }`.
+
+## Recipes
+
+Skip one invariant, wherever it is declared:
+
+```json
+{ "rule": "constraint", "key": "dom-6" }
+```
+
+Skip one invariant of one schema:
+
+```json
+{ "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/DomainResource", "key": "dom-6" }
+```
+
+Skip every binding written in a profile:
+
+```json
+{ "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient" }
+```
+
+Skip one nested binding:
+
+```json
+{ "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "path": "address.state" }
+```
+
+Stop checking a field against its value set in any schema:
+
+```json
+{ "rule": "binding", "path": "gender" }
+```
+
+Skip a rule inside a slice:
+
+```json
+{ "rule": "pattern", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-pulse-oximetry", "path": "component:FlowRate.code" }
+```
+
+Drop one required element of a profile:
+
+```json
+{ "rule": "required", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "path": "identifier" }
+```
+
+No terminology, no references, no Bundle pass:
+
+```json
+{ "skip": [{ "rule": "constraint", "key": ["ele-1", "ext-1"] }, { "rule": "binding" }, { "rule": "reference" }, { "rule": "bundle" }] }
+```
+
+Unknown elements as warnings; one invariant as a warning:
+
+```json
+{
+  "severity": [
+    { "rule": "unknown-element", "level": "warning" },
+    { "rule": "constraint", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "key": "us-core-6", "level": "warning" }
+  ]
+}
+```
+
+All bindings informational, except one that stays an error (the more specific
+entry wins):
+
+```json
+{
+  "severity": [
+    { "rule": "binding", "level": "information" },
+    { "rule": "binding", "schema": "http://hl7.org/fhir/StructureDefinition/Patient", "path": "gender", "level": "error" }
+  ]
+}
+```
+
+A full example. On a `us-core-patient` with six problems this turns 13 issues
+and 8 terminology calls into 6 issues and 4 calls (see the "real schemas" tests):
+
+```json
+{
+  "skip": [
+    { "rule": "constraint", "key": ["ele-1", "ext-1"] },
+    { "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/DomainResource", "key": "dom-6" },
+    { "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient" },
+    { "rule": "binding", "schema": "http://hl7.org/fhir/StructureDefinition/Patient", "path": "maritalStatus" },
+    { "rule": "reference" }
+  ],
+  "severity": [
+    { "rule": "constraint", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "key": "us-core-6", "level": "warning" },
+    { "rule": "unknown-element", "level": "warning" }
+  ]
+}
+```
+
+## Limits
+
+What this configuration cannot express:
+
+- **A place in the data.** "Only inside a Bundle", "only under `contact`". The
+  address is a place in a schema; that is what makes a lookup a single table
+  hit and lets an entry be checked against the schema.
+- **"Everything that came through profile X".** An address names where a rule is
+  written, not the profile that brought it in. So a binding written in
+  `HumanName` cannot be skipped for `Patient.name` only.
+- **One code of a type.** The type is the smallest unit: `fs502` cannot be
+  skipped apart from the other `binding` codes.
+- **Loading the FHIRPath engine.** Skipping every `constraint` stops all
+  evaluation, but the engine is still created. Pass `{ fhirpath: false }` in
+  `ValidateOptions` to not load it at all.
+
+Known gaps in what is reported:
+
+- `notChecked` lists only what the configuration skipped. A missing terminology
+  engine or an unresolved value set is not reported there.
+- A rule written in the built-in `Element` shape used for `_field` payloads has
+  no schema address; its issues carry only the rule type.
+- A rule that enters the schema set twice (a profile brings its own copy of the
+  base chain) is reported twice, with the same address.

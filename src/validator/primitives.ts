@@ -194,6 +194,23 @@ export function checkPrimitive(type: string, value: unknown): PrimitiveCheck {
   }
 }
 
+const JSON_NUMBER_TYPES = new Set<string>(['integer', 'positiveInt', 'unsignedInt', 'decimal']);
+
+/**
+ * The JSON-type half of {@link checkPrimitive} only (fs101–fs103): is the value
+ * a boolean / number / string as the type requires. Used when the lexical-form
+ * checks are skipped (a `format` entry in `settings.skip`).
+ */
+export function checkPrimitiveJsonType(type: string, value: unknown): PrimitiveCheck {
+  if (type === 'boolean') {
+    return typeof value === 'boolean' ? ok() : fail(FS.EXPECTED_BOOLEAN, 'boolean');
+  }
+  if (JSON_NUMBER_TYPES.has(type)) {
+    return typeof value === 'number' ? ok() : fail(FS.EXPECTED_NUMBER, type);
+  }
+  return typeof value === 'string' ? ok() : fail(FS.EXPECTED_STRING, type);
+}
+
 export const PRIMITIVE_TYPES = new Set<string>([
   'boolean',
   'integer',

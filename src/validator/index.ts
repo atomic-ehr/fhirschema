@@ -1,7 +1,33 @@
 import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
+import {
+  type CompiledConfig,
+  compileConfig,
+  isSkipped,
+  levelFor,
+  type NotChecked,
+  type RuleAddress,
+  type RuleType,
+  ruleOfCode,
+  type ValidatorConfig,
+} from './config.js';
 import { FS, type FSCode } from './errors.js';
-import { checkPrimitive, isPrimitiveType, PRIMITIVE_TYPES } from './primitives.js';
+import {
+  checkPrimitive,
+  checkPrimitiveJsonType,
+  isPrimitiveType,
+  PRIMITIVE_TYPES,
+} from './primitives.js';
 
+export type {
+  NotChecked,
+  RuleAddress,
+  RuleSelector,
+  RuleType,
+  SeverityLevel,
+  SeverityOverride,
+  ValidatorConfig,
+} from './config.js';
+export { DEFAULT_CONFIG, RULE_TYPES } from './config.js';
 export { FS } from './errors.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
@@ -15,7 +41,9 @@ export interface ValidateContext {
   settings?: ValidateSettings;
 }
 
-export interface ValidateSettings {
+// `skip` and `severity` (which rules run, and how loud they are) come from
+// ValidatorConfig — see config.ts and docs/validator-config.md.
+export interface ValidateSettings extends ValidatorConfig {
   /**
    * Modifier-extension URLs this system understands. With
    * `errorOnUnknownModifierExtension` on, a `modifierExtension` whose `url`
@@ -24,6 +52,11 @@ export interface ValidateSettings {
    */
   understoodModifierExtensions?: string[];
   errorOnUnknownModifierExtension?: boolean;
+  /**
+   * `false`: profiles the data claims in `meta.profile` are not applied. This
+   * is a choice of input schemas, not a rule, so it is not part of `skip`.
+   */
+  metaProfiles?: boolean;
 }
 
 export interface ValidateOptions {
@@ -125,6 +158,12 @@ export interface ValidationIssue {
   severity?: IssueSeverity;
   path: (string | number)[];
   schema?: string;
+  /**
+   * The rule that was broken: its type and where it is written. The same
+   * address goes into `settings.skip` / `settings.severity`. Always set on
+   * the issues `validate` returns.
+   */
+  rule?: RuleAddress;
   message?: string;
   expected?: unknown;
   got?: unknown;
@@ -133,6 +172,12 @@ export interface ValidationIssue {
 export interface ValidationResult {
   valid: boolean;
   issues: ValidationIssue[];
+  /**
+   * The rules `settings.skip` kept from running, by address, with a count.
+   * Absent when nothing was skipped for this resource. `valid` does not account
+   * for it: it speaks only for the rules that ran.
+   */
+  notChecked?: NotChecked[];
 }
 
 // Input schema may carry `base` (canonical) or `additionalProfiles` to combine.
@@ -150,6 +195,8 @@ export type InputSchema = FHIRSchema & { additionalProfiles?: string[] };
 interface Ctx {
   resolve: (ref: SchemaRef) => FHIRSchema | undefined;
   settings: ValidateSettings;
+  // `settings.skip` + `settings.severity`, compiled into lookup tables.
+  config: CompiledConfig;
   opts: ValidateOptions;
   // The FHIRPath engine in effect for this call: the caller's, the default one,
   // or none (`fhirpath: false`).
@@ -158,6 +205,9 @@ interface Ctx {
   // call. That is a property of the engine and the expression, not of a node,
   // so it is reported once per validation — shared with inner-resource walks.
   notEvaluated: Set<string>;
+  // Rules the configuration skipped in this call. Like `notEvaluated`, shared
+  // with inner-resource walks.
+  notChecked: Map<string, NotChecked>;
   issues: ValidationIssue[];
   resource: unknown;
   rootResource: unknown;
@@ -167,8 +217,80 @@ interface Ctx {
 }
 
 // Single issue-emission point — also the natural hook for logging.
+//
+// Every issue carries the address of the rule it broke (`issue.rule`); a site
+// that does not give one gets the bare rule type of its code. `settings.skip`
+// and `settings.severity` are applied here, so no site can forget them. Rules
+// that cost real work (FHIRPath, terminology, the resolver, regexes, the Bundle
+// pass) are also tested with `ruleOff` BEFORE the work is done.
 function addIssue(ctx: Ctx, issue: ValidationIssue): void {
+  const rule = issue.rule ?? { rule: ruleOfCode(issue.code) };
+  issue.rule = rule;
+  if (ruleOff(ctx, rule)) return;
+  // fs602 says the engine failed, not the data: its level is not configurable.
+  if (issue.code !== FS.INVARIANT_NOT_EVALUATED) {
+    const level = levelFor(ctx.config, rule);
+    if (level) issue.severity = level;
+  }
   ctx.issues.push(issue);
+}
+
+// Is the rule at this address switched off? Recorded in `notChecked` when it is.
+function ruleOff(ctx: Ctx, address: RuleAddress): boolean {
+  if (!isSkipped(ctx.config, address)) return false;
+  noteNotChecked(ctx, address);
+  return true;
+}
+
+function noteNotChecked(ctx: Ctx, address: RuleAddress): void {
+  const id = `${address.rule}\u0000${address.schema ?? ''}\u0000${address.path ?? ''}\u0000${address.key ?? ''}`;
+  const entry = ctx.notChecked.get(id);
+  if (entry) entry.count++;
+  else ctx.notChecked.set(id, { ...address, count: 1 });
+}
+
+// The address of a rule written on schema node `o` — or, with `child`, on the
+// child of that name (`required` / `excluded` / `choices` name their children).
+function addressOf(
+  rule: RuleType,
+  o: SchemaNode | undefined,
+  child?: string,
+  key?: string,
+): RuleAddress {
+  const address: RuleAddress = { rule };
+  if (o?.declared !== undefined) {
+    address.schema = o.declared;
+    const path = child === undefined ? o.at : o.at ? `${o.at}.${child}` : child;
+    if (path) address.path = path;
+  }
+  if (key !== undefined) address.key = key;
+  return address;
+}
+
+// One rule can be written in several schemas of the set (a profile and its
+// base both require a field). It is reported for the first copy that is not
+// skipped; `undefined` when every copy is skipped.
+function activeAddress(
+  ctx: Ctx,
+  rule: RuleType,
+  nodes: SchemaNode[],
+  child?: string,
+  key?: string,
+): RuleAddress | undefined {
+  let skipped: RuleAddress | undefined;
+  for (const o of nodes.length > 0 ? nodes : [undefined]) {
+    const address = addressOf(rule, o, child, key);
+    if (!isSkipped(ctx.config, address)) return address;
+    skipped ??= address;
+  }
+  if (skipped) noteNotChecked(ctx, skipped);
+  return undefined;
+}
+
+// The node that declares what this element is — where its `type` / `format` /
+// `empty` rules are written.
+function typeNode(schemaSet: SchemaNode[]): SchemaNode | undefined {
+  return schemaSet.find((o) => o.el.type !== undefined) ?? schemaSet[0];
 }
 
 // ─── schema-set model ────────────────────────────────────────────────────────
@@ -181,6 +303,11 @@ type SchemaNode = {
   el: FHIRSchemaElement;
   // Which input schema this node traces back to (for issue.schema).
   source?: string;
+  // The address of these rules: the schema they are written in and the place
+  // inside it (`address.state`, `component:FlowRate.code`; '' for the schema
+  // root). Unknown for the built-in Element schema.
+  declared?: string;
+  at?: string;
 };
 
 // ─── entry point ───────────────────────────────────────────────────────────
@@ -192,12 +319,15 @@ export async function validate(
   options?: ValidateOptions,
 ): Promise<ValidationResult> {
   // Build the per-call session from the system context + options.
+  const config = compileConfig(ctx.settings, ctx.resolve);
   const session: Ctx = {
     resolve: ctx.resolve,
     settings: ctx.settings ?? {},
+    config,
     opts: options ?? {},
     fhirpath: await fhirpathFor(ctx, options),
     notEvaluated: new Set(),
+    notChecked: new Map(),
     issues: [],
     resource: data,
     rootResource: data,
@@ -211,7 +341,12 @@ export async function validate(
     if (i.severity === undefined) i.severity = 'error';
   }
 
-  return { valid: session.issues.every((i) => i.severity !== 'error'), issues: session.issues };
+  const result: ValidationResult = {
+    valid: session.issues.every((i) => i.severity !== 'error'),
+    issues: session.issues,
+  };
+  if (session.notChecked.size > 0) result.notChecked = [...session.notChecked.values()];
+  return result;
 }
 
 // The default engine is built once per schema resolver: its type model is that
@@ -269,8 +404,10 @@ async function tryInnerResource(
   };
   const innerOverlays = collectSchemaSet(innerCtx, [], obj);
   await walkObject(innerCtx, [...schemaSet, ...innerOverlays], obj, [], true);
+  // Pushed directly, not through addIssue: skip / severity were already
+  // applied inside the inner resource.
   for (const i of innerCtx.issues) {
-    addIssue(ctx, { ...i, path: [...path, ...i.path] });
+    ctx.issues.push({ ...i, path: [...path, ...i.path] });
   }
   return true;
 }
@@ -312,6 +449,10 @@ function collectSchemaSet(ctx: Ctx, schemas: InputSchema[], data: unknown): Sche
   }
 
   for (const declared of findDeclaredProfiles(data)) {
+    if (declared.fromMeta && ctx.settings.metaProfiles === false) {
+      noteNotChecked(ctx, { rule: 'profile', key: declared.ref });
+      continue;
+    }
     addResolvedProfile(ctx, declared.ref, schemaSet, {
       reportMissing: strict,
       path: declared.path,
@@ -346,15 +487,18 @@ function addResolvedProfile(
     code: FS.PROFILE_NOT_FOUND,
     path: missing.path,
     schema: missing.schema,
+    rule: { rule: 'profile', key: ref },
     expected: ref,
   });
 }
 
-function findDeclaredProfiles(data: unknown): Array<{ ref: string; path: (string | number)[] }> {
+type DeclaredProfile = { ref: string; path: (string | number)[]; fromMeta?: true };
+
+function findDeclaredProfiles(data: unknown): DeclaredProfile[] {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return [];
 
   const obj = data as { resourceType?: unknown; meta?: { profile?: unknown } };
-  const out: Array<{ ref: string; path: (string | number)[] }> = [];
+  const out: DeclaredProfile[] = [];
   if (typeof obj.resourceType === 'string') {
     out.push({ ref: obj.resourceType, path: [] });
   }
@@ -362,7 +506,7 @@ function findDeclaredProfiles(data: unknown): Array<{ ref: string; path: (string
   if (Array.isArray(obj.meta?.profile)) {
     for (const canonical of obj.meta.profile) {
       if (typeof canonical === 'string') {
-        out.push({ ref: canonical, path: ['meta', 'profile'] });
+        out.push({ ref: canonical, path: ['meta', 'profile'], fromMeta: true });
       }
     }
   }
@@ -388,6 +532,7 @@ function collectChain(
         code: FS.PROFILE_NOT_FOUND,
         path: [],
         schema: source,
+        rule: { rule: 'profile', key: schema.base },
         expected: schema.base,
       });
     } else {
@@ -405,6 +550,8 @@ function collectChain(
       constraint: schema.constraint,
     } as FHIRSchemaElement,
     source,
+    declared: schema.url,
+    at: '',
   });
 }
 
@@ -424,16 +571,29 @@ async function walk(
   const resolvedSchemas = schemaSet.map((o) => resolveElementReference(ctx, o));
 
   const declaredArray = resolvedSchemas.some((o) => o.el.array === true);
+  const self = typeNode(resolvedSchemas);
 
   if (Array.isArray(value)) {
     if (!declaredArray) {
-      addIssue(ctx, { code: FS.EXPECTED_ARRAY, path, expected: 'scalar', got: 'array' });
+      addIssue(ctx, {
+        code: FS.EXPECTED_ARRAY,
+        path,
+        rule: addressOf('type', self),
+        expected: 'scalar',
+        got: 'array',
+      });
       return;
     }
     // FHIR rule: empty arrays are not allowed in JSON. If a collection is
     // empty the field must be omitted. (aidbox: type "empty-value")
     if (value.length === 0) {
-      addIssue(ctx, { code: FS.UNEXPECTED_EMPTY_ARRAY, path, expected: 'non-empty array', got: 0 });
+      addIssue(ctx, {
+        code: FS.UNEXPECTED_EMPTY_ARRAY,
+        path,
+        rule: addressOf('empty', self),
+        expected: 'non-empty array',
+        got: 0,
+      });
       return;
     }
     checkArrayCardinality(ctx, resolvedSchemas, value, path);
@@ -442,7 +602,13 @@ async function walk(
   }
 
   if (declaredArray) {
-    addIssue(ctx, { code: FS.EXPECTED_ARRAY, path, expected: 'array', got: jsTypeOf(value) });
+    addIssue(ctx, {
+      code: FS.EXPECTED_ARRAY,
+      path,
+      rule: addressOf('type', self),
+      expected: 'array',
+      got: jsTypeOf(value),
+    });
     return;
   }
 
@@ -465,14 +631,23 @@ async function walk(
     if (value === null) return; // primitive extension placeholder
     if (typeof value === 'object') {
       // object/array where a primitive value was expected
-      addIssue(ctx, { code: FS.EXPECTED_PRIMITIVE, path, expected: type, got: jsTypeOf(value) });
+      addIssue(ctx, {
+        code: FS.EXPECTED_PRIMITIVE,
+        path,
+        rule: addressOf('type', self),
+        expected: type,
+        got: jsTypeOf(value),
+      });
       return;
     }
-    const check = checkPrimitive(type, value);
+    // With the `format` rule skipped only the JSON type is checked.
+    const formatOff = ruleOff(ctx, addressOf('format', self));
+    const check = formatOff ? checkPrimitiveJsonType(type, value) : checkPrimitive(type, value);
     if (!check.ok && check.code) {
       addIssue(ctx, {
         code: check.code,
         path,
+        rule: addressOf(ruleOfCode(check.code), self),
         expected: check.expected ?? type,
         got: jsTypeOf(value),
       });
@@ -486,6 +661,7 @@ async function walk(
     addIssue(ctx, {
       code: FS.EXPECTED_OBJECT,
       path,
+      rule: addressOf('type', self),
       expected: type ?? 'object',
       got: jsTypeOf(value),
     });
@@ -505,7 +681,13 @@ async function walkObject(
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     // A non-object always fails here — including at root. (Previously root
     // returned silently, letting an array/scalar resource pass unvalidated.)
-    addIssue(ctx, { code: FS.EXPECTED_OBJECT, path, expected: 'object', got: jsTypeOf(data) });
+    addIssue(ctx, {
+      code: FS.EXPECTED_OBJECT,
+      path,
+      rule: addressOf('type', typeNode(schemaSet)),
+      expected: 'object',
+      got: jsTypeOf(data),
+    });
     return;
   }
   const obj = data as Record<string, unknown>;
@@ -547,12 +729,17 @@ async function walkObject(
   // An object with any key (incl. a lone `resourceType`, or a `_field` shadow
   // carrying id/extension) is NOT empty — only a truly `{}` object is.
   if (Object.keys(obj).length === 0 && !atRoot) {
-    addIssue(ctx, { code: FS.UNEXPECTED_EMPTY_OBJECT, path, expected: 'non-empty object' });
+    addIssue(ctx, {
+      code: FS.UNEXPECTED_EMPTY_OBJECT,
+      path,
+      rule: addressOf('empty', typeNode(schemaSet)),
+      expected: 'non-empty object',
+    });
   }
 
   // Choice groups (value[x]): map parent → intersection of allowed variants.
   // Profile narrowing intersects; base widening is not allowed.
-  const choiceGroups = collectChoiceGroups(expanded);
+  const choiceGroups = collectChoiceGroups(ctx, expanded);
 
   // Excluded keys union across the SchemaSet — any node forbidding the key
   // makes it forbidden globally.
@@ -562,6 +749,15 @@ async function walkObject(
   // A choice parent (key in `choiceGroups`) is satisfied by ANY variant.
   const required = collectStrings(expanded, (o) => o.el.required);
   for (const r of required) {
+    // The rule is written wherever a schema lists `r` as required; it runs
+    // unless every one of those copies is skipped.
+    const rule = activeAddress(
+      ctx,
+      'required',
+      expanded.filter((o) => o.el.required?.includes(r)),
+      r,
+    );
+    if (!rule) continue;
     if (choiceGroups.has(r)) {
       // For a required choice parent, ANY declared variant present
       // satisfies the slot — even a narrowed-away one. Variant-not-allowed
@@ -569,12 +765,12 @@ async function walkObject(
       const allVariants = collectChoiceVariants(expanded, r);
       const present = allVariants.some((v) => v in obj || `_${v}` in obj);
       if (!present) {
-        addIssue(ctx, { code: FS.REQUIRED, path: [...path, r], expected: r });
+        addIssue(ctx, { code: FS.REQUIRED, path: [...path, r], rule, expected: r });
       }
       continue;
     }
     if (!(r in obj) && !(`_${r}` in obj)) {
-      addIssue(ctx, { code: FS.REQUIRED, path: [...path, r], expected: r });
+      addIssue(ctx, { code: FS.REQUIRED, path: [...path, r], rule, expected: r });
     }
   }
 
@@ -594,8 +790,17 @@ async function walkObject(
 
     // Excluded keys: emit fs207 but otherwise stop (don't descend further).
     if (excluded.has(baseKey)) {
-      addIssue(ctx, { code: FS.EXCLUDED_ELEMENT, path: [...path, key], got: key });
-      continue;
+      const rule = activeAddress(
+        ctx,
+        'excluded',
+        expanded.filter((o) => o.el.excluded?.includes(baseKey)),
+        baseKey,
+      );
+      // With the rule skipped the key is an ordinary element again.
+      if (rule) {
+        addIssue(ctx, { code: FS.EXCLUDED_ELEMENT, path: [...path, key], rule, got: key });
+        continue;
+      }
     }
 
     const childSchemas = findChildSchemas(expanded, baseKey);
@@ -625,6 +830,7 @@ async function walkObject(
             code: FS.MODIFIER_EXTENSION_NOT_UNDERSTOOD,
             severity: 'error',
             path: [...path, key, i],
+            rule: { rule: 'extension', key: url },
             expected: url,
           });
         }
@@ -638,6 +844,7 @@ async function walkObject(
         addIssue(ctx, {
           code: FS.INVALID_PRIMITIVE_EXTENSION,
           path: [...path, key],
+          rule: addressOf('primitive-extension', typeNode(childSchemas)),
           expected: 'primitive field',
           got: type,
         });
@@ -655,10 +862,13 @@ async function walkObject(
         for (const o of childSchemas) {
           const b = (o.el as { binding?: { strength?: string; valueSet?: string } }).binding;
           if (b?.strength === 'required' && b.valueSet) {
+            const rule = addressOf('binding', o);
+            if (ruleOff(ctx, rule)) continue;
             addIssue(ctx, {
               code: FS.INVALID_CODE_FOR_BINDING,
               path: [...path, baseKey],
               schema: o.source,
+              rule,
               expected: b.valueSet,
               got: 'extension-only',
             });
@@ -671,7 +881,13 @@ async function walkObject(
       // (id + extension[]). Extension's own elements are resolved via the
       // standard expandTypeSchemas path.
       const isArrayPrimitive = childSchemas.some((o) => o.el.array === true);
-      await validateShadowPayload(ctx, obj[key], [...path, key], isArrayPrimitive);
+      await validateShadowPayload(
+        ctx,
+        obj[key],
+        [...path, key],
+        isArrayPrimitive,
+        addressOf('primitive-extension', typeNode(childSchemas)),
+      );
       continue;
     }
 
@@ -723,6 +939,7 @@ function dataTypesOf(schemaSet: SchemaNode[]): Set<string> {
 // Bundle integrity + every entry's `fullUrl` must be an absolute URL (or a
 // `urn:` form). Runs once at the Bundle root.
 function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | number)[]): void {
+  if (ruleOff(ctx, { rule: 'bundle' })) return;
   checkBundleIntegrity(ctx, obj, path);
 
   const entries = Array.isArray(obj.entry) ? obj.entry : [];
@@ -751,11 +968,15 @@ function handleExtension(
   path: (string | number)[],
 ): SchemaNode[] {
   if (typeof obj.url !== 'string' || !obj.url.includes('://')) return expanded;
+  // The `extension` rule is addressed by the extension's url. Skipped: the
+  // definition is not looked up and only the base Extension shape is checked.
+  const rule: RuleAddress = { rule: 'extension', key: obj.url };
+  if (ruleOff(ctx, rule)) return expanded;
   const extSchema = ctx.resolve(obj.url);
   if (!extSchema) {
     // Opportunistic: definition not available → warn (not error) and leave the
     // content unvalidated. (Bare sub-extension names are excluded above.)
-    addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity: 'warning', path, got: obj.url });
+    addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity: 'warning', path, rule, got: obj.url });
     return expanded;
   }
   const chain: SchemaNode[] = [];
@@ -784,6 +1005,7 @@ async function validateShadowPayload(
   payload: unknown,
   path: (string | number)[],
   isArrayPrimitive: boolean,
+  rule: RuleAddress,
 ): Promise<void> {
   // Walking into the Element shape requires the Extension type to be
   // resolvable in ctx (R4 loaded). Otherwise shape-check only.
@@ -794,6 +1016,7 @@ async function validateShadowPayload(
       addIssue(ctx, {
         code: FS.INVALID_PRIMITIVE_EXTENSION,
         path,
+        rule,
         expected: 'array of Element|null',
         got: jsTypeOf(payload),
       });
@@ -806,6 +1029,7 @@ async function validateShadowPayload(
         addIssue(ctx, {
           code: FS.INVALID_PRIMITIVE_EXTENSION,
           path: [...path, i],
+          rule,
           expected: 'Element object or null',
           got: jsTypeOf(item),
         });
@@ -821,6 +1045,7 @@ async function validateShadowPayload(
     addIssue(ctx, {
       code: FS.INVALID_PRIMITIVE_EXTENSION,
       path,
+      rule,
       expected: 'Element object',
       got: jsTypeOf(payload),
     });
@@ -861,7 +1086,12 @@ function findChildSchemas(schemaSet: SchemaNode[], key: string): SchemaNode[] {
     // not a valid FHIR JSON field. Variants like `deceasedBoolean` carry
     // `choiceOf` and are real; the virtual parent has `choices` instead.
     if (Array.isArray(child.choices)) continue;
-    out.push({ el: child, source: o.source });
+    out.push({
+      el: child,
+      source: o.source,
+      declared: o.declared,
+      at: o.at ? `${o.at}.${key}` : key,
+    });
   }
   return out;
 }
@@ -886,7 +1116,13 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
     }
   }
   if (!cursor || typeof cursor !== 'object') return o;
-  return { el: cursor as FHIRSchemaElement, source: o.source };
+  // `[url, 'elements', 'item', 'elements', 'code']` → place `item.code`.
+  return {
+    el: cursor as FHIRSchemaElement,
+    source: o.source,
+    declared: schema.url,
+    at: segments.filter((_, i) => i % 2 === 1).join('.'),
+  };
 }
 
 function expandTypeSchemas(
@@ -905,6 +1141,7 @@ function expandTypeSchemas(
         code: FS.PROFILE_NOT_FOUND,
         path,
         schema: o.source,
+        rule: { rule: 'profile', key: type },
         expected: type,
       });
       continue;
@@ -938,11 +1175,15 @@ function collectChoiceVariants(schemaSet: SchemaNode[], parent: string): string[
   return [...out];
 }
 
-function collectChoiceGroups(schemaSet: SchemaNode[]): Map<string, string[]> {
+function collectChoiceGroups(ctx: Ctx, schemaSet: SchemaNode[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
+  const known = new Set<string>();
   for (const o of schemaSet) {
     for (const [name, el] of Object.entries(o.el.elements ?? {})) {
       if (Array.isArray(el.choices)) {
+        known.add(name);
+        // A skipped `choice` rule does not narrow the allowed variants.
+        if (ruleOff(ctx, addressOf('choice', o, name))) continue;
         const cur = out.get(name);
         if (cur === undefined) {
           out.set(name, [...el.choices]);
@@ -954,6 +1195,11 @@ function collectChoiceGroups(schemaSet: SchemaNode[]): Map<string, string[]> {
         }
       }
     }
+  }
+  // The group itself must survive a skip: it is what tells the walk that
+  // `value` is a choice parent and not a literal key.
+  for (const name of known) {
+    if (!out.has(name)) out.set(name, collectChoiceVariants(schemaSet, name));
   }
   return out;
 }
@@ -975,9 +1221,17 @@ function checkChoiceGroups(
     // Variants present but narrowed away by some node's choices list.
     for (const v of present) {
       if (!allowed.includes(v)) {
+        // Reported for the schema whose `choices` list leaves the variant out.
+        const narrowing = schemaSet.filter((o) => {
+          const choices = o.el.elements?.[parent]?.choices;
+          return Array.isArray(choices) && !choices.includes(v);
+        });
+        const rule = activeAddress(ctx, 'choice', narrowing, parent);
+        if (!rule) continue;
         addIssue(ctx, {
           code: FS.INVALID_CHOICE_TYPE,
           path: [...path, v],
+          rule,
           expected: allowed,
           got: v,
         });
@@ -987,9 +1241,13 @@ function checkChoiceGroups(
     // Multiple allowed variants simultaneously present.
     const allowedPresent = present.filter((v) => allowed.includes(v));
     if (allowedPresent.length > 1) {
+      const declaring = schemaSet.filter((o) => Array.isArray(o.el.elements?.[parent]?.choices));
+      const rule = activeAddress(ctx, 'choice', declaring, parent);
+      if (!rule) continue;
       addIssue(ctx, {
         code: FS.MULTIPLE_CHOICE_VALUES,
         path,
+        rule,
         expected: parent,
         got: allowedPresent,
       });
@@ -1019,6 +1277,10 @@ type Slicing = {
   rules?: string;
   ordered?: boolean;
   slices?: Record<string, SliceDef>;
+  // Merged view only: the schema node each slice (and the block itself) was
+  // taken from — the address of its rules.
+  origins?: Map<string, SchemaNode>;
+  declaredBy?: SchemaNode;
 };
 
 /**
@@ -1039,9 +1301,10 @@ function mergeSlicing(schemaSet: SchemaNode[]): Slicing | undefined {
   for (const o of schemaSet) {
     const s = (o.el as unknown as { slicing?: Slicing }).slicing;
     if (!s) continue;
-    if (!merged) merged = { slices: {} };
+    if (!merged) merged = { slices: {}, origins: new Map(), declaredBy: o };
     const target = merged.slices as Record<string, SliceDef>;
     for (const [name, def] of Object.entries(s.slices ?? {})) {
+      merged.origins?.set(name, o);
       const existing = target[name];
       if (existing && def.sliceIsConstraining === true) {
         target[name] = { ...existing, ...def };
@@ -1140,6 +1403,7 @@ async function walkArrayItems(
       addIssue(ctx, {
         code: FS.SLICE_NOT_MATCHED,
         path: [...path, i],
+        rule: addressOf('slicing', slicing.declaredBy),
         expected: 'one matching slice',
         got: matched,
       });
@@ -1153,13 +1417,24 @@ async function walkArrayItems(
       // closed-rule fs901 error.
       if (defaultSlice) {
         counts.set('@default', (counts.get('@default') ?? 0) + 1);
-        await walk(ctx, withSliceSchema(itemSchemas, defaultSlice.schema), item, [...path, i]);
+        await walk(
+          ctx,
+          withSliceSchema(
+            itemSchemas,
+            defaultSlice.schema,
+            slicing.origins?.get('@default'),
+            '@default',
+          ),
+          item,
+          [...path, i],
+        );
         continue;
       }
       if (slicing.rules === 'closed') {
         addIssue(ctx, {
           code: FS.SLICE_NOT_MATCHED,
           path: [...path, i],
+          rule: addressOf('slicing', slicing.declaredBy),
           expected: Object.keys(slicing.slices ?? {}),
         });
       }
@@ -1173,12 +1448,15 @@ async function walkArrayItems(
     const name = matched[0] as string;
     counts.set(name, (counts.get(name) ?? 0) + 1);
     const slice = (slicing.slices as Record<string, SliceDef>)[name];
+    const origin = slicing.origins?.get(name);
+    const sliceRule = addressOf('slicing', origin, undefined, name);
 
     // openAtEnd: a matched item appearing AFTER any unmatched one → fs904.
     if (slicing.rules === 'openAtEnd' && sawUnmatched) {
       addIssue(ctx, {
         code: FS.UNMATCHED_NOT_AT_END,
         path: [...path, i],
+        rule: sliceRule,
         expected: 'matched items before unmatched',
       });
     }
@@ -1192,6 +1470,7 @@ async function walkArrayItems(
         addIssue(ctx, {
           code: FS.SLICE_OUT_OF_ORDER,
           path: [...path, i],
+          rule: sliceRule,
           expected: { sliceOrder, after: sliceOrder[maxIdx] },
           got: name,
         });
@@ -1200,16 +1479,18 @@ async function walkArrayItems(
       }
     }
 
-    await walk(ctx, withSliceSchema(itemSchemas, slice.schema), item, [...path, i]);
+    await walk(ctx, withSliceSchema(itemSchemas, slice.schema, origin, name), item, [...path, i]);
   }
 
   // Per-slice cardinality
   for (const [name, slice] of Object.entries(slicing.slices ?? {})) {
     const count = counts.get(name) ?? 0;
+    const rule = addressOf('slicing', slicing.origins?.get(name), undefined, name);
     if (typeof slice.min === 'number' && count < slice.min) {
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,
+        rule,
         expected: { slice: name, min: slice.min },
         got: count,
       });
@@ -1218,6 +1499,7 @@ async function walkArrayItems(
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,
+        rule,
         expected: { slice: name, max: slice.max },
         got: count,
       });
@@ -1228,6 +1510,8 @@ async function walkArrayItems(
 function withSliceSchema(
   schemaSet: SchemaNode[],
   schema: FHIRSchemaElement | undefined,
+  origin: SchemaNode | undefined,
+  name: string,
 ): SchemaNode[] {
   if (!schema) return schemaSet;
   return [
@@ -1235,6 +1519,9 @@ function withSliceSchema(
     {
       el: stripArrayAndSlicing(schema),
       source: undefined,
+      // Rules inside a slice are addressed `<element>:<slice>…`.
+      declared: origin?.declared,
+      at: origin?.declared === undefined ? undefined : `${origin.at ?? ''}:${name}`,
     },
   ];
 }
@@ -1255,18 +1542,6 @@ function stripArrayAndSlicing(el: FHIRSchemaElement): FHIRSchemaElement {
  * One issue per failed constraint per node (union semantics — every
  * node's constraints apply).
  */
-/**
- * Constraint keys we DO NOT evaluate. These are FHIR baseline rules that
- * encode JSON-shape requirements already enforced syntactically by our
- * validator (e.g. fs202 empty composite). Evaluating them here causes
- * double-firing and depends on model-aware FHIRPath features (`children()`
- * etc.) that our minimal adapter does not provide. See DESIGN §6.1, §14.
- */
-const DROPPED_CONSTRAINTS = new Set<string>([
-  'ele-1', // "All FHIR elements must have a @value or children"
-  'ext-1', // "Must have either extensions or value[x], not both"
-]);
-
 // ─── bundle integrity ────────────────────────────────────────────────────
 
 /**
@@ -1459,9 +1734,11 @@ async function checkConstraints(
     const constraints = (o.el as { constraint?: Record<string, ConstraintDef> }).constraint;
     if (!constraints) continue;
     for (const [key, c] of Object.entries(constraints)) {
-      if (DROPPED_CONSTRAINTS.has(key)) continue;
       if (suppressed.has(key)) continue;
       if (!c?.expression) continue;
+      // `ele-1` / `ext-1` are skipped by DEFAULT_CONFIG (config.ts).
+      const rule = addressOf('constraint', o, undefined, key);
+      if (ruleOff(ctx, rule)) continue;
       let result: unknown[];
       try {
         // FHIR FHIRPath env vars: %resource (containing resource),
@@ -1485,6 +1762,7 @@ async function checkConstraints(
           severity: 'warning',
           path,
           schema: o.source,
+          rule,
           expected: key,
           message: `${key} was not evaluated: ${e instanceof Error ? e.message : String(e)}`,
         });
@@ -1498,6 +1776,7 @@ async function checkConstraints(
           severity: sev,
           path,
           schema: o.source,
+          rule,
           expected: key,
           message: c.human,
         });
@@ -1540,8 +1819,17 @@ async function checkReferenceTarget(
   const ref = obj.reference;
   if (typeof ref !== 'string') return;
 
+  // The rule is written on the element that holds the Reference (its `refers`).
+  // A skipped copy takes no part; with every copy skipped the resolver is not
+  // asked either.
+  const declaring = schemaSet.filter((o) => (o.el.refers ?? []).length > 0);
+  const active = declaring.filter((o) => !ruleOff(ctx, addressOf('reference', o)));
+  if (declaring.length > 0 ? active.length === 0 : !resolver) return;
+  const rule = addressOf('reference', active[0]);
+  if (active.length === 0 && ruleOff(ctx, rule)) return;
+
   // fs1001 — target type vs refers[]
-  const refers = collectRefers(schemaSet);
+  const refers = collectRefers(active);
   const targetType = parseReferenceType(ref);
   if (refers && targetType) {
     const allowed = refers.map(canonicalTail);
@@ -1554,6 +1842,7 @@ async function checkReferenceTarget(
       addIssue(ctx, {
         code: FS.INVALID_REFERENCE_TYPE,
         path: [...path, 'reference'],
+        rule,
         expected: allowed,
         got: targetType,
       });
@@ -1568,6 +1857,7 @@ async function checkReferenceTarget(
         code: FS.UNRESOLVED_REFERENCE,
         severity: 'warning',
         path: [...path, 'reference'],
+        rule,
         got: ref,
       });
     }
@@ -1610,6 +1900,8 @@ async function checkBindings(
     const b = (o.el as { binding?: { strength?: string; valueSet?: string } }).binding;
     if (!b?.valueSet || !b.strength) continue;
     if (b.strength === 'example') continue; // examples never validated
+    const rule = addressOf('binding', o);
+    if (ruleOff(ctx, rule)) continue; // before the terminology call
     const type = (o.el as { type?: string }).type;
     const raw = await engine.validateCode(b.valueSet, value, {
       type,
@@ -1628,6 +1920,7 @@ async function checkBindings(
         severity: 'error',
         path,
         schema: o.source,
+        rule,
         expected: result.displayMismatch.canonical,
         got: result.displayMismatch.provided,
       });
@@ -1640,6 +1933,7 @@ async function checkBindings(
         severity: 'error',
         path,
         schema: o.source,
+        rule,
         expected: b.valueSet,
         got: value,
       });
@@ -1649,6 +1943,7 @@ async function checkBindings(
         severity: 'warning',
         path,
         schema: o.source,
+        rule,
         expected: b.valueSet,
         got: value,
       });
@@ -1658,6 +1953,7 @@ async function checkBindings(
         severity: 'information',
         path,
         schema: o.source,
+        rule,
         expected: b.valueSet,
         got: value,
       });
@@ -1699,6 +1995,7 @@ function checkValueConstraints(
         code: FS.STRING_TOO_LONG,
         path,
         schema: o.source,
+        rule: addressOf('value-limit', o),
         expected: el.maxLength,
         got: value.length,
       });
@@ -1711,6 +2008,7 @@ function checkValueConstraints(
           code: FS.VALUE_BELOW_MINIMUM,
           path,
           schema: o.source,
+          rule: addressOf('value-limit', o),
           expected: el[k],
           got: value,
         });
@@ -1722,6 +2020,7 @@ function checkValueConstraints(
           code: FS.VALUE_ABOVE_MAXIMUM,
           path,
           schema: o.source,
+          rule: addressOf('value-limit', o),
           expected: el[k],
           got: value,
         });
@@ -1741,11 +2040,14 @@ function checkFixed(
   for (const o of schemaSet) {
     const f = (o.el as { fixed?: { type: string; value: unknown } }).fixed;
     if (!f) continue;
+    const rule = addressOf('fixed', o);
+    if (ruleOff(ctx, rule)) continue;
     if (!deepEqual(f.value, value)) {
       addIssue(ctx, {
         code: FS.FIXED_MISMATCH,
         path,
         schema: o.source,
+        rule,
         expected: f.value,
         got: value,
       });
@@ -1784,11 +2086,14 @@ function checkPatterns(
   for (const o of schemaSet) {
     const p = o.el.pattern;
     if (!p) continue;
+    const rule = addressOf('pattern', o);
+    if (ruleOff(ctx, rule)) continue;
     if (!matchPattern(p.value, value)) {
       addIssue(ctx, {
         code: FS.PATTERN_MISMATCH,
         path,
         schema: o.source,
+        rule,
         expected: p.value,
         got: value,
       });
@@ -1838,15 +2143,40 @@ function checkArrayCardinality(
   // Take the tightest bounds across schemaSet.
   let min = 0;
   let max = Number.POSITIVE_INFINITY;
+  let minBy: SchemaNode | undefined;
+  let maxBy: SchemaNode | undefined;
   for (const o of schemaSet) {
-    if (typeof o.el.min === 'number' && o.el.min > min) min = o.el.min;
-    if (typeof o.el.max === 'number' && o.el.max < max) max = o.el.max;
+    const hasMin = typeof o.el.min === 'number';
+    const hasMax = typeof o.el.max === 'number';
+    if (!hasMin && !hasMax) continue;
+    // A skipped bound does not take part in "tightest".
+    if (ruleOff(ctx, addressOf('cardinality', o))) continue;
+    if (hasMin && (o.el.min as number) > min) {
+      min = o.el.min as number;
+      minBy = o;
+    }
+    if (hasMax && (o.el.max as number) < max) {
+      max = o.el.max as number;
+      maxBy = o;
+    }
   }
   if (arr.length < min) {
-    addIssue(ctx, { code: FS.TOO_FEW, path, expected: min, got: arr.length });
+    addIssue(ctx, {
+      code: FS.TOO_FEW,
+      path,
+      rule: addressOf('cardinality', minBy),
+      expected: min,
+      got: arr.length,
+    });
   }
   if (arr.length > max) {
-    addIssue(ctx, { code: FS.TOO_MANY, path, expected: max, got: arr.length });
+    addIssue(ctx, {
+      code: FS.TOO_MANY,
+      path,
+      rule: addressOf('cardinality', maxBy),
+      expected: max,
+      got: arr.length,
+    });
   }
 }
 
