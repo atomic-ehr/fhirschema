@@ -210,3 +210,25 @@ describe('merge: a re-declared slice keeps the inherited match', () => {
     });
   });
 });
+
+describe('merge: required / excluded are unioned by default', () => {
+  // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  const base = { required: ['status'], excluded: ['a'], elements: { status: {} } } as any;
+  // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  const overlay = { required: ['code'], excluded: ['b'], elements: { code: {} } } as any;
+
+  it('without options', () => {
+    const merged = mergeFHIRSchema(base, overlay) as { required?: string[]; excluded?: string[] };
+    expect(merged.required).toEqual(['status', 'code']);
+    expect(merged.excluded).toEqual(['a', 'b']);
+  });
+
+  it('unionArrays: false lets the overlay arrays replace the base arrays', () => {
+    const merged = mergeFHIRSchema(base, overlay, { unionArrays: false }) as {
+      required?: string[];
+      excluded?: string[];
+    };
+    expect(merged.required).toEqual(['code']);
+    expect(merged.excluded).toEqual(['b']);
+  });
+});

@@ -1,9 +1,9 @@
 import type { FHIRSchema, FHIRSchemaElement } from './types';
 
 export interface FHIRSchemaMergeOptions {
-  // Union `required` / `excluded` arrays across the chain instead of letting the
-  // last overlay replace them. Needed for snapshot generation (a base requirement
-  // must survive a derived layer that does not restate it). Off by default.
+  // `required` / `excluded` are unioned: a requirement or prohibition of the base holds
+  // for everything derived from it (DESIGN §5.4), so a layer that does not restate it
+  // must not drop it. Pass `false` to let the overlay's arrays replace the base's.
   unionArrays?: boolean;
 }
 
@@ -97,7 +97,7 @@ export const mergeFHIRSchema = (
     (result as Record<string, unknown>).fhir = { ...baseFhir, ...overlayFhir };
   }
 
-  if (options.unionArrays) {
+  if (options.unionArrays !== false) {
     const unionArr = (a?: string[], b?: string[]): string[] | undefined =>
       a || b ? [...new Set([...(a || []), ...(b || [])])] : undefined;
     const required = unionArr(base.required, overlay.required);
@@ -109,16 +109,13 @@ export const mergeFHIRSchema = (
   return result;
 };
 
-// Fold a base→leaf list of schemas into one. `required` / `excluded` are unioned: a
-// requirement of the base holds for every schema derived from it. The header (url,
-// name, base, derivation, …) is the leaf's.
+// Fold a base→leaf list of schemas into one. The header (url, name, base, derivation, …)
+// is the leaf's.
 export function mergeFHIRSchemaChain(baseToLeaf: FHIRSchema[]): FHIRSchema {
   if (baseToLeaf.length === 0) {
     throw new Error('Cannot merge empty schema chain');
   }
-  return baseToLeaf.reduce(
-    (acc, schema) => mergeFHIRSchema(acc, schema, { unionArrays: true }) as FHIRSchema,
-  );
+  return baseToLeaf.reduce((acc, schema) => mergeFHIRSchema(acc, schema) as FHIRSchema);
 }
 
 export interface SnapshotSchemaContext {
