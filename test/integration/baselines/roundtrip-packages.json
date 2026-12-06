@@ -3,8 +3,8 @@
     "definitions": 651,
     "lostRows": 48,
     "extraRows": 54,
-    "fieldDifferences": 2612,
-    "detailDifferences": 2986,
+    "fieldDistance": 3092,
+    "detailDistance": 3454,
     "rowsDiffer": [
       "DiagnosticReport-geneticsAnalysis",
       "DiagnosticReport-geneticsReferences",
@@ -79,8 +79,10 @@
     ],
     "orderDiffers": [
       "bp",
+      "catalog",
       "cholesterol",
       "devicemetricobservation",
+      "elementdefinition-de",
       "ldlcholesterol",
       "triglyceride"
     ],
@@ -144,8 +146,8 @@
     "definitions": 67,
     "lostRows": 4,
     "extraRows": 13,
-    "fieldDifferences": 437,
-    "detailDifferences": 524,
+    "fieldDistance": 516,
+    "detailDistance": 599,
     "rowsDiffer": [
       "us-core-adi-documentreference",
       "us-core-condition-encounter-diagnosis",
@@ -186,8 +188,8 @@
     "definitions": 59,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDifferences": 351,
-    "detailDifferences": 387,
+    "fieldDistance": 382,
+    "detailDistance": 413,
     "rowsDiffer": [
       "us-core-condition-encounter-diagnosis",
       "us-core-condition-problems-health-concerns",
@@ -215,8 +217,8 @@
     "definitions": 53,
     "lostRows": 43,
     "extraRows": 14,
-    "fieldDifferences": 268,
-    "detailDifferences": 283,
+    "fieldDistance": 404,
+    "detailDistance": 432,
     "rowsDiffer": [
       "mcode-ALL-risk-assessment",
       "mcode-body-structure-identifier",
@@ -281,8 +283,8 @@
     "definitions": 14,
     "lostRows": 14,
     "extraRows": 13,
-    "fieldDifferences": 67,
-    "detailDifferences": 75,
+    "fieldDistance": 169,
+    "detailDistance": 183,
     "rowsDiffer": [
       "HRexWellknownDefinition",
       "hrex-organization",
@@ -315,14 +317,16 @@
     "definitions": 8,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDifferences": 61,
-    "detailDifferences": 61,
+    "fieldDistance": 87,
+    "detailDistance": 83,
     "rowsDiffer": [
       "cdex-sdc-questionnaireresponse",
       "cdex-task-attachment-request",
       "cdex-task-data-request"
     ],
-    "orderDiffers": [],
+    "orderDiffers": [
+      "cdex-task-data-request"
+    ],
     "notFixpoint": [
       "cdex-parameters-submit-attachment",
       "cdex-sdc-questionnaireresponse",

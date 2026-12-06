@@ -5,6 +5,7 @@ import {
   compareRows,
   differingDetails,
   differingFields,
+  distance,
   fromYamlRows,
   matchRows,
   orderIds,
@@ -180,16 +181,16 @@ describe('differingDetails — down to the leaves', () => {
 });
 
 describe('matchRows', () => {
-  it('pairs rows by id; reports missing, extra and order', () => {
+  it('pairs rows by id; reports the missing and the extra rows', () => {
     const r = matchRows(
       [
         ['T', { min: 0 }],
         ['T.a', { min: 1 }],
-        ['T.b', {}],
+        ['T.b', { max: '1' }],
       ],
       [
         ['T', { min: 0 }],
-        ['T.c', {}],
+        ['T.c', { short: 'c' }],
         ['T.a', { min: 2 }],
       ],
     );
@@ -197,31 +198,63 @@ describe('matchRows', () => {
       [{ min: 0 }, { min: 0 }],
       [{ min: 1 }, { min: 2 }],
     ]);
-    expect(r.missing).toEqual(['T.b']);
-    expect(r.extra).toEqual(['T.c']);
-    expect(r.sameOrder).toBe(false);
+    expect(r.missing).toEqual([['T.b', { max: '1' }]]);
+    expect(r.extra).toEqual([['T.c', { short: 'c' }]]);
   });
 
-  it('the same rows in another order: nothing missing, order differs', () => {
+  it('sameOrder is about the paired rows only: a missing or extra row does not change it', () => {
     const a: Array<[string, object]> = [
       ['T', {}],
       ['T.a', {}],
       ['T.b', {}],
     ];
-    const r = matchRows(a as never, [a[0], a[2], a[1]] as never);
-    expect([r.missing, r.extra, r.sameOrder]).toEqual([[], [], false]);
     expect(matchRows(a as never, a as never).sameOrder).toBe(true);
+    expect(matchRows(a as never, [a[0], a[2], a[1]] as never).sameOrder).toBe(false);
+    // T.a is missing, the rest is in order.
+    expect(matchRows(a as never, [a[0], a[2]] as never).sameOrder).toBe(true);
+    // An extra row in the middle, the rest is in order.
+    expect(matchRows(a as never, [a[0], ['T.x', {}], a[1], a[2]] as never).sameOrder).toBe(true);
+    // T.a is missing AND the rest is out of order.
+    expect(matchRows(a as never, [a[2], a[0]] as never).sameOrder).toBe(false);
   });
 
   it('a repeated id is paired once; the second copy is extra', () => {
     const r = matchRows(
       [['T.a', {}]],
       [
-        ['T.a', {}],
-        ['T.a', {}],
+        ['T.a', { min: 1 }],
+        ['T.a', { min: 2 }],
       ],
     );
-    expect([r.matched.length, r.missing, r.extra]).toEqual([1, [], ['T.a']]);
+    expect([r.matched.length, r.missing, r.extra]).toEqual([1, [], [['T.a', { min: 2 }]]]);
+  });
+});
+
+describe('distance — shrinks only when the lists get closer', () => {
+  const row = { min: 1, max: '1', binding: { strength: 'required', valueSet: 'v' } };
+
+  it('equal rows: zero', () => {
+    expect(distance([[row, row]], [])).toEqual({ fields: 0, details: 0 });
+  });
+
+  it('a row that is not there counts everything it carries, plus one', () => {
+    expect(distance([], [['T.a', row]])).toEqual({ fields: 4, details: 5 });
+    expect(distance([], [['T.a', {}]])).toEqual({ fields: 1, details: 1 });
+  });
+
+  it('a row that comes back with one wrong field is closer than a missing row', () => {
+    const wrong = distance([[row, { ...row, min: 0 }]], []);
+    const lost = distance([], [['T.a', row]]);
+    expect(wrong).toEqual({ fields: 1, details: 1 });
+    expect(wrong.fields).toBeLessThan(lost.fields);
+    expect(wrong.details).toBeLessThan(lost.details);
+  });
+
+  it('even a row that comes back with nothing right is not farther than a missing row', () => {
+    const empty = distance([[row, {}]], []);
+    const lost = distance([], [['T.a', row]]);
+    expect(empty.fields).toBeLessThan(lost.fields);
+    expect(empty.details).toBeLessThan(lost.details);
   });
 });
 

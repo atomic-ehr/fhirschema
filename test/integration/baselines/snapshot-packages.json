@@ -1,10 +1,10 @@
 {
   "hl7.fhir.r4.core@4.0.1": {
     "definitions": 653,
-    "missingRows": 48,
+    "missingRows": 142,
     "extraRows": 15,
-    "fieldDifferences": 17533,
-    "detailDifferences": 91736,
+    "fieldDistance": 18515,
+    "detailDistance": 93498,
     "notGenerated": [
       "Definition: StructureDefinition Definition has no differential.element",
       "Event: StructureDefinition Event has no differential.element",
@@ -41,6 +41,7 @@
       "bp",
       "cdshooksguidanceresponse",
       "devicemetricobservation",
+      "familymemberhistory-genetic",
       "hdlcholesterol",
       "ldlcholesterol",
       "triglyceride"
@@ -51,8 +52,8 @@
     "definitions": 67,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDifferences": 4609,
-    "detailDifferences": 23623,
+    "fieldDistance": 4609,
+    "detailDistance": 23623,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -70,8 +71,8 @@
     "definitions": 59,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDifferences": 3944,
-    "detailDifferences": 20745,
+    "fieldDistance": 3944,
+    "detailDistance": 20745,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -89,8 +90,8 @@
     "definitions": 53,
     "missingRows": 8,
     "extraRows": 0,
-    "fieldDifferences": 3895,
-    "detailDifferences": 20323,
+    "fieldDistance": 3949,
+    "detailDistance": 20421,
     "notGenerated": [],
     "rowsDiffer": [
       "mcode-radiotherapy-modality-and-technique"
@@ -106,29 +107,32 @@
     "definitions": 14,
     "missingRows": 14,
     "extraRows": 30,
-    "fieldDifferences": 695,
-    "detailDifferences": 3980,
+    "fieldDistance": 945,
+    "detailDistance": 4320,
     "notGenerated": [],
     "rowsDiffer": [
       "HRexWellknownDefinition",
       "hrex-organization",
       "hrex-parameters-member-match-out"
     ],
-    "orderDiffers": [],
+    "orderDiffers": [
+      "hrex-parameters-member-match-out"
+    ],
     "repeatedIds": []
   },
   "hl7.fhir.us.davinci-cdex@2.1.0": {
     "definitions": 8,
     "missingRows": 7,
     "extraRows": 0,
-    "fieldDifferences": 835,
-    "detailDifferences": 4810,
+    "fieldDistance": 878,
+    "detailDistance": 4893,
     "notGenerated": [],
     "rowsDiffer": [
       "cdex-task-data-request"
     ],
     "orderDiffers": [
-      "cdex-task-attachment-request"
+      "cdex-task-attachment-request",
+      "cdex-task-data-request"
     ],
     "repeatedIds": []
   }

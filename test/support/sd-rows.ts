@@ -161,32 +161,64 @@ export function differingDetails(a: Fields, b: Fields): string[] {
 
 /**
  * Pair the rows of two lists by id. Rows with the same id are paired in order, so a
- * repeated id on one side only shows up as missing / extra.
+ * repeated id on one side only shows up as missing / extra. `sameOrder` is about the
+ * paired rows alone: do they come in the same relative order on both sides.
  */
 export function matchRows(
   expected: IdRow[],
   actual: IdRow[],
-): { matched: Array<[Fields, Fields]>; missing: string[]; extra: string[]; sameOrder: boolean } {
-  const queues = new Map<string, Fields[]>();
-  for (const [id, fields] of actual) {
+): {
+  matched: Array<[Fields, Fields]>;
+  missing: IdRow[];
+  extra: IdRow[];
+  sameOrder: boolean;
+} {
+  const queues = new Map<string, number[]>();
+  actual.forEach(([id], index) => {
     const queue = queues.get(id);
-    if (queue) queue.push(fields);
-    else queues.set(id, [fields]);
-  }
+    if (queue) queue.push(index);
+    else queues.set(id, [index]);
+  });
   const matched: Array<[Fields, Fields]> = [];
-  const missing: string[] = [];
-  for (const [id, fields] of expected) {
-    const got = queues.get(id)?.shift();
-    if (got) matched.push([fields, got]);
-    else missing.push(id);
+  const missing: IdRow[] = [];
+  let sameOrder = true;
+  let last = -1;
+  for (const row of expected) {
+    const index = queues.get(row[0])?.shift();
+    if (index === undefined) {
+      missing.push(row);
+      continue;
+    }
+    matched.push([row[1], (actual[index] as IdRow)[1]]);
+    if (index < last) sameOrder = false;
+    last = Math.max(last, index);
   }
-  const extra: string[] = [];
-  for (const [id, queue] of queues) for (const _ of queue) extra.push(id);
-  const sameOrder =
-    missing.length === 0 &&
-    extra.length === 0 &&
-    expected.every(([id], i) => actual[i]?.[0] === id);
+  const left = new Set([...queues.values()].flat());
+  const extra = actual.filter((_, index) => left.has(index));
   return { matched, missing, extra, sameOrder };
+}
+
+/**
+ * How far two row lists are apart, as two counts that only shrink when the lists get
+ * closer: `fields` counts a field once, `details` goes down to the leaves. A missing or
+ * an extra row counts everything it carries, plus one for the row itself — so a row
+ * that comes back with a wrong field is still closer than a row that is not there.
+ */
+export function distance(
+  matched: Array<[Fields, Fields]>,
+  unmatched: IdRow[],
+): { fields: number; details: number } {
+  let fields = 0;
+  let details = 0;
+  for (const [a, b] of matched) {
+    fields += differingFields(a, b).length;
+    details += differingDetails(a, b).length;
+  }
+  for (const [, row] of unmatched) {
+    fields += 1 + differingFields(row, {}).length;
+    details += 1 + differingDetails(row, {}).length;
+  }
+  return { fields, details };
 }
 
 // Is every field of `expected` in `actual` with the same value? (`actual` may have more.)

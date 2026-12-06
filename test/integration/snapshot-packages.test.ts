@@ -4,7 +4,10 @@
 // generateSnapshot() builds one from the differential and the base chain, and the rows
 // are compared with the shipped snapshot by slice-aware id. The result is compared with
 // test/integration/baselines/snapshot-packages.json: per package, WHICH definitions do
-// not get the shipped rows or the shipped order, and how many rows / fields differ.
+// not get the shipped rows or the shipped order, and how far the rows are apart in total
+// (`fieldDistance` counts a field once, `detailDistance` goes down to the leaves; a
+// missing or an extra row counts everything it carries). Every number and every list
+// only shrinks when the generated snapshots get closer to the shipped ones.
 //
 // The baseline is the state of the converter, not a target. A change that moves it —
 // in either direction — fails the test until the file is regenerated:
@@ -29,8 +32,7 @@ import {
 } from '../support/packages';
 import {
   DOCUMENTATION,
-  differingDetails,
-  differingFields,
+  distance,
   matchRows,
   SNAPSHOT_BOOKKEEPING,
   same,
@@ -68,8 +70,8 @@ describe('snapshot through FHIRSchema on packages', () => {
         const readsShippedSnapshot: string[] = [];
         let missingRows = 0;
         let extraRows = 0;
-        let fieldDifferences = 0;
-        let detailDifferences = 0;
+        let fieldDistance = 0;
+        let detailDistance = 0;
 
         for (const sd of sds) {
           const name = names.get(sd) as string;
@@ -78,6 +80,12 @@ describe('snapshot through FHIRSchema on packages', () => {
             generated = await generateSnapshot(sd, { resolver });
           } catch (error) {
             notGenerated.push(`${name}: ${(error as Error).message.replace(sd.url, name)}`);
+            // Nothing was produced: every shipped row is missing.
+            const shippedRows = toIdRows(sd.snapshot?.element ?? [], NOT_COMPARED);
+            missingRows += shippedRows.length;
+            const apart = distance([], shippedRows);
+            fieldDistance += apart.fields;
+            detailDistance += apart.details;
             continue;
           }
           const rows = toIdRows(generated.snapshot?.element ?? [], NOT_COMPARED);
@@ -86,11 +94,10 @@ describe('snapshot through FHIRSchema on packages', () => {
           missingRows += missing.length;
           extraRows += extra.length;
           if (missing.length > 0 || extra.length > 0) rowsDiffer.push(name);
-          else if (!sameOrder) orderDiffers.push(name);
-          for (const [a, b] of matched) {
-            fieldDifferences += differingFields(a, b).length;
-            detailDifferences += differingDetails(a, b).length;
-          }
+          if (!sameOrder) orderDiffers.push(name);
+          const apart = distance(matched, [...missing, ...extra]);
+          fieldDistance += apart.fields;
+          detailDistance += apart.details;
 
           const ids = rows.map(([id]) => id);
           if (new Set(ids).size !== ids.length) repeatedIds.push(name);
@@ -110,8 +117,8 @@ describe('snapshot through FHIRSchema on packages', () => {
           definitions: sds.length,
           missingRows,
           extraRows,
-          fieldDifferences,
-          detailDifferences,
+          fieldDistance,
+          detailDistance,
           notGenerated: notGenerated.sort(),
           rowsDiffer: rowsDiffer.sort(),
           orderDiffers: orderDiffers.sort(),

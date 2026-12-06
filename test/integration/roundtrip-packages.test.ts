@@ -3,8 +3,10 @@
 // Every StructureDefinition of six packages goes through the roundtrip. The result is
 // compared with test/integration/baselines/roundtrip-packages.json: per package, WHICH
 // definitions do not come back with the same rows, the same order, as a fixpoint, and
-// how many rows / fields differ in total (`fieldDifferences` counts a field once;
-// `detailDifferences` looks inside it — `binding.description`, `constraint[key]`).
+// how far the rows are apart in total (`fieldDistance` counts a field once,
+// `detailDistance` goes down to the leaves — `binding.description`; a lost or an extra
+// row counts everything it carries). Every number and every list only shrinks when the
+// converter gets closer to the source.
 //
 // The baseline is the state of the converter, not a target. A change that moves it —
 // in either direction — fails the test until the file is regenerated:
@@ -25,8 +27,7 @@ import {
 } from '../support/packages';
 import {
   DOCUMENTATION,
-  differingDetails,
-  differingFields,
+  distance,
   matchRows,
   same,
   toIdRows,
@@ -52,8 +53,8 @@ describe('SD → FHIRSchema → SD on packages', () => {
         const notStable: string[] = [];
         let lostRows = 0;
         let extraRows = 0;
-        let fieldDifferences = 0;
-        let detailDifferences = 0;
+        let fieldDistance = 0;
+        let detailDistance = 0;
 
         for (const sd of sds) {
           const name = names.get(sd) as string;
@@ -68,11 +69,10 @@ describe('SD → FHIRSchema → SD on packages', () => {
             lostRows += missing.length;
             extraRows += extra.length;
             if (missing.length > 0 || extra.length > 0) rowsDiffer.push(name);
-            else if (!sameOrder) orderDiffers.push(name);
-            for (const [a, b] of matched) {
-              fieldDifferences += differingFields(a, b).length;
-              detailDifferences += differingDetails(a, b).length;
-            }
+            if (!sameOrder) orderDiffers.push(name);
+            const apart = distance(matched, [...missing, ...extra]);
+            fieldDistance += apart.fields;
+            detailDistance += apart.details;
 
             if (!same(withoutIndex(schema), withoutIndex(again))) notFixpoint.push(name);
             const second = toIdRows(toStructureDefinition(again).differential?.element ?? []);
@@ -89,8 +89,8 @@ describe('SD → FHIRSchema → SD on packages', () => {
           definitions: sds.length,
           lostRows,
           extraRows,
-          fieldDifferences,
-          detailDifferences,
+          fieldDistance,
+          detailDistance,
           rowsDiffer: rowsDiffer.sort(),
           orderDiffers: orderDiffers.sort(),
           notFixpoint: notFixpoint.sort(),
