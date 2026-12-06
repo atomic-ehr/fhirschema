@@ -160,3 +160,53 @@ describe('merge: a re-declared slicing block inherits what it does not restate',
     expect(slicing.discriminator).toEqual([{ type: 'pattern', path: 'code' }]);
   });
 });
+
+// translate() computes a slice's `match` from the layer's own rows; it is `{}` when the
+// layer constrains an inherited slice without restating the discriminator values.
+describe('merge: a re-declared slice keeps the inherited match', () => {
+  const inherited = {
+    elements: {
+      category: {
+        array: true,
+        slicing: {
+          discriminator: [{ type: 'pattern', path: '$this' }],
+          slices: { lab: { match: { coding: [{ code: 'lab' }] }, min: 0 } },
+        },
+      },
+    },
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  } as any;
+
+  const redeclare = (slice: Record<string, unknown>) =>
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    ({ elements: { category: { slicing: { slices: { lab: slice } } } } }) as any;
+
+  // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  const labOf = (merged: any) => merged.elements.category.slicing.slices.lab;
+
+  it('an empty overlay match does not erase it; the overlay cardinality wins', () => {
+    const merged = mergeFHIRSchema(inherited, redeclare({ match: {}, min: 1, max: 1 }));
+    expect(labOf(merged)).toMatchObject({ match: { coding: [{ code: 'lab' }] }, min: 1, max: 1 });
+  });
+
+  it('the same holds when the slice schema carries sliceIsConstraining', () => {
+    const merged = mergeFHIRSchema(
+      inherited,
+      redeclare({ match: {}, max: 0, schema: { sliceIsConstraining: true } }),
+    );
+    expect(labOf(merged)).toMatchObject({ match: { coding: [{ code: 'lab' }] }, max: 0 });
+  });
+
+  it('a non-empty overlay match replaces it', () => {
+    const merged = mergeFHIRSchema(inherited, redeclare({ match: { coding: [{ code: 'x' }] } }));
+    expect(labOf(merged).match).toEqual({ coding: [{ code: 'x' }] });
+  });
+
+  it('does not modify the inherited slice', () => {
+    mergeFHIRSchema(inherited, redeclare({ match: {}, min: 1 }));
+    expect(inherited.elements.category.slicing.slices.lab).toEqual({
+      match: { coding: [{ code: 'lab' }] },
+      min: 0,
+    });
+  });
+});

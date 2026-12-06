@@ -10,6 +10,37 @@ export interface FHIRSchemaMergeOptions {
 type FHIRSchemaNode = Pick<FHIRSchemaElement, 'elements' | 'slicing' | 'required' | 'excluded'> &
   Partial<Pick<FHIRSchema, 'name' | 'base' | 'url'>>;
 
+const isEmptyMatch = (match: unknown): boolean =>
+  match === undefined ||
+  (typeof match === 'object' && match !== null && Object.keys(match).length === 0);
+
+// Slices are merged by name. A slice the derived layer re-declares under an inherited
+// name constrains that inherited slice (FHIR: same sliceName, with or without
+// `sliceIsConstraining`), so the entry is merged field by field. `match` is computed by
+// translate() from the layer's own rows and is `{}` when the layer does not restate the
+// discriminator values: an empty match never replaces an inherited one.
+function mergeSlices(
+  base: Record<string, unknown> | undefined,
+  overlay: Record<string, unknown> | undefined,
+  options: FHIRSchemaMergeOptions,
+): Record<string, unknown> | undefined {
+  const names = [...new Set([...Object.keys(base ?? {}), ...Object.keys(overlay ?? {})])];
+  if (names.length === 0) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const name of names) {
+    const a = base?.[name] as (FHIRSchemaNode & { match?: unknown }) | undefined;
+    const b = overlay?.[name] as (FHIRSchemaNode & { match?: unknown }) | undefined;
+    const merged = mergeFHIRSchema(a, b, options) as
+      | (FHIRSchemaNode & { match?: unknown })
+      | undefined;
+    if (merged && a && b && isEmptyMatch(b.match) && !isEmptyMatch(a.match)) {
+      merged.match = a.match;
+    }
+    out[name] = merged;
+  }
+  return out;
+}
+
 // Overlay-merge two FHIRSchema nodes: a `base` and an `overlay` that constrains it.
 // This is the "smart merge" at the heart of snapshot generation — folding a
 // base→leaf profile chain into one effective schema. Overlay scalar fields win;
@@ -37,7 +68,7 @@ export const mergeFHIRSchema = (
   };
 
   const elements = deepMerge(base.elements, overlay.elements);
-  const slices = deepMerge(base.slicing?.slices, overlay.slicing?.slices);
+  const slices = mergeSlices(base.slicing?.slices, overlay.slicing?.slices, options);
 
   // Constraints are keyed invariants: a derived layer adds or overrides single keys, it
   // does not withdraw the ones it inherits (Consent keeps DomainResource's dom-2 … dom-6).
