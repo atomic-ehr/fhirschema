@@ -17,6 +17,7 @@ import type { StructureDefinition, StructureDefinitionElement } from '../src/con
 import {
   DOC_FIELDS,
   TARGETS,
+  selectedTargets,
   Tally,
   buildResolver,
   deepEqual,
@@ -117,6 +118,7 @@ async function measure(
   elementCauses: Tally;
   fieldCauses: Tally;
   missingConstraintKeys: Tally;
+  extraConstraintKeys: Tally;
   failures: string[];
   worst: Array<{ url: string; missing: number; extra: number }>;
 }> {
@@ -158,6 +160,7 @@ async function measure(
   const elementCauses = new Tally();
   const fieldCauses = new Tally();
   const missingConstraintKeys = new Tally();
+  const extraConstraintKeys = new Tally();
   const failures: string[] = [];
   const worst: Array<{ url: string; missing: number; extra: number }> = [];
 
@@ -287,6 +290,16 @@ async function measure(
           );
         }
       }
+      // …and the reverse: keys the generated row has and the official row does not.
+      const officialKeys = new Set((official[i].constraint ?? []).map((c) => c.key));
+      for (const c of gen.constraint ?? []) {
+        if (!officialKeys.has(c.key)) {
+          extraConstraintKeys.add(
+            `${c.key}${official[i].path.includes('.') ? '' : ' (root row)'}`,
+            `${sd.url} @ ${id}`,
+          );
+        }
+      }
       const a = fieldsOf(official[i]);
       const b = fieldsOf(gen);
       let rowSemantic = 0;
@@ -335,6 +348,7 @@ async function measure(
     elementCauses,
     fieldCauses,
     missingConstraintKeys,
+    extraConstraintKeys,
     failures,
     worst: worst.slice(0, 10),
   };
@@ -355,7 +369,7 @@ const onlyIndex = args.indexOf('--only');
 const only = onlyIndex >= 0 ? args[onlyIndex + 1] : undefined;
 const report: Record<string, unknown> = {};
 
-for (const target of TARGETS) {
+for (const target of selectedTargets()) {
   const name = refName(target.target);
   if (only && !name.startsWith(only)) continue;
   const absent = [target.target, ...target.deps].filter((ref) => !hasPackage(ref));
@@ -377,11 +391,18 @@ for (const target of TARGETS) {
       20,
       samples,
     );
+    printTally(
+      'constraint keys present on the generated row and absent on the official row:',
+      result.extraConstraintKeys,
+      20,
+      samples,
+    );
     report[`${name} [${mode}]`] = {
       totals: result.totals,
       elementCauses: result.elementCauses.sorted(),
       fieldCauses: result.fieldCauses.sorted(),
       missingConstraintKeys: result.missingConstraintKeys.sorted(),
+      extraConstraintKeys: result.extraConstraintKeys.sorted(),
       failures: result.failures,
       worst: result.worst,
     };

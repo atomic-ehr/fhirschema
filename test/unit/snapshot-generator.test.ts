@@ -335,6 +335,55 @@ describe('Snapshot generation via FHIRSchema merge', () => {
     expect(paths.has('MetadataResource.version')).toBe(true);
   });
 
+  it('does not merge an implemented interface into a concrete resource', async () => {
+    const domain = createSD({
+      url: 'http://example.org/fhir/StructureDefinition/DomainResource',
+      name: 'DomainResource',
+      type: 'DomainResource',
+      elements: [{ path: 'DomainResource.text', type: [{ code: 'Narrative' }] }],
+    });
+    const iface = createSD({
+      url: 'http://example.org/fhir/StructureDefinition/MetadataResource',
+      name: 'MetadataResource',
+      type: 'MetadataResource',
+      baseDefinition: domain.url,
+      derivation: 'specialization',
+      extension: [
+        {
+          url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-interface',
+          valueBoolean: true,
+        },
+      ],
+      elements: [
+        { path: 'MetadataResource.approvalDate', type: [{ code: 'date' }] },
+        { path: 'MetadataResource.topic', max: '*', type: [{ code: 'CodeableConcept' }] },
+      ],
+    });
+    // Implements the interface but declares only the elements it actually has.
+    const concrete = createSD({
+      url: 'http://example.org/fhir/StructureDefinition/NamingSystem',
+      name: 'NamingSystem',
+      type: 'NamingSystem',
+      baseDefinition: domain.url,
+      derivation: 'specialization',
+      extension: [
+        {
+          url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-implements',
+          valueCanonical: iface.url,
+        },
+      ],
+      elements: [{ path: 'NamingSystem.approvalDate', type: [{ code: 'date' }] }],
+    });
+
+    const snapshot = await generateSnapshot(concrete, {
+      resolver: { [domain.url]: domain, [iface.url]: iface },
+    });
+    const paths = (snapshot.snapshot?.element || []).map((e) => e.path);
+    expect(paths).toContain('NamingSystem.approvalDate');
+    expect(paths).toContain('NamingSystem.text');
+    expect(paths.some((p) => p.endsWith('.topic'))).toBe(false);
+  });
+
   it('expands BackboneElement inherited children for nested backbone nodes (DeviceDefinition-style)', async () => {
     const element = createSD({
       url: 'http://hl7.org/fhir/StructureDefinition/Element',

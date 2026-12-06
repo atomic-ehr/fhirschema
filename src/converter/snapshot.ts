@@ -37,6 +37,7 @@ export interface SnapshotGenerationOptions {
 }
 
 const SD_IMPLEMENTS_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-implements';
+const SD_INTERFACE_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-interface';
 
 const TYPE_TO_SUFFIX: Record<string, string> = {
   base64Binary: 'Base64Binary',
@@ -125,7 +126,16 @@ function ensureDifferential(sd: StructureDefinition): StructureDefinition {
   throw new Error(`StructureDefinition ${sd.url || sd.name} has no differential.element`);
 }
 
+// `structuredefinition-implements` is followed only from an SD that is itself an
+// interface (MetadataResource implements CanonicalResource: its snapshot lists the
+// CanonicalResource elements). A concrete resource that implements an interface declares
+// the elements it has in its own differential; merging the interface in would add the
+// ones it deliberately leaves out (R5: 54 such rows, e.g. `topic` on 10 resources).
 function getImplementedCanonicals(sd: StructureDefinition): string[] {
+  const isInterface = (sd.extension || []).some(
+    (ext) => ext.url === SD_INTERFACE_URL && ext.valueBoolean === true,
+  );
+  if (!isInterface) return [];
   const canonicalValues = (sd.extension || [])
     .filter((ext) => ext.url === SD_IMPLEMENTS_URL)
     .map((ext) => ext.valueCanonical || ext.valueUri)

@@ -7,7 +7,7 @@ import { toStructureDefinition, translate } from '../src/index';
 import type { StructureDefinition, StructureDefinitionElement } from '../src/converter/types';
 import {
   DOC_FIELDS,
-  TARGETS,
+  selectedTargets,
   Tally,
   deepEqual,
   hasPackage,
@@ -482,7 +482,7 @@ const onlyIndex = args.indexOf('--only');
 const only = onlyIndex >= 0 ? args[onlyIndex + 1] : undefined;
 const report: Record<string, unknown> = {};
 
-for (const { target } of TARGETS) {
+for (const { target } of selectedTargets()) {
   const name = refName(target);
   if (only && !name.startsWith(only)) continue;
   if (!hasPackage(target)) {

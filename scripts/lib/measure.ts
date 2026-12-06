@@ -33,6 +33,20 @@ export const TARGETS: Array<{ target: PackageRef; deps: PackageRef[] }> = [
   { target: CDEX, deps: [R4, US_CORE_8, HREX, SDC, R5] },
 ];
 
+// Measured only with `--extra`. They are not part of the tables in
+// docs/converter-status.md §2–§4, which were taken on TARGETS.
+export const R4B: PackageRef = { id: 'hl7.fhir.r4b.core', version: '4.3.0' };
+export const R6: PackageRef = { id: 'hl7.fhir.r6.core', version: '6.0.0-ballot4' };
+export const EXTRA_TARGETS: Array<{ target: PackageRef; deps: PackageRef[] }> = [
+  { target: R4B, deps: [] },
+  { target: R5, deps: [] },
+  { target: R6, deps: [] },
+];
+
+export function selectedTargets(argv: string[] = Bun.argv): typeof TARGETS {
+  return argv.includes('--extra') ? [...TARGETS, ...EXTRA_TARGETS] : TARGETS;
+}
+
 export const refName = (ref: PackageRef): string => `${ref.id}@${ref.version}`;
 
 export function packagePath(ref: PackageRef): string {

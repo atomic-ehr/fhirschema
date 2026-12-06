@@ -17,7 +17,7 @@ import type {
   StructureDefinitionElement,
 } from '../src/converter/types';
 import {
-  TARGETS,
+  selectedTargets,
   buildResolver,
   deepEqual,
   hasPackage,
@@ -262,7 +262,7 @@ function reverseCases(elements: Node | undefined, excluded: string[] | undefined
 const instrumented = await loadInstrumented();
 const report: Record<string, unknown> = {};
 
-for (const target of TARGETS) {
+for (const target of selectedTargets()) {
   const name = refName(target.target);
   if ([target.target, ...target.deps].some((ref) => !hasPackage(ref))) {
     console.log(`\n=== ${name}: skipped (package not in .cache/ig-packages)`);

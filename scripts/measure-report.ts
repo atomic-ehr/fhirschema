@@ -219,6 +219,7 @@ if (snapshotPath) {
   table('Snapshot: rows missing / extra by slice-aware id, by cause', report, defaults, 'elementCauses', SNAPSHOT_ROWS, () => true);
   table('Snapshot: semantic field differences on rows matched by id, by cause', report, defaults, 'fieldCauses', SNAPSHOT_FIELDS, semantic);
   table('Snapshot: constraint keys on the official row that the generated row lacks', report, defaults, 'missingConstraintKeys', [], () => true, 14);
+  table('Snapshot: constraint keys on the generated row that the official row lacks', report, defaults, 'extraConstraintKeys', [], () => true, 14);
   table('Snapshot: bookkeeping + documentation fields, default mode', report, defaults, 'fieldCauses', [
     ['`base` absent', /bookkeeping \| base lost/],
     ['`isModifier` absent', /bookkeeping \| isModifier lost/],
