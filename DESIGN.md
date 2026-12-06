@@ -194,7 +194,7 @@ function translate(sd):
 | `type[0].targetProfile` | `refers: [canonical, ...]` | Reference targets |
 | `pattern[X]` | `pattern: { type: 'X', value }` | type prefix dropped |
 | `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
-| `binding` | `binding: { strength, valueSet, bindingName? }` | |
+| `binding` | `binding: { strength, valueSet?, bindingName? }` | kept as the row states it: a profile may state the strength alone, leaving the value set to its base (§5.9) |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
 | `contentReference: "#X.y"` | `elementReference: ["X","elements","y"]` | |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
@@ -239,6 +239,17 @@ Two details of the expansion:
 
 Slicing on an array element is normalised into a structured `slicing` block
 on that element. See §10.
+
+Two pieces are written in separate rows and may be in separate definitions: the
+`slicing` row (discriminator, rules) and the slice rows.
+
+- A `slicing` row is kept even when no slice follows in the same differential
+  — a profile of this one may add the slices. Not on an extension slot: its
+  slices are recognised by url whatever the block says.
+- A slice's `match` is computed from the discriminator and the fixed / pattern
+  values the slice states. When the `slicing` row is in a base definition the
+  translator cannot do that and writes `match: {}`; it is completed along the
+  base chain (§5.9).
 
 ### 3.8 Extensions
 
@@ -600,7 +611,7 @@ When multiple overlays describe the same scope:
 | `max` (cardinality) | minimum | the strictest maximum wins |
 | `type` | first declared | type can be narrowed but not widened; we accept any declaration |
 | `pattern` | all must match | every overlay's pattern must hold |
-| `binding` | each is checked | a binding a profile restates is a rule of its own: both value sets are asked, both report, each at the severity of its strength (`example` is never checked) |
+| `binding` | each is checked | a binding a profile restates is a rule of its own: both value sets are asked, both report, each at the severity of its strength (`example` is never checked). A binding that states only a strength is completed first (§5.9) |
 
 If the union/intersection is *empty* (e.g. `min: 5` ∩ `max: 3`) the schema
 itself is contradictory — we still report data violations against both
@@ -731,6 +742,46 @@ Decisions:
 - At most 8 paths are listed; `schemaPathsOmitted` counts the rest.
 - `skip` / `severity` do not look at paths: an entry addresses where a rule is
   written, not the route to it.
+
+### 5.9 What a profile leaves to its base
+
+A FHIR profile states only what it changes. Two rules come in two parts that
+may be written in different definitions of a base chain:
+
+| rule | the part a profile may state alone | the part it leaves to a base |
+| --- | --- | --- |
+| binding | the strength: `binding: { strength: extensible }` | the value set |
+| slice | the slice, with the fixed / pattern values that tell it apart | the `slicing` row: the discriminator that says where those values are |
+
+The translator sees one definition (§3.1) and cannot complete either. **It keeps
+the part as stated; whoever sees the chain completes it** — the validator at
+validation time, the schema merge (`snapshotSchema`) when a merged schema is
+built. Neither changes what `translate()` emits for one definition.
+
+How the validator finds the missing part: every ancestor of a profile is a node
+of the set already (§5.2). From the node that states the incomplete rule it
+follows `base` and takes the part from the **nearest ancestor that states it at
+the same place** in the schema.
+
+- **Binding.** The value set of that ancestor, the strength of the profile. The
+  rule is the profile's: its address is the profile's schema, so `skip` and
+  `severity` select it there, and it is checked once. The ancestor's own binding
+  stays a rule of its own (§5.4). No value set anywhere in the chain: nothing
+  to check.
+- **Slice.** `match` is computed from the inherited discriminator and the
+  slice's own schema, per node, before the slices of the chain are folded — so
+  a profile further down that re-declares the slice without repeating the
+  values keeps the match.
+
+Example, US Core: `us-core-observation-clinical-result` writes `binding:
+{ strength: extensible }` on `Observation.code` (the value set, with strength
+`example`, is in `Observation`) and the `slicing` row of `Observation.category`;
+its child `us-core-observation-lab` adds the slice `category:us-core` with a
+pattern. Without this step a foreign code passed unreported, and a correct
+laboratory Observation got `fs902` for a slice that could not be recognised.
+
+Not covered: a discriminator of type `type`, `profile` or `exists` gives no
+`match` (§15), in the same definition or across the chain.
 
 ---
 
@@ -936,9 +987,10 @@ Special `match` shapes:
 - `{ type: "Quantity" }` — match by FHIR type name (for choice slicing).
 - `{ profile: ["canonical-URL", ...] }` — match by `meta.profile` declaration.
 
-The `discriminator` array in `slicing` is **documentation** of intent; the
-classifier uses `match` exclusively. Discriminators may inform tooling
-(profile editors) but are not consulted by the validator.
+The classifier uses `match`. The `discriminator` array in `slicing` is what
+`match` is computed from: by the translator when the slice and the `slicing`
+row are in the same definition, by the validator when the row is in a base
+(§5.9).
 
 ### 10.2 Extension slicing sugar
 
@@ -1431,6 +1483,16 @@ priority order:
 - **A slice with `min > 0` does not make its array required** unless the row
   of the array states `min` itself: an absent array is not reported. Q1 there.
 - **Declared codes that are never emitted:** `fs402`, `fs702`, `fs1005` (§13).
+- **A slice discriminated by `type`, `profile` or `exists` is not recognised.**
+  `match` is computed for `value` and `pattern` discriminators only; such a
+  slice has `match: {}`, no item is counted for it, and a minimum on it is
+  reported as `fs902`. In the six measured packages 14 slices are discriminated
+  this way (mCODE `Bundle.entry` by resource type, genomics `result` by
+  profile).
+- **A slice with a `value` / `pattern` discriminator and no value at its path**
+  has an empty `match` too (33 slices in the six packages, e.g. R4 `bp`
+  `component:SystolicBP`: the discriminator is `code.coding.code` +
+  `code.coding.system`, the value is a `fixedCode` under a slice of `coding`).
 - **"At least one of several profiles" of a type is not checked** (§5.3). It
   needs an operation "does this node conform to profile X" that validates into
   a separate issue list and stops at the first error. In 17 packages one element

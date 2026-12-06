@@ -4,7 +4,7 @@
     "lostRows": 48,
     "extraRows": 54,
     "fieldDistance": 3034,
-    "detailDistance": 3393,
+    "detailDistance": 3341,
     "rowsDiffer": [
       "DiagnosticReport-geneticsAnalysis",
       "DiagnosticReport-geneticsReferences",
@@ -143,8 +143,8 @@
     "definitions": 67,
     "lostRows": 4,
     "extraRows": 13,
-    "fieldDistance": 516,
-    "detailDistance": 597,
+    "fieldDistance": 514,
+    "detailDistance": 595,
     "rowsDiffer": [
       "us-core-adi-documentreference",
       "us-core-condition-encounter-diagnosis",
@@ -183,8 +183,8 @@
     "definitions": 59,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDistance": 382,
-    "detailDistance": 413,
+    "fieldDistance": 380,
+    "detailDistance": 411,
     "rowsDiffer": [
       "us-core-condition-encounter-diagnosis",
       "us-core-condition-problems-health-concerns",

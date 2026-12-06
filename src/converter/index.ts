@@ -224,7 +224,7 @@ function normalizeSchema(schema: unknown, visited = new WeakSet<object>()): unkn
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 8;
+export const CONVERTER_VERSION = 9;
 
 export function translate(
   structureDefinition: StructureDefinition,
@@ -302,6 +302,23 @@ export function translate(
     const elementWithIndex: Record<string, unknown> = _choiceSlicing
       ? { ...transformedRest, slicing: _choiceSlicing, index: index++ }
       : { ...transformedRest, index: index++ };
+
+    // A row that declares slicing keeps the block even when no slice follows in this
+    // differential: the slices may be added by a profile of this one, which then relies
+    // on the discriminator stated here. (With slices, exit-slice writes the same block.)
+    // Not for an extension slot: its slices are recognised by their url whatever the
+    // block says, and `DomainResource.extension` / `Element.extension` would hand a
+    // slicing block down to every extension slot there is.
+    const lastComponent = enrichedPath[enrichedPath.length - 1];
+    if (
+      element.slicing &&
+      !element.sliceName &&
+      lastComponent?.slicing &&
+      lastComponent.el !== 'extension' &&
+      lastComponent.el !== 'modifierExtension'
+    ) {
+      elementWithIndex.slicing = { ...lastComponent.slicing };
+    }
 
     // Apply actions
     stack = applyActions(stack, actions, elementWithIndex);

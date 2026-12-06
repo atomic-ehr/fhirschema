@@ -198,3 +198,33 @@ tests:
           - { path: Observation, min: 0, max: '*' }
           - { path: Observation.category, sliceName: vitals, sliceIsConstraining: true, min: 1 }
           - { path: Observation.category.text, min: 1 }
+
+  - desc: a slicing row with no slice in this differential (the slices are added by a profile of this one)
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.category
+            slicing: { discriminator: [{ type: pattern, path: $this }], rules: open }
+    schema:
+      elements:
+        category:
+          slicing:
+            discriminator: [{ type: pattern, path: $this }]
+            rules: open
+
+  - desc: a slice of an element whose slicing row is in the base — it is kept without a match
+    knownGap: a row for the sliced element is added
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - { path: Observation.category, sliceName: lab, min: 1, max: '1' }
+          - { path: Observation.category.text, min: 1, mustSupport: true }
+    schema:
+      elements:
+        category:
+          slicing:
+            slices:
+              lab: { match: {}, min: 1, max: 1 }
+

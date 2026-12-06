@@ -1,3 +1,4 @@
+import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
 import {
   type CompiledConfig,
@@ -1001,7 +1002,7 @@ async function walkObject(
       // Reference Java validator emits this even without a tx server.
       if (!(baseKey in obj)) {
         for (const o of childSchemas) {
-          const b = (o.el as { binding?: { strength?: string; valueSet?: string } }).binding;
+          const b = effectiveBinding(ctx, childSchemas, o);
           if (b?.strength === 'required' && b.valueSet) {
             const rule = addressOf('binding', o);
             if (ruleOff(ctx, rule)) continue;
@@ -1468,6 +1469,33 @@ function checkChoiceGroups(
   }
 }
 
+// ─── parts a profile leaves to its base ──────────────────────────────────
+
+// A profile states only what it changes: the strength of a binding without the value
+// set, a slice without the discriminator of the element it slices. The translator keeps
+// the piece as stated (it sees one definition); the missing part is taken here, from the
+// nearest ancestor of `o`'s schema along `base` that states it at the same place.
+// Every ancestor is a node of the set already, so this is a walk over canonicals.
+function inheritedPart<T>(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  o: SchemaNode,
+  part: (node: SchemaNode) => T | undefined,
+): T | undefined {
+  let url = o.declared === undefined ? undefined : ctx.resolve(o.declared)?.base;
+  for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
+    const schema = ctx.resolve(url);
+    const canonical = schema?.url ?? url;
+    for (const node of schemaSet) {
+      if (node.declared !== canonical || node.at !== o.at) continue;
+      const value = part(node);
+      if (value !== undefined) return value;
+    }
+    url = schema?.base;
+  }
+  return undefined;
+}
+
 // ─── slicing ─────────────────────────────────────────────────────────────
 
 // Local copy of the slicing block shape from src/types.ts. We avoid importing
@@ -1508,7 +1536,7 @@ type Slicing = {
  * - `ordered`: any node claiming `true`.
  * Returns undefined if no node declared slicing.
  */
-function mergeSlicing(schemaSet: SchemaNode[]): Slicing | undefined {
+function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
   let merged: Slicing | undefined;
   const tightness: Record<string, number> = { open: 0, openAtEnd: 1, closed: 2 };
   for (const o of schemaSet) {
@@ -1516,11 +1544,16 @@ function mergeSlicing(schemaSet: SchemaNode[]): Slicing | undefined {
     if (!s) continue;
     if (!merged) merged = { slices: {}, origins: new Map(), declaredBy: o };
     const target = merged.slices as Record<string, SliceDef>;
-    for (const [name, def] of Object.entries(s.slices ?? {})) {
+    for (const [name, stated] of Object.entries(s.slices ?? {})) {
       merged.origins?.set(name, o);
+      const def = withComputedMatch(ctx, schemaSet, o, name, stated);
       const existing = target[name];
       if (existing && def.sliceIsConstraining === true) {
         target[name] = { ...existing, ...def };
+      } else if (existing && isEmptyMatch(def.match) && !isEmptyMatch(existing.match)) {
+        // A re-declared slice that does not restate what it is recognised by keeps the
+        // inherited match.
+        target[name] = { ...def, match: existing.match };
       } else {
         target[name] = def;
       }
@@ -1536,6 +1569,30 @@ function mergeSlicing(schemaSet: SchemaNode[]): Slicing | undefined {
     if (s.ordered === true) merged.ordered = true;
   }
   return merged;
+}
+
+type Discriminator = Array<{ type?: string; path: string }>;
+const discriminatorOf = (node: SchemaNode): Discriminator | undefined =>
+  (node.el as unknown as { slicing?: { discriminator?: Discriminator } }).slicing?.discriminator;
+
+// A slice whose `match` is empty: the translator could not compute it, because the
+// discriminator of the sliced element is stated in a base of the profile that adds the
+// slice. Compute it here, from the discriminator in effect for the node that states the
+// slice and the fixed / pattern values the slice states. Done per node, before the slices
+// of the chain are folded: a profile further down may re-declare the slice without
+// repeating those values, and then keeps this match.
+function withComputedMatch(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  o: SchemaNode,
+  name: string,
+  def: SliceDef,
+): SliceDef {
+  if (name === '@default' || !isEmptyMatch(def.match) || !def.schema) return def;
+  const discriminator = discriminatorOf(o) ?? inheritedPart(ctx, schemaSet, o, discriminatorOf);
+  if (!discriminator) return def;
+  const match = buildSliceMatch(discriminator, def.schema as Record<string, unknown>);
+  return isEmptyMatch(match) ? def : { ...def, match };
 }
 
 /**
@@ -1592,7 +1649,7 @@ async function walkArrayItems(
     el: stripArrayAndSlicing(o.el),
   }));
 
-  const slicing = mergeSlicing(schemaSet);
+  const slicing = mergeSlicing(ctx, schemaSet);
 
   if (!slicing) {
     for (let i = 0; i < arr.length; i++) {
@@ -2104,6 +2161,21 @@ function canonicalTail(canonical: string): string {
 
 // ─── terminology bindings ────────────────────────────────────────────────
 
+type Binding = { strength?: string; valueSet?: string };
+const bindingOf = (node: SchemaNode): Binding | undefined =>
+  (node.el as { binding?: Binding }).binding;
+
+// The binding a node states, completed along the base chain: a profile may restate only
+// the strength of a binding (`extensible` over the base's `example`) and leave the value
+// set to its base. The rule is the profile's — its strength, its address — with the
+// inherited value set.
+function effectiveBinding(ctx: Ctx, schemaSet: SchemaNode[], o: SchemaNode): Binding | undefined {
+  const own = bindingOf(o);
+  if (!own || own.valueSet) return own;
+  const valueSet = inheritedPart(ctx, schemaSet, o, (node) => bindingOf(node)?.valueSet);
+  return valueSet === undefined ? own : { ...own, valueSet };
+}
+
 async function checkBindings(
   ctx: Ctx,
   schemaSet: SchemaNode[],
@@ -2113,12 +2185,12 @@ async function checkBindings(
   const engine = ctx.opts.terminology;
   if (!engine) return;
   for (const o of schemaSet) {
-    const b = (o.el as { binding?: { strength?: string; valueSet?: string } }).binding;
+    const b = effectiveBinding(ctx, schemaSet, o);
     if (!b?.valueSet || !b.strength) continue;
     if (b.strength === 'example') continue; // examples never validated
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue; // before the terminology call
-    const type = (o.el as { type?: string }).type;
+    const type = (o.el as { type?: string }).type ?? pickType(schemaSet);
     const raw = await engine.validateCode(b.valueSet, value, {
       type,
       strength: b.strength,

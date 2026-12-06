@@ -1,3 +1,4 @@
+import { buildSliceMatch, isEmptyMatch } from './slice-match';
 import type { FHIRSchema, FHIRSchemaElement } from './types';
 
 export interface FHIRSchemaMergeOptions {
@@ -19,10 +20,6 @@ const EXTENSION_SLOTS = new Set(['extension', 'modifierExtension']);
 type FHIRSchemaNode = Pick<FHIRSchemaElement, 'elements' | 'slicing' | 'required' | 'excluded'> &
   Partial<Pick<FHIRSchema, 'name' | 'base' | 'url'>>;
 
-const isEmptyMatch = (match: unknown): boolean =>
-  match === undefined ||
-  (typeof match === 'object' && match !== null && Object.keys(match).length === 0);
-
 // Slices are merged by name. A slice the derived layer re-declares under an inherited
 // name constrains that inherited slice (FHIR: same sliceName, with or without
 // `sliceIsConstraining`), so the entry is merged field by field. `match` is computed by
@@ -33,6 +30,8 @@ function mergeSlices(
   overlay: Record<string, unknown> | undefined,
   options: FHIRSchemaMergeOptions,
   slicedElement?: FHIRSchemaNode,
+  // The discriminator in effect for these slices, when a match can be computed from it.
+  discriminator?: Array<{ type?: string; path: string }>,
 ): Record<string, unknown> | undefined {
   const names = [...new Set([...Object.keys(base ?? {}), ...Object.keys(overlay ?? {})])];
   if (names.length === 0) return undefined;
@@ -54,6 +53,18 @@ function mergeSlices(
     }
     if (merged && a && b && isEmptyMatch(b.match) && !isEmptyMatch(a.match)) {
       merged.match = a.match;
+    }
+    // A slice added to an element a base layer slices: translate() could not compute its
+    // match, the discriminator being in another definition. Here both are known.
+    if (merged && discriminator && isEmptyMatch(merged.match)) {
+      const match = buildSliceMatch(
+        discriminator,
+        (merged.schema ?? {}) as Record<string, unknown>,
+      );
+      if (!isEmptyMatch(match)) {
+        out[name] = { ...merged, match };
+        continue;
+      }
     }
     out[name] = merged;
   }
@@ -117,6 +128,10 @@ const mergeNode = (
     options,
     // An extension slot's slices are independent extensions: they inherit nothing.
     options.materializeSlices && !(name && EXTENSION_SLOTS.has(name)) ? base : undefined,
+    // … and are recognised by their url, not by a computed match.
+    name && EXTENSION_SLOTS.has(name)
+      ? undefined
+      : (overlay.slicing?.discriminator ?? base.slicing?.discriminator),
   );
 
   // Constraints are keyed invariants: a derived layer adds or overrides single keys, it
@@ -147,6 +162,17 @@ const mergeNode = (
   const overlayFhir = (overlay as { fhir?: Record<string, unknown> }).fhir;
   if (baseFhir || overlayFhir) {
     (result as Record<string, unknown>).fhir = { ...baseFhir, ...overlayFhir };
+  }
+
+  // A binding that restates only the strength keeps the value set it inherits. The
+  // binding name is not inherited (as in published snapshots).
+  const baseBinding = (base as { binding?: { valueSet?: string } }).binding;
+  const overlayBinding = (overlay as { binding?: { valueSet?: string } }).binding;
+  if (overlayBinding && !overlayBinding.valueSet && baseBinding?.valueSet) {
+    (result as Record<string, unknown>).binding = {
+      ...overlayBinding,
+      valueSet: baseBinding.valueSet,
+    };
   }
 
   // The profiles belong to the type. A layer that restates the type states them too:

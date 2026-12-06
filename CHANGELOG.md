@@ -4,8 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to the commit that adds `profiles`
-(`CONVERTER_VERSION` 8). Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 9. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -23,7 +22,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 8)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 9)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -39,13 +38,22 @@ the package.
 | 6 | `value[x]` with `max = 0` and no type list | row dropped: nothing said the value is prohibited | `value: { choices: [] }`; any variant in the data is `fs801` |
 | 7 | an element with no row of its own (`contact` when only `contact.name` is constrained) | sorted to the end of `elements` | at the place of its first descendant |
 | 8 | a profile of the type (`type: [{ code: Quantity, profile: […/SimpleQuantity] }]`) | lost: `{ type: "Quantity" }` | `{ type: "Quantity", profiles: ["…/SimpleQuantity"] }` — a new key; `type` still names the FHIR type. In R4 core 61 elements of 27 schemas have it |
+| 9 | a binding that states only a strength (`binding: { strength: extensible }`, the value set being in the base) | dropped | kept as stated: `binding: { strength: "extensible" }` |
+| 9 | a `slicing` row with no slice in the same differential | dropped | the block is kept (`discriminator`, `rules`), except on an extension slot |
 
-Versions 2, 4, 6 and 8 make the validator report what it used to accept. On real schemas:
+Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
 with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4
 core a `comparator` in `Observation.referenceRange.low` is now `fs207` plus the invariant
 `sqty-1` — the element must be a `SimpleQuantity` (version 8). To keep accepting it, skip
 the rules written in that profile:
 `skip: [...DEFAULT_CONFIG.skip, { rule: 'excluded', schema: '…/SimpleQuantity' }, { rule: 'constraint', schema: '…/SimpleQuantity' }]`.
+
+Version 9 also removes a false error. With US Core 8.0.0, `us-core-observation-lab`:
+
+| data | before | after |
+| --- | --- | --- |
+| category `laboratory` (correct) | `fs902` — the required slice `category:us-core` "found 0 times" | no issue |
+| a code outside `observation-codes` in `Observation.code` | nothing, the terminology hook is not asked | the hook is asked with strength `extensible`; `fs503` (warning) |
 
 ### Breaking: `toStructureDefinition()`
 
@@ -87,6 +95,11 @@ the rules written in that profile:
   of") and a profile of a primitive type are not applied; each is listed in
   `result.notChecked` as `{ rule: 'profile', key }`.
 - `issue.schemaPaths` has a new step, `typeProfile`, printed `profile SimpleQuantity`.
+- What a profile leaves to its base is completed along the base chain (DESIGN.md §5.9):
+  a binding that states only a strength takes the value set of the nearest ancestor that
+  has one; a slice of an element whose `slicing` row is in a base gets its `match`
+  computed from that discriminator. The completed rule is the profile's — it is
+  addressed by the profile's schema.
 - `issue.rule` — the address of the rule that was broken, in the form `skip` takes.
 - `issue.schemaPaths` — every chain of schemas that led to the rule (at most 8;
   `schemaPathsOmitted` counts the rest). `formatSchemaPath(path)` prints one:
@@ -106,7 +119,8 @@ the rules written in that profile:
   replaces), `constraint` and `extensions` are merged by key, a re-declared `slicing`
   inherits `discriminator` / `rules` / `ordered`, a re-declared slice keeps the inherited
   `match`, `profiles` follows `type` (a layer that restates the type without profiles
-  drops the inherited ones). The inputs are not modified; an unresolved base throws.
+  drops the inherited ones), a binding without a value set keeps the inherited one, a
+  slice with an empty `match` gets it computed from the discriminator in effect. The inputs are not modified; an unresolved base throws.
 
 ### Measured
 
@@ -152,6 +166,10 @@ got worse.
   (8 of the 9 rows in the six packages). Q2.
 - A slice with `min > 0` does not put its array into `required`, unless the row of the
   array itself states `min` (18 sliced arrays in the six packages). Q1.
+- A slice discriminated by `type`, `profile` or `exists`, or by a `value` / `pattern`
+  path the slice states no value at, is not recognised: no item is counted for it, and a
+  minimum on it is a false `fs902` (47 slices in the six packages; mCODE
+  `Bundle.entry:cancerPatient` is one). DESIGN.md §15.
 - `result.notChecked` lists what `skip` switched off, not what could not be checked:
   with `{ fhirpath: false }` or no terminology hook the invariants and bindings are
   silently not evaluated.

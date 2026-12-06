@@ -295,3 +295,15 @@ tests:
       - Patient.contact: {}
       - Patient.contact.name: { min: 1 }
       - Patient.birthDate: { mustSupport: true }
+
+  - desc: a binding that states only a strength (the value set is in the base)
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.maritalStatus, binding: { strength: required } }
+    schema:
+      elements:
+        maritalStatus:
+          binding: { strength: required }
+

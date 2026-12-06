@@ -354,7 +354,7 @@ type Node = {
   excluded?: string[];
   choices?: string[];
   refers?: string[];
-  binding?: { valueSet?: string };
+  binding?: { valueSet?: string; strength?: string };
   constraint?: Record<string, unknown>;
   slicing?: { slices?: Record<string, { schema?: Node }> };
   [field: string]: unknown;
@@ -377,7 +377,7 @@ const VALUE_LIMITS = [
 function hasRule(rule: RuleType, node: Node, key: string | undefined): boolean | undefined {
   switch (rule) {
     case 'binding':
-      return typeof node.binding?.valueSet === 'string';
+      return node.binding !== undefined;
     case 'constraint':
       return key === undefined ? node.constraint !== undefined : key in (node.constraint ?? {});
     case 'pattern':

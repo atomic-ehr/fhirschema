@@ -169,8 +169,11 @@ function buildElementBinding(element: ProcessingElement): ProcessingElement {
     return rest;
   }
 
-  // Normal binding
-  if (element.binding?.valueSet) {
+  // A binding is kept as the row states it. A profile may restate only the strength
+  // (`extensible`) of a binding whose value set is in its base: the translator sees one
+  // definition and cannot complete it — the validator and the schema merge do, along
+  // the base chain.
+  if (element.binding?.valueSet || element.binding?.strength) {
     return { ...element, binding: normalizeBinding(element.binding) };
   }
 

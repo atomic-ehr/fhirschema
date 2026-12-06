@@ -10,7 +10,8 @@ here is estimated. Sections marked **not measured** say so.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
-  `CONVERTER_VERSION = 7`), §11 (the change of version 8), §10.4 (what is still wrong)
+  `CONVERTER_VERSION = 7`), §11 and §12 (the changes of versions 8 and 9), §10.4 (what is
+  still wrong)
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1247,4 +1248,64 @@ Not done:
   In the fixtures the 20 such elements all name the type's own definition (a German
   logical model writes `code` with profile `…/StructureDefinition/code`), which adds
   nothing.
+
+## 12. Change: what a profile leaves to its base (`CONVERTER_VERSION = 9`)
+
+A profile states only what it changes. Two rules have two parts that may be written in
+different definitions of a chain; `translate()` sees one definition and used to drop or
+blank the half it could not complete. Design: DESIGN.md §5.9.
+
+| | the profile states | its base states | before | now |
+| --- | --- | --- | --- | --- |
+| binding | `binding: { strength: extensible }` | the value set | `translate()` dropped the binding; the base's `example` binding is never checked | kept as stated; completed with the value set of the nearest ancestor that has one |
+| slice | the slice and its fixed / pattern values | the `slicing` row (discriminator) | the slice got `match: {}`; the validator then guessed `{ url: <slice name> }` and matched nothing | `match` is computed from the inherited discriminator |
+
+Who completes: the validator (walking `base` from the node that states the incomplete
+rule) and `mergeFHIRSchema` (so a merged schema and a generated snapshot have it).
+`translate()` gained two things only: it keeps a binding without a value set, and it
+keeps a `slicing` row that has no slice in the same differential (not on an extension
+slot — `DomainResource.extension` would hand a slicing block to every extension slot).
+
+Measured in the six packages:
+
+| | count |
+| --- | ---: |
+| differential rows whose binding states a strength and no value set | 30 |
+| … with a value set in the base chain (the rule becomes checkable) | 4 — `Observation.code` in two US Core profiles, two versions |
+| … in a base definition with no value set anywhere (`example` 22, nothing to check) | 26 |
+| slices (not on an extension slot) with an empty `match` in the profile's own schema | 90 |
+| … that get a `match` from the chain | 25 |
+| … discriminator of type `type` / `profile` (no `match` is computed) | 14 |
+| … `value` / `pattern` discriminator, no value at its path in the slice | 33 |
+| … no discriminator anywhere in the chain | 18 |
+
+On real schemas (US Core 8.0.0, checked by running): `us-core-observation-lab` with a
+`laboratory` category used to get `fs902` for the required slice `category:us-core` and
+now does not; a code outside `observation-codes` in `Observation.code` used to pass
+unasked and is now `fs503` (warning), `fs502` (information) under
+`us-core-simple-observation`.
+
+Before (`b20a29a`) -> after:
+
+| | before | after |
+| --- | ---: | ---: |
+| package baseline, roundtrip field distance | 4566 | 4562 |
+| package baseline, snapshot field distance | 31922 | 31911 |
+| snapshot rows where the binding strength differs from the shipped one | 19 | 8 |
+
+Rows, ids and order unchanged; no number and no list of any package baseline grew. The
+8 rows left are another cause: a binding on a `value[x]` row of an mCODE profile that is
+not merged onto the row (S-F of §3.3).
+
+Fixtures: 119 elements in 71 of 1717 schemas now carry a binding without a value set
+(most are `example` bindings of base definitions that never had one); 242 `slicing`
+blocks without slices in 86 schemas.
+
+Tests: `test/unit/inherited-parts.test.ts` (21), three roundtrip and two snapshot example
+cases. Checked by mutation: undoing each change fails a test.
+
+Not done — the 47 slices that still have no `match` (rows 4 and 5 of the table). A
+minimum on such a slice is reported as `fs902` on correct data. They need a classifier
+that reads the discriminator directly (`type`, `profile`, `exists`) and one that follows
+a discriminator path through a nested slice; both are validator work, not converter.
 
