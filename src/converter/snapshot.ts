@@ -1,7 +1,12 @@
 import { translate } from './index.js';
-import { mergeFHIRSchemaChain } from './merge.js';
+import { mergeFHIRSchema, mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
-import type { FHIRSchema, StructureDefinition, StructureDefinitionElement } from './types.js';
+import type {
+  FHIRSchema,
+  FHIRSchemaElement,
+  StructureDefinition,
+  StructureDefinitionElement,
+} from './types.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -767,13 +772,17 @@ export async function generateSnapshot(
   options: SnapshotGenerationOptions,
 ): Promise<StructureDefinition> {
   const maxDepth = options.maxDepth ?? 32;
+  const typeSchemas = new Map<string, FHIRSchemaElement | undefined>();
   const chain = await buildResolvedBaseChain(structureDefinition, options.resolver, maxDepth);
   const schemas = chain.map((sd) =>
     keepSliceDeclaredVariants(
       translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
     ),
   );
-  const merged = mergeFHIRSchemaChain(schemas, { materializeSlices: true });
+  const chainMerged = mergeFHIRSchemaChain(schemas, { materializeSlices: true });
+  const merged = await mergeTypesIntoReachedElements(chainMerged, maxDepth, (typeCode) =>
+    typeAsSchema(typeCode, options, maxDepth, typeSchemas),
+  );
   const asStructureDefinition = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: 'strict',
@@ -808,6 +817,145 @@ export async function generateSnapshot(
       element: finalElements,
     },
   };
+}
+
+// A data type as a schema node: its own base chain (HumanName -> Element) merged, the
+// header dropped. What is left — `elements`, `required`, `excluded` — is what the type
+// says about the children of any element of that type.
+async function typeAsSchema(
+  typeCode: string,
+  options: SnapshotGenerationOptions,
+  maxDepth: number,
+  cache: Map<string, FHIRSchemaElement | undefined>,
+): Promise<FHIRSchemaElement | undefined> {
+  if (cache.has(typeCode)) return cache.get(typeCode);
+  cache.set(typeCode, undefined);
+  const definition = await resolveByCanonical(
+    options.resolver,
+    `http://hl7.org/fhir/StructureDefinition/${typeCode}`,
+  );
+  if (!definition) return undefined;
+  const chain = await buildBaseDefinitionChain(definition, options.resolver, maxDepth);
+  const merged = mergeFHIRSchemaChain(
+    chain.map((sd) =>
+      keepSliceDeclaredVariants(
+        translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
+      ),
+    ),
+    { materializeSlices: true },
+  );
+  const node: FHIRSchemaElement = {
+    ...(merged.elements && { elements: merged.elements }),
+    ...(merged.required && { required: merged.required }),
+    ...(merged.excluded && { excluded: merged.excluded }),
+  };
+  cache.set(typeCode, node);
+  return node;
+}
+
+// The part of a type the profile names: the children it names, and below each of them
+// (a backbone inside the type, `Dosage.doseAndRate`) again only what it names.
+function onlyNamed(type: FHIRSchemaElement, own: FHIRSchemaElement): FHIRSchemaElement {
+  const names = Object.keys(own.elements ?? {});
+  const elements: Record<string, FHIRSchemaElement> = {};
+  for (const name of names) {
+    const child = type.elements?.[name];
+    if (!child) continue;
+    // The `type` of a child is not taken: a row the profile leaves untyped gets the
+    // type entry of the type's own row later, as it is written there (`Extension.url` is
+    // `System.String` with a fhir-type extension — a schema keeps only `uri`).
+    const {
+      elements: _elements,
+      required: _required,
+      excluded: _excluded,
+      type: _type,
+      profiles: _profiles,
+      refers: _refers,
+      ...rest
+    } = child as FHIRSchemaElement & { profiles?: unknown; refers?: unknown };
+    const ownChild = own.elements?.[name] as FHIRSchemaElement;
+    elements[name] = ownChild.elements ? { ...rest, ...onlyNamed(child, ownChild) } : rest;
+  }
+  const required = type.required?.filter((name) => names.includes(name));
+  const excluded = type.excluded?.filter((name) => names.includes(name));
+  return {
+    ...(Object.keys(elements).length > 0 && { elements }),
+    ...(required?.length && { required }),
+    ...(excluded?.length && { excluded }),
+  };
+}
+
+// An element the profile reaches into (it has `elements` of its own) is constrained by
+// two things: the base chain, already merged, and its data type. The type is one more
+// base of that element, and it is merged the same way — `merge(type, element)`. So a
+// child the profile only marks (`Patient.name.given: mustSupport`) keeps what the type
+// says about it: cardinality, binding, flags, invariants.
+// Only the children the profile names are merged. The other children of the type are
+// added later as rows copied from the type's definition (expandInheritedTypeElements):
+// a schema does not carry everything a row has (documentation, the exact `type` entry).
+// An element nobody reaches into is left alone: its type stays a reference. So is a
+// choice with several types: such a node has `choices` and no `type` (measured: 0 of
+// 1269 choice nodes in the six packages have one), so which type applies is undecided.
+async function mergeTypesIntoReachedElements(
+  schema: FHIRSchema,
+  maxDepth: number,
+  typeOf: (typeCode: string) => Promise<FHIRSchemaElement | undefined>,
+): Promise<FHIRSchema> {
+  // `typeHint`: the type of a node that does not state one — a slice (the type is on the
+  // sliced element) or a child merged from a type (see onlyNamed). `template`: the node
+  // of the type this node was merged from, to find the hints for its children.
+  const visit = async (
+    node: FHIRSchemaElement,
+    depth: number,
+    typeHint?: string,
+    template?: FHIRSchemaElement,
+  ): Promise<FHIRSchemaElement> => {
+    let current = node;
+    const typeCode = node.type ?? typeHint;
+    let type: FHIRSchemaElement | undefined;
+    if (depth > 0 && depth <= maxDepth && node.elements && typeCode) {
+      type = await typeOf(typeCode);
+      if (type) {
+        const own: FHIRSchemaElement = {
+          elements: node.elements,
+          ...(node.required && { required: node.required }),
+          ...(node.excluded && { excluded: node.excluded }),
+        };
+        const merged =
+          mergeFHIRSchema(onlyNamed(type, own), own, { materializeSlices: true }) ?? own;
+        current = {
+          ...node,
+          ...(merged.elements && { elements: merged.elements }),
+          ...(merged.required && { required: merged.required }),
+          ...(merged.excluded && { excluded: merged.excluded }),
+        } as FHIRSchemaElement;
+      }
+    }
+
+    let elements = current.elements;
+    if (elements) {
+      const visited: Record<string, FHIRSchemaElement> = {};
+      for (const [name, child] of Object.entries(elements)) {
+        const childTemplate = type?.elements?.[name] ?? template?.elements?.[name];
+        visited[name] = await visit(child, depth + 1, childTemplate?.type, childTemplate);
+      }
+      elements = visited;
+    }
+    let slicing = current.slicing;
+    if (slicing?.slices) {
+      const slices: Record<string, unknown> = {};
+      for (const [name, slice] of Object.entries(slicing.slices)) {
+        const sliceSchema = (slice as { schema?: FHIRSchemaElement }).schema;
+        slices[name] = sliceSchema
+          ? { ...slice, schema: await visit(sliceSchema, depth + 1, typeCode, template) }
+          : slice;
+      }
+      slicing = { ...slicing, slices } as typeof slicing;
+    }
+    if (elements === current.elements && slicing === current.slicing) return current;
+    return { ...current, ...(elements && { elements }), ...(slicing && { slicing }) };
+  };
+  return (await visit(schema as unknown as FHIRSchemaElement, 0)) as unknown as FHIRSchema;
 }
 
 // Field-faithful snapshot metadata that FHIR's generator fills from the base

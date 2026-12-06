@@ -10,8 +10,8 @@ here is estimated. Sections marked **not measured** say so.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
-  `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §10.4 (what is
-  still wrong)
+  `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §15 (the type as a
+  base, in the snapshot generator), §10.4 (what is still wrong)
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1398,4 +1398,62 @@ Package baselines: unchanged (the `match` is not part of a snapshot row).
 Tests: `test/unit/slices-not-recognised.test.ts` (13); the two `it.failing` marks for the
 nested slice are removed and the tests assert both directions. Checked by mutation:
 undoing each of nine parts of the change fails a test.
+
+## 15. Change: the type of an element is one more base (snapshot generator)
+
+Not a change of `translate()`: `CONVERTER_VERSION` stays 11.
+
+A profile that reaches into an element of a complex type states only what it changes:
+US Core says `mustSupport` about `Patient.name.given` and nothing else. The generator
+built that row from what the profile said and took from the type only the type entry and
+the documentation — not cardinality, binding, flags, invariants. The row came out with the
+defaults: `0..1` for an array, no binding on `name.use`, `0..1` and no `txt-1` / `txt-2` on
+`CarePlan.text.div`. A child the profile did not name was right: its row is copied from
+the type whole.
+
+The fix is the merge that already folds the base chain (docs/snapshoting.md, step 3a):
+the type's schema is merged under the element, `merge(type, element)`, before the schema
+becomes rows. In a schema what the profile did not say is absent, so nothing has to be
+guessed; in a row an unsaid `max` is already `1`.
+
+Measured, generated snapshot against the shipped one, 23120 rows, fields a validator acts
+on:
+
+| | before | now |
+| --- | ---: | ---: |
+| rows that differ because of us | 643 | 483 |
+| … a named child of a type without the type's `min` | 120 | 20 |
+| … without the type's `max` (an array as `0..1`) | 36 | 0 |
+| … without the type's binding | 26 | 3 |
+| … without the type's `isModifier` / `mustSupport` | 25 | 15 |
+| … without the type's invariants | 7 | 5 |
+| package baselines, field distance | 31901 | 31089 |
+| package baselines, detail distance | 166399 | 165506 |
+
+No field of any row that was right became wrong (checked row by row against the previous
+generator, with and without `preserveSource`). 19 rows changed and are still not equal to
+the shipped ones: 17 now have the binding but not its `description`, 2 have `txt-1`,
+`txt-2` but not `ele-1` — both are things a schema does not carry (§10.4).
+
+Two things tried and dropped, both measured:
+
+- **Merging every child of the type, not only the named ones.** Then the rows of the
+  unnamed children come from the schema too, and a schema does not carry what a row has:
+  `definition` wrong on 3260 rows, `mapping` on 3245, `comment` on 2150, the type entry on
+  1027. So the unnamed children stay rows copied from the type (step 6), and the two
+  mechanisms stay: the merge for what the profile names, the copy for the rest.
+- **Taking the child's `type` from the type's schema.** `Extension.url` is written as
+  `System.String` with a fhir-type extension; a schema keeps `uri`. The type entry is
+  filled from the type's row in step 6, as before.
+
+The group as a whole (rows whose shipped value is the one the type states) went from 193
+rows in 85 definitions to 35 in 13. Not all of the 35 were examined. Seen among them: the
+child comes not from the type but from a **profile of the type** —
+`Specimen.identifier:bodyStructureIdentifier.value` is `1..1` because the slice is typed
+`Identifier(mcode-body-structure-identifier)`; and a `value[x]` narrowed to one type
+(§10.4). The same merge with the profile as the base would cover the first; not done
+here.
+
+Tests: `test/unit/snapshot-type-merge.test.ts` (11). Checked by mutation: undoing each of
+seven parts of the change fails a test.
 

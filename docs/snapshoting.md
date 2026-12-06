@@ -70,7 +70,7 @@ profiles of the six packages: `snapshotSchema` over plain `translate()` output a
 
 ## Pipeline
 
-`generateSnapshot` is implemented in `src/converter/snapshot.ts`. Steps 1–3 produce the
+`generateSnapshot` is implemented in `src/converter/snapshot.ts`. Steps 1–3a produce the
 merged schema; step 4 is the reverse conversion; steps 5–10 are what a FHIR snapshot needs
 beyond that (docs/converter-status.md §4 and §8 say how often each one changes the output
 and why it is still there):
@@ -90,6 +90,21 @@ and why it is still there):
    layer introduces starts from the sliced element as the layers *below* have it, and a
    slice two layers declare has its schema merged. So every slice carries its own full
    set of children (`component:systolic.code`, `component:diastolic.code`).
+   3a. **`mergeTypesIntoReachedElements`** — the data type of an element is one more base
+   of it. For every element the profile reaches into (it has `elements` of its own) and
+   that has one type, the type's schema — its own base chain merged, `HumanName` →
+   `Element` — is merged under the element with the same `mergeFHIRSchema`:
+   `merge(type, element)`. So a child the profile only marks
+   (`Patient.name.given: mustSupport`) keeps what the type says about it: cardinality
+   (`0..*`), binding, `isModifier`, invariants, `required`. It has to happen here, in the
+   schema, where what the profile did not say is simply absent; in a row (step 6) an
+   unsaid `max` is already `1` and cannot be told from a stated one.
+   Only the children the profile **names** are merged, and their `type` is not taken:
+   the other children, and the exact type entry, are copied from the type's rows in
+   step 6 — a schema does not carry everything a row has (documentation, a type entry
+   with extensions). The walk goes into slices and into children of children
+   (`name.period.start`: the type of `period` is known from `HumanName`). A choice with
+   several types has no single type and is left alone.
 4. **`toStructureDefinition`** (`src/converter/to-structure-definition.ts`) — merged FHIRSchema → SD
    differential-style element list (the reverse converter), with
    `emitChoiceVariants: 'strict'` (the merged schema lists every type of every `value[x]`,
@@ -106,7 +121,9 @@ and why it is still there):
    FHIR). The same gate bounds `contentReference` recursion (a nested cref expands only
    if it too is reached into — no depth cap needed) and primitive expansion (a
    primitive's `.value`/`.id` appear only when a child is pinned). A still-multi-typed
-   `[x]` is skipped (ambiguous). A constrained-but-untyped child has its type filled.
+   `[x]` is skipped (ambiguous). A child that is already a row (the profile named it,
+   step 3a merged the type into it) gets only its type entry and, with `preserveSource`,
+   the documentation of the type's row.
    Rows are identified by their slice-aware id, new children are inserted under their
    parent and ordered as the type defines them (`id`, `extension`, … first).
 7. **`normalizeChoicePathsToXStyle`** — FHIR snapshots use canonical `[x]`-style choice
@@ -262,6 +279,7 @@ shipped:
 - Structural expansion (blind, one root cause each):
   `test/unit/snapshot-selfcontained-expansion.test.ts` (reach-into rule),
   `snapshot-datatype-expansion.test.ts` (type-fill, primitive policy),
+  `snapshot-type-merge.test.ts` (step 3a: what a named child keeps from its type),
   `snapshot-choice-children.test.ts` / `snapshot-resliced-choice.test.ts` (choice
   normalization), `snapshot-content-reference.test.ts` (cref bound),
   `snapshot-array-max-narrowing.test.ts`,

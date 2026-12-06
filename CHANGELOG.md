@@ -92,6 +92,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   Before, all slices of an element shared one set of children, listed once.
 - The type-slice row of a typed variant (`value[x]:valueCoding`) has its type and its
   flags; it used to be an empty row.
+- A child of a complex type that the profile names keeps what the type says about it.
+  `Patient.name.given` marked `mustSupport` is `0..*` (was `0..1`); `CarePlan.text.div`
+  is `1..1` with `txt-1`, `txt-2`; `Patient.name.use` has its binding and `isModifier`.
+  The type is merged under the element like one more base (docs/snapshoting.md, step 3a).
+  In the six packages such rows went from 193 to 35; no row got worse.
 - A prohibited extension slot keeps its type and its place among the rows.
 - A definition with a base and an empty differential gets the snapshot of its base; it
   used to throw. A definition with neither still throws `has no differential.element`.
