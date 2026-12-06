@@ -20,6 +20,10 @@ running on Bun.
   * `docs/validator-schema-paths.md` — `issue.schemaPaths`.
   * `docs/snapshoting.md` — `snapshotSchema`, the merge rules, the
     `generateSnapshot` pipeline.
+  * `docs/discrepancies.md` — the table of what still differs, by cause, with the
+    counts of the previous run. Do not edit it: after a change to the converter run
+    `bun run discrepancies` and commit the two files it writes (`.md`, `.json`). The
+    status and the note of a row are in `scripts/discrepancies.ts`.
   * `docs/converter-status.md` — how close `SD → FHIRSchema → SD` and the
     generated snapshots are to the published ones, measured by `scripts/measure-*.ts`;
     the open questions (Q1–Q6). Every number in it comes from a script run — do

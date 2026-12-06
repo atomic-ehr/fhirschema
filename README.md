@@ -225,6 +225,7 @@ tasks/                ← task-tracking workflow
 | [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
 | [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
 | [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
+| [docs/discrepancies.md](docs/discrepancies.md) | what still differs, one table by cause, `was → now`; rewritten by `bun run discrepancies` |
 | [docs/converter-status.md](docs/converter-status.md) | how close the roundtrip and the snapshots are, measured; open questions |
 | [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md) | what `toStructureDefinition` cannot restore |
 | [docs/sd-to-fs-converter-analysis.md](docs/sd-to-fs-converter-analysis.md) | a short walk through `translate` |

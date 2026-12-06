@@ -9,6 +9,9 @@ here is estimated. Sections marked **not measured** say so.
   870 pass / 114 skip / 0 fail.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
+- **The current state, as one table by cause, is [discrepancies.md](discrepancies.md)** —
+  rewritten by `bun run discrepancies`, with the counts of the previous run next to the
+  new ones. This file is where each cause is explained.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
   `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §15 (the type as a
   base, in the snapshot generator), §16 (modes `minimal` / `all`, the whole binding —
