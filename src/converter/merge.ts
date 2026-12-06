@@ -5,7 +5,16 @@ export interface FHIRSchemaMergeOptions {
   // for everything derived from it (DESIGN §5.4), so a layer that does not restate it
   // must not drop it. Pass `false` to let the overlay's arrays replace the base's.
   unionArrays?: boolean;
+  // Snapshot mode. A slice the overlay introduces gets the full content of the sliced
+  // element as it is in `base` — i.e. before this layer — under its own schema, and a
+  // slice both layers declare has its schema merged. This is how a FHIR snapshot builds
+  // slice rows (measured on shipped snapshots: a new slice inherits from the base
+  // profile's element, not from constraints the same profile puts on that element).
+  // Off by default: a slice schema then holds only what the slice itself constrains.
+  materializeSlices?: boolean;
 }
+
+const EXTENSION_SLOTS = new Set(['extension', 'modifierExtension']);
 
 type FHIRSchemaNode = Pick<FHIRSchemaElement, 'elements' | 'slicing' | 'required' | 'excluded'> &
   Partial<Pick<FHIRSchema, 'name' | 'base' | 'url'>>;
@@ -23,6 +32,7 @@ function mergeSlices(
   base: Record<string, unknown> | undefined,
   overlay: Record<string, unknown> | undefined,
   options: FHIRSchemaMergeOptions,
+  slicedElement?: FHIRSchemaNode,
 ): Record<string, unknown> | undefined {
   const names = [...new Set([...Object.keys(base ?? {}), ...Object.keys(overlay ?? {})])];
   if (names.length === 0) return undefined;
@@ -31,14 +41,40 @@ function mergeSlices(
     const a = base?.[name] as (FHIRSchemaNode & { match?: unknown }) | undefined;
     const b = overlay?.[name] as (FHIRSchemaNode & { match?: unknown }) | undefined;
     const merged = mergeNode(a, b, options, true) as
-      | (FHIRSchemaNode & { match?: unknown })
+      | (FHIRSchemaNode & { match?: unknown; schema?: FHIRSchemaNode })
       | undefined;
+    if (merged && b && slicedElement) {
+      // New slice: start from the sliced element (array-ness, cardinality and the
+      // slicing block describe the array, not one slice). Known slice: merge schemas.
+      const own = (b as { schema?: FHIRSchemaNode }).schema ?? {};
+      const inherited = a
+        ? ((a as { schema?: FHIRSchemaNode }).schema ?? {})
+        : inheritableFromSlicedElement(slicedElement);
+      merged.schema = mergeNode(inherited, own, options, true);
+    }
     if (merged && a && b && isEmptyMatch(b.match) && !isEmptyMatch(a.match)) {
       merged.match = a.match;
     }
     out[name] = merged;
   }
   return out;
+}
+
+// What a new slice takes from the sliced element. Array-ness, cardinality and the
+// slicing block describe the array, not one slice. `elementReference` is not taken
+// either: in the shipped snapshots no slice row of a contentReference element carries
+// the reference (10 of 10 such rows in the measured packages).
+function inheritableFromSlicedElement(element: FHIRSchemaNode): FHIRSchemaNode {
+  const {
+    slicing: _slicing,
+    array: _array,
+    min: _min,
+    max: _max,
+    index: _index,
+    elementReference: _elementReference,
+    ...rest
+  } = element as FHIRSchemaNode & Record<string, unknown>;
+  return rest as FHIRSchemaNode;
 }
 
 // Overlay-merge two FHIRSchema nodes: a `base` and an `overlay` that constrains it.
@@ -50,6 +86,7 @@ const mergeNode = (
   overlay: FHIRSchemaNode | undefined,
   options: FHIRSchemaMergeOptions,
   nested: boolean,
+  name?: string,
 ): FHIRSchemaNode | undefined => {
   if (base === undefined) return overlay;
   if (overlay === undefined) return base;
@@ -62,7 +99,7 @@ const mergeNode = (
       : keys.reduce(
           (acc, k) => ({
             ...acc,
-            [k]: mergeNode(obj1?.[k], obj2?.[k], options, true),
+            [k]: mergeNode(obj1?.[k], obj2?.[k], options, true, k),
           }),
           {},
         );
@@ -74,7 +111,13 @@ const mergeNode = (
     (base as { extensions?: unknown }).extensions,
     (overlay as { extensions?: unknown }).extensions,
   );
-  const slices = mergeSlices(base.slicing?.slices, overlay.slicing?.slices, options);
+  const slices = mergeSlices(
+    base.slicing?.slices,
+    overlay.slicing?.slices,
+    options,
+    // An extension slot's slices are independent extensions: they inherit nothing.
+    options.materializeSlices && !(name && EXTENSION_SLOTS.has(name)) ? base : undefined,
+  );
 
   // Constraints are keyed invariants: a derived layer adds or overrides single keys, it
   // does not withdraw the ones it inherits (Consent keeps DomainResource's dom-2 … dom-6).
@@ -128,11 +171,14 @@ export const mergeFHIRSchema = (
 
 // Fold a base→leaf list of schemas into one. The header (url, name, base, derivation, …)
 // is the leaf's.
-export function mergeFHIRSchemaChain(baseToLeaf: FHIRSchema[]): FHIRSchema {
+export function mergeFHIRSchemaChain(
+  baseToLeaf: FHIRSchema[],
+  options: FHIRSchemaMergeOptions = {},
+): FHIRSchema {
   if (baseToLeaf.length === 0) {
     throw new Error('Cannot merge empty schema chain');
   }
-  return baseToLeaf.reduce((acc, schema) => mergeFHIRSchema(acc, schema) as FHIRSchema);
+  return baseToLeaf.reduce((acc, schema) => mergeFHIRSchema(acc, schema, options) as FHIRSchema);
 }
 
 export interface SnapshotSchemaContext {

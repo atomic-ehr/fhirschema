@@ -1,7 +1,7 @@
 import { mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
 import { translate } from './index.js';
-import type { StructureDefinition, StructureDefinitionElement } from './types.js';
+import type { FHIRSchema, StructureDefinition, StructureDefinitionElement } from './types.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -229,19 +229,6 @@ function elementKey(element: { path: string; sliceName?: string }): string {
   return `${element.path}|${element.sliceName || ''}`;
 }
 
-// Direct children of `parentPath` within an element list (one path segment deeper).
-function directChildren(
-  elements: StructureDefinitionElement[],
-  parentPath: string,
-): StructureDefinitionElement[] {
-  const out: StructureDefinitionElement[] = [];
-  for (const e of elements) {
-    if (!e.path.startsWith(`${parentPath}.`)) continue;
-    if (!e.path.slice(parentPath.length + 1).includes('.')) out.push(e);
-  }
-  return out;
-}
-
 function cloneInheritedElement(
   template: StructureDefinitionElement,
   targetPath: string,
@@ -318,10 +305,13 @@ async function expandInheritedTypeElements(
   maxDepth: number,
   preserveSource = false,
 ): Promise<StructureDefinitionElement[]> {
+  // Rows are identified by their slice-aware id (`component:systolic.code`), never by
+  // path: the same path occurs once per slice. `ids` stays parallel to `result`.
   const result = [...generatedElements];
-  const indexByKey = new Map<string, number>();
+  const ids = sliceAwareIds(result);
+  const rowById = new Map<string, StructureDefinitionElement>();
   result.forEach((el, i) => {
-    indexByKey.set(elementKey(el), i);
+    if (!rowById.has(ids[i])) rowById.set(ids[i], el);
   });
   const templatesCache = new Map<string, StructureDefinitionElement[]>();
   const processedAnchors = new Set<string>();
@@ -329,20 +319,77 @@ async function expandInheritedTypeElements(
 
   // Self-contained expansion gate: expand a datatype element's children only when
   // the profile/base "reaches into" it — i.e. some merged element is a strict
-  // descendant. Matches FHIR (an untouched inherited datatype element is NOT
-  // expanded; touching any descendant materializes the type's full one-level child
-  // set, which then recurses down the touched spine). Derived from the merged
-  // element list, never from the input snapshot.
+  // descendant (of that element in that slice). Matches FHIR (an untouched inherited
+  // datatype element is NOT expanded; touching any descendant materializes the type's
+  // full one-level child set, which then recurses down the touched spine). Derived from
+  // the merged element list, never from the input snapshot.
   const reachedParents = new Set<string>();
-  for (const el of generatedElements) {
-    const parts = el.path.split('.');
+  for (const id of ids) {
+    const parts = id.split('.');
     for (let i = 1; i < parts.length; i += 1) {
       reachedParents.add(parts.slice(0, i).join('.'));
     }
   }
 
+  // A new child goes right after the rows already under its parent, so that the list
+  // stays in tree order and the row keeps belonging to its parent's slice.
+  const insertUnder = (
+    parentIndex: number,
+    child: StructureDefinitionElement,
+    childId: string,
+  ): void => {
+    const prefix = `${ids[parentIndex]}.`;
+    let at = parentIndex + 1;
+    while (at < result.length && ids[at].startsWith(prefix)) at += 1;
+    result.splice(at, 0, child);
+    ids.splice(at, 0, childId);
+    rowById.set(childId, child);
+  };
+
+  // Put the direct children of row `parentIndex` into the order their type defines them
+  // (`names`: id, extension, …). Each child moves with everything under it and with its
+  // slices; children the type does not name keep their relative order, after the named.
+  const orderChildren = (parentIndex: number, names: string[]): void => {
+    const prefix = `${ids[parentIndex]}.`;
+    let end = parentIndex + 1;
+    while (end < result.length && ids[end].startsWith(prefix)) end += 1;
+    if (end - parentIndex < 3) return;
+    const rank = (childName: string): number => {
+      const exact = names.indexOf(childName);
+      if (exact >= 0) return exact;
+      // a typed choice variant (`valueQuantity`) sorts where `value[x]` is defined
+      const choice = names.findIndex(
+        (n) =>
+          n.endsWith('[x]') &&
+          childName.startsWith(n.slice(0, -3)) &&
+          /^[A-Z]/.test(childName.slice(n.length - 3)),
+      );
+      return choice >= 0 ? choice : names.length;
+    };
+    // One group per child name: the child row, everything under it, and its slices.
+    const groups = new Map<string, { rank: number; from: number; rows: number[] }>();
+    for (let k = parentIndex + 1; k < end; k += 1) {
+      const name = ids[k].slice(prefix.length).split('.')[0].split(':')[0];
+      let group = groups.get(name);
+      if (!group) {
+        group = { rank: rank(name), from: k, rows: [] };
+        groups.set(name, group);
+      }
+      group.rows.push(k);
+    }
+    const order = [...groups.values()]
+      .sort((x, y) => x.rank - y.rank || x.from - y.from)
+      .flatMap((group) => group.rows);
+    if (order.every((k, i) => k === parentIndex + 1 + i)) return;
+    const rows = order.map((k) => result[k]);
+    const rowIds = order.map((k) => ids[k]);
+    result.splice(parentIndex + 1, rows.length, ...rows);
+    ids.splice(parentIndex + 1, rowIds.length, ...rowIds);
+  };
+
   for (let index = 0; index < result.length; index += 1) {
     const element = result[index];
+    const id = ids[index];
     if (!element.path.includes('.')) continue;
 
     // contentReference: a recursive backbone (e.g. Parameters.parameter.part →
@@ -351,38 +398,48 @@ async function expandInheritedTypeElements(
     // the profile reaches into this cref node. `reachedParents` bounds the
     // recursion structurally: a nested cref (part.part) expands only if it too is
     // reached into, so there is no need for a source oracle or a depth cap.
-    if (element.contentReference && !processedCref.has(element.path)) {
-      processedCref.add(element.path);
-      const refPath = element.contentReference.split('#')[1];
-      if (refPath && reachedParents.has(element.path)) {
-        for (const refChild of directChildren(result, refPath)) {
-          // Recursion copies the referenced node's structure, not a profile's
-          // reslices of it — skip slice rows (they'd produce phantom resliced
-          // recursive children like part.part:MemberPatient).
-          if (refChild.sliceName) continue;
+    // A slice of a contentReference element is described by the same referenced node,
+    // though the slice row itself does not carry the reference (shipped snapshots: 0 of
+    // 10 such rows do).
+    const contentReference =
+      element.contentReference ??
+      (element.sliceName
+        ? rowById.get(id.slice(0, id.lastIndexOf(':')))?.contentReference
+        : undefined);
+    if (contentReference && !processedCref.has(id)) {
+      processedCref.add(id);
+      const refPath = contentReference.split('#')[1];
+      if (refPath && reachedParents.has(id)) {
+        // Recursion copies the referenced node's own structure, not a profile's slices
+        // of it: only rows outside any slice (id has no slice segment).
+        const referenced = result.filter(
+          (row, k) =>
+            !ids[k].includes(':') &&
+            row.path.startsWith(`${refPath}.`) &&
+            !row.path.slice(refPath.length + 1).includes('.'),
+        );
+        for (const refChild of referenced) {
           const suffix = refChild.path.slice(refPath.length + 1);
-          const childPath = `${element.path}.${suffix}`;
-          const child = cloneInheritedElement(refChild, childPath);
+          const childId = `${id}.${suffix}`;
+          if (rowById.has(childId)) continue;
+          const child = cloneInheritedElement(refChild, `${element.path}.${suffix}`);
           if (preserveSource) (child as Record<string, unknown>).base = templateBase(refChild);
-          const key = elementKey(child);
-          if (indexByKey.has(key)) continue;
-          indexByKey.set(key, result.length);
-          result.push(child);
+          insertUnder(index, child, childId);
         }
+        orderChildren(
+          index,
+          referenced.map((row) => row.path.slice(refPath.length + 1)),
+        );
       }
     }
 
     if (!element.type) continue;
-    if (!reachedParents.has(element.path)) continue;
+    if (!reachedParents.has(id)) continue;
     // A still-ambiguous choice ([x] kept with >1 type) cannot be expanded — which
     // datatype's children would apply is undecided. A narrowed [x] (one type) and
     // any ordinary element expand normally.
     if (element.path.includes('[x]') && element.type.length > 1) continue;
-    // Include the type signature in the anchor: a value[x] resliced per parent
-    // slice yields several same-(path,sliceName) rows with different types
-    // (e.g. one CodeableConcept, one canonical, one Quantity). Each must expand
-    // its own datatype children; the child-level indexByKey dedups the results.
-    const anchorKey = `${elementKey(element)}|${element.type.map((t) => t.code).join(',')}`;
+    const anchorKey = `${id}|${element.type.map((t) => t.code).join(',')}`;
     if (processedAnchors.has(anchorKey)) continue;
     processedAnchors.add(anchorKey);
     for (const typeRef of element.type) {
@@ -402,19 +459,26 @@ async function expandInheritedTypeElements(
         const suffix = templatePath.slice(splitIndex + 1);
         if (!suffix) continue;
 
-        const childPath = `${element.path}.${suffix}`;
-        const child = cloneInheritedElement(template, childPath);
+        const childId = `${id}.${suffix}`;
+        const child = cloneInheritedElement(template, `${element.path}.${suffix}`);
         if (preserveSource) (child as Record<string, unknown>).base = templateBase(template);
-        const key = elementKey(child);
-        const existingIndex = indexByKey.get(key);
-        if (existingIndex !== undefined) {
+        const existing = rowById.get(childId) as Record<string, unknown> | undefined;
+        if (existing) {
           // Constrained child already present (e.g. mustSupport-only). Fill in the
           // datatype-derived type, base, and (preserveSource) the template's
           // documentation/flags the constraint did not restate — otherwise a touched
           // datatype child loses the type's short/definition/isSummary/etc.
-          const existing = result[existingIndex] as Record<string, unknown>;
           if ((!existing.type || (existing.type as unknown[]).length === 0) && child.type) {
             existing.type = child.type;
+          }
+          // Slices of that child are the same element: they get the type too, so that
+          // each of them is expanded in its turn (`code.coding:BMICode` -> Coding).
+          const slicePrefix = `${childId}:`;
+          for (let k = index + 1; k < result.length; k += 1) {
+            const row = result[k];
+            if (!row.sliceName || !ids[k].startsWith(slicePrefix)) continue;
+            if (ids[k].slice(slicePrefix.length) !== row.sliceName) continue;
+            if ((!row.type || row.type.length === 0) && child.type) row.type = child.type;
           }
           if (preserveSource) {
             if (existing.base === undefined) existing.base = templateBase(template);
@@ -425,9 +489,14 @@ async function expandInheritedTypeElements(
           }
           continue;
         }
-        indexByKey.set(key, result.length);
-        result.push(child);
+        insertUnder(index, child, childId);
       }
+      orderChildren(
+        index,
+        templates
+          .map((template) => template.path.slice(template.path.indexOf('.') + 1))
+          .filter((suffix) => !suffix.includes('.')),
+      );
     }
   }
 
@@ -490,6 +559,11 @@ function fillChoiceVariantTypes(
 // snapshot is needed. Run this AFTER expansion: the typed variant is single-typed,
 // so it expands cleanly first, then is renamed. Duplicate keys are merged by
 // dedupeElements.
+// Rows that were a typed variant (`component:systolic.valueQuantity`) and now sit on the
+// `value[x]` row of their slice. Such a row narrows the choice: where it and the generic
+// `value[x]` row both state a field (type above all), the variant's value is the one.
+const narrowedChoiceRows = new WeakSet<StructureDefinitionElement>();
+
 function normalizeChoicePathsToXStyle(
   elements: StructureDefinitionElement[],
 ): StructureDefinitionElement[] {
@@ -509,7 +583,9 @@ function normalizeChoicePathsToXStyle(
       if (isExact) {
         const parentPath = mapping.choicePrefix.slice(0, mapping.choicePrefix.lastIndexOf('.'));
         if (slicedPaths.has(parentPath)) {
-          return { ...element, path: mapping.choicePrefix };
+          const narrowed = { ...element, path: mapping.choicePrefix };
+          narrowedChoiceRows.add(narrowed);
+          return narrowed;
         }
         const sliceName = mapping.typedPrefix.slice(mapping.typedPrefix.lastIndexOf('.') + 1);
         return { ...element, path: mapping.choicePrefix, sliceName };
@@ -573,30 +649,83 @@ function rehydrateChoiceSliceMarkers(
   return target;
 }
 
-// A FHIR snapshot must not contain two elements with the same (path, sliceName).
-// Choice narrowing can yield both the `value[x]` base row and a rewritten variant
-// row at the same key; collapse them, keeping the first (richer) row and filling
-// any fields it is missing from later duplicates.
+// Slice-aware id of every row (`Observation.component:systolic.code`), read off the row
+// order the way any consumer of an element list reads it: a row with a sliceName opens
+// that slice at its path, and the rows under that path belong to it until a sibling row
+// at the same path replaces it.
+function sliceAwareIds(elements: StructureDefinitionElement[]): string[] {
+  const stack: Array<{ path: string; sliceName?: string }> = [];
+  return elements.map((element) => {
+    while (stack.length > 0 && !element.path.startsWith(`${stack[stack.length - 1].path}.`)) {
+      stack.pop();
+    }
+    stack.push({ path: element.path, sliceName: element.sliceName });
+    const segments = element.path.split('.');
+    return segments
+      .map((segment, i) => {
+        const prefix = segments.slice(0, i + 1).join('.');
+        const entry = stack.find((s) => s.path === prefix);
+        return entry?.sliceName ? `${segment}:${entry.sliceName}` : segment;
+      })
+      .join('.');
+  });
+}
+
+// A FHIR snapshot must not contain two elements with the same id. Choice narrowing can
+// yield both the `value[x]` base row and a rewritten variant row for the same element;
+// collapse them, keeping the first (richer) row and filling any fields it is missing
+// from later duplicates. Rows are identified by their slice-aware id, not by
+// (path, sliceName): `component:systolic.code` and `component:diastolic.code` share the
+// latter and are different elements.
 function dedupeElements(elements: StructureDefinitionElement[]): StructureDefinitionElement[] {
   const byKey = new Map<string, StructureDefinitionElement>();
   const order: string[] = [];
+  const ids = sliceAwareIds(elements);
 
-  for (const element of elements) {
-    const key = elementKey(element);
+  for (const [index, element] of elements.entries()) {
+    const key = ids[index];
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, element);
       order.push(key);
       continue;
     }
+    const narrows = narrowedChoiceRows.has(element) && !narrowedChoiceRows.has(existing);
     for (const [field, value] of Object.entries(element)) {
-      if (value !== undefined && (existing as Record<string, unknown>)[field] === undefined) {
+      if (value === undefined) continue;
+      if (narrows || (existing as Record<string, unknown>)[field] === undefined) {
         (existing as Record<string, unknown>)[field] = value;
       }
     }
   }
 
   return order.map((key) => byKey.get(key) as StructureDefinitionElement);
+}
+
+// A typed choice variant that a slice declares itself (`component:industry.valueCodeableConcept`)
+// has no `choiceOf` in translate() output: the slice's differential rows never mention
+// `value[x]`. Materializing the slice would let it inherit `choiceOf` from the sliced
+// element, and the reverse converter (strict mode) would then hide it like any variant
+// the base definition merely lists. An explicit `choiceOf: undefined` stops that one
+// inheritance, so "declared by the slice" stays visible as a row of its own.
+// (Which variants a profile declared is not otherwise in the schema:
+// docs/converter-status.md, open question Q4.)
+export function keepSliceDeclaredVariants(schema: FHIRSchema): FHIRSchema {
+  type Node = Record<string, unknown> & {
+    elements?: Record<string, Node>;
+    slicing?: { slices?: Record<string, { schema?: Node }> };
+  };
+  const visit = (node: Node, insideSlice: boolean): void => {
+    for (const child of Object.values(node.elements ?? {})) {
+      if (insideSlice && !('choiceOf' in child)) child.choiceOf = undefined;
+      visit(child, insideSlice);
+    }
+    for (const slice of Object.values(node.slicing?.slices ?? {})) {
+      if (slice.schema) visit(slice.schema, true);
+    }
+  };
+  visit(schema as unknown as Node, false);
+  return schema;
 }
 
 export async function generateSnapshot(
@@ -606,13 +735,14 @@ export async function generateSnapshot(
   const maxDepth = options.maxDepth ?? 32;
   const chain = await buildResolvedBaseChain(structureDefinition, options.resolver, maxDepth);
   const schemas = chain.map((sd) =>
-    translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
+    keepSliceDeclaredVariants(
+      translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
+    ),
   );
-  const merged = mergeFHIRSchemaChain(schemas);
+  const merged = mergeFHIRSchemaChain(schemas, { materializeSlices: true });
   const asStructureDefinition = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: 'strict',
-    legacyRowOrder: true,
   });
   const generatedElements = asStructureDefinition.differential?.element || [
     { path: structureDefinition.type },
@@ -667,11 +797,12 @@ function synthesizeSnapshotFields(
     siblingByPath.set(el.path, { base: e.base, isSummary: e.isSummary, isModifier: e.isModifier });
   }
 
-  for (const el of elements) {
+  const ids = sliceAwareIds(elements);
+  for (const [index, el] of elements.entries()) {
     const e = el as Record<string, unknown>;
-    if (e.id === undefined) {
-      e.id = el.sliceName ? `${el.path}:${el.sliceName}` : el.path;
-    }
+    // A snapshot row's id is its slice-aware id; an id carried over from a differential
+    // or a type template names another element (`Identifier.system`).
+    e.id = ids[index];
     const sib = el.sliceName ? siblingByPath.get(el.path) : undefined;
     // isModifier / isSummary on every non-root element: inherit the base element's value
     // (slices), else default false (FHIR fills these; `true` already rode in from the

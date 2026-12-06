@@ -50,23 +50,6 @@ function diffLists(a: StructureDefinitionElement[], b: StructureDefinitionElemen
   return { changed: added + removed + modified > 0, added, removed, modified };
 }
 
-// Slice-aware id of every row, derived from list order (same rule as orderIds in
-// scripts/lib/measure.ts; duplicated because this template is compiled standalone).
-function sliceContextIds(elements: StructureDefinitionElement[]): string[] {
-  const stack: Array<{ path: string; sliceName?: string }> = [];
-  return elements.map((el) => {
-    while (stack.length > 0 && !el.path.startsWith(stack[stack.length - 1].path + '.')) stack.pop();
-    stack.push({ path: el.path, sliceName: el.sliceName });
-    const segments = el.path.split('.');
-    return segments
-      .map((segment, i) => {
-        const entry = stack.find((s) => s.path === segments.slice(0, i + 1).join('.'));
-        return entry?.sliceName ? segment + ':' + entry.sliceName : segment;
-      })
-      .join('.');
-  });
-}
-
 // generateSnapshot with each step individually switchable. With `off` empty it must
 // produce exactly what generateSnapshot produces (the caller checks this).
 export async function instrumented(
@@ -84,16 +67,18 @@ export async function instrumented(
   const chain = await buildResolvedBaseChain(structureDefinition, options.resolver, maxDepth);
   const plain = await buildBaseDefinitionChain(structureDefinition, options.resolver, maxDepth);
   const schemas = chain.map((sd) =>
-    translate(sd, { explicitMaxCardinality: !off.has('explicitMax') }),
+    keepSliceDeclaredVariants(translate(sd, { explicitMaxCardinality: !off.has('explicitMax') })),
   );
   const merged = schemas.reduce(
     (acc, schema) =>
-      mergeFHIRSchema(acc, schema, { unionArrays: !off.has('unionArrays') }) as FHIRSchema,
+      mergeFHIRSchema(acc, schema, {
+        unionArrays: !off.has('unionArrays'),
+        materializeSlices: true,
+      }) as FHIRSchema,
   );
   const reversed = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: off.has('strictChoiceVariants') ? undefined : 'strict',
-    legacyRowOrder: true,
   });
 
   const steps: Record<string, StepStats> = {};
@@ -136,7 +121,7 @@ export async function instrumented(
       // dedupe keys rows by path|sliceName. Rows under different slices share that key
       // (component:systolic.code / component:diastolic.code), so count how many of the
       // rows it folds away sat in a slice context different from the row that is kept.
-      const ids = sliceContextIds(before);
+      const ids = sliceAwareIds(before);
       const firstIdByKey = new Map<string, string>();
       let otherContext = 0;
       let sameContext = 0;

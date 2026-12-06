@@ -262,3 +262,89 @@ describe('merge: the extensions map is merged by name', () => {
     expect(Object.keys(merged.elements.q.extensions)).toEqual(['a', 'b']);
   });
 });
+
+// Snapshot mode: a slice the overlay introduces starts from the sliced element as the
+// base has it; a slice both layers declare has its schema merged.
+describe('merge: materializeSlices', () => {
+  const base = {
+    elements: {
+      component: {
+        type: 'BackboneElement',
+        array: true,
+        min: 1,
+        required: ['code'],
+        elements: { code: { type: 'CodeableConcept' }, note: { type: 'string' } },
+      },
+    },
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  } as any;
+  const overlay = {
+    elements: {
+      component: {
+        elements: { note: { mustSupport: true } },
+        slicing: {
+          slices: {
+            a: { match: {}, min: 1, max: 1, schema: { elements: { code: { mustSupport: true } } } },
+          },
+        },
+      },
+    },
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+  } as any;
+
+  it('off by default: the slice schema is only what the slice itself says', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const merged = mergeFHIRSchema(base, overlay) as any;
+    expect(merged.elements.component.slicing.slices.a.schema).toEqual({
+      elements: { code: { mustSupport: true } },
+    });
+  });
+
+  it('a new slice inherits the base element, without array / min / max / slicing', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const merged = mergeFHIRSchema(base, overlay, { materializeSlices: true }) as any;
+    const slice = merged.elements.component.slicing.slices.a;
+    expect(slice).toMatchObject({ min: 1, max: 1 });
+    expect(slice.schema).toEqual({
+      type: 'BackboneElement',
+      required: ['code'],
+      elements: {
+        code: { type: 'CodeableConcept', mustSupport: true },
+        // from the base — not the `mustSupport` the same overlay puts on component.note
+        note: { type: 'string' },
+      },
+    });
+  });
+
+  it('a slice both layers declare has its schema merged', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const first = mergeFHIRSchema(base, overlay, { materializeSlices: true }) as any;
+    const next = {
+      elements: {
+        component: {
+          slicing: { slices: { a: { match: {}, schema: { elements: { note: { max: 0 } } } } } },
+        },
+      },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const merged = mergeFHIRSchema(first, next, { materializeSlices: true }) as any;
+    const schema = merged.elements.component.slicing.slices.a.schema;
+    expect(schema.elements.code).toEqual({ type: 'CodeableConcept', mustSupport: true });
+    expect(schema.elements.note).toEqual({ type: 'string', max: 0 });
+  });
+
+  it('slices of an extension slot inherit nothing', () => {
+    const b = {
+      elements: { extension: { type: 'Extension', array: true, url: 'http://e/other' } },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+    const o = {
+      elements: { extension: { slicing: { slices: { x: { schema: { url: 'http://e/x' } } } } } },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const merged = mergeFHIRSchema(b, o, { materializeSlices: true }) as any;
+    expect(merged.elements.extension.slicing.slices.x.schema).toEqual({ url: 'http://e/x' });
+  });
+});

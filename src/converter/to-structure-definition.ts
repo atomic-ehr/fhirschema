@@ -8,11 +8,6 @@ import type {
 interface ReverseConversionOptions {
   status?: StructureDefinition['status'];
   emitChoiceVariants?: 'all' | 'constrained' | 'strict';
-  // Row order used before the reverse converter followed the FHIR convention: slices
-  // first, the element's own children after them, prohibited (max=0) rows last and none
-  // inside slices. generateSnapshot still passes this: its steps after the reverse
-  // conversion were written against that order (docs/converter-status.md §9).
-  legacyRowOrder?: boolean;
 }
 
 const TYPE_TO_SUFFIX: Record<string, string> = {
@@ -179,15 +174,18 @@ function appendExcludedRows(
   elements: StructureDefinitionElement[],
   parentPath: string,
   excluded: string[] | undefined,
-  position: 'leading' | 'trailing' | 'all',
+  position: 'leading' | 'trailing',
+  present?: Record<string, FHIRSchemaElement>,
 ): void {
   if (!excluded) return;
+  // A prohibited name that is also an element of the node gets its row in place
+  // (addElementTree); only names with no element are placed here. A typed choice
+  // variant is not emitted in place (it is part of its `value[x]`), so it stays here.
+  const absent = excluded.filter((name) => !present?.[name] || present[name].choiceOf);
   const names =
-    position === 'all'
-      ? excluded
-      : position === 'leading'
-        ? LEADING_CHILDREN.filter((name) => excluded.includes(name))
-        : excluded.filter((name) => !LEADING_CHILDREN.includes(name));
+    position === 'leading'
+      ? LEADING_CHILDREN.filter((name) => absent.includes(name))
+      : absent.filter((name) => !LEADING_CHILDREN.includes(name));
   for (const name of names) {
     elements.push({ path: `${parentPath}.${name}`, min: 0, max: '0' });
   }
@@ -540,16 +538,17 @@ function addElementTree(
       continue;
     }
 
-    // A simple extension forbids sub-extensions (Extension.extension max=0). The base's
-    // inherited `extension 0..*` slot survives the merge, so skip its normal emission and
-    // let appendExcludedRows emit the 0..0 row. Scoped to extension slots: for other
-    // names a stale merge-union exclusion is harmlessly masked by dedupe (the real row
-    // wins), and skipping there would wrongly drop a re-included element's children.
-    if (excludedSet.has(name) && (name === 'extension' || name === 'modifierExtension')) {
+    const elementPath = `${parentPath}.${name}`;
+
+    // A merged schema can hold an element that a derived layer prohibits (the base's
+    // `extension 0..*` slot under a simple extension's `excluded: ["extension"]`). The
+    // prohibition wins and the 0..0 row stays where the element is defined. For an
+    // extension slot the row is bare: whatever was folded onto the slot is void.
+    const prohibited = excludedSet.has(name);
+    if (prohibited && (name === 'extension' || name === 'modifierExtension')) {
+      elements.push({ path: elementPath, min: 0, max: '0' });
       continue;
     }
-
-    const elementPath = `${parentPath}.${name}`;
     const isRequired = requiredSet.has(name);
 
     // FHIR row order: the element, its own children, then its slices (each followed by
@@ -559,9 +558,7 @@ function addElementTree(
     const emitOwnChildren = (): void => {
       if (ownChildrenEmitted) return;
       ownChildrenEmitted = true;
-      if (!options.legacyRowOrder) {
-        appendExcludedRows(elements, elementPath, child.excluded, 'leading');
-      }
+      appendExcludedRows(elements, elementPath, child.excluded, 'leading', child.elements);
       if (child.elements) {
         addElementTree(
           elements,
@@ -574,12 +571,7 @@ function addElementTree(
           child.excluded,
         );
       }
-      appendExcludedRows(
-        elements,
-        elementPath,
-        child.excluded,
-        options.legacyRowOrder ? 'all' : 'trailing',
-      );
+      appendExcludedRows(elements, elementPath, child.excluded, 'trailing', child.elements);
     };
 
     // A choice declaration lists its variants in `choices` only when the source gave an
@@ -682,8 +674,12 @@ function addElementTree(
         };
       }
 
+      if (prohibited) {
+        element.min = 0;
+        element.max = '0';
+      }
       elements.push(element);
-      if (!options.legacyRowOrder) emitOwnChildren();
+      emitOwnChildren();
 
       if (child.slicing?.slices) {
         for (const [sliceName, sliceValue] of Object.entries(child.slicing.slices)) {
@@ -736,9 +732,7 @@ function addElementTree(
 
           elements.push(sliceElement);
 
-          if (!options.legacyRowOrder) {
-            appendExcludedRows(elements, elementPath, schema.excluded, 'leading');
-          }
+          appendExcludedRows(elements, elementPath, schema.excluded, 'leading', schema.elements);
           if (schema.elements) {
             addElementTree(
               elements,
@@ -751,9 +745,7 @@ function addElementTree(
               schema.excluded,
             );
           }
-          if (!options.legacyRowOrder) {
-            appendExcludedRows(elements, elementPath, schema.excluded, 'trailing');
-          }
+          appendExcludedRows(elements, elementPath, schema.excluded, 'trailing', schema.elements);
         }
       }
     }
@@ -776,10 +768,7 @@ export function toStructureDefinition(
   }
   const differential: StructureDefinitionElement[] = [rootElement];
 
-  const legacyRowOrder = options?.legacyRowOrder === true;
-  if (!legacyRowOrder) {
-    appendExcludedRows(differential, schema.type, schema.excluded, 'leading');
-  }
+  appendExcludedRows(differential, schema.type, schema.excluded, 'leading', schema.elements);
   if (schema.elements) {
     addElementTree(
       differential,
@@ -793,12 +782,7 @@ export function toStructureDefinition(
     );
   }
   // Top-level prohibitions (max=0 hoisted to schema.excluded[]).
-  appendExcludedRows(
-    differential,
-    schema.type,
-    schema.excluded,
-    legacyRowOrder ? 'all' : 'trailing',
-  );
+  appendExcludedRows(differential, schema.type, schema.excluded, 'trailing', schema.elements);
 
   const result: StructureDefinition = {
     resourceType: 'StructureDefinition',
