@@ -658,7 +658,11 @@ function addElementTree(
           if (!sliceElement.type || sliceElement.type.length === 0) {
             const inheritedType = buildType(child);
             if (inheritedType) {
-              sliceElement.type = inheritedType;
+              // On an extension slot the node's `url` is ONE specific extension folded
+              // onto it; another slice must not take that profile — only the type code.
+              sliceElement.type = isExtensionSlot
+                ? inheritedType.map(({ profile: _profile, ...rest }) => rest)
+                : inheritedType;
             }
           }
 

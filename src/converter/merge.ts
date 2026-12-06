@@ -30,7 +30,7 @@ function mergeSlices(
   for (const name of names) {
     const a = base?.[name] as (FHIRSchemaNode & { match?: unknown }) | undefined;
     const b = overlay?.[name] as (FHIRSchemaNode & { match?: unknown }) | undefined;
-    const merged = mergeFHIRSchema(a, b, options) as
+    const merged = mergeNode(a, b, options, true) as
       | (FHIRSchemaNode & { match?: unknown })
       | undefined;
     if (merged && a && b && isEmptyMatch(b.match) && !isEmptyMatch(a.match)) {
@@ -45,10 +45,11 @@ function mergeSlices(
 // This is the "smart merge" at the heart of snapshot generation — folding a
 // base→leaf profile chain into one effective schema. Overlay scalar fields win;
 // `elements` and `slicing.slices` merge recursively, `constraint` merges by key.
-export const mergeFHIRSchema = (
-  base?: FHIRSchemaNode,
-  overlay?: FHIRSchemaNode,
-  options: FHIRSchemaMergeOptions = {},
+const mergeNode = (
+  base: FHIRSchemaNode | undefined,
+  overlay: FHIRSchemaNode | undefined,
+  options: FHIRSchemaMergeOptions,
+  nested: boolean,
 ): FHIRSchemaNode | undefined => {
   if (base === undefined) return overlay;
   if (overlay === undefined) return base;
@@ -61,13 +62,18 @@ export const mergeFHIRSchema = (
       : keys.reduce(
           (acc, k) => ({
             ...acc,
-            [k]: mergeFHIRSchema(obj1?.[k], obj2?.[k], options),
+            [k]: mergeNode(obj1?.[k], obj2?.[k], options, true),
           }),
           {},
         );
   };
 
   const elements = deepMerge(base.elements, overlay.elements);
+  // `extensions` (by-name lookup next to the `extension` slices) merges like `elements`.
+  const extensions = deepMerge(
+    (base as { extensions?: unknown }).extensions,
+    (overlay as { extensions?: unknown }).extensions,
+  );
   const slices = mergeSlices(base.slicing?.slices, overlay.slicing?.slices, options);
 
   // Constraints are keyed invariants: a derived layer adds or overrides single keys, it
@@ -79,9 +85,12 @@ export const mergeFHIRSchema = (
 
   const cleanFields = ({ url, name, base, ...rest }: FHIRSchemaNode) => rest;
   const result = Object.assign(
-    cleanFields(base),
+    // Only the schema header is the overlay's own. Below the root, `url` is the
+    // extension url of an element / `extensions` entry and is inherited like any field.
+    nested ? { ...base } : cleanFields(base),
     overlay,
     elements && { elements: elements },
+    extensions && { extensions: extensions },
     constraint && { constraint: constraint },
     // A re-declared slicing block restates only what changes (often just new slices):
     // the inherited discriminator / rules / ordered stay unless the overlay sets them.
@@ -108,6 +117,14 @@ export const mergeFHIRSchema = (
 
   return result;
 };
+
+// Merge two schemas (or two schema nodes): `overlay` constrains `base`. The result has
+// the overlay's header (`url`, `name`, `base` of the base schema are not carried over).
+export const mergeFHIRSchema = (
+  base?: FHIRSchemaNode,
+  overlay?: FHIRSchemaNode,
+  options: FHIRSchemaMergeOptions = {},
+): FHIRSchemaNode | undefined => mergeNode(base, overlay, options, false);
 
 // Fold a base→leaf list of schemas into one. The header (url, name, base, derivation, …)
 // is the leaf's.

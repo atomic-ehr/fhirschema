@@ -232,3 +232,33 @@ describe('merge: required / excluded are unioned by default', () => {
     expect(merged.excluded).toEqual(['b']);
   });
 });
+
+// `extensions` is the by-name lookup map translate() writes next to the `extension`
+// slices. A derived layer that adds one extension must not drop the inherited entries.
+describe('merge: the extensions map is merged by name', () => {
+  it('keeps inherited entries and merges an entry both layers declare', () => {
+    const base = {
+      extensions: { race: { url: 'http://e/race', max: 1 }, sex: { url: 'http://e/sex' } },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+    const overlay = {
+      extensions: { race: { mustSupport: true }, tribe: { url: 'http://e/tribe' } },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const merged = mergeFHIRSchema(base, overlay) as any;
+    expect(Object.keys(merged.extensions)).toEqual(['race', 'sex', 'tribe']);
+    expect(merged.extensions.race).toEqual({ url: 'http://e/race', max: 1, mustSupport: true });
+  });
+
+  it('on a nested element too', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { elements: { q: { extensions: { a: { url: 'http://e/a' } } } } } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const overlay = { elements: { q: { extensions: { b: { url: 'http://e/b' } } } } } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const merged = mergeFHIRSchema(base, overlay) as any;
+    expect(Object.keys(merged.elements.q.extensions)).toEqual(['a', 'b']);
+  });
+});
