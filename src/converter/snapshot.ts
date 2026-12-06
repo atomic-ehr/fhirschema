@@ -743,6 +743,7 @@ export async function generateSnapshot(
   const asStructureDefinition = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: 'strict',
+    completeCardinality: true,
   });
   const generatedElements = asStructureDefinition.differential?.element || [
     { path: structureDefinition.type },

@@ -337,12 +337,9 @@ function buildElementCardinality(
       result.max = Number.parseInt(maxValue, 10);
     }
   } else if (explicitMax && !isExcluded && maxValue && maxValue !== '*') {
-    // Snapshot mode: a constraint may tighten an inherited array down to max=1.
-    // The element looks scalar in isolation (max=1), but array-ness is hereditary
-    // and resolves at merge time — so preserve the explicit `max`; the base's
-    // `array: true` is folded in by the merge, yielding "an array with max 1".
-    // Off in the canonical translate (genuine scalars stay sparse); the reverse
-    // emits a non-array max=1 as an ordinary scalar anyway.
+    // A constraint may tighten an inherited array down to max=1. The element looks
+    // scalar in isolation (max=1), but array-ness is hereditary and resolves against
+    // the base (validator overlays, schema merge) — so the explicit `max` is kept.
     result.max = Number.parseInt(maxValue, 10);
   }
 
@@ -440,9 +437,7 @@ const SIDECAR_FIELDS = [
   'condition',
 ] as const;
 
-function collectSidecar(
-  element: StructureDefinitionElement,
-): Record<string, unknown> | undefined {
+function collectSidecar(element: StructureDefinitionElement): Record<string, unknown> | undefined {
   const sidecar: Record<string, unknown> = {};
   for (const key of SIDECAR_FIELDS) {
     const value = (element as Record<string, unknown>)[key];
@@ -476,7 +471,13 @@ export function transformElement(
   // `slicing.slices[name]` wrapper (carried independently). Leaking it onto the
   // parent element node would wrongly narrow the sliced array (e.g. a lone
   // `category:slice 1..1` row must not make the parent `category` 1..1).
-  const explicitMax = options?.explicitMaxCardinality && !element.sliceName;
+  // A profile row that states max=1 keeps it: the element may be an array in the base,
+  // and then this is a narrowing the validator must see (fs302 on the second item). The
+  // translator cannot know the base, so every stated max=1 of a profile is kept. Base
+  // definitions stay sparse: there max=1 is just "scalar".
+  const explicitMax =
+    (options?.explicitMaxCardinality || structureDefinition.derivation === 'constraint') &&
+    !element.sliceName;
   transformed = buildElementCardinality(transformed, explicitMax, Boolean(element.sliceName));
   transformed = buildElementType(transformed);
   transformed = processPatterns(transformed);

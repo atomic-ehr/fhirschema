@@ -330,3 +330,36 @@ tests:
         - code: { coding: [{ system: 'http://loinc.org', code: '8462-4' }] }
           valueQuantity: { value: 80, unit: mmHg, system: 'http://unitsofmeasure.org', code: 'mm[Hg]' }
     valid: true
+
+  # ─── converter: a profile row with max 1 keeps max — us-core-careteam participant.role 1..1 ────
+  # Base CareTeam.participant.role is 0..*; the profile narrows it to one item.
+  - desc: 'us-core-careteam: one participant.role → valid'
+    schemas: []
+    data:
+      resourceType: CareTeam
+      meta:
+        profile: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-careteam']
+      status: active
+      subject: { reference: Patient/1 }
+      participant:
+        - role:
+            - coding: [{ system: 'http://snomed.info/sct', code: '17561000' }]
+          member: { reference: Practitioner/1 }
+    valid: true
+
+  - desc: 'us-core-careteam: two participant.role where the profile allows one → fs302'
+    schemas: []
+    data:
+      resourceType: CareTeam
+      meta:
+        profile: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-careteam']
+      status: active
+      subject: { reference: Patient/1 }
+      participant:
+        - role:
+            - coding: [{ system: 'http://snomed.info/sct', code: '17561000' }]
+            - coding: [{ system: 'http://snomed.info/sct', code: '158965000' }]
+          member: { reference: Practitioner/1 }
+    issues:
+      - { code: fs302, path: [participant, 0, role] }
+

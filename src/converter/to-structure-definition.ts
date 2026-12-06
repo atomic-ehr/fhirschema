@@ -8,6 +8,12 @@ import type {
 interface ReverseConversionOptions {
   status?: StructureDefinition['status'];
   emitChoiceVariants?: 'all' | 'constrained' | 'strict';
+  // The schema describes its elements completely (a base definition, or a schema merged
+  // with its base chain): an element without `array` is a scalar, so every row gets
+  // min and max. Default: true unless `schema.derivation === 'constraint'` — a profile
+  // schema says nothing about what it does not constrain, and its rows state only the
+  // cardinality the profile stated.
+  completeCardinality?: boolean;
 }
 
 const TYPE_TO_SUFFIX: Record<string, string> = {
@@ -244,10 +250,15 @@ function buildContentReference(
   return `#${path.join('.')}`;
 }
 
+// Cardinality of a row. A base definition (`definition`) states min and max on every
+// row. A profile row states only what the schema knows the profile said: `required` ->
+// min, an explicit `max` -> max. Nothing is invented there — writing max=1 for a row
+// that only said min=1 would narrow an inherited array.
 function applyCardinality(
   target: StructureDefinitionElement,
   source: FHIRSchemaElement,
   required: boolean,
+  definition: boolean,
 ): void {
   // Explicit suppression cardinality should be preserved even for non-array fields.
   if (source.max === 0) {
@@ -262,10 +273,12 @@ function applyCardinality(
     return;
   }
 
-  if (required || source.min !== undefined) {
-    target.min = required ? Math.max(1, source.min ?? 0) : source.min;
-    target.max = '1';
-  }
+  if (required) target.min = Math.max(1, source.min ?? 0);
+  else if (source.min !== undefined) target.min = source.min;
+  else if (definition) target.min = 0;
+
+  if (source.max !== undefined) target.max = String(source.max);
+  else if (definition) target.max = '1';
 }
 
 // min of the generic extension-slot base row (`Extension.extension 2..*`). Restored
@@ -429,12 +442,13 @@ function buildBaseElement(
   required: boolean,
   rootType: string,
   rootUrl: string,
+  definition = false,
 ): StructureDefinitionElement {
   const element: StructureDefinitionElement = {
     path,
   };
 
-  applyCardinality(element, source, required);
+  applyCardinality(element, source, required, definition);
 
   const type = buildType(source);
   if (type) {
@@ -621,6 +635,7 @@ function addElementTree(
         isRequired,
         rootType,
         rootUrl,
+        options.completeCardinality,
       );
       if (declaredChoices.length > 0) {
         // The type entry of a variant carries its target profiles (`refers`): take it
@@ -707,7 +722,14 @@ function addElementTree(
               type: [{ code: 'Extension' }],
               ...(name === 'modifierExtension' ? { isModifier: true } : {}),
             }
-          : buildBaseElement(elementPath, child, isRequired, rootType, rootUrl);
+          : buildBaseElement(
+              elementPath,
+              child,
+              isRequired,
+              rootType,
+              rootUrl,
+              options.completeCardinality,
+            );
 
       if (child.slicing) {
         element.slicing = {
@@ -820,7 +842,10 @@ export function toStructureDefinition(
       schema.type,
       schema.url,
       schema.required,
-      options || {},
+      {
+        ...options,
+        completeCardinality: options?.completeCardinality ?? schema.derivation !== 'constraint',
+      },
       schema.excluded,
     );
   }
