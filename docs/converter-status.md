@@ -11,7 +11,9 @@ here is estimated. Sections marked **not measured** say so.
   change the converter; the baseline tables stay as the "before" numbers.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
   `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §15 (the type as a
-  base, in the snapshot generator), §10.4 (what is still wrong)
+  base, in the snapshot generator), §16 (modes `minimal` / `all`, the whole binding —
+  version 12; it also says what `SD → schema → SD` still loses), §10.4 (what is still
+  wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1456,4 +1458,94 @@ here.
 
 Tests: `test/unit/snapshot-type-merge.test.ts` (11). Checked by mutation: undoing each of
 seven parts of the change fails a test.
+
+## 16. Change: modes `minimal` / `all`, the whole binding (`CONVERTER_VERSION = 12`)
+
+The goal this starts: a schema that carries **everything** an ElementDefinition says, so
+that the snapshot generator can work on schemas alone (§15 had to keep copying rows of
+the type because a schema did not carry what a row has). Done field by field; this is the
+first step.
+
+**Modes.** `translate(sd, { mode })`, and the same option on `generateSnapshot`:
+
+| | `minimal` (default) | `all` |
+| --- | --- | --- |
+| what a validator acts on | yes | yes |
+| `short` | yes | yes |
+| `binding`, whole | yes | yes |
+| `definition`, `comment` | no | fields of the element |
+| `requirements`, `alias`, `mapping`, `condition`, `example`, `id`, element extensions | no | under `fhir`, to be moved to fields one by one |
+
+`{ preserveSource: true }` is gone: it is `{ mode: 'all' }`.
+
+**Binding** (`src/converter/binding.ts`). The schema had `strength`, `valueSet` and the
+name; `description` and every other extension were dropped. Now nothing is: native fields
+are copied (`description`, R5 `additional`), four extensions become fields — `bindingName`,
+`isCommonBinding`, `maxValueSet`, `minValueSet` — and any other extension stays under
+`binding.extension` as written (R4 `additional-binding`, the build tools' `definition`).
+Fields are written in the order of the source and read back in that order, so the
+extensions come back in their original order.
+
+Inheritance is left **as in published snapshots**, measured on 17 packages, 331 bindings a
+profile restates: the profile's binding replaces the base's whole (325 of 325 that state a
+value set: the base's name, description, `isCommonBinding`, `maxValueSet` are all gone
+from the shipped snapshot); a profile that states only the strength takes the value set
+from the base and nothing else (6 of 6). That is what the merge already did.
+Considered and not done: merging by key (a profile would inherit name, description and
+`maxValueSet`), and "the stricter strength wins". Both are closer to what a profile may
+legally do — it cannot loosen its base — and both differ from the published snapshots.
+The validator is not affected either way: it checks the binding of every layer as a rule
+of its own (DESIGN.md §5.5). It does not read `maxValueSet` / `additional` yet.
+
+**The root row.** Only its invariants reached the schema. Its `short` is now at the top of
+the schema, and `definition`, `comment` in mode `all`; a primitive type too. A new type
+(`derivation: specialization`) does not take these three from the type it is derived
+from — `code` has no comment in its published snapshot, `string` has one; a profile
+inherits them.
+
+Measured, six packages. `SD → schema → SD`, 9588 source elements, how many lose or change
+the field:
+
+| field | `minimal` before → now | `all` before → now |
+| --- | ---: | ---: |
+| `binding` | 1229 → 3 | 1229 → 3 |
+| `short` | 688 → 5 | 688 → 5 |
+| `definition` | (dropped by design) | 717 → 3 |
+| `comment` | (dropped by design) | 289 → 3 |
+| elements that come back exactly as written | 0 → 0 | 6049 → 7262 |
+
+Package baselines: roundtrip field distance 4546 → 2638, snapshot 31089 → 26740; nothing
+got worse. Row by row against the previous generator, no field that was right became
+wrong; in the generated snapshots `binding` is now equal to the shipped one on 3064 more
+rows (`minimal`) / 3519 (`all`), `short` on 831.
+
+What `all` still loses, same measure (elements of 9588) — the list to go through next:
+
+| what | elements |
+| --- | ---: |
+| `id` of a non-root element | 549 |
+| root row: cardinality changed (`Group 1..1` → `0..*`); `mapping`, `isModifier`, `mustSupport`, `alias`, extensions | 186; 317, 78, 70, 41, 43 |
+| extensions inside `type`; order of `targetProfile` | 161; 226 |
+| inside `constraint`: `xpath`, `source`, extensions, `requirements` | 167, 10, 6, 3 |
+| a stated default: `min: 0`, `mustSupport: false` | 266, 14 |
+| `slicing.description`; the `slicing` block of an extension slot | 14; 8 |
+| the element as a whole | 102 |
+| fields that come back and were not in the source: `min`, `max`, `type` | 200, 208, 135 |
+
+The 3 bindings and the 5 / 3 / 3 `short` / `definition` / `comment` left: bindings on the
+root row of `Age`, `Distance`, `Duration`, and rows of `Composition.subject` and
+`Observation.valueQuantity.comparator` that are lost as a whole.
+
+Still different from the shipped snapshot in a binding, 182 rows (`minimal`): 133 have an
+`isCommonBinding` the shipped row does not (the base definitions state it in their
+differential, their own snapshot row has it, a profile's snapshot row does not — not
+examined further); 39 are a profile's binding without the name the shipped row has
+(§10.4, an older cause). Not fixed here: 5 rows where a profile binds `value[x]` without
+listing types and the generated snapshot keeps the base's binding (14 such rows in the
+differentials; mCODE `Observation.value[x]`).
+
+Tests: `test/unit/binding.test.ts` (17); the two `preserve-source-*` test files are
+`mode-all-element` / `mode-all-header`; roundtrip cases for a binding with a description
+and for `short` on the root row are no longer known gaps. Checked by mutation: undoing each
+of twelve parts of the change fails a test.
 

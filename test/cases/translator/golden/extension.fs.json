@@ -15,6 +15,7 @@
       "severity": "error"
     }
   },
+  "short": "Optional Extensions Element",
   "elements": {
     "url": {
       "short": "identifies the meaning of the extension",

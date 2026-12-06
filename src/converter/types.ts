@@ -301,11 +301,9 @@ export interface StructureDefinitionElement {
     strength: string;
     description?: string;
     valueSet?: string;
-    extension?: Array<{
-      url: string;
-      valueString?: string;
-      valueBoolean?: boolean;
-    }>;
+    // R5+: additional bindings (`purpose`, `valueSet`, `documentation`, …).
+    additional?: Array<Record<string, unknown>>;
+    extension?: StructureDefinitionExtension[];
   };
   mapping?: any[];
   example?: any[];
@@ -435,10 +433,21 @@ export type FHIRSchemaElement = {
   max?: number;
   refers?: string[];
   short?: string;
+  // Mode `all`: the element's documentation. (`short` is kept in both modes.)
+  definition?: string;
+  comment?: string;
+  // The whole ElementDefinition.binding, in both modes (src/converter/binding.ts): the
+  // native fields as they are, the known extensions as fields, the rest in `extension`.
   binding?: {
     strength: string;
     valueSet?: string;
+    description?: string;
     bindingName?: string;
+    isCommonBinding?: boolean;
+    maxValueSet?: string;
+    minValueSet?: string;
+    additional?: Array<Record<string, unknown>>;
+    extension?: StructureDefinitionExtension[];
   };
   pattern?: {
     type: string;
@@ -470,8 +479,9 @@ export type FHIRSchemaElement = {
   extensions?: Record<string, FHIRSchemaElement>;
   required?: string[];
   excluded?: string[];
-  // Opt-in (preserveSource) sidecar: raw FHIR fields with no normalized home
-  // (documentation/metadata). Ignored by the validator; restored by the reverse.
+  // Mode `all`: ElementDefinition fields that have no field of their own in the schema
+  // yet (requirements, alias, mapping, …). Ignored by the validator; restored by the
+  // reverse.
   fhir?: Record<string, unknown>;
   _required?: boolean; // Internal flag
   index?: number; // For tracking element order
@@ -507,9 +517,13 @@ export interface FHIRSchema {
   package_version?: string;
   package_id?: string;
   package_meta?: PackageMeta;
-  // Opt-in (preserveSource) SD-level sidecar: publishing/documentation metadata
-  // with no normalized home (title, date, publisher, context, …).
+  // Mode `all`: StructureDefinition metadata with no field of its own (title, date,
+  // publisher, context, …).
   fhir?: Record<string, unknown>;
+  // What the root row (`Patient`) says: `short` in both modes, the rest in mode `all`.
+  short?: string;
+  definition?: string;
+  comment?: string;
   elements?: { [key in string]: FHIRSchemaElement };
   required?: string[];
   excluded?: string[];
@@ -544,11 +558,11 @@ export interface ConversionContext {
   // constraint tightening an inherited array to max=1) instead of dropping it.
   // The canonical translate leaves this off so genuine scalars stay sparse.
   explicitMaxCardinality?: boolean;
-  // Opt-in lossless mode: stash the documentation/metadata fields that the
-  // validation IR otherwise drops (definition, comment, mapping, …) under a
-  // namespaced `fhir` sidecar on each node, so a single SD round-trips without
-  // polluting the default (clean) schema. Off by default.
-  preserveSource?: boolean;
+  // `minimal` (default): what a validator needs, plus `short` and the whole binding.
+  // `all`: everything the StructureDefinition says, so that it can be written back:
+  // `definition` and `comment` as fields of the element, the other documentation fields
+  // under `fhir` for now (docs/converter-status.md §16).
+  mode?: 'minimal' | 'all';
 }
 
 // FHIR types

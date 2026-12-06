@@ -38,7 +38,7 @@ export interface SnapshotGenerationOptions {
   // Opt-in field-faithful snapshot: carry inherited documentation/metadata through the
   // chain (via the `fhir` sidecar) and synthesize the structural snapshot fields
   // (id, base, isModifier:false). Off by default — the default snapshot stays lean.
-  preserveSource?: boolean;
+  mode?: 'minimal' | 'all';
 }
 
 const SD_IMPLEMENTS_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-implements';
@@ -775,9 +775,7 @@ export async function generateSnapshot(
   const typeSchemas = new Map<string, FHIRSchemaElement | undefined>();
   const chain = await buildResolvedBaseChain(structureDefinition, options.resolver, maxDepth);
   const schemas = chain.map((sd) =>
-    keepSliceDeclaredVariants(
-      translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
-    ),
+    keepSliceDeclaredVariants(translate(sd, { explicitMaxCardinality: true, mode: options.mode })),
   );
   const chainMerged = mergeFHIRSchemaChain(schemas, { materializeSlices: true });
   const merged = await mergeTypesIntoReachedElements(chainMerged, maxDepth, (typeCode) =>
@@ -800,14 +798,14 @@ export async function generateSnapshot(
     typedElements,
     options.resolver,
     maxDepth,
-    options.preserveSource,
+    options.mode === 'all',
   );
   const styledElements = normalizeChoicePathsToXStyle(expandedElements);
   const chainDifferentialElements = chain.flatMap((sd) => sd.differential?.element || []);
   const snapshotElements = rehydrateChoiceSliceMarkers(chainDifferentialElements, styledElements);
   const finalElements = completeSliceCardinality(dedupeElements(snapshotElements));
 
-  if (options.preserveSource) {
+  if (options.mode === 'all') {
     synthesizeSnapshotFields(finalElements, buildBaseMap(chain), structureDefinition.type);
   }
 
@@ -839,7 +837,7 @@ async function typeAsSchema(
   const merged = mergeFHIRSchemaChain(
     chain.map((sd) =>
       keepSliceDeclaredVariants(
-        translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
+        translate(sd, { explicitMaxCardinality: true, mode: options.mode }),
       ),
     ),
     { materializeSlices: true },

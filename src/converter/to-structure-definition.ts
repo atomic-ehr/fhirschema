@@ -1,3 +1,4 @@
+import { bindingToFhir } from './binding.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
 import type {
   FHIRSchema,
@@ -198,32 +199,7 @@ function appendExcludedRows(
   }
 }
 
-function buildBinding(
-  binding: FHIRSchemaElement['binding'],
-): StructureDefinitionElement['binding'] {
-  if (!binding) {
-    return undefined;
-  }
-
-  const result: NonNullable<StructureDefinitionElement['binding']> = {
-    strength: binding.strength,
-  };
-
-  if (binding.valueSet) {
-    result.valueSet = binding.valueSet;
-  }
-
-  if (binding.bindingName) {
-    result.extension = [
-      {
-        url: 'http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName',
-        valueString: binding.bindingName,
-      },
-    ];
-  }
-
-  return result;
-}
+const buildBinding = bindingToFhir;
 
 function buildContentReference(
   elementReference: FHIRSchemaElement['elementReference'],
@@ -368,7 +344,11 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
       isModifierReason ||
       isSummary !== undefined ||
       (elementReference && elementReference.length > 0) ||
-      slicing,
+      slicing ||
+      // mode `all`: a row may state nothing but its documentation
+      element.definition !== undefined ||
+      element.comment !== undefined ||
+      (element.fhir && Object.keys(element.fhir).length > 0),
   );
 }
 
@@ -877,6 +857,9 @@ export function toStructureDefinition(
   const status = options?.status ?? 'active';
   const rootMax = schema.type === 'Extension' ? '1' : '*';
   const rootElement: StructureDefinitionElement = { path: schema.type, min: 0, max: rootMax };
+  if (schema.short !== undefined) rootElement.short = schema.short;
+  if (schema.definition !== undefined) rootElement.definition = schema.definition;
+  if (schema.comment !== undefined) rootElement.comment = schema.comment;
   // Resource-level invariants live at the schema root; restore them on the root row.
   const rootConstraints = buildConstraintArray(schema.constraint);
   if (rootConstraints) {

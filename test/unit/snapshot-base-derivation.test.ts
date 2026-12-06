@@ -73,7 +73,7 @@ describe('snapshot: field-faithful base derivation (preserveSource)', () => {
       ],
     });
 
-    const snap = await generateSnapshot(profile, { resolver, preserveSource: true });
+    const snap = await generateSnapshot(profile, { resolver, mode: 'all' });
     const byPath = (p: string) =>
       (snap.snapshot?.element || []).find((e) => e.path === p) as Record<string, unknown>;
 

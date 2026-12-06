@@ -62,4 +62,4 @@ The generated FS is semantically focused; exact original SD authoring layout/ord
 
 1. Add diagnostics hooks (e.g., list of dropped fields) to improve transparency for profile authors.
 
-Done since this analysis was written: `translate(sd, { preserveSource: true })` keeps the documentation fields in a `fhir` sidecar; roundtrip tests exist by example (`test/cases/roundtrip/`) and on six packages (`test/integration/roundtrip-packages.test.ts`). What the roundtrip still loses, measured: `docs/converter-status.md`.
+Done since this analysis was written: `translate(sd, { mode: 'all' })` (it was `preserveSource: true`) keeps the documentation of an element — `definition` and `comment` as fields, the rest in a `fhir` sidecar; roundtrip tests exist by example (`test/cases/roundtrip/`) and on six packages (`test/integration/roundtrip-packages.test.ts`). What the roundtrip still loses, measured: `docs/converter-status.md`.

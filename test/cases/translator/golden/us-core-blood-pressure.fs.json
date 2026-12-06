@@ -6,6 +6,7 @@
   "url": "http://hl7.org/fhir/StructureDefinition/Profile",
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/Observation",
+  "short": "US Core Blood Pressure Profile",
   "elements": {
     "code": {
       "short": "Blood Pressure",

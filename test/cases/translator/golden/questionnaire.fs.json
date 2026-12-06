@@ -20,6 +20,7 @@
       "severity": "warning"
     }
   },
+  "short": "A structured set of questions",
   "elements": {
     "url": {
       "short": "Canonical identifier for this questionnaire, represented as a URI (globally unique)",
@@ -65,7 +66,9 @@
       "binding": {
         "strength": "required",
         "valueSet": "http://hl7.org/fhir/ValueSet/publication-status|4.0.1",
-        "bindingName": "PublicationStatus"
+        "description": "The lifecycle status of an artifact.",
+        "bindingName": "PublicationStatus",
+        "isCommonBinding": true
       },
       "short": "draft | active | retired | unknown",
       "type": "code",
@@ -84,7 +87,9 @@
       "binding": {
         "strength": "required",
         "valueSet": "http://hl7.org/fhir/ValueSet/resource-types|4.0.1",
-        "bindingName": "ResourceType"
+        "description": "One of the resource types defined as part of this version of FHIR.",
+        "bindingName": "ResourceType",
+        "isCommonBinding": true
       },
       "short": "Resource that can be subject of QuestionnaireResponse",
       "type": "code",
@@ -127,7 +132,9 @@
       "binding": {
         "strength": "extensible",
         "valueSet": "http://hl7.org/fhir/ValueSet/jurisdiction",
-        "bindingName": "Jurisdiction"
+        "description": "Countries and regions within which this artifact is targeted for use.",
+        "bindingName": "Jurisdiction",
+        "isCommonBinding": true
       },
       "short": "Intended jurisdiction for questionnaire (if applicable)",
       "type": "CodeableConcept",
@@ -165,6 +172,7 @@
       "binding": {
         "strength": "example",
         "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-questions",
+        "description": "Codes for questionnaires, groups and individual questions.",
         "bindingName": "QuestionnaireConcept"
       },
       "short": "Concept that represents the overall questionnaire",
@@ -250,6 +258,7 @@
           "binding": {
             "strength": "example",
             "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-questions",
+            "description": "Codes for questionnaires, groups and individual questions.",
             "bindingName": "QuestionnaireConcept"
           },
           "short": "Corresponding concept for this item in a terminology",
@@ -271,6 +280,7 @@
           "binding": {
             "strength": "required",
             "valueSet": "http://hl7.org/fhir/ValueSet/item-type|4.0.1",
+            "description": "Distinguishes groups from questions and display text and indicates data type for questions.",
             "bindingName": "QuestionnaireItemType"
           },
           "short": "group | display | boolean | decimal | integer | date | dateTime +",
@@ -301,6 +311,7 @@
               "binding": {
                 "strength": "required",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-enable-operator|4.0.1",
+                "description": "The criteria by which a question is enabled.",
                 "bindingName": "QuestionnaireItemOperator"
               },
               "short": "exists | = | != | > | < | >= | <=",
@@ -363,6 +374,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption3"
               },
               "short": "Value for question comparison based on operator",
@@ -374,6 +386,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption3"
               },
               "short": "Value for question comparison based on operator",
@@ -385,6 +398,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption3"
               },
               "short": "Value for question comparison based on operator",
@@ -412,6 +426,7 @@
           "binding": {
             "strength": "required",
             "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-enable-behavior|4.0.1",
+            "description": "Controls how multiple enableWhen values are interpreted -  whether all or any must be true.",
             "bindingName": "EnableWhenBehavior"
           },
           "short": "all | any",
@@ -488,6 +503,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption"
               },
               "short": "Answer value",
@@ -499,6 +515,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption"
               },
               "short": "Answer value",
@@ -590,6 +607,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption2"
               },
               "short": "Actual value for initializing the question",
@@ -601,6 +619,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption2"
               },
               "short": "Actual value for initializing the question",
@@ -618,6 +637,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption2"
               },
               "short": "Actual value for initializing the question",
@@ -629,6 +649,7 @@
               "binding": {
                 "strength": "example",
                 "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "description": "Allowed values to answer questions.",
                 "bindingName": "QuestionnaireQuestionOption2"
               },
               "short": "Actual value for initializing the question",

@@ -9,6 +9,7 @@
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
   "abstract": true,
+  "short": "Base for elements defined inside a resource",
   "elements": {
     "modifierExtension": {
       "short": "Extensions that cannot be ignored even if unrecognized",

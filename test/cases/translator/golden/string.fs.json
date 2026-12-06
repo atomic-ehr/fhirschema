@@ -7,5 +7,6 @@
   "version": "4.0.1",
   "description": "Base StructureDefinition for string Type: A sequence of Unicode characters",
   "derivation": "specialization",
-  "base": "http://hl7.org/fhir/StructureDefinition/Element"
+  "base": "http://hl7.org/fhir/StructureDefinition/Element",
+  "short": "Primitive Type string"
 }

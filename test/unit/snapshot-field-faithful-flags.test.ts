@@ -56,7 +56,7 @@ describe('snapshot: field-faithful isSummary/isModifier (preserveSource)', () =>
       ],
     });
 
-    const snap = await generateSnapshot(profile, { resolver: { [base.url]: base }, preserveSource: true });
+    const snap = await generateSnapshot(profile, { resolver: { [base.url]: base }, mode: 'all' });
     const rows = snap.snapshot?.element || [];
     const cat = rows.find((e) => e.path === 'Foo.cat' && !e.sliceName) as Record<string, unknown>;
     const slice = rows.find((e) => e.path === 'Foo.cat' && e.sliceName === 's') as Record<string, unknown>;

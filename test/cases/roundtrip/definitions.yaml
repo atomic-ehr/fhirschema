@@ -162,7 +162,6 @@ tests:
         status: { binding: { strength: required, valueSet: 'http://test/vs/status|1.0' } }
 
   - desc: a binding with a description and a binding name
-    knownGap: binding.description is lost
     sd:
       differential:
         element:
@@ -236,7 +235,6 @@ tests:
             item: { array: true, elementReference: [http://test/T, elements, item] }
 
   - desc: short text on the root row
-    knownGap: short of the root row is lost
     sd:
       differential:
         element:
@@ -370,8 +368,8 @@ tests:
       - T: { min: 0, max: '*' }
       - T.a: { min: 0, max: '1', type: [{ code: string }] }
 
-  - desc: documentation fields of an element row survive with preserveSource
-    preserveSource: true
+  - desc: documentation fields of an element row survive in mode all
+    mode: all
     sd:
       differential:
         element:
@@ -386,9 +384,9 @@ tests:
             alias: [alpha]
             example: [{ label: General, valueString: x }]
 
-  - desc: documentation fields of the root row with preserveSource
-    knownGap: preserveSource does not restore the documentation of the root row
-    preserveSource: true
+  - desc: documentation fields of the root row in mode all
+    knownGap: of the root row only short, definition and comment come back; mapping is lost
+    mode: all
     sd:
       differential:
         element:

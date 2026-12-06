@@ -14,7 +14,7 @@
 //         - T.a: { min: 1 }      #   `<slice-aware id>: { fields }`. Omitted: the source rows,
 //                                #   minus the documentation fields translate() drops.
 //       header: { ... }          # optional: the whole StructureDefinition header after the roundtrip
-//       preserveSource: true     # optional: translate with the documentation sidecar; then the
+//       mode: all                # optional: translate in mode `all`; then the
 //                                #   default `back` is the source rows with every field
 //       knownGap: <why>          # the case is wrong today and MUST fail; remove when fixed
 //
@@ -44,7 +44,7 @@ type RoundtripCase = {
   schema?: Fields;
   back?: Array<Record<string, Fields | null>>;
   header?: Fields;
-  preserveSource?: boolean;
+  mode?: 'minimal' | 'all';
   knownGap?: string;
   skip?: boolean;
   only?: boolean;
@@ -52,7 +52,7 @@ type RoundtripCase = {
 type RoundtripSuite = { suite: string; defaults?: { sd?: Fields }; tests: RoundtripCase[] };
 
 function problemsOf(t: RoundtripCase, sd: StructureDefinition): string | null {
-  const context = t.preserveSource ? { preserveSource: true } : undefined;
+  const context = t.mode === 'all' ? ({ mode: 'all' } as const) : undefined;
   const problems: string[] = [];
 
   const schema = translate(sd, context);
@@ -66,7 +66,7 @@ function problemsOf(t: RoundtripCase, sd: StructureDefinition): string | null {
   const backRows = toIdRows(back.differential?.element ?? []);
   const expectedRows = t.back
     ? fromYamlRows(t.back)
-    : toIdRows(sd.differential?.element ?? [], t.preserveSource ? undefined : DOCUMENTATION);
+    : toIdRows(sd.differential?.element ?? [], t.mode === 'all' ? undefined : DOCUMENTATION);
   const rowProblem = compareRows(expectedRows, backRows, 'exact');
   if (rowProblem) problems.push(`rows after the roundtrip:\n${rowProblem}`);
 

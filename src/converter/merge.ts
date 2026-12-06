@@ -141,7 +141,20 @@ const mergeNode = (
   const constraint =
     baseConstraint && overlayConstraint ? { ...baseConstraint, ...overlayConstraint } : undefined;
 
-  const cleanFields = ({ url, name, base, ...rest }: FHIRSchemaNode) => rest;
+  // The header is the overlay's own. So is the description of a new type: a
+  // specialization does not take `short` / `definition` / `comment` of the type it is
+  // derived from (`code` has no comment in its published snapshot, `string` has one). A
+  // profile describes the same type and inherits them.
+  const cleanFields = ({ url, name, base, ...rest }: FHIRSchemaNode) => {
+    if ((overlay as { derivation?: string }).derivation !== 'specialization') return rest;
+    const {
+      short: _short,
+      definition: _definition,
+      comment: _comment,
+      ...structure
+    } = rest as FHIRSchemaNode & { short?: string; definition?: string; comment?: string };
+    return structure;
+  };
   const result = Object.assign(
     // Only the schema header is the overlay's own. Below the root, `url` is the
     // extension url of an element / `extensions` entry and is inherited like any field.

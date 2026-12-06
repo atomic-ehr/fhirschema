@@ -1,4 +1,5 @@
 import { calculateActions } from './action-calculator.js';
+import { applyActions } from './apply-actions.js';
 import {
   collapseChoiceTypeSlicing,
   expandChoiceElement,
@@ -6,7 +7,6 @@ import {
 } from './choice-handler.js';
 import { transformElement } from './element-transformer.js';
 import { enrichPath, parsePath } from './path-parser.js';
-import { applyActions } from './apply-actions.js';
 import type {
   ConversionContext,
   FHIRSchema,
@@ -70,7 +70,7 @@ function buildSchemaHeader(
   if (context?.package_meta) header.package_meta = context.package_meta;
 
   // Opt-in: stash dropped SD-level publishing/documentation metadata under `fhir`.
-  if (context?.preserveSource) {
+  if (context?.mode === 'all') {
     const sd = structureDefinition as unknown as Record<string, unknown>;
     const sidecar: Record<string, unknown> = {};
     for (const key of SD_SIDECAR_FIELDS) {
@@ -118,6 +118,21 @@ function _getRootElement(
 ): StructureDefinitionElement | undefined {
   const elements = structureDefinition.differential?.element || [];
   return elements.find((e) => !e.path.includes('.'));
+}
+
+// What the root row says about the type itself is at the top of the schema: `short`
+// always, like on any element; `definition` and `comment` in mode `all`.
+function addRootRowFields(
+  header: object,
+  rootElement: StructureDefinitionElement | undefined,
+  context?: ConversionContext,
+): void {
+  const top = header as Record<string, unknown>;
+  if (rootElement?.short !== undefined) top.short = rootElement.short;
+  if (context?.mode === 'all') {
+    if (rootElement?.definition !== undefined) top.definition = rootElement.definition;
+    if (rootElement?.comment !== undefined) top.comment = rootElement.comment;
+  }
 }
 
 function getDifferential(structureDefinition: StructureDefinition): StructureDefinitionElement[] {
@@ -246,7 +261,7 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 11;
+export const CONVERTER_VERSION = 12;
 
 export function translate(
   structureDefinition: StructureDefinition,
@@ -255,6 +270,7 @@ export function translate(
   // Handle primitive types - they don't have differential elements
   if (structureDefinition.kind === 'primitive-type') {
     const header = buildSchemaHeader(structureDefinition, context);
+    addRootRowFields(header, _getRootElement(structureDefinition), context);
     const normalized = normalizeSchema(header);
     return normalized as FHIRSchema;
   }
@@ -285,6 +301,7 @@ export function translate(
     }
     (header as Record<string, unknown>).constraint = rootConstraints;
   }
+  addRootRowFields(header, rootElement, context);
 
   // Initialize stack with header
   let stack: Record<string, unknown>[] = [header];
@@ -316,7 +333,7 @@ export function translate(
     // Transform element
     const transformedElement = transformElement(element, structureDefinition, {
       explicitMaxCardinality: context?.explicitMaxCardinality,
-      preserveSource: context?.preserveSource,
+      mode: context?.mode,
     }) as Record<string, unknown>;
     // Slicing metadata from collapsed choice type slicing becomes plain slicing
     // on the choice declaration (rules/discriminator, no slices)
@@ -362,10 +379,10 @@ export function translate(
   return normalized as FHIRSchema;
 }
 
-export { toStructureDefinition } from './to-structure-definition.js';
 export { calculateActions } from './action-calculator.js';
+export { applyActions } from './apply-actions.js';
 export { expandChoiceElement, isChoiceElement } from './choice-handler.js';
 export { transformElement } from './element-transformer.js';
 // Export all modules for testing
 export { enrichPath, getCommonPath, parsePath } from './path-parser.js';
-export { applyActions } from './apply-actions.js';
+export { toStructureDefinition } from './to-structure-definition.js';

@@ -1,3 +1,4 @@
+import { bindingToSchema } from './binding.js';
 import type {
   FHIRSchemaElement,
   StructureDefinition,
@@ -5,7 +6,6 @@ import type {
   StructureDefinitionExtension,
 } from './types.js';
 
-const BINDING_NAME_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName';
 const DEFAULT_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-defaulttype';
 const FHIR_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type';
 
@@ -19,11 +19,7 @@ interface ProcessingElement extends Record<string, unknown> {
         targetProfile?: string[];
         extension?: StructureDefinitionExtension[];
       }>;
-  binding?: {
-    strength: string;
-    valueSet?: string;
-    extension?: StructureDefinitionExtension[];
-  };
+  binding?: StructureDefinitionElement['binding'] | FHIRSchemaElement['binding'];
   constraint?: Record<string, { expression: string; human: string; severity: string }>;
   extension?: StructureDefinitionExtension[];
   min?: number;
@@ -41,12 +37,6 @@ interface ProcessingElement extends Record<string, unknown> {
     value: unknown;
   };
   defaultType?: string;
-}
-
-interface NormalizedBinding {
-  strength: string;
-  valueSet?: string;
-  bindingName?: string;
 }
 
 function getExtension(
@@ -147,22 +137,6 @@ function preprocessElement(element: StructureDefinitionElement): StructureDefini
 }
 
 function buildElementBinding(element: ProcessingElement): ProcessingElement {
-  const normalizeBinding = (
-    binding: NonNullable<ProcessingElement['binding']>,
-  ): NormalizedBinding => {
-    const result: NormalizedBinding = {
-      strength: binding.strength,
-      ...(binding.valueSet && { valueSet: binding.valueSet }),
-    };
-
-    const bindingNameExt = getExtension(binding.extension, BINDING_NAME_EXT);
-    if (bindingNameExt?.valueString) {
-      result.bindingName = bindingNameExt.valueString;
-    }
-
-    return result;
-  };
-
   // Skip binding for choice parent elements
   if (element.choices) {
     const { binding, ...rest } = element;
@@ -174,7 +148,12 @@ function buildElementBinding(element: ProcessingElement): ProcessingElement {
   // definition and cannot complete it — the validator and the schema merge do, along
   // the base chain.
   if (element.binding?.valueSet || element.binding?.strength) {
-    return { ...element, binding: normalizeBinding(element.binding) };
+    return {
+      ...element,
+      binding: bindingToSchema(
+        element.binding as NonNullable<StructureDefinitionElement['binding']>,
+      ),
+    };
   }
 
   // Remove empty binding
@@ -429,18 +408,9 @@ export function isRequiredElement(element: StructureDefinitionElement): boolean 
   return typeof element.min === 'number' && element.min > 0;
 }
 
-// Non-structural ElementDefinition fields with no normalized home in the IR. Under
-// preserveSource they are stashed verbatim under `fhir` instead of being discarded.
-const SIDECAR_FIELDS = [
-  'id',
-  'definition',
-  'comment',
-  'requirements',
-  'alias',
-  'mapping',
-  'example',
-  'condition',
-] as const;
+// ElementDefinition fields with no field of their own in the schema. In mode `all` they
+// are kept verbatim under `fhir`. (`definition` and `comment` are fields of the element.)
+const SIDECAR_FIELDS = ['id', 'requirements', 'alias', 'mapping', 'example', 'condition'] as const;
 
 function collectSidecar(element: StructureDefinitionElement): Record<string, unknown> | undefined {
   const sidecar: Record<string, unknown> = {};
@@ -455,7 +425,7 @@ function collectSidecar(element: StructureDefinitionElement): Record<string, unk
 export function transformElement(
   element: StructureDefinitionElement,
   structureDefinition: StructureDefinition,
-  options?: { explicitMaxCardinality?: boolean; preserveSource?: boolean },
+  options?: { explicitMaxCardinality?: boolean; mode?: 'minimal' | 'all' },
 ): FHIRSchemaElement {
   // Capture the logical-model default type before stripElementMetadata drops
   // element.extension (where elementdefinition-defaulttype lives).
@@ -464,7 +434,7 @@ export function transformElement(
       ? getExtension(element.extension, DEFAULT_TYPE_EXT)?.valueCanonical
       : undefined;
 
-  const sidecar = options?.preserveSource ? collectSidecar(element) : undefined;
+  const sidecar = options?.mode === 'all' ? collectSidecar(element) : undefined;
 
   let transformed: ProcessingElement = preprocessElement(element) as ProcessingElement;
   transformed = stripElementMetadata(transformed as StructureDefinitionElement);
@@ -492,6 +462,10 @@ export function transformElement(
     transformed.defaultType = defaultType;
   }
 
+  if (options?.mode === 'all') {
+    if (element.definition !== undefined) transformed.definition = element.definition;
+    if (element.comment !== undefined) transformed.comment = element.comment;
+  }
   if (sidecar) {
     transformed.fhir = sidecar;
   }

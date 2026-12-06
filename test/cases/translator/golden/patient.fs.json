@@ -8,6 +8,7 @@
   "description": "Demographics and other administrative information about an individual or animal receiving care or other health-related services.",
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/DomainResource",
+  "short": "Information about an individual or animal receiving health care services",
   "elements": {
     "identifier": {
       "short": "An identifier for this patient",
@@ -46,7 +47,9 @@
       "binding": {
         "strength": "required",
         "valueSet": "http://hl7.org/fhir/ValueSet/administrative-gender|4.0.1",
-        "bindingName": "AdministrativeGender"
+        "description": "The gender of a person used for administrative purposes.",
+        "bindingName": "AdministrativeGender",
+        "isCommonBinding": true
       },
       "index": 4
     },
@@ -98,7 +101,9 @@
       "binding": {
         "strength": "extensible",
         "valueSet": "http://hl7.org/fhir/ValueSet/marital-status",
-        "bindingName": "MaritalStatus"
+        "description": "The domestic partnership status of a person.",
+        "bindingName": "MaritalStatus",
+        "isCommonBinding": true
       },
       "index": 11
     },
@@ -147,6 +152,7 @@
           "binding": {
             "strength": "extensible",
             "valueSet": "http://hl7.org/fhir/ValueSet/patient-contactrelationship",
+            "description": "The nature of the relationship between a patient and a contact person for that patient.",
             "bindingName": "ContactRelationship"
           },
           "array": true,
@@ -174,7 +180,9 @@
           "binding": {
             "strength": "required",
             "valueSet": "http://hl7.org/fhir/ValueSet/administrative-gender|4.0.1",
-            "bindingName": "AdministrativeGender"
+            "description": "The gender of a person used for administrative purposes.",
+            "bindingName": "AdministrativeGender",
+            "isCommonBinding": true
           },
           "index": 22
         },
@@ -205,7 +213,10 @@
           "binding": {
             "strength": "preferred",
             "valueSet": "http://hl7.org/fhir/ValueSet/languages",
-            "bindingName": "Language"
+            "description": "A human language.",
+            "maxValueSet": "http://hl7.org/fhir/ValueSet/all-languages",
+            "bindingName": "Language",
+            "isCommonBinding": true
           },
           "index": 26
         },
@@ -265,6 +276,7 @@
           "binding": {
             "strength": "required",
             "valueSet": "http://hl7.org/fhir/ValueSet/link-type|4.0.1",
+            "description": "The type of link between this patient resource and another patient resource.",
             "bindingName": "LinkType"
           },
           "index": 32

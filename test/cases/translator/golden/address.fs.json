@@ -8,6 +8,7 @@
   "description": "Base StructureDefinition for Address Type: An address expressed using postal conventions (as opposed to GPS or other location definition formats).  This data type may be used to convey addresses for use in delivering mail as well as for visiting locations which might not be valid for mail delivery.  There are a variety of postal address formats defined around the world.",
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
+  "short": "An address expressed using postal conventions (as opposed to GPS or other location definition formats)",
   "elements": {
     "use": {
       "short": "home | work | temp | old | billing - purpose of this address",
@@ -18,6 +19,7 @@
       "binding": {
         "strength": "required",
         "valueSet": "http://hl7.org/fhir/ValueSet/address-use|4.0.1",
+        "description": "The use of an address.",
         "bindingName": "AddressUse"
       },
       "index": 0
@@ -29,6 +31,7 @@
       "binding": {
         "strength": "required",
         "valueSet": "http://hl7.org/fhir/ValueSet/address-type|4.0.1",
+        "description": "The type of an address (physical / postal).",
         "bindingName": "AddressType"
       },
       "index": 1

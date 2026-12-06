@@ -171,7 +171,10 @@ async function measure(
 
     let generated: StructureDefinitionElement[];
     try {
-      const out = await generateSnapshot(sd as StructureDefinition, { resolver, preserveSource });
+      const out = await generateSnapshot(sd as StructureDefinition, {
+        resolver,
+        mode: preserveSource ? 'all' : 'minimal',
+      });
       generated = out.snapshot?.element ?? [];
       totals.generated += 1;
     } catch (error) {

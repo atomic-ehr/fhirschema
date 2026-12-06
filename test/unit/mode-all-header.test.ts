@@ -3,7 +3,7 @@ import { translate } from '../../src/converter/index';
 import { toStructureDefinition } from '../../src/converter/to-structure-definition';
 import type { StructureDefinition } from '../../src/converter/types';
 
-// preserveSource also stashes SD-level publishing/documentation metadata (title, date,
+// Mode `all` also keeps SD-level publishing/documentation metadata (title, date,
 // publisher, status, …) under a top-level `fhir` sidecar, restored by the reverse.
 
 const profile = {
@@ -22,14 +22,14 @@ const profile = {
   differential: { element: [{ path: 'Observation' }] },
 } as unknown as StructureDefinition;
 
-describe('preserveSource: SD-level metadata sidecar', () => {
+describe('mode all: SD-level metadata', () => {
   it('default does NOT add a top-level fhir sidecar', () => {
     const fs = translate(profile);
     expect((fs as Record<string, unknown>).fhir).toBeUndefined();
   });
 
-  it('with preserveSource stashes dropped SD metadata under top-level fhir', () => {
-    const fs = translate(profile, { preserveSource: true });
+  it('SD metadata with no field of its own is under top-level fhir', () => {
+    const fs = translate(profile, { mode: 'all' });
     expect(fs.fhir).toEqual({
       title: 'Observation Profile',
       status: 'draft',
@@ -40,7 +40,7 @@ describe('preserveSource: SD-level metadata sidecar', () => {
   });
 
   it('reverse restores SD metadata, including the real status (not the default)', () => {
-    const sd = toStructureDefinition(translate(profile, { preserveSource: true }));
+    const sd = toStructureDefinition(translate(profile, { mode: 'all' }));
     const out = sd as Record<string, unknown>;
     expect(out.title).toBe('Observation Profile');
     expect(out.publisher).toBe('ACME');

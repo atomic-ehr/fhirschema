@@ -55,6 +55,7 @@
       "severity": "error"
     }
   },
+  "short": "Contains a collection of resources",
   "elements": {
     "identifier": {
       "short": "Persistent identifier for the bundle",
@@ -69,6 +70,7 @@
       "binding": {
         "strength": "required",
         "valueSet": "http://hl7.org/fhir/ValueSet/bundle-type|4.0.1",
+        "description": "Indicates the purpose of a bundle - how it is intended to be used.",
         "bindingName": "BundleType"
       },
       "index": 1
@@ -166,6 +168,7 @@
               "binding": {
                 "strength": "required",
                 "valueSet": "http://hl7.org/fhir/ValueSet/search-entry-mode|4.0.1",
+                "description": "Why an entry is in the result set - whether it's included as a match or because of an _include requirement, or to convey information or warning information about the search process.",
                 "bindingName": "SearchEntryMode"
               },
               "index": 12
@@ -191,6 +194,7 @@
               "binding": {
                 "strength": "required",
                 "valueSet": "http://hl7.org/fhir/ValueSet/http-verb|4.0.1",
+                "description": "HTTP verbs (in the HTTP command line). See [HTTP rfc](https://tools.ietf.org/html/rfc7231) for details.",
                 "bindingName": "HTTPVerb"
               },
               "index": 15

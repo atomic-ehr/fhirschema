@@ -122,7 +122,7 @@ and why it is still there):
    if it too is reached into — no depth cap needed) and primitive expansion (a
    primitive's `.value`/`.id` appear only when a child is pinned). A still-multi-typed
    `[x]` is skipped (ambiguous). A child that is already a row (the profile named it,
-   step 3a merged the type into it) gets only its type entry and, with `preserveSource`,
+   step 3a merged the type into it) gets only its type entry and, in mode `all`,
    the documentation of the type's row.
    Rows are identified by their slice-aware id, new children are inserted under their
    parent and ordered as the type defines them (`id`, `extension`, … first).

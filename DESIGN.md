@@ -194,7 +194,7 @@ function translate(sd):
 | `type[0].targetProfile` | `refers: [canonical, ...]` | Reference targets |
 | `pattern[X]` | `pattern: { type: 'X', value }` | type prefix dropped |
 | `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
-| `binding` | `binding: { strength, valueSet?, bindingName? }` | kept as the row states it: a profile may state the strength alone, leaving the value set to its base (§5.9) |
+| `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, maxValueSet?, minValueSet?, additional?, extension? }` | the whole binding, in both modes: native fields as they are, the four known extensions as fields, any other extension under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9) |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
 | `contentReference: "#X.y"` | `elementReference: ["X","elements","y"]` | |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
@@ -297,8 +297,12 @@ validator) hold. Each has its own reference; this section only says what exists.
 | `mergeFHIRSchema`, `mergeFHIRSchemaChain`, `resolveFHIRSchemaChain`, `snapshotSchema(schema, { resolve })` | a schema merged with its base chain: every element of the chain with the profile's constraints on top. A pure merge — types stay references | [docs/snapshoting.md](docs/snapshoting.md) |
 | `generateSnapshot(sd, { resolver })` | `StructureDefinition.snapshot` from differentials: translate the chain, merge, reverse, expand data types. Never reads the input's own `snapshot` | [docs/snapshoting.md](docs/snapshoting.md) |
 
-`SD → FHIRSchema → SD` is not lossless: the IR does not carry what a validator does not
-need (`binding.description`, `constraint.xpath`, most header metadata).
+`SD → FHIRSchema → SD` is not lossless. `translate(sd, { mode })` has two modes: `minimal`
+(the default) carries what a validator needs, plus `short` and the whole binding; `all` is
+meant to carry everything, and is being filled in field by field — today it adds
+`definition` and `comment` as fields and keeps the other documentation fields under
+`fhir`. Still dropped in both modes: `constraint.xpath`, extensions inside `type`, most of
+what the root row says (docs/converter-status.md §16).
 How close the roundtrip and the generated snapshots are to the published ones is measured,
 not estimated: [docs/converter-status.md](docs/converter-status.md).
 
@@ -385,7 +389,15 @@ interface FHIRSchemaElement {
   pattern?: { type: string; value: unknown }   // pattern[X]: deep-partial match
   fixed?: { type: string; value: unknown }     // fixed[X]: exact match
   binding?: { strength: 'required'|'extensible'|'preferred'|'example'
-              valueSet?: string; bindingName?: string }
+              valueSet?: string; description?: string; bindingName?: string
+              isCommonBinding?: boolean; maxValueSet?: string; minValueSet?: string
+              additional?: object[]      // R5+ additional bindings, as written
+              extension?: object[] }     // extensions with no field of their own
+
+  // documentation: `short` always, the rest in mode `all`
+  short?: string
+  definition?: string
+  comment?: string
 
   // constraints
   constraint?: Record<string, { expression: string; human: string;

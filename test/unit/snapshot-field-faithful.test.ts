@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { generateSnapshot } from '../../src/converter/snapshot';
 import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
 
-// Opt-in field-faithful snapshot: with { preserveSource: true }, inherited documentation
+// Opt-in field-faithful snapshot: with { mode: 'all' }, inherited documentation
 // (definition, comment, mapping, …) from the base chain flows into the snapshot. Default
 // off — the lean snapshot is unchanged.
 
@@ -54,9 +54,12 @@ const profile = sd({
 });
 
 const resolver = { [base.url]: base };
-const barOf = async (preserveSource: boolean) => {
-  const snap = await generateSnapshot(profile, { resolver, preserveSource });
-  return (snap.snapshot?.element || []).find((e) => e.path === 'Foo.bar') as Record<string, unknown>;
+const barOf = async (all: boolean) => {
+  const snap = await generateSnapshot(profile, { resolver, mode: all ? 'all' : 'minimal' });
+  return (snap.snapshot?.element || []).find((e) => e.path === 'Foo.bar') as Record<
+    string,
+    unknown
+  >;
 };
 
 describe('snapshot: opt-in field-faithful documentation', () => {
@@ -68,7 +71,7 @@ describe('snapshot: opt-in field-faithful documentation', () => {
     expect(bar.fhir).toBeUndefined();
   });
 
-  it('preserveSource snapshot carries inherited definition/comment/mapping', async () => {
+  it('mode all: the snapshot carries inherited definition/comment/mapping', async () => {
     const bar = await barOf(true);
     expect(bar.definition).toBe('The bar of the Foo.');
     expect(bar.comment).toBe('Use the bar wisely.');
@@ -77,7 +80,7 @@ describe('snapshot: opt-in field-faithful documentation', () => {
     expect(bar.fhir).toBeUndefined(); // restored to top-level, no sidecar leak
   });
 
-  it('preserveSource synthesizes a path-based id and fills isModifier:false', async () => {
+  it('mode all: a path-based id is synthesized and isModifier:false filled', async () => {
     const bar = await barOf(true);
     expect(bar.id).toBe('Foo.bar');
     expect(bar.isModifier).toBe(false);
