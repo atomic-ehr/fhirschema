@@ -379,6 +379,11 @@ function converterChecks(sds: StructureDefinition[]): Tally {
       checks.add('schemas that leak the internal _required flag', sd.url);
       checks.add('… leaked _required flags', undefined, leaked);
     }
+    const leakedExcluded = (text.match(/"_excluded"/g) ?? []).length;
+    if (leakedExcluded > 0) {
+      checks.add('schemas that leak the internal _excluded flag', sd.url);
+      checks.add('… leaked _excluded flags', undefined, leakedExcluded);
+    }
 
     // translate() must not depend on the input snapshot.
     const { snapshot: _snapshot, ...withoutSnapshot } = sd;

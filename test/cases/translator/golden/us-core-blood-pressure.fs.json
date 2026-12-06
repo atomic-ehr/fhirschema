@@ -55,7 +55,6 @@
             "schema": {
               "short": "Systolic Blood Pressure",
               "mustSupport": true,
-              "_required": true,
               "index": 2,
               "elements": {
                 "code": {
@@ -139,7 +138,6 @@
             "schema": {
               "short": "Diastolic Blood Pressure",
               "mustSupport": true,
-              "_required": true,
               "index": 9,
               "elements": {
                 "code": {

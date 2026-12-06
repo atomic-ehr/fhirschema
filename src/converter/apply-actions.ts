@@ -141,10 +141,7 @@ function buildMatchForSlice(slicing: SlicingConfig, sliceSchema: ProcessingObjec
  * `{ coding: { code: "x", system: "y" } }` but `coding` is an array element,
  * so we need `{ coding: [{ code: "x", system: "y" }] }`.
  */
-function wrapArrayElements(
-  match: Record<string, unknown>,
-  schema: ProcessingObject,
-): void {
+function wrapArrayElements(match: Record<string, unknown>, schema: ProcessingObject): void {
   const elements = schema.elements as Record<string, ProcessingObject> | undefined;
   if (!elements) return;
 
@@ -192,7 +189,12 @@ function buildSlice(
   const slicingInfo: SlicingConfig =
     existingSlicing || (action.slicing as SlicingConfig) || ({} as SlicingConfig);
   const match = buildMatchForSlice(slicingInfo, sliceSchema);
-  const sliceNode = buildSliceNode(sliceSchema, match, action.slice as SliceInfo | undefined);
+  // `_required` / `_excluded` are internal hoisting marks for addElement (element ->
+  // parent.required[] / parent.excluded[]). A slice is not hoisted — its bounds are
+  // `slice.min` / `slice.max` — so the marks must not stay in the slice schema (from
+  // where they were also copied into the `extensions` map).
+  const { _required: _r, _excluded: _e, ...publicSliceSchema } = sliceSchema;
+  const sliceNode = buildSliceNode(publicSliceSchema, match, action.slice as SliceInfo | undefined);
 
   const updatedParent = { ...parent };
 
