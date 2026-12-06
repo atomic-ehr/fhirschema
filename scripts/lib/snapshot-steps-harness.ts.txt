@@ -93,6 +93,7 @@ export async function instrumented(
   const reversed = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: off.has('strictChoiceVariants') ? undefined : 'strict',
+    legacyRowOrder: true,
   });
 
   const steps: Record<string, StepStats> = {};

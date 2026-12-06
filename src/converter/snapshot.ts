@@ -304,9 +304,11 @@ const TEMPLATE_INHERITED_FIELDS = [
 // base[x] for an element materialized from a type template: the template's own path is
 // the type-relative base path (Identifier.system, Element.id), and its cardinality is the
 // original (base) cardinality.
-function templateBase(
-  template: StructureDefinitionElement,
-): { path: string; min: number; max: string } {
+function templateBase(template: StructureDefinitionElement): {
+  path: string;
+  min: number;
+  max: string;
+} {
   return { path: template.path, min: template.min ?? 0, max: template.max ?? '1' };
 }
 
@@ -387,7 +389,12 @@ async function expandInheritedTypeElements(
       const typeCode = typeRef.code;
       if (!typeCode) continue;
 
-      const templates = await buildTypeElementTemplates(typeCode, resolver, maxDepth, templatesCache);
+      const templates = await buildTypeElementTemplates(
+        typeCode,
+        resolver,
+        maxDepth,
+        templatesCache,
+      );
       for (const template of templates) {
         const templatePath = template.path;
         const splitIndex = templatePath.indexOf('.');
@@ -530,11 +537,7 @@ function rehydrateChoiceSliceMarkers(
   const choiceMappings = buildChoiceTypedPrefixMappings(generatedElements);
   const slicedPaths = new Set(generatedElements.filter((e) => e.sliceName).map((e) => e.path));
 
-  const addMarker = (
-    path: string,
-    sliceName: string,
-    src: StructureDefinitionElement,
-  ): void => {
+  const addMarker = (path: string, sliceName: string, src: StructureDefinitionElement): void => {
     const key = `${path}|${sliceName}`;
     if (seen.has(key)) return;
     target.push({
@@ -609,9 +612,11 @@ export async function generateSnapshot(
   const asStructureDefinition = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: 'strict',
+    legacyRowOrder: true,
   });
-  const generatedElements =
-    asStructureDefinition.differential?.element || [{ path: structureDefinition.type }];
+  const generatedElements = asStructureDefinition.differential?.element || [
+    { path: structureDefinition.type },
+  ];
   // Expand FIRST (a typed choice variant like `valueQuantity` is single-typed, so it
   // expands its datatype children cleanly), THEN normalize the typed-variant rows to
   // [x]-style slices. Doing it in this order keeps the multi-typed `value[x]` base

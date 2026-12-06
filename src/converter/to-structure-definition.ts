@@ -8,6 +8,11 @@ import type {
 interface ReverseConversionOptions {
   status?: StructureDefinition['status'];
   emitChoiceVariants?: 'all' | 'constrained' | 'strict';
+  // Row order used before the reverse converter followed the FHIR convention: slices
+  // first, the element's own children after them, prohibited (max=0) rows last and none
+  // inside slices. generateSnapshot still passes this: its steps after the reverse
+  // conversion were written against that order (docs/converter-status.md §9).
+  legacyRowOrder?: boolean;
 }
 
 const TYPE_TO_SUFFIX: Record<string, string> = {
@@ -128,9 +133,7 @@ function buildPatternFields(
   };
 }
 
-function buildFixedFields(
-  fixed: FHIRSchemaElement['fixed'],
-): Partial<StructureDefinitionElement> {
+function buildFixedFields(fixed: FHIRSchemaElement['fixed']): Partial<StructureDefinitionElement> {
   if (!fixed) {
     return {};
   }
@@ -165,16 +168,27 @@ function buildConstraintArray(
   }));
 }
 
+// Children every FHIR type starts with, in definition order.
+const LEADING_CHILDREN = ['id', 'extension', 'modifierExtension'];
+
 // Re-emit prohibited children (max=0 hoisted into a node's excluded[]) as explicit
-// max=0 rows under `parentPath`. Their original tree position is lost in the hoist,
-// so they are appended at the end of their level.
+// max=0 rows under `parentPath`. Their position in the source is lost in the hoist, so
+// they are placed where the type defines them: id / extension / modifierExtension
+// before the other children (`leading`), everything else after them (`trailing`).
 function appendExcludedRows(
   elements: StructureDefinitionElement[],
   parentPath: string,
   excluded: string[] | undefined,
+  position: 'leading' | 'trailing' | 'all',
 ): void {
   if (!excluded) return;
-  for (const name of excluded) {
+  const names =
+    position === 'all'
+      ? excluded
+      : position === 'leading'
+        ? LEADING_CHILDREN.filter((name) => excluded.includes(name))
+        : excluded.filter((name) => !LEADING_CHILDREN.includes(name));
+  for (const name of names) {
     elements.push({ path: `${parentPath}.${name}`, min: 0, max: '0' });
   }
 }
@@ -538,6 +552,36 @@ function addElementTree(
     const elementPath = `${parentPath}.${name}`;
     const isRequired = requiredSet.has(name);
 
+    // FHIR row order: the element, its own children, then its slices (each followed by
+    // its children). Rows that follow a slice row belong to that slice, so the element's
+    // own children must not come after the slices.
+    let ownChildrenEmitted = false;
+    const emitOwnChildren = (): void => {
+      if (ownChildrenEmitted) return;
+      ownChildrenEmitted = true;
+      if (!options.legacyRowOrder) {
+        appendExcludedRows(elements, elementPath, child.excluded, 'leading');
+      }
+      if (child.elements) {
+        addElementTree(
+          elements,
+          child.elements,
+          elementPath,
+          rootType,
+          rootUrl,
+          child.required,
+          options,
+          child.excluded,
+        );
+      }
+      appendExcludedRows(
+        elements,
+        elementPath,
+        child.excluded,
+        options.legacyRowOrder ? 'all' : 'trailing',
+      );
+    };
+
     // A choice declaration lists its variants in `choices` only when the source gave an
     // explicit type ceiling. A type-sliced root without one (collapseChoiceTypeSlicing)
     // has no `choices`, yet its variants are still siblings marked `choiceOf: <name>` —
@@ -639,6 +683,7 @@ function addElementTree(
       }
 
       elements.push(element);
+      if (!options.legacyRowOrder) emitOwnChildren();
 
       if (child.slicing?.slices) {
         for (const [sliceName, sliceValue] of Object.entries(child.slicing.slices)) {
@@ -691,6 +736,9 @@ function addElementTree(
 
           elements.push(sliceElement);
 
+          if (!options.legacyRowOrder) {
+            appendExcludedRows(elements, elementPath, schema.excluded, 'leading');
+          }
           if (schema.elements) {
             addElementTree(
               elements,
@@ -703,24 +751,14 @@ function addElementTree(
               schema.excluded,
             );
           }
+          if (!options.legacyRowOrder) {
+            appendExcludedRows(elements, elementPath, schema.excluded, 'trailing');
+          }
         }
       }
     }
 
-    if (child.elements) {
-      addElementTree(
-        elements,
-        child.elements,
-        elementPath,
-        rootType,
-        rootUrl,
-        child.required,
-        options,
-        child.excluded,
-      );
-    }
-    // Nested prohibitions under this node (max=0 hoisted into child.excluded[]).
-    appendExcludedRows(elements, elementPath, child.excluded);
+    emitOwnChildren();
   }
 }
 
@@ -738,6 +776,10 @@ export function toStructureDefinition(
   }
   const differential: StructureDefinitionElement[] = [rootElement];
 
+  const legacyRowOrder = options?.legacyRowOrder === true;
+  if (!legacyRowOrder) {
+    appendExcludedRows(differential, schema.type, schema.excluded, 'leading');
+  }
   if (schema.elements) {
     addElementTree(
       differential,
@@ -751,7 +793,12 @@ export function toStructureDefinition(
     );
   }
   // Top-level prohibitions (max=0 hoisted to schema.excluded[]).
-  appendExcludedRows(differential, schema.type, schema.excluded);
+  appendExcludedRows(
+    differential,
+    schema.type,
+    schema.excluded,
+    legacyRowOrder ? 'all' : 'trailing',
+  );
 
   const result: StructureDefinition = {
     resourceType: 'StructureDefinition',
