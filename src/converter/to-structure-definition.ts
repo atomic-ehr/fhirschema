@@ -873,8 +873,24 @@ export function toStructureDefinition(
   options?: ReverseConversionOptions,
 ): StructureDefinition {
   const status = options?.status ?? 'active';
-  const rootMax = schema.type === 'Extension' ? '1' : '*';
-  const rootElement: StructureDefinitionElement = { path: schema.type, min: 0, max: rootMax };
+  // The root row states what the schema states about its root. Nothing is invented: a
+  // profile whose root row gave no cardinality gets none back. A complete description (a
+  // base definition, a snapshot) states both bounds; what no layer said is `0..*`, the
+  // cardinality of the root of every chain.
+  const complete = options?.completeCardinality ?? schema.derivation !== 'constraint';
+  const fhirVersion = options?.fhirVersion ?? (schema.fhir?.fhirVersion as string | undefined);
+  const rootElement: StructureDefinitionElement = { path: schema.type };
+  if (schema.mandatory !== undefined) rootElement.min = schema.mandatory ? 1 : 0;
+  else if (complete) rootElement.min = 0;
+  if (schema.repeats !== undefined) rootElement.max = schema.repeats ? '*' : '1';
+  else if (complete) rootElement.max = '*';
+  if (schema.isModifier !== undefined) rootElement.isModifier = schema.isModifier;
+  if (schema.isModifierReason !== undefined) {
+    rootElement.isModifierReason = schema.isModifierReason;
+  }
+  if (schema.mustSupport !== undefined) rootElement.mustSupport = schema.mustSupport;
+  const rootBinding = buildBinding(schema.binding, fhirVersion);
+  if (rootBinding) rootElement.binding = rootBinding;
   if (schema.short !== undefined) rootElement.short = schema.short;
   if (schema.definition !== undefined) rootElement.definition = schema.definition;
   if (schema.comment !== undefined) rootElement.comment = schema.comment;
@@ -896,8 +912,8 @@ export function toStructureDefinition(
       schema.required,
       {
         ...options,
-        completeCardinality: options?.completeCardinality ?? schema.derivation !== 'constraint',
-        fhirVersion: options?.fhirVersion ?? (schema.fhir?.fhirVersion as string | undefined),
+        completeCardinality: complete,
+        fhirVersion,
       },
       schema.excluded,
     );
@@ -907,7 +923,6 @@ export function toStructureDefinition(
 
   // A prohibited row of a profile states `max = 0`; the schema holds nothing about its
   // min (excluded[] is just the name), so none is written. Complete schemas get 0..0.
-  const complete = options?.completeCardinality ?? schema.derivation !== 'constraint';
   if (!complete) {
     for (const row of differential) {
       if (row !== rootElement && row.max === '0' && row.min === 0) delete row.min;

@@ -1,5 +1,6 @@
 import { calculateActions } from './action-calculator.js';
 import { applyActions } from './apply-actions.js';
+import { bindingToSchema } from './binding.js';
 import {
   collapseChoiceTypeSlicing,
   expandChoiceElement,
@@ -120,18 +121,33 @@ function _getRootElement(
   return elements.find((e) => !e.path.includes('.'));
 }
 
-// What the root row says about the type itself is at the top of the schema: `short`
-// always, like on any element; `definition` and `comment` in mode `all`.
+// What the root row says about the type itself is at the top of the schema — the top of
+// a schema is its root node. Only what the row states is written; nothing is filled in.
+// `short` always, like on any element; `definition` and `comment` in mode `all`.
+// The cardinality goes by its meaning (types.ts, `repeats` / `mandatory`): a bound on
+// every use of the type, not a count of the type itself.
 function addRootRowFields(
   header: object,
   rootElement: StructureDefinitionElement | undefined,
   context?: ConversionContext,
 ): void {
+  if (!rootElement) return;
   const top = header as Record<string, unknown>;
-  if (rootElement?.short !== undefined) top.short = rootElement.short;
+  if (rootElement.short !== undefined) top.short = rootElement.short;
   if (context?.mode === 'all') {
-    if (rootElement?.definition !== undefined) top.definition = rootElement.definition;
-    if (rootElement?.comment !== undefined) top.comment = rootElement.comment;
+    if (rootElement.definition !== undefined) top.definition = rootElement.definition;
+    if (rootElement.comment !== undefined) top.comment = rootElement.comment;
+  }
+  if (rootElement.max !== undefined)
+    top.repeats = rootElement.max !== '1' && rootElement.max !== '0';
+  if (rootElement.min !== undefined) top.mandatory = rootElement.min >= 1;
+  if (rootElement.isModifier !== undefined) top.isModifier = rootElement.isModifier;
+  if (rootElement.isModifierReason !== undefined) {
+    top.isModifierReason = rootElement.isModifierReason;
+  }
+  if (rootElement.mustSupport !== undefined) top.mustSupport = rootElement.mustSupport;
+  if (rootElement.binding?.valueSet || rootElement.binding?.strength) {
+    top.binding = bindingToSchema(rootElement.binding);
   }
 }
 
@@ -261,7 +277,7 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 13;
+export const CONVERTER_VERSION = 14;
 
 export function translate(
   structureDefinition: StructureDefinition,

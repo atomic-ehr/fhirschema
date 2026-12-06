@@ -528,10 +528,24 @@ export interface FHIRSchema {
   // Mode `all`: StructureDefinition metadata with no field of its own (title, date,
   // publisher, context, …).
   fhir?: Record<string, unknown>;
-  // What the root row (`Patient`) says: `short` in both modes, the rest in mode `all`.
+  // What the root row (`Patient`, `Extension`) says about the type itself.
+  // `short` in both modes, `definition` and `comment` in mode `all`.
   short?: string;
   definition?: string;
   comment?: string;
+  // The cardinality of the root row is not "how many times the type occurs": it bounds
+  // every USE of the type (for an extension: on one element). Stored by its meaning, and
+  // only when the root row states it — absent means "as the base says", and the root of
+  // every chain says `0..*`.
+  //   repeats:   max — `false` for `..1` (may be used once), `true` for `..*`
+  //   mandatory: min — `true` for `1..` (where it is used, it must be present)
+  repeats?: boolean;
+  mandatory?: boolean;
+  // The other fields of the root row, as on any element.
+  isModifier?: boolean;
+  isModifierReason?: string;
+  mustSupport?: boolean;
+  binding?: FHIRSchemaElement['binding'];
   elements?: { [key in string]: FHIRSchemaElement };
   required?: string[];
   excluded?: string[];

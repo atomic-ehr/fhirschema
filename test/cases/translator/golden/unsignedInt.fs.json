@@ -8,5 +8,7 @@
   "description": "Base StructureDefinition for unsignedInt type: An integer with a value that is not negative (e.g. >= 0)",
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/integer",
-  "short": "Primitive Type unsignedInt"
+  "short": "Primitive Type unsignedInt",
+  "repeats": true,
+  "mandatory": false
 }

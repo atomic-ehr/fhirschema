@@ -9,6 +9,8 @@
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/DomainResource",
   "short": "Information about an individual or animal receiving health care services",
+  "repeats": true,
+  "mandatory": false,
   "elements": {
     "identifier": {
       "short": "An identifier for this patient",

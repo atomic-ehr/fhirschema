@@ -16,6 +16,8 @@
     }
   },
   "short": "Optional Extensions Element",
+  "repeats": true,
+  "mandatory": false,
   "elements": {
     "url": {
       "short": "identifies the meaning of the extension",

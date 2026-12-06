@@ -9,6 +9,8 @@
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
   "short": "An address expressed using postal conventions (as opposed to GPS or other location definition formats)",
+  "repeats": true,
+  "mandatory": false,
   "elements": {
     "use": {
       "short": "home | work | temp | old | billing - purpose of this address",

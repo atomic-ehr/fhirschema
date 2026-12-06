@@ -8,5 +8,7 @@
   "description": "Base StructureDefinition for string Type: A sequence of Unicode characters",
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
-  "short": "Primitive Type string"
+  "short": "Primitive Type string",
+  "repeats": true,
+  "mandatory": false
 }

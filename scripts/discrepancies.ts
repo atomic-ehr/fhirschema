@@ -28,8 +28,8 @@ type Counts = {
 const STATUS: Array<[key: string, status: Status, note: string]> = [
   ['R-E5', 'by design', 'a primitive type is its header; DESIGN.md §3.5'],
   ['R-E9', 'by design', 'in mode `minimal`; mode `all` keeps the row'],
-  ['R-F4', 'open', 'next: keep what the root row says'],
-  ['R-F8', 'open', '`short` is kept since v12; `isModifier`, `mustSupport`, `binding` are not'],
+  ['R-F4', 'open', 'converter-status.md §18'],
+  ['R-F8', 'open', 'converter-status.md §18'],
   ['R-F5', 'open', 'a stated default cannot be told from an unstated one'],
   ['R-F18', 'open', 'the schema constraint has expression, human, severity only'],
   ['doc lost: ', 'by design', 'mode `minimal` carries no documentation but `short`'],
@@ -51,6 +51,7 @@ const DECIDED = [
   'A binding a profile states replaces the name, the description and `isCommonBinding` of its base — as in published snapshots (converter-status.md §16).',
   'The additional bindings of the base are inherited; a published snapshot drops them. 3 rows: `Patient.communication.language` of US Core 6.1 / 8.0 and mCODE (§17).',
   'Slices the validator cannot recognise are not checked and are listed in `result.notChecked` (52 of 212; DESIGN.md §10.1).',
+  'The cardinality of a root row is stored by its meaning — `repeats`, `mandatory` — and bounds every use of the type; the validator does not check it yet (§18).',
 ];
 
 const args = Bun.argv.slice(2);

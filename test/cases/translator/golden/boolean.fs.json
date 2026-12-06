@@ -8,5 +8,7 @@
   "description": "Base StructureDefinition for boolean Type: Value of \"true\" or \"false\"",
   "derivation": "specialization",
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
-  "short": "Primitive Type boolean"
+  "short": "Primitive Type boolean",
+  "repeats": true,
+  "mandatory": false
 }

@@ -21,6 +21,8 @@
     }
   },
   "short": "A structured set of questions",
+  "repeats": true,
+  "mandatory": false,
   "elements": {
     "url": {
       "short": "Canonical identifier for this questionnaire, represented as a URI (globally unique)",

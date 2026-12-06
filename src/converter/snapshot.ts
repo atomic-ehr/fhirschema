@@ -992,6 +992,10 @@ function synthesizeSnapshotFields(
     if (el.path.includes('.')) {
       if (e.isModifier === undefined) e.isModifier = sib?.isModifier ?? false;
       if (e.isSummary === undefined) e.isSummary = sib?.isSummary ?? false;
+    } else if (e.isModifier === undefined) {
+      // The root row of a published snapshot always states isModifier (3166 of 3166 in
+      // the cached packages); isSummary only sometimes, so it is not filled in.
+      e.isModifier = false;
     }
     if (e.base === undefined) {
       if (!el.path.includes('.')) {

@@ -29,7 +29,6 @@ tests:
         value: { choices: [valueBoolean] }
 
   - desc: an extension definition whose root row is repeatable
-    knownGap: the root row of an extension definition always comes back with max 1
     sd:
       url: http://test/ext/tag
       name: Tag

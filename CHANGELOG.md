@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 13. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 14. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -22,7 +22,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 13)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 14)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -45,6 +45,7 @@ the package.
 | 12 | `binding` | `{ strength, valueSet, bindingName }`; `description` and every extension but the name dropped | the whole binding: `description`, `isCommonBinding` as fields, R5 `additional` as written, any other extension under `extension` |
 | 13 | further value sets of a binding in R4 / R4B (`maxValueSet`, `minValueSet`, tools `additional-binding`) | (12: fields `maxValueSet`, `minValueSet`; the tools extension under `extension`) | entries of `additional`, the R6 shape: `{ purpose: 'maximum', valueSet }`, `{ purpose: 'minimum', valueSet }`, `{ key, purpose, valueSet, documentation, … }` |
 | 12 | the root row (`Patient`) | only its invariants reached the schema | its `short` is at the top of the schema (and `definition`, `comment` in mode `all`) |
+| 14 | the root row (`Extension 0..*`, `isModifier`, a binding on `Age`) | dropped, except invariants and `short` | at the top of the schema: `repeats` (root max: `false` for `..1`, `true` for `..*`), `mandatory` (root min ≥ 1), `isModifier`, `isModifierReason`, `mustSupport`, `binding` — each only when the row states it |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
 with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4
@@ -80,6 +81,7 @@ Version 11 and the validator change that came with it remove the last of this ki
 | --- | --- | --- |
 | cardinality of a profile row | filled in: `min 1` came back as `1..1`, a prohibited row as `0..0` | only what the schema states: `1..`, `..0`. `{ completeCardinality: true }` gives `1..1` / `0..1` / `0..0` on every row; it is the default for a schema that is not a profile |
 | a row that states only `min: 1` | lost, and the requirement with it | a row `1..` |
+| the root row | invented: `0..1` for every extension, `0..*` for anything else | what the schema states (`repeats`, `mandatory`, flags, binding). A repeatable extension is `0..*` again (144 of them in the six packages came back `0..1`); a profile whose root row gave no cardinality gets none; a complete description gets `0..*` for what no layer said |
 | a `value[x]` row with several types | the row, plus one empty row per type | the row |
 | order of rows | the slices of an element, then its own children (which then read as children of the last slice) | the element, its own children, then each slice with its children |
 | a prohibited child inside a slice | lost | a row `..0` under its slice |

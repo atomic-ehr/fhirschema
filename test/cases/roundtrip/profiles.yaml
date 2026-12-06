@@ -18,11 +18,10 @@ tests:
         element:
           - { path: Patient.active, mustSupport: true }
     back:
-      - Patient: { min: 0, max: '*' }
+      - Patient: {}
       - Patient.active: { mustSupport: true }
 
-  - desc: a root row that states no cardinality gets one
-    knownGap: the root row always comes back with min 0 and max *
+  - desc: a root row that states no cardinality gets none
     sd:
       differential:
         element:

@@ -16,8 +16,8 @@ here is estimated. Sections marked **not measured** say so.
   `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §15 (the type as a
   base, in the snapshot generator), §16 (modes `minimal` / `all`, the whole binding —
   version 12; it also says what `SD → schema → SD` still loses), §17 (one binding shape
-  for every FHIR version, `fhirVersion` on the way back — version 13), §10.4 (what is
-  still wrong). `preserveSource` in the sections above is the old name of mode `all`
+  for every FHIR version, `fhirVersion` on the way back — version 13), §18 (the root
+  row — version 14), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1640,4 +1640,136 @@ The validator does not read `additional` yet.
 
 Tests: `test/unit/binding.test.ts` (32). Checked by mutation: undoing each of eleven
 parts of the shape change and each of seven parts of the inheritance rule fails a test.
+
+## 18. Change: the root row (`CONVERTER_VERSION = 14`)
+
+The root row of a definition is the first row of the differential, the one whose path has
+no dot: `Patient`, `Extension`. It describes the type itself. Of it only the invariants
+(and, since version 12, `short` / `definition` / `comment`) reached the schema; the
+reverse converter invented the rest — `0..1` for every extension, `0..*` for anything
+else.
+
+### What the root row means
+
+Its cardinality is **not** "how many times the type occurs". It bounds every *use* of the
+type. From chat.fhir.org — statements of people, not the text of the specification:
+
+- "the cardinality on the root element of an extension is called the 'base cardinality'.
+  the cardinality where an extension is used — either in an instance, or in a profile
+  referencing the extension — must be consistent with the extension's base cardinality.
+  e.g if the extension is 0..1, it can't appear more than once on an instance"; for a
+  resource "it doesn't really mean anything" — Grahame Grieve, 2023-11-17,
+  [fhir/infrastructure-wg › Functional meaning of the cardinality of the resource name](https://chat.fhir.org/#narrow/stream/fhir%2Finfrastructure-wg/topic/Functional%20meaning%20of%20the%20cardinality%20of%20the%20resource%20name%20i).
+- "The cardinality of the root element places limits on what the cardinality can be when
+  referencing that type. So if you define an extension whose root cardinality is 0..1,
+  you're not allowed to reference it with a cardinality of 0..*" — Lloyd McKenzie,
+  2018-12-11,
+  [implementers › cardinality of root elements](https://chat.fhir.org/#narrow/stream/implementers/topic/cardinality%20of%20root%20elements).
+  The same thread shows it was not settled then: the specification said "min/max optional
+  (irrelevant)" (Grahame Grieve, who added "but I do agree with Lloyd's interpretation");
+  Chris Grenz held that a snapshot generator and a validator are to ignore the root
+  cardinality; the .NET snapshot generator applied it as a bound (Michel Rutten); and
+  Lloyd McKenzie on instances: "The validator could [complain] but that would mean
+  inferring (and possibly locating) the extension profile based on the url."
+- "For all resources and data types, the root cardinality is always 0..*. However, some
+  extension profiles will tighten the cardinality of the root to 0..1 or 1..1" — Lloyd
+  McKenzie, 2018-09-20,
+  [implementers › root node min/max](https://chat.fhir.org/#narrow/stream/implementers/topic/root%20node%20min%2Fmax).
+- "The definition of the extension sets the maximum (can this extension repeat or not?) as
+  well as the minimum (if used in a profile, must it be mandatory?) … It's very rare for
+  the minimum to be set to 1" — Lloyd McKenzie, 2017-12-15,
+  [implementers › Mandatory Extensions](https://chat.fhir.org/#narrow/stream/implementers/topic/Mandatory%20Extensions).
+
+Measured on the 17 cached packages, 3166 definitions with a snapshot — the root row of the
+snapshot:
+
+| kind | root cardinality |
+| --- | --- |
+| extension (1578) | `0..1` 965, `0..*` 604, `1..1` 8, `1..*` 1 |
+| resource (708) | `0..*` 702, `1..1` 6 |
+| data type (234), primitive (103) | `0..*` all |
+| profile of a resource (480) | `0..*` 407, `1..1` 73 |
+| profile of a type (21) | `0..*` all |
+| logical model (42) | `0..*` 41, `1..1` 1 |
+
+No root row states a maximum other than `1` or `*`, or a minimum above 1.
+
+The bound holds in practice: of 671 uses of an extension in a profile (a slice of
+`extension` whose definition is in the cache) the slice's max is within the root max of
+the definition in 665; the 6 that exceed it — the four looked at are in
+`hl7.fhir.uv.sdc` 3.0.0 (`Questionnaire.extension:entryMode 0..*` over `EntryMode 0..1`).
+A profile that states no cardinality on its root row has the base's in its published
+snapshot: 433 of 434.
+
+The other fields of a root row: `isModifier` is `true` on 7 extensions and nowhere else
+(a modifier extension); `mustSupport` is `true` 3 times; a `binding` is on the root row
+of 15 data types (`Age`, `Distance`, `Duration`, … bind their units there).
+
+### The decision
+
+The top of a schema is its root node, so what the root row says is stored there, **by its
+meaning** and **only when the row states it**:
+
+| root row | schema |
+| --- | --- |
+| `max` `1` | `repeats: false` — the type may be used once |
+| `max` `*` | `repeats: true` |
+| `min` 1 | `mandatory: true` — where it is used, it must be present |
+| `min` 0 | `mandatory: false` |
+| no `min` / no `max` | nothing: as the base says |
+| `isModifier`, `isModifierReason`, `mustSupport`, `binding` | the same fields, as on any element |
+
+Two flags, not `min` / `max` numbers, because the two questions are the only ones a root
+row asks — may it repeat, must it be present — and no root row in the 17 packages says
+anything two flags cannot (decided with the user; the alternative was an explicit
+`use: { min, max }`). A root `max` of `0` would be `repeats: false`, a maximum such as `3`
+`repeats: true`: neither occurs.
+
+Inheritance needs no rule of its own: the top of a schema is merged like any node, so a
+profile that states nothing gets `repeats` / `mandatory` from its base.
+
+`toStructureDefinition()` writes the root row from these fields and invents nothing: a
+profile whose root row gave no cardinality gets none back; a complete description (a base
+definition, a snapshot) gets `0..*` for what no layer said — the cardinality of the root
+of every chain. In mode `all` the root row of a generated snapshot states `isModifier`
+(`false` unless said), as every published one does (3166 of 3166).
+
+### Measured
+
+`SD → schema → SD`, six packages, 844 root rows, mode `all` — rows that lose or change the
+field:
+
+| field | before | now |
+| --- | ---: | ---: |
+| `max` | 163 of 671 | 0 |
+| `min` | 23 of 673 | 0 |
+| `isModifier` | 78 of 78 | 0 |
+| `mustSupport` | 70 of 70 | 0 |
+| `binding` | 3 of 3 | 0 |
+| `isModifierReason` | 2 of 2 | 0 |
+
+A repeatable extension came back `0..1` 144 times; a profile with no root cardinality got
+an invented one 171 times. Generated snapshots, root row against the shipped one: `max`
+180 and `min` 23 differences gone; in mode `all` `isModifier` 849 more rows equal. Package
+baselines: roundtrip field distance 2638 → 1939, snapshot 26743 → 26444; nothing got
+worse; no field that was right became wrong.
+
+Still lost on the root row in mode `all`: `mapping` (317), `alias` (41), element extensions
+(43), `condition` (2), `id` (844), and what a constraint loses anywhere (`xpath`, 92 of 110
+root rows with invariants).
+
+### Not done
+
+The validator does not act on any of this yet:
+
+- an extension used more often than its definition allows (`repeats: false`) — the
+  definition has to be found by the url, which the validator already does for the
+  content of an extension;
+- a modifier extension outside `modifierExtension`, or a non-modifier inside it;
+- the binding of a root row: checked by running — `Condition.onsetAge` with a unit
+  outside `age-units` makes no terminology call, before or after this change.
+
+Tests: `test/unit/root-row.test.ts` (21); three roundtrip cases are no longer known gaps
+(a repeatable extension, a root row with no cardinality, a differential with no root
+row). Checked by mutation: undoing each of fourteen parts of the change fails a test.
 

@@ -342,6 +342,18 @@ interface FHIRSchema {
   extensions?: Record<string, FHIRSchemaElement>  // url-keyed sugar
   constraint?: Record<string, Constraint>
 
+  // what the root row (`Patient`, `Extension`) says about the type itself — the top of
+  // a schema is its root node. Only what the row states; absent = as the base says.
+  repeats?: boolean               // root max: false = `..1`, may be used once; true = `..*`
+  mandatory?: boolean             // root min: true = `1..`, where used it must be present
+  isModifier?: boolean            // a modifier extension
+  isModifierReason?: string
+  mustSupport?: boolean
+  binding?: Binding               // `Age` binds its units here
+  short?: string
+  definition?: string             // mode `all`
+  comment?: string                // mode `all`
+
   // package metadata (translator passthrough)
   description?: string
   package_name?: string
