@@ -1,4 +1,4 @@
-import { mergeFHIRSchema } from './merge.js';
+import { mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
 import { translate } from './index.js';
 import type { FHIRSchema, StructureDefinition, StructureDefinitionElement } from './types.js';
@@ -213,16 +213,6 @@ async function buildResolvedBaseChain(
   }
 
   return combined;
-}
-
-function foldSchemaChain(baseToLeafSchemas: FHIRSchema[]): FHIRSchema {
-  if (baseToLeafSchemas.length === 0) {
-    throw new Error('Cannot merge empty schema chain');
-  }
-
-  return baseToLeafSchemas.reduce(
-    (acc, schema) => mergeFHIRSchema(acc, schema, { unionArrays: true }) as FHIRSchema,
-  );
 }
 
 function elementKey(element: { path: string; sliceName?: string }): string {
@@ -605,7 +595,7 @@ export async function generateSnapshot(
   const schemas = chain.map((sd) =>
     translate(sd, { explicitMaxCardinality: true, preserveSource: options.preserveSource }),
   );
-  const merged = foldSchemaChain(schemas);
+  const merged = mergeFHIRSchemaChain(schemas);
   const asStructureDefinition = toStructureDefinition(merged, {
     status: structureDefinition.status,
     emitChoiceVariants: 'strict',

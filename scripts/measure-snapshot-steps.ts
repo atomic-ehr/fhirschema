@@ -64,7 +64,11 @@ async function loadInstrumented(): Promise<Instrumented> {
     /from '\.\/([a-z-]+)\.js'/g,
     (_match, name) => `from '${converterDir}/${name}'`,
   );
-  const harness = readFileSync(join(import.meta.dir, 'lib', 'snapshot-steps-harness.ts.txt'), 'utf8');
+  const harness = [
+    // snapshot.ts imports only the chain fold; the harness needs the pairwise merge too.
+    `import { mergeFHIRSchema } from '${converterDir}/merge';`,
+    readFileSync(join(import.meta.dir, 'lib', 'snapshot-steps-harness.ts.txt'), 'utf8'),
+  ].join('\n');
   const path = join(outDir, 'snapshot-instrumented.ts');
   writeFileSync(path, `${source}\n${harness}`);
   return ((await import(path)) as { instrumented: Instrumented }).instrumented;

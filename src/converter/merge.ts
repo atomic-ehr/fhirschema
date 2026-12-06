@@ -67,3 +67,53 @@ export const mergeFHIRSchema = (
 
   return result;
 };
+
+// Fold a base→leaf list of schemas into one. `required` / `excluded` are unioned: a
+// requirement of the base holds for every schema derived from it. The header (url,
+// name, base, derivation, …) is the leaf's.
+export function mergeFHIRSchemaChain(baseToLeaf: FHIRSchema[]): FHIRSchema {
+  if (baseToLeaf.length === 0) {
+    throw new Error('Cannot merge empty schema chain');
+  }
+  return baseToLeaf.reduce(
+    (acc, schema) => mergeFHIRSchema(acc, schema, { unionArrays: true }) as FHIRSchema,
+  );
+}
+
+export interface SnapshotSchemaContext {
+  // Same shape as the validator's `ctx.resolve`: canonical url -> schema.
+  resolve: (ref: string) => FHIRSchema | undefined;
+  maxDepth?: number;
+}
+
+// The `base` chain of a schema, root first, the schema itself last.
+export function resolveFHIRSchemaChain(
+  schema: FHIRSchema,
+  context: SnapshotSchemaContext,
+): FHIRSchema[] {
+  const maxDepth = context.maxDepth ?? 32;
+  const chain: FHIRSchema[] = [schema];
+  const visited = new Set<string>([schema.url]);
+  let current = schema;
+  while (current.base) {
+    if (chain.length > maxDepth) {
+      throw new Error(
+        `Base chain depth exceeded maxDepth=${maxDepth} while resolving ${schema.url}`,
+      );
+    }
+    const next = context.resolve(current.base) ?? context.resolve(current.base.split('|')[0]);
+    if (!next) throw new Error(`Unable to resolve base: ${current.base}`);
+    if (visited.has(next.url)) throw new Error(`Circular base chain detected at ${next.url}`);
+    visited.add(next.url);
+    chain.unshift(next);
+    current = next;
+  }
+  return chain;
+}
+
+// The "snapshot schema": a schema merged with everything it inherits through `base`.
+// Pure merge — no expansion of datatypes: `type` stays a reference, exactly as in any
+// FHIRSchema. `schema` and the resolved schemas are not modified.
+export function snapshotSchema(schema: FHIRSchema, context: SnapshotSchemaContext): FHIRSchema {
+  return mergeFHIRSchemaChain(resolveFHIRSchemaChain(schema, context));
+}

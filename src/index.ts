@@ -1,5 +1,13 @@
 // SD -> FHIRSchema translator (stateless)
 export { translate } from './converter/index.js';
+// FHIRSchema overlay merge, and the "snapshot schema": a schema merged with its base chain
+export type { FHIRSchemaMergeOptions, SnapshotSchemaContext } from './converter/merge.js';
+export {
+  mergeFHIRSchema,
+  mergeFHIRSchemaChain,
+  resolveFHIRSchemaChain,
+  snapshotSchema,
+} from './converter/merge.js';
 export type {
   SnapshotGenerationOptions,
   StructureDefinitionResolver,
