@@ -256,6 +256,16 @@ function applyCardinality(
   }
 }
 
+// min of the generic extension-slot base row (`Extension.extension 2..*`). Restored
+// only for a required slot with min >= 2 and no folded-in extension `url`: in one
+// translate() output that combination comes from an element row alone. min 1 is not
+// restored — a required slice declared without a base row leaves the same `required`
+// + min 1 on the node, and the slot of such a profile is 0..* (docs/converter-status.md).
+function extensionSlotMin(source: FHIRSchemaElement, required: boolean): number {
+  const min = source.min ?? 0;
+  return required && source.url === undefined && min >= 2 ? min : 0;
+}
+
 function buildType(source: FHIRSchemaElement): StructureDefinitionElement['type'] {
   if (!source.type) {
     return undefined;
@@ -613,7 +623,7 @@ function addElementTree(
         isExtensionSlot && child.slicing
           ? {
               path: elementPath,
-              min: 0,
+              min: extensionSlotMin(child, isRequired),
               max: '*',
               type: [{ code: 'Extension' }],
               ...(name === 'modifierExtension' ? { isModifier: true } : {}),

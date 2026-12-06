@@ -41,6 +41,21 @@ tests:
           max: 5
       required: [a]
 
+  - desc: min=2 without max sets array=true, min 2 and required (any min > 0 is required)
+    sd:
+      differential:
+        element:
+          - path: T.a
+            type: [{ code: string }]
+            min: 2
+    expected:
+      elements:
+        a:
+          type: string
+          array: true
+          min: 2
+      required: [a]
+
   - desc: min=1 on a scalar promotes the field to required (no array)
     sd:
       differential:

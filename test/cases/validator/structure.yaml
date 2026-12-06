@@ -119,6 +119,35 @@ tests:
       - { code: fs201, path: [name, given] }
       - { code: fs301, path: [name, family] }
 
+  # translate() puts an element with any min > 0 into required[], so an absent array
+  # with min 2 is reported (the walk is over data keys; `min` alone never fires here).
+  - desc: required array with min 2 is absent
+    schemas:
+      - elements:
+          tags: { type: string, array: true, min: 2 }
+        required: [tags]
+    data: { id: x }
+    issues:
+      - { code: fs201, path: [id] }
+      - { code: fs301, path: [tags] }
+
+  - desc: required array with min 2 has one item (too few, not missing)
+    schemas:
+      - elements:
+          tags: { type: string, array: true, min: 2 }
+        required: [tags]
+    data: { tags: [only-one] }
+    issues:
+      - { code: fs303, path: [tags] }
+
+  - desc: required array with min 2 has two items
+    schemas:
+      - elements:
+          tags: { type: string, array: true, min: 2 }
+        required: [tags]
+    data: { tags: [one, two] }
+    valid: true
+
   # ─── fs302/fs303 array cardinality ────────────────────────────────────
   - desc: array min violation (too few)
     schemas:

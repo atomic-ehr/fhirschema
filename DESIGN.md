@@ -181,7 +181,7 @@ function translate(sd):
 | ElementDefinition | FHIRSchemaElement | Notes |
 |-------------------|--------------------|-------|
 | `type[0].code` | `type` | first-type fast path; multi-type → choice expansion (§3.6) |
-| `min === 1` | parent's `required[]` adds name | required is hoisted to parent (JSON-schema style) |
+| `min > 0` | parent's `required[]` adds name | required is hoisted to parent (JSON-schema style); any min, not only 1 — an array with `min: 2` is both `required` and `min: 2` |
 | `max === '*'` or `max > 1` | `array: true` | scalar otherwise |
 | `min > 0 && array` | `min: N` | array-cardinality |
 | `max !== '*' && array` | `max: N` | array-cardinality |

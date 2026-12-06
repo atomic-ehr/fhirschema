@@ -299,10 +299,20 @@ function buildElementExtension(element: ProcessingElement): ProcessingElement {
 function buildElementCardinality(
   element: ProcessingElement,
   explicitMax?: boolean,
+  isSliceRow?: boolean,
 ): ProcessingElement {
+  // Any min > 0 on an ELEMENT row makes the key required in its parent. The validator
+  // walks the keys present in the data, so `min` on the element alone never fires for
+  // an absent array; `required[]` is what reports it.
+  // A SLICE row states the slice's own bound (kept in `slicing.slices[name].min`).
+  // Whether a required slice should also make the sliced array required is an open
+  // question (docs/converter-status.md), so a slice row marks only at min === 1.
+  const hasMin = typeof element.min === 'number' && element.min > 0;
+  const isRequired = isSliceRow ? element.min === 1 : hasMin;
+
   if (element.url) {
-    // Extension element, cardinality already handled
-    return element;
+    // Extension element: min/max/array were already set by buildElementExtension.
+    return isRequired && !isSliceRow ? { ...element, _required: true } : element;
   }
 
   const maxValue = typeof element.max === 'string' ? element.max : String(element.max || '');
@@ -312,7 +322,6 @@ function buildElementCardinality(
     (element.min && element.min >= 2) ||
     (maxValue && maxValue !== '*' && Number.parseInt(maxValue, 10) >= 2);
 
-  const isRequired = element.min === 1;
   const isExcluded = maxValue === '0';
 
   const result: ProcessingElement = { ...element };
@@ -342,7 +351,7 @@ function buildElementCardinality(
   }
 
   // max="0" prohibits the field — hoisted into parent.excluded[] (parallel
-  // to how min=1 hoists into parent.required[]).
+  // to how min>0 hoists into parent.required[]).
   if (isExcluded) {
     (result as ProcessingElement & { _excluded?: boolean })._excluded = true;
   }
@@ -415,7 +424,7 @@ export function isArrayElement(element: StructureDefinitionElement): boolean {
 }
 
 export function isRequiredElement(element: StructureDefinitionElement): boolean {
-  return element.min === 1;
+  return typeof element.min === 'number' && element.min > 0;
 }
 
 // Non-structural ElementDefinition fields with no normalized home in the IR. Under
@@ -468,7 +477,7 @@ export function transformElement(
   // parent element node would wrongly narrow the sliced array (e.g. a lone
   // `category:slice 1..1` row must not make the parent `category` 1..1).
   const explicitMax = options?.explicitMaxCardinality && !element.sliceName;
-  transformed = buildElementCardinality(transformed, explicitMax);
+  transformed = buildElementCardinality(transformed, explicitMax, Boolean(element.sliceName));
   transformed = buildElementType(transformed);
   transformed = processPatterns(transformed);
 

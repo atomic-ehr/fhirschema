@@ -645,3 +645,114 @@ constraints not repeated on rows (S-F1, 18103 fields); optional scalars without
 cardinality (R-F1 2520, S-F3 7860); binding `description` (R-F9 1052, S-F5 3043);
 prohibited rows lost (R-E2, 149); `1..` written back as `1..1` (R-F2, 708 rows; the
 separate check in §2.5 finds 49 rows where an added `max: 1` narrows an inherited array).
+
+## 6. Change: required at any min > 0 (`CONVERTER_VERSION = 2`)
+
+Decision (user): `translate` puts an element into its parent's `required[]` for **any**
+`min > 0`, not only `min === 1`. Before, an array with `min: 2` kept `min` on the element
+only; the validator walks the keys present in the data, so an absent array passed.
+
+What changed in the code:
+
+- `src/converter/element-transformer.ts` — an element row with `min > 0` is marked
+  required (also an Extension-typed element row that carries a profile). The array bound
+  stays on the element (`array: true, min: 2`), so the element is both `required` and
+  `min: 2`.
+- `src/converter/to-structure-definition.ts` — the generic extension-slot base row was
+  always written `0..*`; a required slot with `min >= 2` now gets its `min` back
+  (`Extension.extension 2..*`). All other rows already came back with the source `min`.
+- Slice rows are **not** covered by the new rule (see open question Q1).
+
+"Before" below is the same script run on the tree of commit `e95d2f5`, "after" on this
+change. Columns: r4.core, us.core 8.0.0-ballot, us.core 6.1.0, mcode, hrex, cdex.
+
+| check (`measure-roundtrip.ts`, "translate() output checks") | before | after |
+| --- | --- | --- |
+| differential rows with `min >= 2` (not slices) | 2 4 2 0 2 3 (13) | same |
+| … not in the parent's `required[]` | 2 4 2 0 2 3 (13) | 0 0 0 0 0 0 (0) |
+| … the reverse restores the same `min` | 2 3 2 0 2 3 (12) | 2 4 2 0 2 3 (13) |
+| slices with `min > 0` | 68 20 15 5 7 12 (127) | same |
+| … whose sliced array is not in the parent's `required[]` | 23 8 4 0 5 7 (47) | 18 0 0 0 1 0 (19) |
+
+The one row whose `min` was not restored before is
+`us-core-medication-adherence Extension.extension 2..` (came back as `0..*`).
+
+Roundtrip and snapshot totals of §2.1 and §3.1 — everything that moved:
+
+| metric | before | after |
+| --- | --- | --- |
+| roundtrip, us.core 8.0.0-ballot: semantic field differences on matched rows | 540 | 539 |
+| snapshot, us.core 8.0.0-ballot: semantic field differences on matched rows | 6465 | 6464 |
+| snapshot, same, `preserveSource` | 6353 | 6352 |
+
+No other total and no other cause count changed in either report (rows lost / extra /
+matched, same-row-set counts, fixpoint count, key-set and id-set counts are identical).
+In the steps report only the "without unionArrays" ablation moved (r4.core: 402 -> 403
+profiles, us.core 8: 48 -> 49), because `required` now carries more.
+
+Effect on the cached fixtures (`test/fixtures`, 26 package directories, all rebuilt at
+version 2), compared file by file with a copy of the version-1 fixtures:
+
+| | |
+| --- | --- |
+| schema files | 1717 |
+| files that changed | 47 |
+| `required` lists that changed | 58 — each gained exactly one name, none lost a name |
+| differences in any other key | 0 |
+| added name is an array element with `min` 2 / 3 / 5 / 6 | 46 / 3 / 1 / 1 (51 lists) |
+| added name sits on an `extensions` map entry | 7 — copies of a slice schema whose `extension` array has `min: 2` (6 checked by script, 1 nested one by hand) |
+
+Tests:
+
+- `test/unit/required-min.test.ts` (19 tests; 7 of them fail on the tree before the
+  change): translate, roundtrip, and translate -> validate (`fs301` for an absent array
+  with min 2, `fs303` for one item, valid for two).
+- `test/cases/translator/cardinality.yaml`: one case (min 2 without max).
+- `test/cases/validator/us-core.yaml`: `us-core-blood-pressure` without `component` ->
+  `fs301` (with the version-1 fixtures the same resource produced no issue), and the
+  valid counterpart.
+- `test/cases/validator/structure.yaml`: three IR-level cases for a required array with
+  `min: 2` (absent / one item / two items). These document validator behaviour and pass
+  before the change as well.
+- `test/cases/translator/golden/us-core-blood-pressure.fs.json` regenerated: one added
+  `required: ["component"]`.
+- No existing expectation in `test/cases/validator/*.yaml` had to change.
+  `bun run test`: 895 pass / 114 skip / 0 fail (870 before, +25 new).
+
+## 7. Open questions
+
+**Q1. Should a slice with `min > 0` make the sliced array required?**
+A slice row states the slice's own bound (`slicing.slices[name].min`); the new rule is
+about element rows and leaves slice rows as they were. Whether the array ends up in the
+parent's `required[]` depends today on how the differential is written (checked on a
+synthetic profile): a `1..1` slice of `category` with no base row before it gives
+`required: [category]`; the same slice after a base row without `min` does not; a `2..*`
+slice with no base row does not either.
+
+Measured after this change: 19 of 127 slices with `min > 0` sit in an array that is not
+required — 18 in r4.core, 1 in hrex. 14 of them follow a base row that states no `min`
+(`bmi Observation.code.coding:BMICode 1..1` and the other R4 vital-signs profiles,
+`example-composition`, `hrex-consent Consent.category:disclosure`); 5 are `extension`
+slices with no base row (`catalog`, the two `cdshooks*` profiles,
+`observation-geneticsPhaseSet`, `valueset-expand-group`). For such a schema an absent
+array is not reported (checked on the IR: with a `min: 1` slice and no `required`, a
+resource without the array validates without issues; with the array present and no
+matching item the validator reports `fs902`).
+
+Options: (a) leave as is; (b) `translate` adds the array to `required[]` whenever one of
+its slices has `min > 0`; (c) the validator checks slice minimums for an absent array.
+(b) changes validator results on real profiles and makes the reverse write `1..` on a
+base row where the source has none, so it was not done without a decision.
+
+**Q2. Extension slot `1..*` is not restored.**
+`Extension.extension 1..` (US Core race / ethnicity / tribal-affiliation in both
+versions, two mCODE extensions: 8 rows) still comes back as `0..*`. The schema keeps
+only `required: ["extension"]` for it — no `min` on the node, because `1..` without a
+`max` does not look like an array in isolation. 21 extension slots in r4.core carry the
+same `required: ["extension"]` for another reason (a required slice declared without a
+base row), and their shipped slot is `0..*`. So `required` alone cannot decide the slot
+`min`. A variant that took the slot `min` from the node whenever present (also `1`) was
+measured and dropped: it did not fix these 8 rows and it made two rows of the r4.core
+snapshot comparison worse (`capabilitystatement-search-parameter-combination`: slot
+`0..*` shipped, `1..*` generated). Only `min >= 2` is restored. Telling the cases apart needs Q1 settled
+or one more fact in the IR.

@@ -350,6 +350,29 @@ function converterChecks(sds: StructureDefinition[]): Tally {
       }
     }
 
+    // A slice with min > 0 needs at least one matching item. Is the sliced array itself
+    // required in its parent? (If not, an absent array is not reported.)
+    const visit = (node: Record<string, any> | undefined, id: string): void => {
+      for (const [name, child] of Object.entries<Record<string, any>>(node?.elements ?? {})) {
+        for (const [sliceName, slice] of Object.entries<Record<string, any>>(
+          child.slicing?.slices ?? {},
+        )) {
+          if ((slice.min ?? 0) > 0) {
+            checks.add('slices with min > 0');
+            if (!(node?.required ?? []).includes(name)) {
+              checks.add(
+                '… whose sliced array is NOT in parent.required[]',
+                `${sd.url} @ ${id}.${name}:${sliceName} min=${slice.min}`,
+              );
+            }
+          }
+          visit(slice.schema, `${id}.${name}:${sliceName}`);
+        }
+        visit(child, `${id}.${name}`);
+      }
+    };
+    visit(schema, sd.type);
+
     const text = JSON.stringify(schema);
     const leaked = (text.match(/"_required"/g) ?? []).length;
     if (leaked > 0) {
@@ -364,6 +387,24 @@ function converterChecks(sds: StructureDefinition[]): Tally {
     }
 
     const back = toStructureDefinition(schema as unknown as Parameters<typeof toStructureDefinition>[0]);
+
+    // A row with min >= 2 must come back with the same min (not lost, not doubled).
+    {
+      const outElements = back.differential?.element ?? [];
+      const outIds = orderIds(outElements);
+      const srcIds = orderIds(source);
+      source.forEach((el, i) => {
+        if ((el.min ?? 0) < 2 || el.sliceName || el.path.includes('[x]')) return;
+        const out = outElements[outIds.indexOf(srcIds[i])];
+        if (out?.min === el.min) checks.add('… of them: the reverse restores the same min');
+        else {
+          checks.add(
+            '… of them: min NOT restored by the reverse',
+            `${sd.url} @ ${srcIds[i]} min=${el.min} -> ${out ? out.min : '(row lost)'}`,
+          );
+        }
+      });
+    }
 
     // The reverse writes max="1" on a row whose source gave only `min`. Whether that
     // is harmless depends on the inherited max, which the shipped snapshot of the same
