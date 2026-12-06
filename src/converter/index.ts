@@ -218,7 +218,7 @@ function normalizeSchema(schema: unknown, visited = new WeakSet<object>()): unkn
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 5;
+export const CONVERTER_VERSION = 6;
 
 export function translate(
   structureDefinition: StructureDefinition,

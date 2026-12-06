@@ -158,6 +158,12 @@ export function expandChoiceElement(
   const fieldName = basePath.split('.').pop() || '';
 
   if (!element.type) {
+    // No type list, max=0: the profile prohibits the whole choice (a complex extension's
+    // `Extension.value[x] 0..0`). That is a declaration that allows no variant.
+    if (element.max === '0' && !element.sliceName) {
+      const { min: _min, max: _max, binding: _binding, ...rest } = element;
+      return [{ ...rest, path: basePath, choices: [] } as StructureDefinitionElement];
+    }
     return [];
   }
 

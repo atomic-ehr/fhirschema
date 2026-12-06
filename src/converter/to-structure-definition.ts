@@ -629,7 +629,10 @@ function addElementTree(
       ...siblingVariants.filter((variant) => !declaredChoices.includes(variant)),
     ];
 
-    if (choiceVariantNames.length > 0) {
+    // `choices: []` — a declaration that allows no variant: the choice is prohibited.
+    const prohibitedChoice = Array.isArray(child.choices) && child.choices.length === 0;
+
+    if (choiceVariantNames.length > 0 || prohibitedChoice) {
       const choiceElement = buildBaseElement(
         `${parentPath}.${name}[x]`,
         child,
@@ -673,6 +676,16 @@ function addElementTree(
       }
       elements.push(choiceElement);
 
+      if (prohibitedChoice) {
+        choiceElement.min = 0;
+        choiceElement.max = '0';
+        // In a merged schema the base's variants are still there: they are the types
+        // the (prohibited) row lists, as in a shipped snapshot.
+        const types = choiceVariantNames.flatMap((choiceName) =>
+          elementMap[choiceName] ? (buildType(elementMap[choiceName]) ?? []) : [],
+        );
+        if (types.length > 0) choiceElement.type = types;
+      }
       const choiceDisabled = choiceElement.max === '0';
       if (choiceDisabled) {
         // Snapshot encodes suppressed value[x] by max=0 on parent.
