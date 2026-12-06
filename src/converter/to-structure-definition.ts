@@ -396,6 +396,33 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   return false;
 }
 
+const isFixedOrPatternKey = (key: string): boolean => /^(fixed|pattern)[A-Z]/.test(key);
+
+// translate() expands a `value[x]` row into a declaration plus one element per type that
+// repeats the declaration's fields. Such a variant says nothing the `value[x]` row (with
+// its type list) does not say, so it is not a row of its own. A fixed / pattern value is
+// typed and lives on the variant only; with a single type it goes back onto the
+// `value[x]` row.
+function variantRepeatsDeclaration(
+  variant: StructureDefinitionElement,
+  declaration: StructureDefinitionElement,
+  singleType: boolean,
+): boolean {
+  const own = variant as unknown as Record<string, unknown>;
+  const declared = declaration as unknown as Record<string, unknown>;
+  const typedValues: string[] = [];
+  for (const [key, value] of Object.entries(own)) {
+    if (key === 'path' || key === 'type' || value === undefined) continue;
+    if (singleType && isFixedOrPatternKey(key) && declared[key] === undefined) {
+      typedValues.push(key);
+      continue;
+    }
+    if (JSON.stringify(value) !== JSON.stringify(declared[key])) return false;
+  }
+  for (const key of typedValues) declared[key] = own[key];
+  return true;
+}
+
 function buildBaseElement(
   path: string,
   source: FHIRSchemaElement,
@@ -596,9 +623,16 @@ function addElementTree(
         rootUrl,
       );
       if (declaredChoices.length > 0) {
-        choiceElement.type = declaredChoices.map((choiceName) => ({
-          code: choiceVariantToType(name, choiceName),
-        }));
+        // The type entry of a variant carries its target profiles (`refers`): take it
+        // from the variant element when there is one.
+        choiceElement.type = declaredChoices.map((choiceName) => {
+          const variant = elementMap[choiceName];
+          return (
+            (variant ? buildType(variant)?.[0] : undefined) ?? {
+              code: choiceVariantToType(name, choiceName),
+            }
+          );
+        });
       }
       elements.push(choiceElement);
 
@@ -616,20 +650,29 @@ function addElementTree(
         }
 
         const emitMode = options.emitChoiceVariants ?? 'all';
+        const variantElement = buildBaseElement(
+          `${parentPath}.${choiceName}`,
+          choiceVariant,
+          false,
+          rootType,
+          rootUrl,
+        );
+        variantElement.type = buildType(choiceVariant) || variantElement.type;
         const shouldEmitVariant =
           emitMode === 'strict'
             ? Boolean(choiceVariant.elements && Object.keys(choiceVariant.elements).length > 0)
-            : hasVariantSpecificFields(choiceVariant, emitMode === 'all');
+            : emitMode === 'constrained'
+              ? hasVariantSpecificFields(choiceVariant, false)
+              : // A variant the declaration does not list (type slicing without a type
+                // list) is the only place its type is stated: it is always a row.
+                !declaredChoices.includes(choiceName) ||
+                !variantRepeatsDeclaration(
+                  variantElement,
+                  choiceElement,
+                  declaredChoices.length === 1,
+                );
 
         if (shouldEmitVariant) {
-          const variantElement = buildBaseElement(
-            `${parentPath}.${choiceName}`,
-            choiceVariant,
-            false,
-            rootType,
-            rootUrl,
-          );
-          variantElement.type = buildType(choiceVariant) || variantElement.type;
           elements.push(variantElement);
         }
 
