@@ -187,7 +187,8 @@ function translate(sd):
 | `max !== '*' && array` | `max: N` | array-cardinality |
 | `max === '1'` on a profile row (`derivation: constraint`) | `max: 1` | the element may be an array in the base: a narrowing the validator must see. Base definitions stay sparse (no `max` on a scalar) |
 | `type[0].targetProfile` | `refers: [canonical, ...]` | Reference targets |
-| `pattern[X]` / `fixed[X]` | `pattern: { type: 'X', value }` | type prefix dropped |
+| `pattern[X]` | `pattern: { type: 'X', value }` | type prefix dropped |
+| `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
 | `binding` | `binding: { strength, valueSet, bindingName? }` | |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
 | `contentReference: "#X.y"` | `elementReference: ["X","elements","y"]` | |
