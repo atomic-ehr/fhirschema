@@ -42,7 +42,19 @@ import { toStructureDefinition } from '@atomic-ehr/fhirschema';
 const structureDefinition = toStructureDefinition(fhirSchema);
 ```
 
-Lossy-roundtrip corner cases: `docs/reverse-converter-corner-cases.md`.
+Lossy-roundtrip corner cases: `docs/reverse-converter-corner-cases.md`; measured
+roundtrip numbers: `docs/converter-status.md`.
+
+### Merge a schema with its base chain
+
+```ts
+import { snapshotSchema } from '@atomic-ehr/fhirschema';
+
+// every element of the base chain, with the profile's constraints on top
+const merged = snapshotSchema(profileSchema, { resolve: (url) => schemasByUrl.get(url) });
+```
+
+Merge rules: `docs/snapshoting.md`.
 
 ### Generate a snapshot from a differential (via FHIRSchema merge)
 
