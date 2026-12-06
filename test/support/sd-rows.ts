@@ -80,13 +80,113 @@ export function toIdRows(rows: Row[], drop?: Set<string>): IdRow[] {
   });
 }
 
-/** How many fields of two rows differ (a field present on one side only counts). */
-export function differingFields(a: Fields, b: Fields): string[] {
-  const out: string[] = [];
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (!same(a[key], b[key])) out.push(key);
+// fixed[x] / pattern[x] / defaultValue[x] / minValue[x] / maxValue[x] are one field each,
+// whatever the type suffix: `fixedCode` against `fixedString` is one difference, not two.
+function logicalFields(fields: Fields): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(fields)) {
+    const prefix = ['fixed', 'pattern', 'defaultValue', 'minValue', 'maxValue'].find(
+      (p) => key.startsWith(p) && key.length > p.length,
+    );
+    out.set(prefix ? `${prefix}[x]` : key, prefix ? { [key]: value } : value);
   }
   return out;
+}
+
+/** The fields in which two rows differ (a field present on one side only counts). */
+export function differingFields(a: Fields, b: Fields): string[] {
+  const left = logicalFields(a);
+  const right = logicalFields(b);
+  const out: string[] = [];
+  for (const key of new Set([...left.keys(), ...right.keys()])) {
+    if (!same(left.get(key), right.get(key))) out.push(key);
+  }
+  return out;
+}
+
+// Arrays of objects that have a natural key are compared entry by entry.
+const ENTRY_KEY: Record<string, string> = {
+  constraint: 'key',
+  type: 'code',
+  discriminator: 'path',
+};
+
+function leafDifferences(a: unknown, b: unknown, path: string, field: string, out: string[]): void {
+  if (same(a, b)) return;
+  const isObject = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
+  const entryKey = ENTRY_KEY[field];
+  const keyed = (v: unknown): v is Fields[] =>
+    Array.isArray(v) && v.every((x) => isObject(x) && typeof x[entryKey as string] === 'string');
+
+  // A side that is absent is compared as an empty object / list, so every leaf of the
+  // other side counts: losing a whole constraint weighs more than losing its `xpath`.
+  // (Otherwise dropping a half-matching entry would look like an improvement.)
+  if ((isObject(a) || a === undefined) && (isObject(b) || b === undefined)) {
+    const left = a ?? {};
+    const right = b ?? {};
+    for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+      leafDifferences(left[key], right[key], `${path}.${key}`, key, out);
+    }
+    return;
+  }
+  if (entryKey && (keyed(a) || a === undefined) && (keyed(b) || b === undefined)) {
+    const right = new Map((b ?? []).map((x) => [x[entryKey] as string, x]));
+    for (const entry of a ?? []) {
+      const name = entry[entryKey] as string;
+      leafDifferences(entry, right.get(name), `${path}[${name}]`, '', out);
+      right.delete(name);
+    }
+    for (const [name, entry] of right)
+      leafDifferences(undefined, entry, `${path}[${name}]`, '', out);
+    return;
+  }
+  out.push(path);
+}
+
+/**
+ * The same comparison, but down to the leaves: `binding.description`,
+ * `constraint[t-1].xpath`, `type[Reference].targetProfile`. A field that already differs
+ * in one place does not hide a second difference in it, and a missing object or entry
+ * counts once per leaf it had — so the count only grows when more is lost.
+ */
+export function differingDetails(a: Fields, b: Fields): string[] {
+  const left = logicalFields(a);
+  const right = logicalFields(b);
+  const out: string[] = [];
+  for (const key of new Set([...left.keys(), ...right.keys()])) {
+    leafDifferences(left.get(key), right.get(key), key, key, out);
+  }
+  return out;
+}
+
+/**
+ * Pair the rows of two lists by id. Rows with the same id are paired in order, so a
+ * repeated id on one side only shows up as missing / extra.
+ */
+export function matchRows(
+  expected: IdRow[],
+  actual: IdRow[],
+): { matched: Array<[Fields, Fields]>; missing: string[]; extra: string[]; sameOrder: boolean } {
+  const queues = new Map<string, Fields[]>();
+  for (const [id, fields] of actual) {
+    const queue = queues.get(id);
+    if (queue) queue.push(fields);
+    else queues.set(id, [fields]);
+  }
+  const matched: Array<[Fields, Fields]> = [];
+  const missing: string[] = [];
+  for (const [id, fields] of expected) {
+    const got = queues.get(id)?.shift();
+    if (got) matched.push([fields, got]);
+    else missing.push(id);
+  }
+  const extra: string[] = [];
+  for (const [id, queue] of queues) for (const _ of queue) extra.push(id);
+  const sameOrder =
+    missing.length === 0 &&
+    extra.length === 0 &&
+    expected.every(([id], i) => actual[i]?.[0] === id);
+  return { matched, missing, extra, sameOrder };
 }
 
 // Is every field of `expected` in `actual` with the same value? (`actual` may have more.)
