@@ -221,6 +221,14 @@ When an element ends in `[x]` (FHIR polymorphic field), the translator:
 The validator (§9) enforces that at most one variant is present and that the
 variant key is in `choices`.
 
+Two details of the expansion:
+
+- A `binding` on the `value[x]` row goes onto the variants a binding can apply to
+  (`code`, `Coding`, `CodeableConcept`, `CodeableReference`, `Quantity` and its
+  specializations, `string`, `uri`); the declaration itself carries none.
+- A `value[x]` row with `max = 0` and no type list (a complex extension prohibiting its
+  own value) becomes a declaration that allows no variant: `value: { choices: [] }`.
+
 ### 3.7 Slicing
 
 Slicing on an array element is normalised into a structured `slicing` block

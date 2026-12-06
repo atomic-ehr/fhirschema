@@ -81,11 +81,16 @@ and why it is still there):
    differential.
 2. **`translate`** (`src/converter/index.ts`) — each SD differential → FHIRSchema, with
    `{ explicitMaxCardinality: true }` (see "max and narrowing" above).
-3. **`mergeFHIRSchemaChain`** (`src/converter/merge.ts`) — the fold described above.
+3. **`mergeFHIRSchemaChain(schemas, { materializeSlices: true })`**
+   (`src/converter/merge.ts`) — the fold described above, in snapshot mode: a slice a
+   layer introduces starts from the sliced element as the layers *below* have it, and a
+   slice two layers declare has its schema merged. So every slice carries its own full
+   set of children (`component:systolic.code`, `component:diastolic.code`).
 4. **`toStructureDefinition`** (`src/converter/to-structure-definition.ts`) — merged FHIRSchema → SD
    differential-style element list (the reverse converter), with
-   `emitChoiceVariants: 'strict'`: the merged schema lists every type of every `value[x]`,
-   and only variants that have children become rows.
+   `emitChoiceVariants: 'strict'` (the merged schema lists every type of every `value[x]`,
+   and only variants that have children become rows) and `completeCardinality: true`
+   (a merged schema describes its elements completely, so every row gets `min` and `max`).
 5. **`fillChoiceVariantTypes`** — a typed choice-variant row may omit its type
    (`component.valueQuantity` with no `type`); infer it from the variant name so the
    next step can expand it.
@@ -98,6 +103,8 @@ and why it is still there):
    if it too is reached into — no depth cap needed) and primitive expansion (a
    primitive's `.value`/`.id` appear only when a child is pinned). A still-multi-typed
    `[x]` is skipped (ambiguous). A constrained-but-untyped child has its type filled.
+   Rows are identified by their slice-aware id, new children are inserted under their
+   parent and ordered as the type defines them (`id`, `extension`, … first).
 7. **`normalizeChoicePathsToXStyle`** — FHIR snapshots use canonical `[x]`-style choice
    paths, not typed variants. Rename `valueQuantity[.child]` → `value[x][.child]`; a
    type-narrowed choice at an unsliced position becomes a `value[x]:valueQuantity`
@@ -107,31 +114,31 @@ and why it is still there):
 8. **`rehydrateChoiceSliceMarkers`** — re-add `value[x]:variant` markers from the
    **chain differentials** (a childless variant is dropped by the reverse converter),
    with the same sliced-parent suppression.
-9. **`dedupeElements`** — collapse any duplicate `(path, sliceName)` rows (choice
-   narrowing can produce a base `value[x]` row and a rewritten variant row at the same
-   key). Duplicate element ids are invalid FHIR, so this is an output invariant.
+9. **`dedupeElements`** — collapse rows with the same slice-aware id (choice narrowing
+   can produce a base `value[x]` row and a rewritten variant row for the same element).
+   Duplicate element ids are invalid FHIR, so this is an output invariant.
 
 ## Parity against official distribution snapshots
 
 The IG packages ship official snapshots, so we generate ours **blind** (the input
 snapshot is ignored) and compare with the shipped one:
 
-| package | SDs with a shipped snapshot | generated | same `path|sliceName` key set | same slice-aware id set |
-| --- | ---: | ---: | ---: | ---: |
-| hl7.fhir.r4.core 4.0.1 | 653 | 649 | 624 | 577 |
-| hl7.fhir.us.core 8.0.0-ballot | 67 | 67 | **67** | 43 |
-| hl7.fhir.us.core 6.1.0 | 59 | 59 | **59** | 38 |
-| hl7.fhir.us.mcode 4.0.0 | 53 | 53 | 51 | 40 |
-| hl7.fhir.us.davinci-hrex 1.1.0 | 14 | 14 | 12 | 6 |
-| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 8 | 6 | 3 |
-| hl7.fhir.r4b.core 4.3.0 | 649 | 645 | 621 | 573 |
-| hl7.fhir.r5.core 5.0.0 | 305 | 295 | 271 | 247 |
-| hl7.fhir.r6.core 6.0.0-ballot4 | 239 | 229 | 206 | 199 |
+| package | SDs with a shipped snapshot | generated | same `path|sliceName` key set | same slice-aware id set | same ids in the same order |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| hl7.fhir.r4.core 4.0.1 | 653 | 649 | 625 | 625 | 619 |
+| hl7.fhir.us.core 8.0.0-ballot | 67 | 67 | **67** | **67** | 60 |
+| hl7.fhir.us.core 6.1.0 | 59 | 59 | **59** | **59** | 52 |
+| hl7.fhir.us.mcode 4.0.0 | 53 | 53 | 52 | 52 | 49 |
+| hl7.fhir.us.davinci-hrex 1.1.0 | 14 | 14 | 12 | 11 | 11 |
+| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 8 | 7 | 7 | 6 |
+| hl7.fhir.r4b.core 4.3.0 | 649 | 645 | 622 | 622 | 616 |
+| hl7.fhir.r5.core 5.0.0 | 305 | 295 | 271 | 271 | 256 |
+| hl7.fhir.r6.core 6.0.0-ballot4 | 239 | 229 | 206 | 205 | 195 |
 
-Measured with `bun run scripts/measure-snapshot.ts --extra` at commit `1db3907`.
-The key set (`path|sliceName`) does not see slices: `component:systolic.code` and
-`component.code` are the same key. The id column is the stricter comparison; what is
-behind the difference, and the field-level numbers, are in `docs/converter-status.md` §3.
+Measured with `bun run scripts/measure-snapshot.ts --extra` at commit `8cb35df`.
+The id column identifies a row by its slice-aware id (`component:systolic.code`), which
+`path|sliceName` cannot do. What is behind the remaining differences, and the field-level
+numbers, are in `docs/converter-status.md` §3 (baseline) and §9 (current).
 Every SD that is not generated is one without a `differential.element`.
 
 ### How to reproduce

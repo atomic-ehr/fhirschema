@@ -900,3 +900,182 @@ chain differentials. Options: (a) keep it; (b) `translate()` marks a variant ele
 its own differential declares (one boolean in the IR, merged like any field), and the
 reverse emits marked variants. With (b) the snapshot becomes a function of the merged
 schema and `snapshotSchema()` output can be turned into it without the SDs.
+
+## 9. Change: closing the most frequent gaps
+
+Commits `1ab6ede` … `8cb35df`. "Before" is the baseline of §2–§3 (commit `7cb8141`),
+"after" is commit `8cb35df` (`CONVERTER_VERSION = 6`); both measured with the same
+scripts on the six packages. The tables of §2–§4 stay as the baseline.
+
+### 9.1 Totals, before -> after
+
+Roundtrip (`SD.differential -> translate -> toStructureDefinition`), 852 SDs, 9588 rows:
+
+| | before | after |
+| --- | ---: | ---: |
+| source rows found again | 9302 | 9475 |
+| source rows lost | 267 | 113 |
+| source rows re-attached to another slice | 19 | 0 |
+| output rows the source does not have | 1558 | 106 |
+| SDs with the same rows | 514 | 732 |
+| SDs with the same rows in the same order | 213 | 726 |
+| SDs with the same rows and no semantic field difference | 1 | 8 |
+| SDs identical (rows, order, every field) | 0 | 0 |
+| SD -> FS -> SD -> FS gives the same schema | 528 | 740 |
+| matched rows with a semantic field difference | 5826 | 3006 |
+| semantic field differences on matched rows | 10118 | 3796 |
+
+Snapshot (`generateSnapshot` against the shipped snapshot), 850 generated profiles:
+
+| | before | after |
+| --- | ---: | ---: |
+| same `path|sliceName` key set | 819 | 822 |
+| same number of rows per key | 754 | 822 |
+| same slice-aware id set | 707 | 821 |
+| same ids in the same order | 88 | 797 |
+| shipped ids missing | 2113 | 77 |
+| generated ids not in the shipped list | 683 | 45 |
+| rows matched by id | 21007 | 23043 |
+| semantic field differences on matched rows | 44913 | 31511 |
+| generated rows without `min` or `max` | 8022 | 190 |
+| profiles with no semantic field difference | 0 | 0 |
+
+The field-difference total is over more rows after than before (2036 more rows are
+matched). On the 21007 rows matched both before and after the slice change alone, the
+differences went 44907 -> 44732 (166 rows better, 2 worse).
+
+Per package, snapshot (key set / id set / same order, of generated):
+
+| package | generated | key set | id set | same order |
+| --- | ---: | ---: | ---: | ---: |
+| hl7.fhir.r4.core 4.0.1 | 649 | 625 | 625 | 619 |
+| hl7.fhir.us.core 8.0.0-ballot | 67 | 67 | 67 | 60 |
+| hl7.fhir.us.core 6.1.0 | 59 | 59 | 59 | 52 |
+| hl7.fhir.us.mcode 4.0.0 | 53 | 52 | 52 | 49 |
+| hl7.fhir.us.davinci-hrex 1.1.0 | 14 | 12 | 11 | 11 |
+| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 7 | 7 | 6 |
+| hl7.fhir.r4b.core 4.3.0 (`--extra`) | 645 | 622 | 622 | 616 |
+| hl7.fhir.r5.core 5.0.0 (`--extra`) | 295 | 271 | 271 | 256 |
+| hl7.fhir.r6.core 6.0.0-ballot4 (`--extra`) | 229 | 206 | 205 | 195 |
+
+Checks of §2.5:
+
+| | before | after |
+| --- | ---: | ---: |
+| schemas with the internal `_required` flag | 79 | 0 |
+| schemas whose `translate()` output depends on `sd.snapshot` | 21 | 0 |
+| rows with `min >= 2` not in `required[]` | 13 | 0 |
+| reverse adds `max = 1` that narrows an inherited array | 49 | 0 |
+
+### 9.2 What was fixed, one commit per cause
+
+| commit | cause (baseline category) | measured effect |
+| --- | --- | --- |
+| `1ab6ede` | `_required` / `_excluded` leaked into the output | schemas with a leaked mark 79 -> 0 |
+| `6e6972d` | reverse row order; prohibited rows inside slices lost (R-E2, R-E6, R-E10) | rows lost 267 -> 173; same rows in order 213 -> 519 |
+| `dad2e03` | snapshot rows under a slice shared, deduped by `path|sliceName`, expanded children appended at the end (S-E1, S-E2, order) | id set 707 -> 821; same order 88 -> 797; missing ids 2113 -> 77 |
+| `0eb7a82` | reverse repeats a `value[x]` row once per type (R-E1, R-F13) | extra rows 1558 -> 156; same rows 522 -> 700; fixpoint 533 -> 695 |
+| `803254b` | profile row loses `max = 1`; reverse invents `max = 1`; base definitions get no `0..1` back (R-F1, R-F2, S-F3) | roundtrip field differences 10068 -> 4219; snapshot 47751 -> 31616; `us-core-careteam` with two `participant.role`: no issue -> `fs302` |
+| `3cc8f51` | reverse invents `min = 0` on a prohibited row (R-F3) | field differences 4219 -> 3786 |
+| `1ba4fe9` | binding on a `value[x]` row dropped; `translate()` read `sd.snapshot` (R-F10) | binding lost on `value[x]` 184 -> 0; snapshot 322 -> 16 |
+| `8cb35df` | prohibited `value[x]` without a type list dropped (R-E2) | 50 rows restored; a value under such a profile: no issue -> `fs801` |
+
+`CONVERTER_VERSION` went 2 -> 6. What each bump changed in the 1717 fixture schemas
+(compared file by file with a copy of the previous fixtures):
+
+| version | files changed | the only differences |
+| --- | ---: | --- |
+| 3 | 297 | 1083 `_required` and 92 `_excluded` keys removed |
+| 4 | 376 (all profiles) | 1835 × `max: 1` added |
+| 5 | 242 | `binding` on choice variants: 273 added, 44 removed |
+| 6 | 139 | 171 choice declarations `{ choices: [] }` added (170 at the place of a prohibited `value[x]`, 1 as a new nested `elements` map); 570 `index` values shifted by them |
+
+No existing expectation in `test/cases/validator/*.yaml` was changed by any of these.
+Added: `us-core.yaml` — blood pressure without `component` (`fs301`) and its valid
+counterpart; careteam with one / two `participant.role` (valid / `fs302`);
+`structure.yaml` — three cases for a required array with `min: 2`.
+
+Decided by the user and done here: **Q3** (a profile row keeps `max: 1`, commit
+`803254b`). `explicitMaxCardinality` is still passed by `generateSnapshot`: without it
+23 `value[x]` type-slice rows of base definitions lose their `max` (measured on nine
+packages), because base definitions stay sparse.
+
+Known regression of `dad2e03`: 6 shipped ids of R6 core that were matched before are not
+matched now (`bp` `Observation.component.value[x]:valueQuantity`; five
+`Parameters.parameter.part.*` rows of `fhirpath-patch`).
+
+### 9.3 What is left
+
+Snapshot, by slice-aware id — 29 of 850 profiles differ, all listed:
+
+| SDs | what | example |
+| ---: | --- | --- |
+| 20 | primitive types: the `.value` row (by design, DESIGN §3.5) | `string.value` |
+| 3 | nested extension slices / children of a slice not expanded | `codesystem-history` (20 ids), `elementdefinition-de` (8), `mcode-radiotherapy-modality-and-technique` (8) |
+| 3 | children expanded that the shipped snapshot does not list | `familymemberhistory-genetic` (14), `hrex-organization` (16), `catalog` (1) |
+| 1 | type-sliced `value[x]` inside a slice | `hrex-parameters-member-match-out` (9 missing, 9 extra) |
+| 1 | logical model, root path is the url | `HRexWellknownDefinition` (5) |
+| 1 | datatype children under a slice of a slice | `cdex-task-data-request` (7) |
+
+Roundtrip rows (after): lost 113, extra 106.
+
+| rows | category | status |
+| ---: | --- | --- |
+| 73 | R-E3 extension-slot / slicing base row added by the reverse | follows from Q5 below |
+| 62 | R-E4 `value[x]` row without a type list that only carries `mustSupport` / `binding` / `short`, or a type-slice row | `translate()` keeps nothing for it (99 such rows; the 50 prohibited ones are fixed). Needs a choice declaration without `choices`; touches how the validator reads a declaration — not done |
+| 20 | R-E5 primitive `.value` | by design |
+| 7 + 15 + 4 | cardinality-only row / parent row added / documentation-only row | single SDs |
+
+Field differences (after), the categories above 100:
+
+| count | category | why it stays |
+| ---: | --- | --- |
+| 1200 (snapshot 3590) | binding `description` and binding extensions | not in the IR |
+| 836 | root row: `short`, `isModifier`, `mustSupport`, `binding` | the schema root has no element fields |
+| 338 | root row cardinality | same |
+| 297 (snapshot 1331 with `profile`) | `type.targetProfile` order | `refers` is sorted by `translate()` |
+| 177 (snapshot 842) | constraint `xpath` / `source` / `requirements` | dropped by `translate()` (DESIGN §3.4) |
+| 173 | a profile restates `0..1` / `0..` | `min: 0` is not kept; `..1` is |
+| 135 | `type` written by the reverse where the source had none | slice rows and rows with a pattern |
+| 118 | other cardinality | 91 are `0..0` in the source and `..0` after the roundtrip |
+| snapshot 18961 | type-level constraints not repeated on rows (`ele-1`, `ext-1`) | Q6 |
+| snapshot 2132 | `short` | inherited `short` of datatype children and slices |
+| snapshot 1288 | FHIRPath `System.*` type codes | docs/snapshoting.md, "not reproduced" |
+| snapshot 1036 + 693 | `slicing` on `extension` rows | the shipped rule is not uniform: of 2974 `extension` / `modifierExtension` rows without slices in resources, 253 carry `slicing` and 2721 do not |
+
+Each of these is a decision about what the IR keeps (documentation, root-row fields,
+order of `targetProfile`), not a defect of one code path. They were not changed.
+
+### 9.4 Open questions added by this task
+
+**Q5. The first slice of an extension slot leaks onto the slot.**
+`Patient.extension:race` declared with no `Patient.extension` row before it puts the
+slice's `url`, `max`, `type`, `mustSupport` on `elements.extension` itself. In the
+fixtures `us-core-patient` has `elements.extension = { max: 1, url: …us-core-race, … }`,
+and a Patient with two different US Core extensions gets `fs302` at `extension` (this is
+the `skip: true` case `rh/extension_test::test_multiple_extensions` in `us-core.yaml`).
+Sliced paths opened by a slice row: 76 in the six packages, 67 of them extension slots
+(r4.core 47, us.core 8 + 4, mcode 4, cdex 4); on 59 of the 76 the first slice has
+`max = 1`. A change that leaves the slot empty was built and measured: 125 of 1717
+fixture files change (fields removed from slots) and the `fs302` disappears (an `fs206`
+on the second extension's `url` is reported before and after). It was **not committed**: three tests in
+`test/unit/converter.test.ts` ("extension cardinality", added 2026-10-20) assert the
+current behaviour on purpose (`elements.extension.max` is 1 / 5, `array` is true). The
+two cannot both hold; which one is intended needs an answer.
+
+**Q6. Should a snapshot repeat the constraints of an element's type on every row?**
+Shipped rows carry `ele-1` (from Element) and, when typed Extension, `ext-1`. A merge of
+the base chain does not produce them. Measured rule — "own keys + root constraints of
+Element + root constraints of Extension for Extension-typed rows": the key set equals the
+shipped one on 18953 of 22194 matched non-root rows (today 3234). Most misses are rows
+whose shipped row has no `ele-1`: 2768 rows with a FHIRPath `System.*` type and 508
+other typed rows (counted over all shipped rows). In R6 the shipped rows also omit
+`ext-1` on 1697 of 1722 Extension-typed rows. The field
+would still differ (`xpath` / `source` are not kept), so no field-difference count moves;
+it only changes which keys are listed. Not done: the default snapshot is documented as
+lean.
+
+**Q4** (which typed variants a profile declared — a new boolean in the IR) is not done.
+`rehydrateChoiceSliceMarkers` still reads the chain differentials.
+**Q1** and **Q2** are unchanged.
+
