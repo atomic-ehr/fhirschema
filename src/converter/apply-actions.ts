@@ -208,8 +208,26 @@ export function applyActions(
     const action = actions[i];
     const nextAction = actions[i + 1];
 
-    // If next action is enter, use empty object instead of value
-    const valueToUse = nextAction?.type === 'enter' ? {} : value;
+    // The row belongs to the innermost thing these actions open. An element that is only
+    // passed through gets an empty object. So does the element a slice row opens when the
+    // differential has no row for the element itself (`Patient.extension:race` with no
+    // `Patient.extension` row): what the row states — cardinality, type, url, pattern,
+    // flags — is about the slice, not about every item of the array. The element keeps
+    // only its place among the rows, and the `required` mark a slice row with min 1
+    // gives its array.
+    // Not for a row of a choice (`born[x]:BornAge` expands into a declaration and typed
+    // variants that all carry the slice name): `choices` / `choiceOf` are what makes the
+    // element a choice, and they have to stay on it.
+    const isChoiceRow = value.choices !== undefined || value.choiceOf !== undefined;
+    const valueToUse =
+      nextAction?.type === 'enter'
+        ? {}
+        : nextAction?.type === 'enter-slice' && !isChoiceRow
+          ? {
+              ...(value.index !== undefined && { index: value.index }),
+              ...(value._required === true && { _required: true }),
+            }
+          : value;
 
     switch (action.type) {
       case 'enter':

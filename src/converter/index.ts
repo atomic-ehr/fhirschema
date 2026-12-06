@@ -218,13 +218,35 @@ function normalizeSchema(schema: unknown, visited = new WeakSet<object>()): unkn
   return schema;
 }
 
+// Some differentials repeat the name of the slice on its child rows
+// (`path: Patient.telecom.system, sliceName: phone` under `Patient.telecom:phone`). That
+// is not a slice of `system`: the row is a plain child of the slice it sits in. Told
+// apart from a real nested slice of the same name (`extension:x.extension:x`) by the
+// element id, when there is one: a slice row's id ends in `:<sliceName>`.
+function withoutRepeatedSliceName(
+  element: StructureDefinitionElement,
+  path: PathComponent[],
+): PathComponent[] {
+  const last = path[path.length - 1];
+  if (!last?.sliceName) return path;
+  const enclosing = path
+    .slice(0, -1)
+    .reverse()
+    .find((component) => component.sliceName !== undefined);
+  if (enclosing?.sliceName !== last.sliceName) return path;
+  const id = (element as { id?: string }).id;
+  if (id?.slice(id.lastIndexOf('.') + 1).includes(':')) return path;
+  const { sliceName: _sliceName, slice: _slice, ...plain } = last;
+  return [...path.slice(0, -1), plain as PathComponent];
+}
+
 /**
  * Version of translate()'s output. Bump it BY HAND whenever a change to the
  * converter alters the FHIRSchema that translate() produces. Whatever is cached
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 9;
+export const CONVERTER_VERSION = 10;
 
 export function translate(
   structureDefinition: StructureDefinition,
@@ -286,7 +308,7 @@ export function translate(
 
     // Parse and enrich path
     const parsedPath = parsePath(element);
-    const enrichedPath = enrichPath(prevPath, parsedPath);
+    const enrichedPath = withoutRepeatedSliceName(element, enrichPath(prevPath, parsedPath));
 
     // Calculate actions
     const actions = calculateActions(prevPath, enrichedPath);

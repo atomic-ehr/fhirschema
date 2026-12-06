@@ -3,8 +3,8 @@
     "definitions": 653,
     "missingRows": 142,
     "extraRows": 15,
-    "fieldDistance": 18006,
-    "detailDistance": 92925,
+    "fieldDistance": 18003,
+    "detailDistance": 92922,
     "notGenerated": [
       "Definition: StructureDefinition Definition has no differential.element",
       "Event: StructureDefinition Event has no differential.element",
@@ -53,8 +53,8 @@
     "definitions": 67,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 4492,
-    "detailDistance": 23500,
+    "fieldDistance": 4491,
+    "detailDistance": 23499,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -73,8 +73,8 @@
     "definitions": 59,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 3840,
-    "detailDistance": 20637,
+    "fieldDistance": 3839,
+    "detailDistance": 20636,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -93,8 +93,8 @@
     "definitions": 53,
     "missingRows": 8,
     "extraRows": 0,
-    "fieldDistance": 3827,
-    "detailDistance": 20281,
+    "fieldDistance": 3822,
+    "detailDistance": 20276,
     "notGenerated": [],
     "rowsDiffer": ["mcode-radiotherapy-modality-and-technique"],
     "orderDiffers": [

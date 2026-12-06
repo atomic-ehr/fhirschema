@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 9. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 10. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -22,7 +22,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 9)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 10)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -40,6 +40,7 @@ the package.
 | 8 | a profile of the type (`type: [{ code: Quantity, profile: […/SimpleQuantity] }]`) | lost: `{ type: "Quantity" }` | `{ type: "Quantity", profiles: ["…/SimpleQuantity"] }` — a new key; `type` still names the FHIR type. In R4 core 61 elements of 27 schemas have it |
 | 9 | a binding that states only a strength (`binding: { strength: extensible }`, the value set being in the base) | dropped | kept as stated: `binding: { strength: "extensible" }` |
 | 9 | a `slicing` row with no slice in the same differential | dropped | the block is kept (`discriminator`, `rules`), except on an extension slot |
+| 10 | a slice row with no row for the element it slices (`Patient.extension:race`, `Observation.category:us-core`) | what the row states — `max`, `url`, `type`, `pattern`, `mustSupport` — was also written onto the element itself | only into the slice; the element entry is empty |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
 with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4
@@ -54,6 +55,13 @@ Version 9 also removes a false error. With US Core 8.0.0, `us-core-observation-l
 | --- | --- | --- |
 | category `laboratory` (correct) | `fs902` — the required slice `category:us-core` "found 0 times" | no issue |
 | a code outside `observation-codes` in `Observation.code` | nothing, the terminology hook is not asked | the hook is asked with strength `extensible`; `fs503` (warning) |
+
+Version 10 removes two more:
+
+| data | before | after |
+| --- | --- | --- |
+| `us-core-patient` 5.0.1 with race and ethnicity | `fs302` at `extension`: the slot carried `max: 1` of its first slice | no issue; the same extension twice is `fs902` for that slice |
+| `us-core-observation-lab` 8.0.0 with categories `laboratory` and `vital-signs` | `fs205` on the second: the pattern of the slice was on `category` itself | no issue |
 
 ### Breaking: `toStructureDefinition()`
 
@@ -159,9 +167,6 @@ got worse.
 
 ### Known issues
 
-- `us-core-patient` with two different US Core extensions (race and ethnicity) gets a
-  false `fs302` at `extension`: the first slice of the extension slot leaks its `max: 1`
-  onto the slot. Present before this work too. `docs/converter-status.md` Q5.
 - `Extension.extension 1..*` comes back from `toStructureDefinition()` as `0..*`
   (8 of the 9 rows in the six packages). Q2.
 - A slice with `min > 0` does not put its array into `required`, unless the row of the
@@ -171,9 +176,6 @@ got worse.
   minimum on it is a false `fs902` (47 slices in the six packages; mCODE
   `Bundle.entry:cancerPatient` is one; with R4 `bp` a correct blood pressure gets two).
   DESIGN.md §15.
-- `us-core-observation-lab` with a second category next to `laboratory` gets a false
-  `fs205`: the pattern of the slice row `category:us-core` also lands on `category`
-  itself. Present before this work too. DESIGN.md §15.
 - `result.notChecked` lists what `skip` switched off, not what could not be checked:
   with `{ fhirpath: false }` or no terminology hook the invariants and bindings are
   silently not evaluated.

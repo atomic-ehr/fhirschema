@@ -1188,60 +1188,76 @@ describe('Converter Algorithm Tests', () => {
     });
   });
 
+  // A slice row that opens the extension slot (no `Test.extension` row in the
+  // differential) says how often THAT extension may occur. It says nothing about the slot:
+  // another extension next to it is fine. (These tests used to expect the slice's max,
+  // url and array-ness on `elements.extension` itself — which made a resource with two
+  // different extensions invalid.)
   describe('extension cardinality', () => {
-    it('drops an unbounded max on an extension slice', () => {
-      const result = translate(
+    const adherence = (cardinality: { min?: number; max?: string }) =>
+      translate(
         createTestStructureDefinition([
           {
             path: 'Test.extension',
             sliceName: 'adherence',
-            min: 0,
-            max: '*',
+            ...cardinality,
             type: [
               { code: 'Extension', profile: ['http://test.org/StructureDefinition/adherence'] },
             ],
           },
         ]),
       );
+    const slot = (schema: ReturnType<typeof translate>) => {
+      const {
+        slicing: _slicing,
+        index: _index,
+        ...own
+      } = (schema.elements?.extension ?? {}) as Record<string, unknown>;
+      return own;
+    };
+    const slice = (schema: ReturnType<typeof translate>) =>
+      (
+        schema.elements?.extension?.slicing as unknown as {
+          slices: Record<string, { min?: number; max?: number; schema: Record<string, unknown> }>;
+        }
+      ).slices.adherence;
 
-      expect(result.elements?.extension?.max).toBeUndefined();
-      expect(result.elements?.extension?.array).toBe(true);
+    it('an unbounded slice: no bound on the slice, nothing on the slot', () => {
+      const result = adherence({ min: 0, max: '*' });
+      expect(slot(result)).toEqual({});
+      expect(slice(result)?.max).toBeUndefined();
+      expect(slice(result)?.schema.url).toBe('http://test.org/StructureDefinition/adherence');
     });
 
-    it('marks a repeating bounded extension slice as an array', () => {
-      const result = translate(
-        createTestStructureDefinition([
-          {
-            path: 'Test.extension',
-            sliceName: 'adherence',
-            max: '5',
-            type: [
-              { code: 'Extension', profile: ['http://test.org/StructureDefinition/adherence'] },
-            ],
-          },
-        ]),
-      );
-
-      expect(result.elements?.extension?.max).toBe(5);
-      expect(result.elements?.extension?.array).toBe(true);
+    it('a slice bounded at 5: the bound is on the slice, not on the slot', () => {
+      const result = adherence({ max: '5' });
+      expect(slot(result)).toEqual({});
+      expect(slice(result)?.max).toBe(5);
     });
 
-    it('keeps a bounded max on an extension slice', () => {
+    it('a slice bounded at 1: the bound is on the slice, not on the slot', () => {
+      const result = adherence({ max: '1' });
+      expect(slot(result)).toEqual({});
+      expect(slice(result)?.max).toBe(1);
+      expect(result.extensions?.adherence).toMatchObject({
+        url: 'http://test.org/StructureDefinition/adherence',
+        max: 1,
+      });
+    });
+
+    it('two different extensions do not constrain each other', () => {
       const result = translate(
-        createTestStructureDefinition([
-          {
+        createTestStructureDefinition(
+          ['adherence', 'other'].map((name) => ({
             path: 'Test.extension',
-            sliceName: 'adherence',
+            sliceName: name,
             max: '1',
-            type: [
-              { code: 'Extension', profile: ['http://test.org/StructureDefinition/adherence'] },
-            ],
-          },
-        ]),
+            type: [{ code: 'Extension', profile: [`http://test.org/StructureDefinition/${name}`] }],
+          })),
+        ),
       );
-
-      expect(result.elements?.extension?.max).toBe(1);
-      expect(result.elements?.extension?.array).toBeUndefined();
+      expect(slot(result)).toEqual({});
+      expect(Object.keys(result.extensions ?? {})).toEqual(['adherence', 'other']);
     });
   });
 });

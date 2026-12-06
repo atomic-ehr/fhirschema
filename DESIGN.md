@@ -246,6 +246,16 @@ Two pieces are written in separate rows and may be in separate definitions: the
 - A `slicing` row is kept even when no slice follows in the same differential
   — a profile of this one may add the slices. Not on an extension slot: its
   slices are recognised by url whatever the block says.
+- A slice row may come with no row for the element it slices
+  (`Patient.extension:race` with no `Patient.extension` row before it). What
+  the row states — cardinality, type, url, pattern, flags — is about the slice
+  and goes into the slice only. The element gets an entry with its place among
+  the rows and nothing else; a slice row with `min: 1` still puts the element
+  into `required`.
+- A child row that repeats the name of the slice it is in
+  (`path: …telecom.system, sliceName: phone` under `telecom:phone`) is a plain
+  child of that slice. A real nested slice of the same name is told apart by
+  its element id, which ends in `:<sliceName>`.
 - A slice's `match` is computed from the discriminator and the fixed / pattern
   values the slice states. When the `slicing` row is in a base definition the
   translator cannot do that and writes `match: {}`; it is completed along the
@@ -1475,11 +1485,6 @@ priority order:
   are not evaluated and nothing in the result says so: `notChecked` lists what
   `settings.skip` switched off (§5.7) and the profiles of a type that were not
   applied (§5.3), nothing else.
-- **The first slice of an extension slot leaks onto the slot.** A profile that
-  slices `extension` without a row for the slot itself gets the first slice's
-  `url` / `max` on `elements.extension`; `us-core-patient` with two different
-  US Core extensions reports a false `fs302`. Translator;
-  [docs/converter-status.md](docs/converter-status.md) Q5.
 - **A slice with `min > 0` does not make its array required** unless the row
   of the array states `min` itself: an absent array is not reported. Q1 there.
 - **Declared codes that are never emitted:** `fs402`, `fs702`, `fs1005` (§13).
@@ -1493,16 +1498,7 @@ priority order:
   has an empty `match` too (33 slices in the six packages, e.g. R4 `bp`
   `component:SystolicBP`: the discriminator is `code.coding.code` +
   `code.coding.system`, the value is a `fixedCode` under a slice of `coding`).
-- **The value of a slice row leaks onto the sliced element.** A slice row that
-  carries a `pattern[x]` / `fixed[x]` itself, with no row for the sliced
-  element in the same differential, leaves the value on the element as well as
-  in the slice — so every item is held to it, not only the items of the slice
-  (`fs205` / `fs206` on the others). `us-core-observation-lab`
-  `category:us-core`: a second category next to `laboratory` is reported. Two
-  elements in the six packages, both that profile. With the `slicing` row in
-  the same differential it does not happen. Translator.
-
-  The three slice gaps above are pinned by tests marked `it.failing` in
+  The two slice gaps above are pinned by tests marked `it.failing` in
   `test/unit/inherited-parts.test.ts`: each states the right result and must
   fail until the gap is fixed.
 - **"At least one of several profiles" of a type is not checked** (§5.3). It

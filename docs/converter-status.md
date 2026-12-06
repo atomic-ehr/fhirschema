@@ -10,8 +10,8 @@ here is estimated. Sections marked **not measured** say so.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
-  `CONVERTER_VERSION = 7`), §11 and §12 (the changes of versions 8 and 9), §10.4 (what is
-  still wrong)
+  `CONVERTER_VERSION = 7`), §11–§13 (the changes of versions 8, 9 and 10), §10.4 (what
+  is still wrong)
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1189,7 +1189,7 @@ single-typed choice is written after the other children of the type.
 | Q2 | `Extension.extension 1..*` is not restored | **open.** 8 of the 9 rows that state it come back as `0..*` | §7 |
 | Q3 | Should `translate()` keep `max: 1` when a profile states it? | **decided and done** (`803254b`, `CONVERTER_VERSION` 4) | §8.5, §9.2 |
 | Q4 | Which typed variants of a choice did a profile declare? | **open, not done.** `generateSnapshot` still reads the chain differentials for it, so a snapshot is not yet a function of the merged schema alone | §8.5 |
-| Q5 | The first slice of an extension slot leaks onto the slot | **open.** A fix was built and measured, not committed: three tests in `test/unit/converter.test.ts` assert the current behaviour. Visible to users as a false `fs302` on `us-core-patient` with two different extensions | §9.4 |
+| Q5 | The first slice of an extension slot leaks onto the slot | **decided and done** (§13, `CONVERTER_VERSION` 10): the slot is left empty; the three tests that asserted the old behaviour were declared obsolete by the user and rewritten | §9.4, §13 |
 | Q6 | Should a snapshot repeat `ele-1` / `ext-1` on every row? | **open, not done.** The default snapshot is documented as lean | §9.4 |
 
 The counts for Q1 and Q2 were re-measured at `871ef78`.
@@ -1315,4 +1315,48 @@ Not done — the 47 slices that still have no `match` (rows 4 and 5 of the table
 minimum on such a slice is reported as `fs902` on correct data. They need a classifier
 that reads the discriminator directly (`type`, `profile`, `exists`) and one that follows
 a discriminator path through a nested slice; both are validator work, not converter.
+
+## 13. Change: a slice row that opens its element (`CONVERTER_VERSION = 10`)
+
+A differential may state a slice with no row for the element it slices:
+`Patient.extension:race` with no `Patient.extension` row, `Observation.category:us-core`
+with no `Observation.category` row. `translate()` wrote what that row states onto the
+element itself as well as into the slice — so the slice's `max`, `url`, `type`, `pattern`
+and flags held for every item of the array. This is Q5 of §9.4, and the same fault outside
+extension slots.
+
+Now the row goes into the slice only. The element entry keeps its place among the rows
+(`index`) and nothing else; a slice row with `min: 1` still puts the element into the
+parent's `required` (unchanged — Q1 is about the other cases). A slice row of a choice
+(`born[x]:BornAge`) is left as it was: `choices` / `choiceOf` are what makes the element a
+choice.
+
+A second, smaller thing came out of the same code path: a child row that repeats the name
+of its slice (`path: Patient.telecom.system, sliceName: phone` under `telecom:phone` — one
+imported case writes rows this way, and one row in the 17 cached packages) used to rely on
+that leak to reach the slice. It is now recognised as a plain child of the slice; a real
+nested slice of the same name is told apart by its element id.
+
+Measured in the 17 cached packages (3138 definitions): 355 slice rows open their element,
+327 of them on an extension slot; 117 state `min > 0`.
+
+On real schemas, checked by running:
+
+| data | before | now |
+| --- | --- | --- |
+| `us-core-patient` 5.0.1 with race and ethnicity | `fs302` at `extension` | valid |
+| … with race twice | `fs302` at `extension` | `fs902` for the slice `race` |
+| `us-core-observation-lab` 8.0.0, categories `laboratory` + `vital-signs` | `fs205` on the second | valid |
+
+Before (`af34f6b`) -> after, package baselines: roundtrip field distance 4562 -> 4546,
+snapshot 31911 -> 31901; rows, ids and order unchanged; nothing got worse. Snapshot rows
+with an invented `pattern[x]`: 24 -> 19. In the fixtures one extension slot still carries
+a `max` — `KBV_PR_MIO_DIGA_Composition`, where the profile itself writes
+`Composition.extension 1..1`.
+
+Tests: `test/unit/slice-row-opens-element.test.ts` (15); the three "extension
+cardinality" tests of `test/unit/converter.test.ts` rewritten to the new behaviour (they
+asserted the slice's bound on `elements.extension`); the case
+`rh/extension_test::test_multiple_extensions` in `us-core.yaml` is no longer skipped; the
+`it.failing` mark for the second category is removed. Checked by mutation.
 
