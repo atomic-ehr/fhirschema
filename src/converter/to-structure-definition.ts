@@ -852,6 +852,15 @@ export function toStructureDefinition(
   // Top-level prohibitions (max=0 hoisted to schema.excluded[]).
   appendExcludedRows(differential, schema.type, schema.excluded, 'trailing', schema.elements);
 
+  // A prohibited row of a profile states `max = 0`; the schema holds nothing about its
+  // min (excluded[] is just the name), so none is written. Complete schemas get 0..0.
+  const complete = options?.completeCardinality ?? schema.derivation !== 'constraint';
+  if (!complete) {
+    for (const row of differential) {
+      if (row !== rootElement && row.max === '0' && row.min === 0) delete row.min;
+    }
+  }
+
   const result: StructureDefinition = {
     resourceType: 'StructureDefinition',
     url: schema.url,

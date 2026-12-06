@@ -101,6 +101,15 @@ describe('roundtrip: a profile row gets back the cardinality it stated, nothing 
     });
   }
 
+  it('a prohibited row of a profile comes back as ..0, without an invented min', () => {
+    const back = toStructureDefinition(
+      translate(sd('constraint', [{ path: 'Coverage.payor', max: '0' }])),
+    );
+    const out = row(back, 'Coverage.payor');
+    expect(out?.max).toBe('0');
+    expect(out?.min).toBeUndefined();
+  });
+
   it('a base definition gets 0..1 back on its optional scalars', () => {
     const source = sd('specialization', [
       { path: 'Coverage.status', min: 0, max: '1', type: [{ code: 'code' }] },
