@@ -1,0 +1,175 @@
+suite: Slicing — every slice gets its own rows
+
+tests:
+  - desc: two slices of an element of a complex type — each with all the children of the type
+    of: http://test/P
+    definitions:
+      - &sliced
+        resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing.tag
+              slicing: { discriminator: [{ type: value, path: system }], rules: open }
+            - { path: Thing.tag, sliceName: main, min: 1, max: '1' }
+            - { path: Thing.tag.system, min: 1, fixedUri: http://test/main }
+            - { path: Thing.tag, sliceName: other, min: 0, max: '1' }
+            - { path: Thing.tag.system, min: 1, fixedUri: http://test/other }
+    rows:
+      - Thing.name
+      - Thing.tag:
+          min: 0
+          max: '*'
+          type: [{ code: Coding }]
+          slicing: { discriminator: [{ type: value, path: system }], rules: open }
+      - Thing.tag:main: { min: 1, max: '1', type: [{ code: Coding }] }
+      - Thing.tag:main.id
+      - Thing.tag:main.extension
+      - Thing.tag:main.system: { min: 1, max: '1', type: [{ code: uri }], fixedUri: http://test/main }
+      - Thing.tag:main.code: { min: 0, max: '1', type: [{ code: code }] }
+      - Thing.tag:main.display
+      - Thing.tag:other: { max: '1', type: [{ code: Coding }] }
+      - Thing.tag:other.id
+      - Thing.tag:other.extension
+      - Thing.tag:other.system: { min: 1, max: '1', type: [{ code: uri }], fixedUri: http://test/other }
+      - Thing.tag:other.code
+      - Thing.tag:other.display
+      - Thing.value[x]
+    absent: [Thing.tag.system, Thing.tag.code]
+    schema:
+      elements:
+        tag:
+          type: Coding
+          array: true
+          slicing:
+            rules: open
+            discriminator: [{ type: value, path: system }]
+            slices:
+              main: { min: 1, max: 1, match: { system: http://test/main } }
+              other: { max: 1, match: { system: http://test/other } }
+
+  - desc: a slice row states its full cardinality
+    knownGap: a slice row whose minimum is 0 has no min in the snapshot
+    of: http://test/P
+    definitions: [*sliced]
+    rows:
+      - Thing.tag:other: { min: 0, max: '1' }
+
+  - desc: a derived profile adds a slice to an inherited slicing
+    of: http://test/P2
+    definitions:
+      - &one-slice
+        resourceType: StructureDefinition
+        url: http://test/P1
+        name: P1
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing.tag
+              slicing: { discriminator: [{ type: value, path: system }], rules: open }
+            - { path: Thing.tag, sliceName: main, min: 1, max: '1' }
+            - { path: Thing.tag.system, min: 1, fixedUri: http://test/main }
+      - resourceType: StructureDefinition
+        url: http://test/P2
+        name: P2
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/P1
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.tag, sliceName: extra, min: 0, max: '1' }
+            - { path: Thing.tag.system, min: 1, fixedUri: http://test/extra }
+    rows:
+      - Thing.tag:
+          min: 0
+          max: '*'
+          slicing: { discriminator: [{ type: value, path: system }], rules: open }
+      - Thing.tag:main: { min: 1, max: '1' }
+      - Thing.tag:main.system: { min: 1, fixedUri: http://test/main }
+      - Thing.tag:extra: { max: '1' }
+      - Thing.tag:extra.system: { min: 1, fixedUri: http://test/extra }
+
+  - desc: a derived profile constrains an inherited slice and a child inside it
+    of: http://test/P2
+    definitions:
+      - *one-slice
+      - resourceType: StructureDefinition
+        url: http://test/P2
+        name: P2
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/P1
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.tag, sliceName: main, mustSupport: true }
+            - { path: Thing.tag.code, mustSupport: true }
+    rows:
+      - Thing.tag:main: { min: 1, max: '1', mustSupport: true }
+      - Thing.tag:main.system: { min: 1, max: '1', fixedUri: http://test/main }
+      - Thing.tag:main.code: { min: 0, max: '1', mustSupport: true }
+
+  - desc: what a derived profile says about a slice stays on the slice
+    knownGap: min and mustSupport of a re-declared slice also land on the sliced element
+    of: http://test/P2
+    definitions:
+      - *one-slice
+      - resourceType: StructureDefinition
+        url: http://test/P2
+        name: P2
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/P1
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.tag, sliceName: main, min: 1, mustSupport: true }
+    rows:
+      - Thing.tag: { min: 0, max: '*', mustSupport: ~ }
+      - Thing.tag:main: { min: 1, max: '1', mustSupport: true }
+
+  - desc: a slice discriminated by a pattern on the slice row itself, closed slicing
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing.tag
+              slicing: { discriminator: [{ type: pattern, path: $this }], rules: closed }
+            - path: Thing.tag
+              sliceName: a
+              min: 1
+              max: '1'
+              patternCoding: { system: http://test/s, code: a }
+    rows:
+      - Thing.tag:
+          min: 0
+          max: '*'
+          slicing: { discriminator: [{ type: pattern, path: $this }], rules: closed }
+      - Thing.tag:a:
+          min: 1
+          max: '1'
+          type: [{ code: Coding }]
+          patternCoding: { system: http://test/s, code: a }
+    absent: [Thing.tag:a.system]

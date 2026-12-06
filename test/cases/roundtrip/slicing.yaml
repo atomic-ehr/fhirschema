@@ -1,0 +1,200 @@
+suite: Slicing
+
+defaults:
+  sd:
+    resourceType: StructureDefinition
+    status: active
+    kind: resource
+    derivation: constraint
+    url: http://test/P
+    name: P
+    type: Observation
+    baseDefinition: http://hl7.org/fhir/StructureDefinition/Observation
+
+tests:
+  - desc: one slice, discriminated by a pattern on a child
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.category
+            slicing: { discriminator: [{ type: pattern, path: $this }], rules: open }
+          - { path: Observation.category, sliceName: vitals, min: 1, max: '1' }
+          - path: Observation.category.coding
+            min: 1
+          - path: Observation.category.coding.code
+            min: 1
+            fixedCode: vital-signs
+    schema:
+      elements:
+        category:
+          slicing:
+            rules: open
+            discriminator: [{ type: pattern, path: $this }]
+            slices:
+              vitals: { min: 1, max: 1 }
+
+  - desc: a slice whose pattern sits on the slice row itself
+    knownGap: a row with pattern[x] gains a type the profile did not state
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.category
+            slicing: { discriminator: [{ type: pattern, path: $this }], rules: open }
+          - path: Observation.category
+            sliceName: lab
+            min: 1
+            max: '1'
+            patternCodeableConcept:
+              coding: [{ system: http://test/cat, code: laboratory }]
+    schema:
+      elements:
+        category:
+          slicing:
+            slices:
+              lab:
+                match: { coding: [{ system: http://test/cat, code: laboratory }] }
+
+  - desc: two slices with the same child rows — each child stays with its slice
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.component
+            slicing: { discriminator: [{ type: pattern, path: code }], rules: open }
+            min: 2
+            max: '*'
+          - { path: Observation.component, sliceName: systolic, min: 1, max: '1' }
+          - path: Observation.component.code
+            type: [{ code: CodeableConcept }]
+            patternCodeableConcept: { coding: [{ system: http://loinc.org, code: 8480-6 }] }
+          - { path: 'Observation.component.value[x]', min: 1, type: [{ code: Quantity }] }
+          - { path: Observation.component, sliceName: diastolic, min: 1, max: '1' }
+          - path: Observation.component.code
+            type: [{ code: CodeableConcept }]
+            patternCodeableConcept: { coding: [{ system: http://loinc.org, code: 8462-4 }] }
+          - { path: 'Observation.component.value[x]', min: 1, type: [{ code: Quantity }] }
+    schema:
+      required: [component]
+      elements:
+        component:
+          min: 2
+          slicing:
+            slices:
+              systolic: { match: { code: { coding: [{ system: http://loinc.org, code: 8480-6 }] } } }
+              diastolic: { match: { code: { coding: [{ system: http://loinc.org, code: 8462-4 }] } } }
+
+  - desc: closed and ordered slicing
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.identifier
+            slicing:
+              discriminator: [{ type: value, path: system }]
+              rules: closed
+              ordered: true
+          - { path: Observation.identifier, sliceName: main, min: 1, max: '1' }
+          - { path: Observation.identifier.system, min: 1, fixedUri: http://test/main }
+          - { path: Observation.identifier, sliceName: other, min: 0, max: '*' }
+          - { path: Observation.identifier.system, min: 1, fixedUri: http://test/other }
+
+  - desc: the description of a slicing
+    knownGap: slicing.description is lost
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.identifier
+            slicing:
+              discriminator: [{ type: value, path: system }]
+              rules: open
+              description: By system
+          - { path: Observation.identifier, sliceName: main, min: 1, max: '1' }
+          - { path: Observation.identifier.system, min: 1, fixedUri: http://test/main }
+
+  - desc: a slice that states only max *
+    knownGap: min 0 is added to a slice row that states only max
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.identifier
+            slicing: { discriminator: [{ type: value, path: system }], rules: open }
+          - { path: Observation.identifier, sliceName: other, max: '*' }
+          - { path: Observation.identifier.system, min: 1, fixedUri: http://test/other }
+
+  - desc: a slice with a minimum only, and a prohibited slice
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.identifier
+            slicing: { discriminator: [{ type: value, path: system }], rules: open }
+          - { path: Observation.identifier, sliceName: main, min: 1 }
+          - { path: Observation.identifier.system, fixedUri: http://test/main }
+          - { path: Observation.identifier, sliceName: old, max: '0' }
+          - { path: Observation.identifier.system, fixedUri: http://test/old }
+
+  - desc: a discriminator of type exists, type and profile
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.performer
+            slicing:
+              discriminator:
+                - { type: exists, path: identifier }
+                - { type: type, path: $this.resolve() }
+                - { type: profile, path: $this.resolve() }
+              rules: open
+          - { path: Observation.performer, sliceName: known, max: '1' }
+          - { path: Observation.performer.identifier, min: 1, mustSupport: true }
+
+  - desc: slicing nested inside a slice
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.component
+            slicing: { discriminator: [{ type: pattern, path: code }], rules: open }
+          - { path: Observation.component, sliceName: panel, max: '1' }
+          - path: Observation.component.code
+            type: [{ code: CodeableConcept }]
+            patternCodeableConcept: { coding: [{ system: http://test/cs, code: panel }] }
+          - path: Observation.component.interpretation
+            slicing: { discriminator: [{ type: pattern, path: $this }], rules: open }
+          - path: Observation.component.interpretation
+            sliceName: high
+            max: '1'
+            type: [{ code: CodeableConcept }]
+            patternCodeableConcept: { coding: [{ system: http://test/int, code: H }] }
+
+  - desc: a slice row with a must-support flag and a binding on a child
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: Observation.category
+            slicing: { discriminator: [{ type: pattern, path: $this }], rules: open }
+            mustSupport: true
+          - path: Observation.category
+            sliceName: us
+            min: 1
+            max: '1'
+            mustSupport: true
+            type: [{ code: CodeableConcept }]
+            patternCodeableConcept: { coding: [{ system: http://test/cat, code: us }] }
+          - path: Observation.category.coding
+            mustSupport: true
+            binding: { strength: required, valueSet: http://test/vs/cat }
+
+  - desc: a slice re-declared to tighten it (sliceIsConstraining), without the slicing row
+    knownGap: a row for the sliced element is added; a child row that states only min is lost
+    sd:
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - { path: Observation.category, sliceName: vitals, sliceIsConstraining: true, min: 1 }
+          - { path: Observation.category.text, min: 1 }

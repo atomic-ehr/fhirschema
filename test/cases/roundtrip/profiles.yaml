@@ -1,0 +1,283 @@
+suite: Profiles (derivation constraint) — a row states only what the profile states
+
+defaults:
+  sd:
+    resourceType: StructureDefinition
+    status: active
+    kind: resource
+    derivation: constraint
+    url: http://test/P
+    name: P
+    type: Patient
+    baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
+
+tests:
+  - desc: a root row is added when the differential has none
+    sd:
+      differential:
+        element:
+          - { path: Patient.active, mustSupport: true }
+    back:
+      - Patient: { min: 0, max: '*' }
+      - Patient.active: { mustSupport: true }
+
+  - desc: a root row that states no cardinality gets one
+    knownGap: the root row always comes back with min 0 and max *
+    sd:
+      differential:
+        element:
+          - { path: Patient }
+          - { path: Patient.active, mustSupport: true }
+
+  - desc: making an element required, together with another constraint
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.identifier, min: 1, mustSupport: true }
+          - { path: Patient.gender, min: 1, mustSupport: true }
+    schema:
+      required: [gender, identifier]
+
+  - desc: making an element required and nothing else
+    knownGap: a row that states only min is lost, and with it the requirement
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.identifier, min: 1 }
+          - { path: Patient.gender, min: 1 }
+    schema:
+      required: [gender, identifier]
+
+  - desc: a minimum above one on an inherited array
+    knownGap: max * is added to a row that states only min 2
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.name, min: 2 }
+    schema:
+      required: [name]
+      elements: { name: { min: 2 } }
+
+  - desc: narrowing an inherited array to one item
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.name, max: '1' }
+    schema:
+      elements: { name: { max: 1 } }
+
+  - desc: narrowing an inherited array to a bound above one
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.telecom, min: 1, max: '3' }
+    schema:
+      required: [telecom]
+      elements: { telecom: { min: 1, max: 3 } }
+
+  - desc: full cardinality restated on a scalar
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.birthDate, min: 1, max: '1' }
+
+  - desc: a prohibited element
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.active, mustSupport: true }
+          - { path: Patient.photo, max: '0' }
+    schema:
+      excluded: [photo]
+
+  - desc: a prohibited element keeps its place among the other rows
+    knownGap: prohibited rows are written after the other rows of their parent
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.active, mustSupport: true }
+          - { path: Patient.photo, max: '0' }
+          - { path: Patient.managingOrganization, mustSupport: true }
+
+  - desc: a prohibited nested element, without a row for its parent
+    knownGap: a row for the parent (Patient.contact) is added
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.contact.organization, max: '0' }
+
+  - desc: a nested element with a row for its parent
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.contact, mustSupport: true }
+          - { path: Patient.contact.name, min: 1, mustSupport: true }
+          - { path: Patient.contact.organization, max: '0' }
+    schema:
+      elements: { contact: { required: [name], excluded: [organization] } }
+
+  - desc: fixed values — primitive and complex
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.gender, fixedCode: female }
+          - path: Patient.managingOrganization
+            fixedReference: { reference: Organization/1 }
+    schema:
+      elements:
+        gender: { fixed: { type: code, value: female } }
+
+  - desc: pattern values — primitive and complex
+    knownGap: a row with pattern[x] gains a type the profile did not state
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.active, patternBoolean: true }
+          - path: Patient.maritalStatus
+            patternCodeableConcept:
+              coding: [{ system: http://test/cs, code: M }]
+    schema:
+      elements:
+        maritalStatus:
+          pattern:
+            type: CodeableConcept
+            value: { coding: [{ system: http://test/cs, code: M }] }
+
+  - desc: tightening a binding
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.maritalStatus
+            binding: { strength: required, valueSet: http://test/vs/marital }
+
+  - desc: must-support flags only
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.identifier, mustSupport: true }
+          - { path: Patient.identifier.system, mustSupport: true }
+          - { path: Patient.name, mustSupport: true }
+
+  - desc: an invariant added by the profile, on the root and on an element
+    sd:
+      differential:
+        element:
+          - path: Patient
+            min: 0
+            max: '*'
+            constraint:
+              - { key: p-1, severity: error, human: has a name, expression: name.exists() }
+          - path: Patient.contact
+            constraint:
+              - { key: p-2, severity: warning, human: has a phone, expression: telecom.exists() }
+
+  - desc: restricting the targets of a reference
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.generalPractitioner
+            type:
+              - code: Reference
+                targetProfile: [http://hl7.org/fhir/StructureDefinition/Practitioner]
+    schema:
+      elements:
+        generalPractitioner:
+          refers: [http://hl7.org/fhir/StructureDefinition/Practitioner]
+
+  - desc: narrowing a choice to one type
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: 'Patient.deceased[x]', type: [{ code: boolean }] }
+    schema:
+      elements:
+        deceased: { choices: [deceasedBoolean] }
+        deceasedBoolean: { type: boolean, choiceOf: deceased }
+
+  - desc: narrowing a choice to two types and requiring it
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: 'Patient.multipleBirth[x]', min: 1, type: [{ code: boolean }, { code: integer }] }
+    schema:
+      required: [multipleBirth]
+
+  - desc: prohibiting a choice
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: 'Patient.deceased[x]', max: '0' }
+
+  - desc: constraining one variant of a choice by its typed name
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.deceasedDateTime, mustSupport: true }
+
+  - desc: a type slice of a choice (value[x]:valueQuantity)
+    knownGap: comes back as a typed variant row; the slicing and the children of the slice are lost
+    sd:
+      type: Observation
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Observation
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - path: 'Observation.value[x]'
+            slicing: { discriminator: [{ type: type, path: $this }], rules: closed }
+          - path: 'Observation.value[x]'
+            sliceName: valueQuantity
+            min: 1
+            type: [{ code: Quantity }]
+          - { path: 'Observation.value[x].code', min: 1 }
+
+  - desc: children of a typed variant (valueQuantity.unit)
+    sd:
+      type: Observation
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Observation
+      differential:
+        element:
+          - { path: Observation, min: 0, max: '*' }
+          - { path: Observation.valueQuantity, min: 1 }
+          - { path: Observation.valueQuantity.unit, min: 1, mustSupport: true }
+          - { path: Observation.valueQuantity.system, fixedUri: http://unitsofmeasure.org }
+
+  - desc: a profile of a data type
+    sd:
+      kind: complex-type
+      type: Quantity
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Quantity
+      differential:
+        element:
+          - { path: Quantity, min: 0, max: '*' }
+          - { path: Quantity.system, min: 1, fixedUri: http://unitsofmeasure.org }
+          - { path: Quantity.code, min: 1, mustSupport: true }
+          - { path: Quantity.comparator, max: '0' }
+
+  - desc: rows keep the order of the base definition's elements, not alphabetical
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.name, mustSupport: true }
+          - { path: Patient.identifier, mustSupport: true }
+          - { path: Patient.birthDate, mustSupport: true }
+          - { path: Patient.active, mustSupport: true }

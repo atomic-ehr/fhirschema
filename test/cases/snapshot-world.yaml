@@ -1,0 +1,160 @@
+# A small self-contained FHIR-like model for the snapshot examples
+# (test/cases/snapshot/*.yaml). Every case can resolve these definitions; a case's own
+# definition with the same url replaces one of them. Differentials only — no snapshot is
+# given anywhere, so nothing can be copied from an answer.
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/Element
+  name: Element
+  status: active
+  kind: complex-type
+  abstract: true
+  type: Element
+  derivation: specialization
+  differential:
+    element:
+      - { path: Element, min: 0, max: '*' }
+      - { path: Element.id, min: 0, max: '1', type: [{ code: string }] }
+      - { path: Element.extension, min: 0, max: '*', type: [{ code: Extension }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/BackboneElement
+  name: BackboneElement
+  status: active
+  kind: complex-type
+  abstract: true
+  type: BackboneElement
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential:
+    element:
+      - { path: BackboneElement, min: 0, max: '*' }
+      - { path: BackboneElement.modifierExtension, min: 0, max: '*', type: [{ code: Extension }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/Extension
+  name: Extension
+  status: active
+  kind: complex-type
+  type: Extension
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential:
+    element:
+      - { path: Extension, min: 0, max: '*' }
+      - { path: Extension.url, min: 1, max: '1', type: [{ code: uri }] }
+      - path: Extension.value[x]
+        min: 0
+        max: '1'
+        type: [{ code: string }, { code: boolean }, { code: Coding }]
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/string
+  name: string
+  status: active
+  kind: primitive-type
+  type: string
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential: { element: [{ path: string, min: 0, max: '*' }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/uri
+  name: uri
+  status: active
+  kind: primitive-type
+  type: uri
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential: { element: [{ path: uri, min: 0, max: '*' }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/code
+  name: code
+  status: active
+  kind: primitive-type
+  type: code
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/string
+  derivation: specialization
+  differential: { element: [{ path: code, min: 0, max: '*' }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/boolean
+  name: boolean
+  status: active
+  kind: primitive-type
+  type: boolean
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential: { element: [{ path: boolean, min: 0, max: '*' }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/integer
+  name: integer
+  status: active
+  kind: primitive-type
+  type: integer
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential: { element: [{ path: integer, min: 0, max: '*' }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/Coding
+  name: Coding
+  status: active
+  kind: complex-type
+  type: Coding
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential:
+    element:
+      - { path: Coding, min: 0, max: '*' }
+      - { path: Coding.system, min: 0, max: '1', type: [{ code: uri }] }
+      - { path: Coding.code, min: 0, max: '1', type: [{ code: code }] }
+      - { path: Coding.display, min: 0, max: '1', type: [{ code: string }] }
+
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/Resource
+  name: Resource
+  status: active
+  kind: resource
+  abstract: true
+  type: Resource
+  derivation: specialization
+  differential:
+    element:
+      - { path: Resource, min: 0, max: '*' }
+      - { path: Resource.id, min: 0, max: '1', type: [{ code: string }] }
+
+# The resource the examples profile.
+- resourceType: StructureDefinition
+  url: http://test/Thing
+  name: Thing
+  status: active
+  kind: resource
+  type: Thing
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Resource
+  derivation: specialization
+  differential:
+    element:
+      - path: Thing
+        min: 0
+        max: '*'
+        constraint:
+          - { key: t-1, severity: error, human: named or tagged, expression: name.exists() or tag.exists() }
+      - { path: Thing.extension, min: 0, max: '*', type: [{ code: Extension }] }
+      - path: Thing.status
+        min: 1
+        max: '1'
+        type: [{ code: code }]
+        isModifier: true
+        binding: { strength: preferred, valueSet: http://test/vs/status }
+      - { path: Thing.name, short: Name of the thing, min: 0, max: '1', type: [{ code: string }] }
+      - { path: Thing.tag, min: 0, max: '*', type: [{ code: Coding }] }
+      - path: Thing.value[x]
+        min: 0
+        max: '1'
+        type: [{ code: string }, { code: boolean }, { code: Coding }]
+      - { path: Thing.part, min: 0, max: '*', type: [{ code: BackboneElement }] }
+      - { path: Thing.part.size, min: 1, max: '1', type: [{ code: integer }] }
+      - { path: Thing.part.part, min: 0, max: '*', contentReference: '#Thing.part' }

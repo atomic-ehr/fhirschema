@@ -1,0 +1,340 @@
+suite: Base definitions (derivation specialization) — every row states its full cardinality
+
+defaults:
+  sd:
+    resourceType: StructureDefinition
+    status: active
+    kind: resource
+    derivation: specialization
+    url: http://test/T
+    name: T
+    type: T
+    baseDefinition: http://hl7.org/fhir/StructureDefinition/DomainResource
+
+tests:
+  - desc: optional and required scalars
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: T.a, min: 0, max: '1', type: [{ code: string }] }
+          - { path: T.b, min: 1, max: '1', type: [{ code: boolean }] }
+    schema:
+      required: [b]
+      elements:
+        a: { type: string }
+        b: { type: boolean }
+
+  - desc: arrays — unbounded, required, bounded, with a minimum above one
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: T.any, min: 0, max: '*', type: [{ code: string }] }
+          - { path: T.some, min: 1, max: '*', type: [{ code: string }] }
+          - { path: T.few, min: 0, max: '3', type: [{ code: string }] }
+          - { path: T.pair, min: 2, max: '2', type: [{ code: string }] }
+    schema:
+      required: [pair, some]
+      elements:
+        any: { type: string, array: true }
+        some: { type: string, array: true, min: 1 }
+        few: { type: string, array: true, max: 3 }
+        pair: { type: string, array: true, min: 2, max: 2 }
+
+  - desc: a backbone element with children, two levels deep
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: T.contact, min: 0, max: '*', type: [{ code: BackboneElement }] }
+          - { path: T.contact.name, min: 1, max: '1', type: [{ code: string }] }
+          - { path: T.contact.address, min: 0, max: '1', type: [{ code: BackboneElement }] }
+          - { path: T.contact.address.city, min: 0, max: '1', type: [{ code: string }] }
+    schema:
+      elements:
+        contact:
+          type: BackboneElement
+          array: true
+          required: [name]
+          elements:
+            name: { type: string }
+            address: { type: BackboneElement, elements: { city: { type: string } } }
+
+  - desc: a complex type, a reference with target profiles (they come back sorted), a canonical with a target profile
+    back:
+      - T: { min: 0, max: '*' }
+      - T.code: { min: 0, max: '1', type: [{ code: CodeableConcept }] }
+      - T.subject:
+          min: 0
+          max: '1'
+          type:
+            - code: Reference
+              targetProfile:
+                - http://hl7.org/fhir/StructureDefinition/Group
+                - http://hl7.org/fhir/StructureDefinition/Patient
+      - T.instantiates:
+          min: 0
+          max: '*'
+          type:
+            - code: canonical
+              targetProfile: [http://hl7.org/fhir/StructureDefinition/Questionnaire]
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: T.code, min: 0, max: '1', type: [{ code: CodeableConcept }] }
+          - path: T.subject
+            min: 0
+            max: '1'
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+                  - http://hl7.org/fhir/StructureDefinition/Group
+          - path: T.instantiates
+            min: 0
+            max: '*'
+            type:
+              - code: canonical
+                targetProfile: [http://hl7.org/fhir/StructureDefinition/Questionnaire]
+    schema:
+      elements:
+        code: { type: CodeableConcept }
+        subject:
+          type: Reference
+          refers:
+            - http://hl7.org/fhir/StructureDefinition/Group
+            - http://hl7.org/fhir/StructureDefinition/Patient
+
+  - desc: a choice element — one row in, the same one row out
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.value[x]
+            min: 0
+            max: '1'
+            type: [{ code: string }, { code: Quantity }, { code: boolean }]
+    schema:
+      elements:
+        value: { choices: [valueString, valueQuantity, valueBoolean] }
+        valueString: { type: string, choiceOf: value }
+        valueQuantity: { type: Quantity, choiceOf: value }
+        valueBoolean: { type: boolean, choiceOf: value }
+
+  - desc: a required choice element
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: 'T.effective[x]', min: 1, max: '1', type: [{ code: dateTime }, { code: Period }] }
+    schema:
+      required: [effective]
+
+  - desc: bindings of every strength
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.status
+            min: 1
+            max: '1'
+            type: [{ code: code }]
+            binding: { strength: required, valueSet: 'http://test/vs/status|1.0' }
+          - path: T.category
+            min: 0
+            max: '*'
+            type: [{ code: CodeableConcept }]
+            binding: { strength: extensible, valueSet: http://test/vs/category }
+          - path: T.kind
+            min: 0
+            max: '1'
+            type: [{ code: Coding }]
+            binding: { strength: preferred, valueSet: http://test/vs/kind }
+          - path: T.note
+            min: 0
+            max: '1'
+            type: [{ code: CodeableConcept }]
+            binding: { strength: example, valueSet: http://test/vs/note }
+    schema:
+      elements:
+        status: { binding: { strength: required, valueSet: 'http://test/vs/status|1.0' } }
+
+  - desc: a binding with a description and a binding name
+    knownGap: binding.description is lost
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.status
+            min: 0
+            max: '1'
+            type: [{ code: code }]
+            binding:
+              strength: required
+              valueSet: http://test/vs/status
+              description: The status of the thing.
+              extension:
+                - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName
+                  valueString: ThingStatus
+
+  - desc: invariants on the root and on an element
+    sd:
+      differential:
+        element:
+          - path: T
+            min: 0
+            max: '*'
+            constraint:
+              - { key: t-1, severity: error, human: a or b, expression: a.exists() or b.exists() }
+              - { key: t-2, severity: warning, human: should have a, expression: a.exists() }
+          - { path: T.a, min: 0, max: '1', type: [{ code: string }] }
+          - path: T.b
+            min: 0
+            max: '*'
+            type: [{ code: BackboneElement }]
+            constraint:
+              - { key: t-3, severity: error, human: c is set, expression: c.exists() }
+          - { path: T.b.c, min: 0, max: '1', type: [{ code: string }] }
+    schema:
+      constraint:
+        t-1: { severity: error, human: a or b, expression: a.exists() or b.exists() }
+        t-2: { severity: warning }
+      elements:
+        b: { constraint: { t-3: { expression: c.exists() } } }
+
+  - desc: an invariant with xpath and source
+    knownGap: constraint.xpath and constraint.source are lost
+    sd:
+      differential:
+        element:
+          - path: T
+            min: 0
+            max: '*'
+            constraint:
+              - key: t-1
+                severity: error
+                human: a is set
+                expression: a.exists()
+                xpath: exists(f:a)
+                source: http://test/T
+          - { path: T.a, min: 0, max: '1', type: [{ code: string }] }
+
+  - desc: a recursive element (contentReference)
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: T.item, min: 0, max: '*', type: [{ code: BackboneElement }] }
+          - { path: T.item.text, min: 0, max: '1', type: [{ code: string }] }
+          - { path: T.item.item, min: 0, max: '*', contentReference: '#T.item' }
+    schema:
+      elements:
+        item:
+          elements:
+            item: { array: true, elementReference: [http://test/T, elements, item] }
+
+  - desc: short text on the root row
+    knownGap: short of the root row is lost
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*', short: A thing }
+          - { path: T.a, min: 0, max: '1', type: [{ code: string }], short: An a }
+
+  - desc: flags and short text — mustSupport, isModifier with a reason, isSummary
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.status
+            short: draft | active
+            min: 1
+            max: '1'
+            type: [{ code: code }]
+            isModifier: true
+            isModifierReason: A draft thing is not a thing yet
+            isSummary: true
+          - { path: T.name, min: 0, max: '1', type: [{ code: string }], mustSupport: true }
+
+  - desc: length and value limits
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - { path: T.code, min: 0, max: '1', type: [{ code: string }], maxLength: 10 }
+          - path: T.count
+            min: 0
+            max: '1'
+            type: [{ code: integer }]
+            minValueInteger: 1
+            maxValueInteger: 9
+    schema:
+      elements:
+        code: { maxLength: 10 }
+
+  - desc: an element typed by a profile of its type
+    knownGap: type.profile is lost
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.amount
+            min: 0
+            max: '1'
+            type:
+              - code: Quantity
+                profile: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+
+  - desc: documentation fields are dropped by default
+    sd:
+      differential:
+        element:
+          - path: T
+            min: 0
+            max: '*'
+            definition: A thing.
+            comment: Things are things.
+            mapping: [{ identity: rim, map: Entity }]
+          - path: T.a
+            id: T.a
+            min: 0
+            max: '1'
+            type: [{ code: string }]
+            definition: The a of the thing.
+            requirements: Needed.
+            alias: [alpha]
+    back:
+      - T: { min: 0, max: '*' }
+      - T.a: { min: 0, max: '1', type: [{ code: string }] }
+
+  - desc: documentation fields of an element row survive with preserveSource
+    preserveSource: true
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.a
+            id: T.a
+            min: 0
+            max: '1'
+            type: [{ code: string }]
+            definition: The a of the thing.
+            requirements: Needed.
+            alias: [alpha]
+            example: [{ label: General, valueString: x }]
+
+  - desc: documentation fields of the root row with preserveSource
+    knownGap: preserveSource does not restore the documentation of the root row
+    preserveSource: true
+    sd:
+      differential:
+        element:
+          - path: T
+            min: 0
+            max: '*'
+            definition: A thing.
+            comment: Things are things.
+            mapping: [{ identity: rim, map: Entity }]
+          - { path: T.a, min: 0, max: '1', type: [{ code: string }] }

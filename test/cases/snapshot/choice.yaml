@@ -1,0 +1,174 @@
+suite: Choice elements (value[x])
+
+tests:
+  - desc: narrowing a choice to one type
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: 'Thing.value[x]', type: [{ code: string }] }] }
+    rows:
+      - Thing.value[x]: { min: 0, max: '1', type: [{ code: string }] }
+    schema:
+      elements:
+        value: { choices: [valueString] }
+
+  - desc: narrowing a choice to two types and requiring it
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: 'Thing.value[x]', min: 1, type: [{ code: string }, { code: boolean }] }
+    rows:
+      - Thing.value[x]: { min: 1, max: '1', type: [{ code: string }, { code: boolean }] }
+    schema:
+      required: [status, value]
+
+  - desc: prohibiting a choice
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: 'Thing.value[x]', max: '0' }] }
+    rows:
+      - Thing.value[x]: { min: 0, max: '0' }
+
+  - desc: a constraint on one typed variant gives a type slice with the children of the type
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.valueCoding, mustSupport: true }
+            - { path: Thing.valueCoding.system, mustSupport: true }
+    rows:
+      - Thing.value[x]:
+          min: 0
+          max: '1'
+          type: [{ code: string }, { code: boolean }, { code: Coding }]
+      - Thing.value[x]:valueCoding: { max: '1', type: [{ code: Coding }], mustSupport: true }
+      - Thing.value[x]:valueCoding.id
+      - Thing.value[x]:valueCoding.extension
+      - Thing.value[x]:valueCoding.system: { min: 0, max: '1', type: [{ code: uri }], mustSupport: true }
+      - Thing.value[x]:valueCoding.code
+      - Thing.value[x]:valueCoding.display
+
+  - desc: a typed variant made required, and a child of it made required
+    knownGap: the type-slice row has no min; a child row that states only min is lost
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.valueCoding, min: 1 }
+            - { path: Thing.valueCoding.system, min: 1 }
+    rows:
+      - Thing.value[x]:valueCoding: { min: 1, max: '1', type: [{ code: Coding }] }
+      - Thing.value[x]:valueCoding.system: { min: 1, max: '1' }
+
+  - desc: a type slice written as value[x]:valueCoding, with a constrained child
+    knownGap: the slicing stated on the value[x] row is not in the snapshot
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: 'Thing.value[x]'
+              slicing: { discriminator: [{ type: type, path: $this }], rules: open }
+            - { path: 'Thing.value[x]', sliceName: valueCoding, type: [{ code: Coding }] }
+            - { path: 'Thing.value[x].system', mustSupport: true }
+    rows:
+      - Thing.value[x]: { slicing: { discriminator: [{ type: type, path: $this }], rules: open } }
+      - Thing.value[x]:valueCoding: { type: [{ code: Coding }] }
+      - Thing.value[x]:valueCoding.system: { mustSupport: true }
+
+  - desc: a constraint on one typed variant and nothing inside it
+    knownGap: the type-slice row comes out empty — the flag, the type and max are lost
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.valueCoding, mustSupport: true }] }
+    rows:
+      - Thing.value[x]: { min: 0, max: '1' }
+      - Thing.value[x]:valueCoding: { max: '1', type: [{ code: Coding }], mustSupport: true }
+
+  - desc: a choice narrowed to one type, with a child constrained through value[x] — one value[x] row
+    of: http://test/P
+    definitions:
+      - &one-type
+        resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: 'Thing.value[x]', type: [{ code: Coding }] }
+            - { path: 'Thing.value[x].system', mustSupport: true }
+    rows:
+      - Thing.value[x]: { min: 0, max: '1', type: [{ code: Coding }] }
+      - Thing.value[x].id
+      - Thing.value[x].extension
+      - Thing.value[x].code
+      - Thing.value[x].display
+    absent: ['Thing.value[x]:valueCoding']
+
+  - desc: the children of the single type of a choice come in the order of the type
+    knownGap: the constrained child is written after the other children of the type
+    of: http://test/P
+    definitions: [*one-type]
+    rows:
+      - Thing.value[x].extension
+      - Thing.value[x].system: { min: 0, max: '1', type: [{ code: uri }], mustSupport: true }
+      - Thing.value[x].code

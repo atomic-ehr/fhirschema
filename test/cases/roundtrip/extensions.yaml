@@ -1,0 +1,132 @@
+suite: Extensions — definitions and their use in profiles
+
+defaults:
+  sd:
+    resourceType: StructureDefinition
+    status: active
+
+tests:
+  - desc: a simple extension definition
+    sd:
+      url: http://test/ext/flag
+      name: Flag
+      kind: complex-type
+      type: Extension
+      derivation: constraint
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Extension
+      differential:
+        element:
+          - { path: Extension, min: 0, max: '1' }
+          - { path: Extension.extension, max: '0' }
+          - { path: Extension.url, fixedUri: http://test/ext/flag }
+          - { path: 'Extension.value[x]', min: 1, type: [{ code: boolean }] }
+    schema:
+      class: extension
+      excluded: [extension]
+      required: [value]
+      elements:
+        url: { fixed: { type: uri, value: http://test/ext/flag } }
+        value: { choices: [valueBoolean] }
+
+  - desc: an extension definition whose root row is repeatable
+    knownGap: the root row of an extension definition always comes back with max 1
+    sd:
+      url: http://test/ext/tag
+      name: Tag
+      kind: complex-type
+      type: Extension
+      derivation: constraint
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Extension
+      differential:
+        element:
+          - { path: Extension, min: 0, max: '*' }
+          - { path: Extension.url, fixedUri: http://test/ext/tag }
+          - { path: 'Extension.value[x]', min: 1, type: [{ code: string }] }
+
+  - desc: a complex extension definition with two sub-extensions
+    knownGap: an Extension.extension row is added; the result is not a fixpoint and a second roundtrip adds types
+    sd:
+      url: http://test/ext/range
+      name: Range
+      kind: complex-type
+      type: Extension
+      derivation: constraint
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Extension
+      differential:
+        element:
+          - { path: Extension, min: 0, max: '1' }
+          - { path: Extension.extension, sliceName: low, min: 1, max: '1' }
+          - { path: Extension.extension.url, fixedUri: low }
+          - { path: 'Extension.extension.value[x]', min: 1, type: [{ code: integer }] }
+          - { path: Extension.extension, sliceName: high, max: '1' }
+          - { path: Extension.extension.url, fixedUri: high }
+          - { path: 'Extension.extension.value[x]', min: 1, type: [{ code: integer }] }
+          - { path: Extension.url, fixedUri: http://test/ext/range }
+          - { path: 'Extension.value[x]', max: '0' }
+
+  - desc: a profile that uses two extensions
+    knownGap: a Patient.extension row is added, and the first slice leaks onto the extension element (max 1, url)
+    sd:
+      url: http://test/P
+      name: P
+      kind: resource
+      type: Patient
+      derivation: constraint
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.extension
+            sliceName: race
+            max: '1'
+            type: [{ code: Extension, profile: [http://test/ext/race] }]
+            mustSupport: true
+          - path: Patient.extension
+            sliceName: flag
+            min: 1
+            max: '1'
+            type: [{ code: Extension, profile: [http://test/ext/flag] }]
+    schema:
+      extensions:
+        race: { url: http://test/ext/race, max: 1 }
+        flag: { url: http://test/ext/flag, min: 1, max: 1 }
+
+  - desc: a profile that declares the slicing of extension before its slices
+    knownGap: the slicing row gains min 0, max * and a type
+    sd:
+      url: http://test/P
+      name: P
+      kind: resource
+      type: Patient
+      derivation: constraint
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.extension
+            slicing: { discriminator: [{ type: value, path: url }], rules: open }
+          - path: Patient.extension
+            sliceName: race
+            max: '1'
+            type: [{ code: Extension, profile: [http://test/ext/race] }]
+
+  - desc: a modifier extension and an extension on a nested element
+    knownGap: rows for modifierExtension, address and address.extension are added
+    sd:
+      url: http://test/P
+      name: P
+      kind: resource
+      type: Patient
+      derivation: constraint
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.modifierExtension
+            sliceName: confidential
+            max: '1'
+            type: [{ code: Extension, profile: [http://test/ext/confidential] }]
+          - path: Patient.address.extension
+            sliceName: geo
+            max: '1'
+            type: [{ code: Extension, profile: [http://test/ext/geo] }]

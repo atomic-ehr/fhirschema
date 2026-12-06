@@ -1,0 +1,187 @@
+suite: StructureDefinition header
+
+defaults:
+  sd:
+    resourceType: StructureDefinition
+    status: active
+    differential:
+      element:
+        - { path: T, min: 0, max: '*' }
+
+tests:
+  - desc: the fields the header keeps
+    sd:
+      url: http://test/T
+      version: 1.2.3
+      name: T
+      description: A thing.
+      kind: resource
+      abstract: true
+      type: T
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/DomainResource
+      derivation: specialization
+    schema:
+      url: http://test/T
+      version: 1.2.3
+      name: T
+      description: A thing.
+      kind: resource
+      class: resource
+      abstract: true
+      type: T
+      base: http://hl7.org/fhir/StructureDefinition/DomainResource
+      derivation: specialization
+    header:
+      resourceType: StructureDefinition
+      url: http://test/T
+      version: 1.2.3
+      name: T
+      description: A thing.
+      status: active
+      kind: resource
+      abstract: true
+      type: T
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/DomainResource
+      derivation: specialization
+
+  - desc: status other than active
+    knownGap: status is not kept; the reverse always writes active
+    sd:
+      url: http://test/T
+      name: T
+      status: draft
+      kind: resource
+      type: T
+      derivation: specialization
+    header:
+      resourceType: StructureDefinition
+      url: http://test/T
+      name: T
+      status: draft
+      kind: resource
+      type: T
+      derivation: specialization
+
+  - desc: abstract false is stated
+    knownGap: abstract false is not written back
+    sd:
+      url: http://test/T
+      name: T
+      kind: resource
+      abstract: false
+      type: T
+      derivation: specialization
+    header:
+      resourceType: StructureDefinition
+      url: http://test/T
+      name: T
+      status: active
+      kind: resource
+      abstract: false
+      type: T
+      derivation: specialization
+
+  - desc: metadata of the definition — id, title, date, publisher, fhirVersion, experimental
+    knownGap: id, title, date, publisher, fhirVersion and experimental are lost
+    sd:
+      id: t
+      url: http://test/T
+      name: T
+      title: A T
+      experimental: true
+      date: '2020-01-01'
+      publisher: Someone
+      fhirVersion: 4.0.1
+      kind: resource
+      type: T
+      derivation: specialization
+    header:
+      resourceType: StructureDefinition
+      id: t
+      url: http://test/T
+      name: T
+      title: A T
+      status: active
+      experimental: true
+      date: '2020-01-01'
+      publisher: Someone
+      fhirVersion: 4.0.1
+      kind: resource
+      type: T
+      derivation: specialization
+
+  - desc: a logical model whose type is a url
+    knownGap: element paths come back prefixed with the type url instead of the type name
+    sd:
+      url: http://test/Model
+      name: Model
+      kind: logical
+      type: http://test/Model
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Base
+      derivation: specialization
+      differential:
+        element:
+          - { path: Model, min: 0, max: '*' }
+          - { path: Model.name, min: 1, max: '1', type: [{ code: string }] }
+    schema:
+      class: logical
+      kind: logical
+      required: [name]
+
+  - desc: a primitive type definition
+    sd:
+      url: http://hl7.org/fhir/StructureDefinition/string
+      name: string
+      kind: primitive-type
+      type: string
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+      derivation: specialization
+      differential:
+        element:
+          - { path: string, min: 0, max: '*' }
+    schema:
+      kind: primitive-type
+      class: primitive-type
+
+  - desc: a primitive type definition with its value row
+    knownGap: the .value row of a primitive type is lost
+    sd:
+      url: http://hl7.org/fhir/StructureDefinition/string
+      name: string
+      kind: primitive-type
+      type: string
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+      derivation: specialization
+      differential:
+        element:
+          - { path: string, min: 0, max: '*' }
+          - path: string.value
+            min: 0
+            max: '1'
+            representation: [xmlAttr]
+            maxLength: 1048576
+
+  - desc: the context of an extension definition
+    knownGap: context is lost
+    sd:
+      url: http://test/ext/flag
+      name: Flag
+      kind: complex-type
+      type: Extension
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Extension
+      derivation: constraint
+      context: [{ type: element, expression: Patient }]
+      differential:
+        element:
+          - { path: Extension, min: 0, max: '1' }
+          - { path: Extension.url, fixedUri: http://test/ext/flag }
+    header:
+      resourceType: StructureDefinition
+      url: http://test/ext/flag
+      name: Flag
+      status: active
+      kind: complex-type
+      type: Extension
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Extension
+      derivation: constraint
+      context: [{ type: element, expression: Patient }]

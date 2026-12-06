@@ -1,0 +1,103 @@
+suite: Extensions
+
+tests:
+  - desc: an extension definition
+    of: http://test/ext/flag
+    definitions:
+      - &flag
+        resourceType: StructureDefinition
+        url: http://test/ext/flag
+        name: Flag
+        status: active
+        kind: complex-type
+        type: Extension
+        baseDefinition: http://hl7.org/fhir/StructureDefinition/Extension
+        derivation: constraint
+        differential:
+          element:
+            - { path: Extension, max: '1' }
+            - { path: Extension.extension, max: '0' }
+            - { path: Extension.url, fixedUri: http://test/ext/flag }
+            - { path: 'Extension.value[x]', min: 1, type: [{ code: boolean }] }
+    snapshot:
+      - Extension: { min: 0, max: '1' }
+      - Extension.id: { min: 0, max: '1', type: [{ code: string }] }
+      - Extension.extension: { min: 0, max: '0' }
+      - Extension.url: { min: 1, max: '1', type: [{ code: uri }], fixedUri: http://test/ext/flag }
+      - Extension.value[x]: { min: 1, max: '1', type: [{ code: boolean }] }
+
+  - desc: a prohibited extension slot keeps its type
+    knownGap: the Extension.extension row loses its type when it is prohibited
+    of: http://test/ext/flag
+    definitions: [*flag]
+    rows:
+      - Extension.extension: { min: 0, max: '0', type: [{ code: Extension }] }
+
+  - desc: a profile that uses an extension — a slice of `extension`, right after it
+    of: http://test/P
+    definitions:
+      - *flag
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing.extension
+              slicing: { discriminator: [{ type: value, path: url }], rules: open }
+            - path: Thing.extension
+              sliceName: flag
+              min: 0
+              max: '1'
+              type: [{ code: Extension, profile: [http://test/ext/flag] }]
+              mustSupport: true
+    rows:
+      - Thing.id
+      - Thing.extension:
+          min: 0
+          max: '*'
+          type: [{ code: Extension }]
+          slicing: { discriminator: [{ type: value, path: url }], rules: open }
+      - Thing.extension:flag:
+          max: '1'
+          type: [{ code: Extension, profile: [http://test/ext/flag] }]
+          mustSupport: true
+      - Thing.status
+    absent: [Thing.extension:flag.url, 'Thing.extension:flag.value[x]']
+    schema:
+      extensions:
+        flag: { url: http://test/ext/flag, max: 1 }
+
+  - desc: two extensions, without a row for the slicing
+    of: http://test/P
+    definitions:
+      - *flag
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing.extension
+              sliceName: flag
+              min: 1
+              max: '1'
+              type: [{ code: Extension, profile: [http://test/ext/flag] }]
+            - path: Thing.extension
+              sliceName: note
+              min: 0
+              max: '*'
+              type: [{ code: Extension, profile: [http://test/ext/note] }]
+    rows:
+      - Thing.extension: { min: 0, max: '*', type: [{ code: Extension }] }
+      - Thing.extension:flag: { min: 1, max: '1', type: [{ code: Extension, profile: [http://test/ext/flag] }] }
+      - Thing.extension:note: { min: 0, max: '*', type: [{ code: Extension, profile: [http://test/ext/note] }] }
+      - Thing.status

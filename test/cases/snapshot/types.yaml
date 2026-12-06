@@ -1,0 +1,76 @@
+suite: Data types — a type is expanded into rows only where a profile constrains inside it
+
+tests:
+  - desc: an element of a complex type the profile does not look into is one row
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.tag, mustSupport: true }] }
+    rows:
+      - Thing.tag: { min: 0, max: '*', type: [{ code: Coding }], mustSupport: true }
+    absent: [Thing.tag.id, Thing.tag.system, Thing.tag.code]
+
+  - desc: a constraint on a child of a complex type brings in all the children of the type
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.tag.system, mustSupport: true }] }
+    rows:
+      - Thing.tag: { min: 0, max: '*', type: [{ code: Coding }] }
+      - Thing.tag.id: { min: 0, max: '1', type: [{ code: string }] }
+      - Thing.tag.extension: { min: 0, max: '*', type: [{ code: Extension }] }
+      - Thing.tag.system: { min: 0, max: '1', type: [{ code: uri }], mustSupport: true }
+      - Thing.tag.code: { min: 0, max: '1', type: [{ code: code }] }
+      - Thing.tag.display: { min: 0, max: '1', type: [{ code: string }] }
+
+  - desc: a child of a complex type made required and nothing else
+    knownGap: a row that states only min is lost — the child stays optional and the type is not expanded
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.tag.system, min: 1 }] }
+    rows:
+      - Thing.tag
+      - Thing.tag.system: { min: 1, max: '1', type: [{ code: uri }] }
+      - Thing.tag.code
+
+  - desc: the merged schema keeps a type by reference — it has no rows for the children of Coding
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.tag.system, mustSupport: true }] }
+    schema:
+      elements:
+        tag:
+          type: Coding
+          array: true
+          elements:
+            system: { mustSupport: true }

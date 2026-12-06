@@ -1,0 +1,315 @@
+suite: Inheritance — the snapshot is the differential folded over the base chain
+
+tests:
+  - desc: a base definition — its own rows after the rows inherited from its base
+    of: http://test/Thing
+    snapshot:
+      - Thing:
+          min: 0
+          max: '*'
+          constraint:
+            - { key: t-1, severity: error, human: named or tagged, expression: name.exists() or tag.exists() }
+      - Thing.id: { min: 0, max: '1', type: [{ code: string }] }
+      - Thing.extension: { min: 0, max: '*', type: [{ code: Extension }] }
+      - Thing.status:
+          min: 1
+          max: '1'
+          type: [{ code: code }]
+          isModifier: true
+          binding: { strength: preferred, valueSet: http://test/vs/status }
+      - Thing.name: { min: 0, max: '1', type: [{ code: string }], short: Name of the thing }
+      - Thing.tag: { min: 0, max: '*', type: [{ code: Coding }] }
+      - Thing.value[x]:
+          min: 0
+          max: '1'
+          type: [{ code: string }, { code: boolean }, { code: Coding }]
+      - Thing.part: { min: 0, max: '*', type: [{ code: BackboneElement }] }
+      - Thing.part.id: { min: 0, max: '1', type: [{ code: string }] }
+      - Thing.part.extension: { min: 0, max: '*', type: [{ code: Extension }] }
+      - Thing.part.modifierExtension: { min: 0, max: '*', type: [{ code: Extension }] }
+      - Thing.part.size: { min: 1, max: '1', type: [{ code: integer }] }
+      - Thing.part.part: { min: 0, max: '*', contentReference: '#Thing.part' }
+    schema:
+      url: http://test/Thing
+      required: [status]
+      elements:
+        id: { type: string }
+        status: { type: code }
+        tag: { type: Coding, array: true }
+        part:
+          array: true
+          required: [size]
+          elements:
+            size: { type: integer }
+
+  - desc: a data type — rows inherited from Element come first
+    of: http://hl7.org/fhir/StructureDefinition/Coding
+    snapshot:
+      - Coding: { min: 0, max: '*' }
+      - Coding.id: { min: 0, max: '1', type: [{ code: string }] }
+      - Coding.extension: { min: 0, max: '*', type: [{ code: Extension }] }
+      - Coding.system: { min: 0, max: '1', type: [{ code: uri }] }
+      - Coding.code: { min: 0, max: '1', type: [{ code: code }] }
+      - Coding.display: { min: 0, max: '1', type: [{ code: string }] }
+
+  - desc: a primitive type derived from another primitive type
+    of: http://hl7.org/fhir/StructureDefinition/code
+    snapshot:
+      - code: { min: 0, max: '*' }
+      - code.id: { min: 0, max: '1' }
+      - code.extension: { min: 0, max: '*' }
+
+  - desc: a profile that constrains nothing has the snapshot of its base
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing }] }
+    snapshot:
+      - Thing: { min: 0, max: '*' }
+      - Thing.id
+      - Thing.extension
+      - Thing.status: { min: 1, max: '1' }
+      - Thing.name: { min: 0, max: '1' }
+      - Thing.tag: { min: 0, max: '*' }
+      - Thing.value[x]
+      - Thing.part
+      - Thing.part.id
+      - Thing.part.extension
+      - Thing.part.modifierExtension
+      - Thing.part.size
+      - Thing.part.part
+
+  - desc: a profile with an empty differential has the snapshot of its base
+    knownGap: generateSnapshot rejects a StructureDefinition whose differential has no rows
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [] }
+    rows:
+      - Thing: { min: 0, max: '*' }
+      - Thing.name: { min: 0, max: '1' }
+
+  - desc: a profile overrides only the fields it states; the rest is inherited
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.name, min: 1, mustSupport: true }
+            - { path: Thing.tag, max: '2' }
+            - path: Thing.status
+              binding: { strength: required, valueSet: http://test/vs/strict }
+    rows:
+      - Thing.status:
+          min: 1
+          max: '1'
+          type: [{ code: code }]
+          isModifier: true
+          binding: { strength: required, valueSet: http://test/vs/strict }
+      - Thing.name: { min: 1, max: '1', type: [{ code: string }], short: Name of the thing, mustSupport: true }
+      - Thing.tag: { min: 0, max: '2', type: [{ code: Coding }] }
+    schema:
+      url: http://test/P
+      base: http://test/Thing
+      required: [status, name]
+      elements:
+        name: { type: string, mustSupport: true, short: Name of the thing }
+        tag: { type: Coding, array: true, max: 2 }
+        status: { binding: { strength: required, valueSet: http://test/vs/strict } }
+
+  - desc: a row that states only min
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.name, min: 1 }] }
+    rows:
+      - Thing.name: { min: 1, max: '1', type: [{ code: string }] }
+
+  - desc: a chain of two profiles — the nearer profile wins, field by field
+    of: http://test/P2
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P1
+        name: P1
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.name, min: 1 }
+            - { path: Thing.tag, max: '3', mustSupport: true }
+      - resourceType: StructureDefinition
+        url: http://test/P2
+        name: P2
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/P1
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.tag, min: 1, max: '2' }
+            - { path: Thing.name, short: Full name }
+    rows:
+      - Thing.name: { min: 1, max: '1', type: [{ code: string }], short: Full name }
+      - Thing.tag: { min: 1, max: '2', type: [{ code: Coding }], mustSupport: true }
+    schema:
+      url: http://test/P2
+      base: http://test/P1
+      required: [status, name, tag]
+      elements:
+        name: { short: Full name, type: string }
+        tag: { min: 1, max: 2, mustSupport: true, array: true }
+
+  - desc: invariants accumulate along the chain
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing
+              constraint:
+                - { key: p-1, severity: warning, human: has a status, expression: status.exists() }
+    rows:
+      - Thing:
+          constraint:
+            - { key: t-1, severity: error, human: named or tagged, expression: name.exists() or tag.exists() }
+            - { key: p-1, severity: warning, human: has a status, expression: status.exists() }
+    schema:
+      constraint:
+        t-1: { severity: error }
+        p-1: { severity: warning }
+
+  - desc: a prohibited element stays in the snapshot with max 0; a fixed value is added to the row
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.status, fixedCode: active }
+            - { path: Thing.name, max: '0' }
+    rows:
+      - Thing.status: { min: 1, max: '1', type: [{ code: code }], fixedCode: active }
+      - Thing.name: { min: 0, max: '0', type: [{ code: string }] }
+    schema:
+      excluded: [name]
+
+  - desc: constraints on a backbone element and on its child
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.part, min: 1 }
+            - { path: Thing.part.size, fixedInteger: 1, short: Always one }
+    rows:
+      - Thing.part: { min: 1, max: '*', type: [{ code: BackboneElement }] }
+      - Thing.part.id
+      - Thing.part.extension
+      - Thing.part.modifierExtension
+      - Thing.part.size: { min: 1, max: '1', type: [{ code: integer }], fixedInteger: 1, short: Always one }
+      - Thing.part.part: { min: 0, max: '*', contentReference: '#Thing.part' }
+
+  - desc: a recursive element can be prohibited; it is not expanded
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.part.part, max: '0' }] }
+    rows:
+      - Thing.part.part: { min: 0, max: '0', contentReference: '#Thing.part' }
+    absent: [Thing.part.part.size, Thing.part.part.part]
+
+  - desc: a profile of a data type
+    of: http://test/StrictCoding
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/StrictCoding
+        name: StrictCoding
+        status: active
+        kind: complex-type
+        type: Coding
+        baseDefinition: http://hl7.org/fhir/StructureDefinition/Coding
+        derivation: constraint
+        differential:
+          element:
+            - { path: Coding.system, min: 1 }
+            - { path: Coding.display, max: '0' }
+    snapshot:
+      - Coding: { min: 0, max: '*' }
+      - Coding.id
+      - Coding.extension
+      - Coding.system: { min: 1, max: '1', type: [{ code: uri }] }
+      - Coding.code: { min: 0, max: '1', type: [{ code: code }] }
+      - Coding.display: { min: 0, max: '0', type: [{ code: string }] }
+
+  - desc: a base definition that cannot be resolved is an error
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Nope
+        derivation: constraint
+        differential: { element: [{ path: Thing.name, min: 1 }] }
+    throws: 'Unable to resolve baseDefinition: http://test/Nope'
