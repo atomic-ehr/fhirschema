@@ -29,6 +29,12 @@ FHIRSchema encodes choices as `choices` + `choiceOf`. The backward converter emi
 back under the same key. Measured: 695 of 699 `fixed[x]` and 156 of 157 `pattern[x]` rows
 of the six packages in `docs/converter-status.md`.
 
+8. Cardinality of a profile row
+A profile schema says nothing about what it does not constrain, so a row gets back only
+the cardinality the profile stated: `min: 1` comes back as `1..`, a prohibited element as
+`..0`. `toStructureDefinition(schema, { completeCardinality: true })` writes `min` and
+`max` on every row; that is the default for a schema that is not a profile.
+
 ## Measured state
 
 Numbers for the roundtrip and for snapshot generation, with every remaining category of

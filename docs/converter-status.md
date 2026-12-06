@@ -9,6 +9,9 @@ here is estimated. Sections marked **not measured** say so.
   870 pass / 114 skip / 0 fail.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
+- **The file is a log, oldest first.** For the state at commit `871ef78`
+  (`CONVERTER_VERSION = 7`) read §10.3 (totals), §10.4 (what is still wrong) and §10.5
+  (open questions). §2–§5 describe the converter as it was before any of the changes.
 
 ## 1. How it is measured
 
@@ -1174,4 +1177,17 @@ Snapshot (4): the minimum stated on a typed variant does not reach its type-slic
 the slicing stated on a `value[x]` row is not in the snapshot; `min` / `mustSupport` of
 a re-declared slice also land on the sliced element; the constrained child of a
 single-typed choice is written after the other children of the type.
+
+### 10.5 Open questions: status
+
+| | question | status at `871ef78` | where |
+| --- | --- | --- | --- |
+| Q1 | Should a slice with `min > 0` make the sliced array required? | **open.** 18 sliced arrays in the six packages have a slice with `min > 0` and are not in `required` | §7 |
+| Q2 | `Extension.extension 1..*` is not restored | **open.** 8 of the 9 rows that state it come back as `0..*` | §7 |
+| Q3 | Should `translate()` keep `max: 1` when a profile states it? | **decided and done** (`803254b`, `CONVERTER_VERSION` 4) | §8.5, §9.2 |
+| Q4 | Which typed variants of a choice did a profile declare? | **open, not done.** `generateSnapshot` still reads the chain differentials for it, so a snapshot is not yet a function of the merged schema alone | §8.5 |
+| Q5 | The first slice of an extension slot leaks onto the slot | **open.** A fix was built and measured, not committed: three tests in `test/unit/converter.test.ts` assert the current behaviour. Visible to users as a false `fs302` on `us-core-patient` with two different extensions | §9.4 |
+| Q6 | Should a snapshot repeat `ele-1` / `ext-1` on every row? | **open, not done.** The default snapshot is documented as lean | §9.4 |
+
+The counts for Q1 and Q2 were re-measured at `871ef78`.
 

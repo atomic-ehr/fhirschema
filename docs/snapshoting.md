@@ -58,22 +58,24 @@ It is a pure merge: nothing is expanded. `type` stays a reference to another sch
 every FHIRSchema; `Patient.name` has only the children the chain itself constrains.
 The input schemas are not modified.
 
-`max` and narrowing: plain `translate()` drops `max: 1` on an element that is not an
-array in that one differential, so a profile that narrows an inherited array to one item
-(`Coverage.payor ..1`) merges to an unbounded array. `translate(sd, { explicitMaxCardinality:
-true })` keeps it; `generateSnapshot` translates that way. Measured on 850 profiles:
-`snapshotSchema` over plain `translate()` output and the schema `generateSnapshot` merges
-internally differ in the `max` key and in nothing else.
+`max` and narrowing: a profile row that states `max = 1` keeps `max: 1` in plain
+`translate()` output, so a profile that narrows an inherited array to one item
+(`Coverage.payor ..1`) merges to `{ array: true, max: 1 }`. A base definition stays sparse:
+its scalars have no `max`. `translate(sd, { explicitMaxCardinality: true })` writes
+`max: 1` on those too, and `generateSnapshot` translates that way. Measured on the 641
+profiles of the six packages: `snapshotSchema` over plain `translate()` output and over
+`explicitMaxCardinality` output differ in the `max` key and in nothing else.
 
 ## Pipeline
 
 `generateSnapshot` is implemented in `src/converter/snapshot.ts`. Steps 1–3 produce the
-merged schema; step 4 is the reverse conversion; steps 5–9 are what a FHIR snapshot needs
+merged schema; step 4 is the reverse conversion; steps 5–10 are what a FHIR snapshot needs
 beyond that (docs/converter-status.md §4 and §8 say how often each one changes the output
 and why it is still there):
 
 1. **`buildResolvedBaseChain`** — walk `baseDefinition` from leaf to root. Returns
-   base→leaf order. Each link must have a `differential.element` (`ensureDifferential`).
+   base→leaf order. A link with a base and no differential rows constrains nothing and
+   counts as an empty differential; a link with neither throws (`ensureDifferential`).
    An SD that is itself an interface (`structuredefinition-interface`) also gets the
    chain of the interface it names in `structuredefinition-implements` (R5
    `MetadataResource` implements `CanonicalResource`). A concrete resource that
@@ -113,10 +115,14 @@ and why it is still there):
    `value[x]` base row the reverse converter keeps — no input snapshot needed.
 8. **`rehydrateChoiceSliceMarkers`** — re-add `value[x]:variant` markers from the
    **chain differentials** (a childless variant is dropped by the reverse converter),
-   with the same sliced-parent suppression.
+   with the same sliced-parent suppression. The marker carries the type its name implies
+   and the `mustSupport` the row stated.
 9. **`dedupeElements`** — collapse rows with the same slice-aware id (choice narrowing
    can produce a base `value[x]` row and a rewritten variant row for the same element).
    Duplicate element ids are invalid FHIR, so this is an output invariant.
+10. **`completeSliceCardinality`** — a slice row that states no cardinality of its own
+    gets `min 0` and the maximum of the element it slices. After it every row of the
+    snapshot states `min` and `max`.
 
 ## Parity against official distribution snapshots
 
@@ -130,16 +136,17 @@ snapshot is ignored) and compare with the shipped one:
 | hl7.fhir.us.core 6.1.0 | 59 | 59 | **59** | **59** | 52 |
 | hl7.fhir.us.mcode 4.0.0 | 53 | 53 | 52 | 52 | 49 |
 | hl7.fhir.us.davinci-hrex 1.1.0 | 14 | 14 | 12 | 11 | 11 |
-| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 8 | 7 | 7 | 6 |
+| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 8 | **8** | **8** | 6 |
 | hl7.fhir.r4b.core 4.3.0 | 649 | 645 | 622 | 622 | 616 |
-| hl7.fhir.r5.core 5.0.0 | 305 | 295 | 271 | 271 | 256 |
-| hl7.fhir.r6.core 6.0.0-ballot4 | 239 | 229 | 206 | 205 | 195 |
+| hl7.fhir.r5.core 5.0.0 | 305 | 305 | 272 | 272 | 257 |
+| hl7.fhir.r6.core 6.0.0-ballot4 | 239 | 239 | 207 | 206 | 196 |
 
-Measured with `bun run scripts/measure-snapshot.ts --extra` at commit `8cb35df`.
+Measured with `bun run scripts/measure-snapshot.ts --extra` at commit `871ef78`.
 The id column identifies a row by its slice-aware id (`component:systolic.code`), which
 `path|sliceName` cannot do. What is behind the remaining differences, and the field-level
 numbers, are in `docs/converter-status.md` §3 (baseline) and §9 (current).
-Every SD that is not generated is one without a `differential.element`.
+The SDs that are not generated are the four logical models of R4 / R4B (`Definition`,
+`Event`, `FiveWs`, `Request`): they ship a snapshot only and have no base to derive from.
 
 ### How to reproduce
 
@@ -161,9 +168,9 @@ bun test test/integration/ig-snapshot-packages.test.ts
 ## Known field-level gaps
 
 The gaps below are at the *field* level. They are not the whole picture: by slice-aware
-id the element sets differ too (rows under a slice are not produced per slice) — see the
-table above and `docs/converter-status.md` §3.2. Measured counts for every field are in
-§3.3 there; the notes below explain three of them.
+id the element sets still differ for a few definitions — see the table above and
+`docs/converter-status.md` §9.3 and §10.4. Measured counts for every field are in §3.3
+there (baseline) and §10.3 (current totals); the notes below explain two of them.
 
 ### 1. R4 `System.*` primitive type representation (cosmetic — intentionally not fixed)
 
@@ -209,9 +216,14 @@ rule that re-emits `System.String` + `fhir-type` for `Type.id` / `Extension.url`
 
 ### 2. Extension-definition internals
 
-Simple vs complex extension shaping is not yet reconstructed:
-`Extension.extension` (`0..0` for simple, `0..*` for complex), `Extension.value[x]`
-(`1..1` for simple, `0..0` for complex), and the extension root element's cardinality.
+Measured on the 13 extension definitions of US Core 8.0.0-ballot, generated against
+shipped:
+
+| row | same cardinality | the difference |
+| --- | ---: | --- |
+| `Extension.value[x]` | 13 of 13 | — |
+| `Extension.extension` | 10 of 13 | shipped `1..*`, generated `0..*` (race, ethnicity, tribal affiliation — Q2 in `docs/converter-status.md`) |
+| root `Extension` | 8 of 13 | shipped `0..*`, generated `0..1` |
 
 ### Resolved
 
@@ -221,8 +233,8 @@ Simple vs complex extension shaping is not yet reconstructed:
   with no `max`, emitting `0..*` instead of `0..1`. The snapshot pipeline now translates
   the chain with `explicitMaxCardinality: true`, which preserves the literal `max` on
   such an element; the base's `array: true` is folded in by the merge, yielding "an
-  array with max 1" → the reverse emits `0..1`/`1..1`. The *canonical* `translate` keeps
-  the flag off, so genuine scalars stay sparse and golden/roundtrip output is unchanged.
+  array with max 1" → the reverse emits `0..1`/`1..1`. Since `CONVERTER_VERSION` 4 plain
+  `translate` keeps `max: 1` on a profile row as well; base definitions stay sparse.
   Fixed `Coverage.payor` and reduced US Core field-level mismatch.
   (`test/unit/snapshot-array-max-narrowing.test.ts`)
 - **Input-snapshot oracle removed** — datatype/primitive/contentReference expansion
@@ -255,7 +267,15 @@ Simple vs complex extension shaping is not yet reconstructed:
   `reverse-extension-slot.test.ts`, `merge-fhirschema.test.ts`.
 - Generator/reverse/roundtrip: `test/unit/snapshot-generator.test.ts`,
   `reverse-converter.test.ts`, `test/golden/roundtrip.test.ts`.
+- The merge: `test/unit/merge-fhirschema.test.ts`, `test/unit/snapshot-schema.test.ts`;
+  rows under slices: `test/unit/snapshot-slice-rows.test.ts`.
+- By example: `test/snapshot.test.ts` over `test/cases/snapshot/*.yaml` — chains of small
+  definitions, expected rows by slice-aware id. A case that is wrong today is marked
+  `knownGap` and must fail. Every case also checks that no id repeats and that every row
+  states `min` and `max`.
 - Integration parity, blind (cached packages): `test/integration/ig-snapshot-packages.test.ts`.
+- Six packages against a committed baseline that names the definitions that differ:
+  `test/integration/snapshot-packages.test.ts` (see `docs/converter-status.md` §10.1).
 
 See also `docs/reverse-converter-corner-cases.md`,
 `spec/sd-fs-snapshot-generation-algorithm.md`, `spec/fs-to-sd-converter-algorithm.md`.

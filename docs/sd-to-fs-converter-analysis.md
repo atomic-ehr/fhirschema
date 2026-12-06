@@ -41,13 +41,13 @@ Unit and golden tests validate algorithm behavior and many real-world profiles.
 ## Known limitations / design tradeoffs
 
 1. Differential-only approach
-Snapshot content is mostly ignored (except one binding lookup for choice declarations), so some information can be missed when differential is sparse.
+`sd.snapshot` is not read at all, so what a differential leaves out is not in the schema. `snapshotSchema()` merges a schema with its base chain when the full picture is needed (`docs/snapshoting.md`).
 
 2. Information loss by design
 Many ElementDefinition authoring fields are dropped (`id`, `alias`, mapping/example blocks, etc.) for validator-oriented schema simplification.
 
-3. Fixed vs pattern collapsed
-Both are normalized into `pattern`, which helps runtime validation but loses original authoring intent.
+3. Fixed vs pattern
+`fixed[x]` and `pattern[x]` are kept apart (`fixed` / `pattern`, each `{ type, value }`), so the reverse converter restores the original key.
 
 4. Extension and slicing normalization
 The generated FS is semantically focused; exact original SD authoring layout/order is not preserved.
@@ -60,6 +60,6 @@ The generated FS is semantically focused; exact original SD authoring layout/ord
 
 ## Suggested improvements
 
-1. Add optional strict mode preserving more ElementDefinition fields.
-2. Expand roundtrip tests (SD -> FS -> SD -> FS) for representable subsets.
-3. Add diagnostics hooks (e.g., list of dropped fields) to improve transparency for profile authors.
+1. Add diagnostics hooks (e.g., list of dropped fields) to improve transparency for profile authors.
+
+Done since this analysis was written: `translate(sd, { preserveSource: true })` keeps the documentation fields in a `fhir` sidecar; roundtrip tests exist by example (`test/cases/roundtrip/`) and on six packages (`test/integration/roundtrip-packages.test.ts`). What the roundtrip still loses, measured: `docs/converter-status.md`.

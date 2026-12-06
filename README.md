@@ -4,6 +4,7 @@ TypeScript implementation of the FHIRSchema translator and validator.
 
 **Design authority:** [DESIGN.md](DESIGN.md) — single canonical document covering
 architecture, IR shape, validator algorithm, error codes, and design decisions.
+What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
@@ -12,6 +13,9 @@ Two pure halves:
 - **Translator** — `StructureDefinition` → `FHIRSchema` (stateless, single-input)
 - **Validator** — `FHIRSchema[]` + resource + resolver → `ValidationIssue[]`
   (single-pass, data-driven, snapshot-less)
+
+And, built on the translator: the reverse conversion `FHIRSchema` → `StructureDefinition`,
+a merge of a schema with its base chain, and snapshot generation through that merge.
 
 ## Install
 
@@ -62,9 +66,13 @@ Merge rules: `docs/snapshoting.md`.
 import { generateSnapshot } from '@atomic-ehr/fhirschema';
 
 const withSnapshot = await generateSnapshot(profileSD, {
-  resolver: (canonicalUrl) => baseDefinitionsByUrl[canonicalUrl],
+  resolver: baseDefinitionsByUrl,   // { [canonical url]: StructureDefinition }
 });
 ```
+
+`resolver` is a map by canonical url, an object with `resolve(canonical)`, or a function
+called with `{ canonical, version, resourceType }`. Every definition of the base chain
+must resolve (otherwise it throws); a data type that does not resolve is left unexpanded.
 
 Pipeline and parity against official IG snapshots: `docs/snapshoting.md`.
 
@@ -126,10 +134,17 @@ references resolve at runtime via `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5
 Runtime is [Bun](https://bun.sh).
 
 ```bash
-bun test                # run all tests
-bunx tsc --noEmit       # typecheck
+bun run test            # prepare fixtures (see below), then run all tests
+bun test                # run all tests on the fixtures already on disk
+bunx tsc --noEmit       # typecheck src/ (test/ and scripts/ are not typechecked)
 bun run build           # build dist/
+bunx biome lint src test               # lint, without rewriting anything
+bunx biome format <files you changed>  # formatting check; add --write to fix them
 ```
+
+CI runs `bun run format` and `bun run lint`, which **rewrite** files instead of failing
+on formatting; on a clean checkout they touch files nobody changed. Do not commit their
+output wholesale: format the files you changed.
 
 ### Test fixtures
 
@@ -180,20 +195,39 @@ See [docs/converter-status.md](docs/converter-status.md) §10.
 
 ```text
 DESIGN.md             ← canonical design document (read this first)
+CHANGELOG.md          ← what changed for a user of the library
 README.md             ← this file
 CLAUDE.md             ← project conventions for AI contributors
+docs/                 ← reference documents, one topic each (table below)
 src/
-  converter/          ← SD → FHIRSchema translator
-  validator/          ← FHIRSchema validator
-  types.ts            ← shared TypeScript types
+  index.ts            ← the public API
+  converter/          ← translate, toStructureDefinition, merge, generateSnapshot; types.ts
+  validator/          ← validate, config (skip / severity), schema paths, error codes
 test/
-  unit/               ← translator unit tests
-  golden/             ← translator golden tests
-  validator/          ← validator tests
-spec/examples/        ← sample schemas used in tests
+  cases/              ← YAML cases: translator/, validator/, roundtrip/, snapshot/
+  *.test.ts           ← the runners of those cases
+  unit/               ← unit tests of the converter and the validator
+  integration/        ← whole packages, compared with baselines/*.json
+  golden/, internals/ ← golden roundtrip inputs; tests of converter internals
+  support/            ← helpers shared by the suites
+  fixtures/           ← translated packages (generated, gitignored)
+scripts/              ← prepare-fixtures; measure-* (the numbers in docs/converter-status.md)
+spec/                 ← examples/ (sample schemas used in tests) and two algorithm notes
+tools/                ← one-off helper scripts
 transcripts/          ← design-conversation transcripts (background)
 tasks/                ← task-tracking workflow
 ```
+
+| document | what it answers |
+| --- | --- |
+| [DESIGN.md](DESIGN.md) | how the translator and the validator work, the IR, the error codes, the decisions |
+| [CHANGELOG.md](CHANGELOG.md) | what changed, what breaks, what to do about it |
+| [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
+| [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
+| [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
+| [docs/converter-status.md](docs/converter-status.md) | how close the roundtrip and the snapshots are, measured; open questions |
+| [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md) | what `toStructureDefinition` cannot restore |
+| [docs/sd-to-fs-converter-analysis.md](docs/sd-to-fs-converter-analysis.md) | a short walk through `translate` |
 
 ## Contributing
 

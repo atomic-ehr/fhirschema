@@ -15,6 +15,10 @@ prior scattered specs.
 > - [spec/examples/](spec/examples/) — sample FHIRSchemas used in tests
 > - [src/converter/](src/converter/) — translator implementation
 > - [src/validator/](src/validator/) — validator implementation
+> - [docs/](docs/) — reference documents by topic: validator configuration and schema
+>   paths (§5.7, §5.8), the reverse converter, the merge and snapshot generation (§3.11),
+>   the measured state of the converter
+> - [CHANGELOG.md](CHANGELOG.md) — what changed for a user, with the breaking changes
 
 ---
 
@@ -104,7 +108,7 @@ function translate(sd: StructureDefinition, ctx?: ConversionContext): FHIRSchema
 
 - **Stateless.** No I/O, no caches, no peeking at other schemas. The optional
   `ctx` only carries package metadata (`{ package_meta }`) that gets copied
-  through to the output header. Verified in [src/converter/index.ts:176-241](src/converter/index.ts#L176-L241).
+  through to the output header (`translate` in [src/converter/index.ts](src/converter/index.ts)).
 - **Single-input.** Consumes one `StructureDefinition`. Inheritance from
   `baseDefinition` is **not** resolved here — it becomes `FHIRSchema.base`
   and is dereferenced by the validator.
@@ -153,7 +157,7 @@ The four supporting modules:
   to produce enter/exit actions
 - [element-transformer.ts](src/converter/element-transformer.ts) — convert
   one `StructureDefinitionElement` to a `FHIRSchemaElement` body
-- [stack-processor.ts](src/converter/stack-processor.ts) — apply actions to
+- [apply-actions.ts](src/converter/apply-actions.ts) — apply actions to
   the stack, build nested structure, attach slices
 
 Pseudocode:
@@ -237,10 +241,10 @@ on that element. See §10.
 
 ### 3.8 Extensions
 
-A slice on the `extension` element keyed by URL is *additionally* materialised
-as a convenience map `extensions: { [url]: FHIRSchemaElement }` on the parent.
-The full slicing block is preserved for completeness; validators may choose
-the cheaper `extensions` lookup. See §10.2.
+A slice on the `extension` element is *additionally* materialised as a
+convenience map `extensions: { [sliceName]: FHIRSchemaElement }` on the parent
+of the `extension` element; each entry carries the extension's `url`. The full
+slicing block is preserved, and it is what the validator reads. See §10.2.
 
 ### 3.9 Content references
 
@@ -259,12 +263,33 @@ The validator resolves at validation time.
 
 These are all validator-time concerns (or out of scope entirely).
 
+### 3.11 Beside the translator: reverse, merge, snapshot
+
+Three functions work on the translator's output. None of them is used by `translate` or
+by `validate`, so the two properties above (a stateless translator, a snapshot-less
+validator) hold. Each has its own reference; this section only says what exists.
+
+| function | what it does | reference |
+| --- | --- | --- |
+| `toStructureDefinition(schema, options?)` | FHIRSchema → `StructureDefinition` with a differential. A profile row gets back only the cardinality the profile stated; `completeCardinality` writes `min` and `max` on every row | [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md) |
+| `mergeFHIRSchema`, `mergeFHIRSchemaChain`, `resolveFHIRSchemaChain`, `snapshotSchema(schema, { resolve })` | a schema merged with its base chain: every element of the chain with the profile's constraints on top. A pure merge — types stay references | [docs/snapshoting.md](docs/snapshoting.md) |
+| `generateSnapshot(sd, { resolver })` | `StructureDefinition.snapshot` from differentials: translate the chain, merge, reverse, expand data types. Never reads the input's own `snapshot` | [docs/snapshoting.md](docs/snapshoting.md) |
+
+`SD → FHIRSchema → SD` is not lossless: the IR does not carry what a validator does not
+need (`binding.description`, `constraint.xpath`, `type.profile`, most header metadata).
+How close the roundtrip and the generated snapshots are to the published ones is measured,
+not estimated: [docs/converter-status.md](docs/converter-status.md).
+
+`CONVERTER_VERSION` ([src/converter/index.ts](src/converter/index.ts)) is the version of
+`translate()` output. It is bumped by hand with every change of that output; whatever
+caches the output (the test fixtures, §16.2a) is rebuilt when it differs.
+
 ---
 
 ## 4. FHIRSchema (the IR)
 
-This section is descriptive. Authoritative TypeScript shape: [src/types.ts](src/types.ts)
-and [src/converter/types.ts](src/converter/types.ts).
+This section is descriptive. Authoritative TypeScript shape:
+[src/converter/types.ts](src/converter/types.ts).
 
 ### 4.1 Top-level
 
@@ -314,7 +339,10 @@ interface FHIRSchemaElement {
 
   // cardinality
   min?: number
-  max?: number
+  max?: number                    // also 1 on a profile row that narrows an inherited array
+
+  // translator bookkeeping
+  index?: number                  // position of the element's row in the differential
 
   // nesting
   elements?: Record<string, FHIRSchemaElement>
@@ -328,10 +356,11 @@ interface FHIRSchemaElement {
 
   // polymorphism
   choiceOf?: string               // 'value' for valueString
-  choices?: string[]              // ['valueString','valueInteger']
+  choices?: string[]              // ['valueString','valueInteger']; [] = no variant allowed
 
   // patterns and bindings
-  pattern?: { type: string; value: unknown }
+  pattern?: { type: string; value: unknown }   // pattern[X]: deep-partial match
+  fixed?: { type: string; value: unknown }     // fixed[X]: exact match
   binding?: { strength: 'required'|'extensible'|'preferred'|'example'
               valueSet?: string; bindingName?: string }
 
@@ -433,9 +462,13 @@ interface ValidateOptions {
 
 - `strict: false` (default) — unresolved `data.resourceType` or
   `data.meta.profile[]` entries fall back silently to whatever is in the
-  SchemaSet. Matches reference validators' permissive default.
+  SchemaSet. Matches reference validators' permissive default. With nothing in
+  the SchemaSet the result is `{ valid: true, issues: [] }`: an unknown
+  `resourceType` and no schemas passed means nothing was checked.
 - `strict: true` — both emit `fs701` profile-not-found. Use in pipelines
   that demand declared profiles to be loaded.
+- An unresolved `base` of a schema that *is* in the set emits `fs701` in both
+  modes.
 - `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`
@@ -456,7 +489,7 @@ interface ValidateOptions {
 - `terminology?: TerminologyEvaluator` — pluggable value-set check.
   Returns `'in' | 'not-in' | 'unknown'`. fs50x emitted per binding
   strength (required→fs501 error; extensible→fs503 warning; preferred→
-  fs502 warning; example→never).
+  fs502 information; example→never).
 - `referenceResolver?: ReferenceResolver` — pluggable Reference target
   existence check. Returns `'resolved' | 'unresolved' | 'unknown'`.
   fs1002 (warning) on `unresolved`. Fragment (`#x`) and `urn:` refs are
@@ -546,7 +579,7 @@ When multiple overlays describe the same scope:
 | `max` (cardinality) | minimum | the strictest maximum wins |
 | `type` | first declared | type can be narrowed but not widened; we accept any declaration |
 | `pattern` | all must match | every overlay's pattern must hold |
-| `binding` | strongest strength wins | required > extensible > preferred > example |
+| `binding` | each is checked | a binding a profile restates is a rule of its own: both value sets are asked, both report, each at the severity of its strength (`example` is never checked) |
 
 If the union/intersection is *empty* (e.g. `min: 5` ∩ `max: 3`) the schema
 itself is contradictory — we still report data violations against both
@@ -601,6 +634,8 @@ interface ValidateSettings {
   skip?: RuleSelector[]          // RuleAddress whose fields may be lists; omitted = any
   severity?: (RuleSelector & { level: 'error' | 'warning' | 'information' })[]
   metaProfiles?: boolean         // false: do not apply meta.profile
+  understoodModifierExtensions?: string[]      // fs1102, §13
+  errorOnUnknownModifierExtension?: boolean
 }
 ```
 
@@ -615,6 +650,10 @@ Decisions:
   to one table hit (rule type → schema) and lets an entry be verified: an entry
   that names a schema is checked against it at compile time, and one that can
   select nothing throws. A typo cannot quietly leave a rule on.
+- **The settings are checked.** An unknown setting, an unknown rule type, a
+  schema that does not resolve, an entry that names a schema and a `path` or
+  `key` that schema does not have: `validate` throws before it looks at the
+  data. An entry without a schema cannot be checked this way and is accepted.
 - **The same address is reported.** Every issue carries `rule`, and skipped
   rules are listed in `result.notChecked` by address with a count, so an entry
   can be copied from a result into `skip`.
@@ -766,7 +805,7 @@ Rules:
 - `_field` is only valid when `field`'s declared type is primitive
   (otherwise `fs401`).
 - In array form `_field` and `field` must have equal length; misalignment
-  is `fs402`.
+  is `fs402` (not implemented: see the table).
 - The validator descends into `_field`'s contents (id, extension) under the
   same element rules — the `_field` payload is an `Element` (id + extension).
 
@@ -882,25 +921,23 @@ classifier uses `match` exclusively. Discriminators may inform tooling
 
 ### 10.2 Extension slicing sugar
 
-The translator also writes a flat `extensions` map keyed by URL for the
-`extension` element specifically:
+The translator also writes a flat `extensions` map for the `extension` element,
+next to `elements` on its parent, keyed by slice name:
 
 ```jsonc
 {
   "elements": {
-    "extension": {
-      "array": true,
-      "slicing": { /* full slicing block */ },
-      "extensions": {                          // sugar derived from slicing
-        "http://.../us-core-race": { "url": "...", "max": 1 },
-        "http://.../us-core-ethnicity": { "url": "...", "max": 1 }
-      }
-    }
+    "extension": { "slicing": { /* full slicing block */ } }
+  },
+  "extensions": {                              // sugar derived from slicing
+    "race": { "url": "http://.../us-core-race", "max": 1 },
+    "ethnicity": { "url": "http://.../us-core-ethnicity", "max": 1 }
   }
 }
 ```
 
-The validator can take either path — both must agree.
+The validator routes extensions by the `slicing` block and does not read this
+map (§15).
 
 ### 10.3 `@default` slice (fallback overlay)
 
@@ -1017,6 +1054,11 @@ We do **not** materialise a merged effective schema. Two reasons:
 
 A future implementation may JIT-compile a merged form per (schema-set, data
 shape) pair — that's an optimisation, not part of the design contract.
+
+This is about the validator. A merged schema can be built on request with
+`snapshotSchema()` (§3.11) — for tooling that wants the whole picture of a
+profile, and as the middle step of `generateSnapshot`. The validator does not
+call it.
 
 ### 11.2 `meta.profile` driven resolution
 
@@ -1176,7 +1218,7 @@ Literal validation (JSON type correct, value invalid):
 | Code  | Name                        | Description |
 |-------|-----------------------------|-------------|
 | fs401 | invalid-primitive-extension | `_field` on a non-primitive element |
-| fs402 | misaligned-arrays           | `_field[]` length != `field[]` length |
+| fs402 | misaligned-arrays           | `_field[]` length != `field[]` length. **Reserved: not emitted yet** — arrays of different length validate without an issue |
 
 ### fs5xx — Terminology
 
@@ -1205,7 +1247,7 @@ fs504.
 | Code  | Name              | Description |
 |-------|-------------------|-------------|
 | fs701 | profile-not-found | Referenced profile/base URL not resolvable |
-| fs702 | profile-violation | Data does not conform to declared profile |
+| fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
 
 ### fs8xx — Choice types
 
@@ -1244,6 +1286,7 @@ Notes:
 | fs1002 | unresolved-reference   | warning  | Reference target could not be resolved                            |
 | fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URL or `urn:` reference |
 | fs1004 | bundle-ref-ambiguous   | warning  | Relative reference matches multiple Bundle entries by type+id     |
+| fs1005 | bundle-ref-fullurl-mismatch | —   | An entry matches the reference by type+id but its `fullUrl` does not. **Declared, not emitted yet** |
 
 ### fs12xx — Bundle integrity
 
@@ -1353,6 +1396,22 @@ priority order:
   `extensions: { [url]: ... }` convenience map (sibling to `slicing`) is
   still TODO — validator currently uses the full `slicing` block for
   extension URL routing.
+- **A result that checked nothing.** With `strict: false` an unknown
+  `resourceType` and no schemas gives `{ valid: true, issues: [] }`. With
+  `{ fhirpath: false }`, or without a terminology hook, invariants and bindings
+  are not evaluated and nothing in the result says so: `notChecked` lists only
+  what `settings.skip` switched off (§5.7).
+- **The first slice of an extension slot leaks onto the slot.** A profile that
+  slices `extension` without a row for the slot itself gets the first slice's
+  `url` / `max` on `elements.extension`; `us-core-patient` with two different
+  US Core extensions reports a false `fs302`. Translator;
+  [docs/converter-status.md](docs/converter-status.md) Q5.
+- **A slice with `min > 0` does not make its array required** unless the row
+  of the array states `min` itself: an absent array is not reported. Q1 there.
+- **Declared codes that are never emitted:** `fs402`, `fs702`, `fs1005` (§13).
+- **`refers` is united across overlays, not intersected.** A base that allows
+  `Patient | Group` and a profile that allows only `Patient` accept
+  `Group/1`.
 - **Permissive JSON shape (Java parity).** The HL7 Java reference
   validator is permissive by default on certain JSON-shape questions
   (e.g. accepts a scalar where a `0..*` element requires an array; turns
@@ -1453,8 +1512,31 @@ task.
 
 ## 16. Test-case import strategy
 
-The two test suites (translator and validator) are data-driven YAML files
-under `test/cases/`. We deliberately keep starter cases small and curated;
+The suites are data-driven YAML files under `test/cases/`, each with a runner in
+`test/`:
+
+| cases | runner | what a case is |
+| --- | --- | --- |
+| `translator/` | `test/translator.test.ts` | a StructureDefinition and the FHIRSchema it gives |
+| `validator/` | `test/validator.test.ts` | schemas, data, and the issues expected by `code` + `path` |
+| `roundtrip/` | `test/roundtrip.test.ts` | SD → FHIRSchema → SD: the schema, the rows that come back, the header; every case also checks that the result is a fixpoint |
+| `snapshot/` | `test/snapshot.test.ts` | a chain of small definitions over `snapshot-world.yaml`: snapshot rows by slice-aware id, and the merged schema |
+
+Two conventions of the converter suites (`roundtrip/`, `snapshot/`):
+
+- A case that is wrong today is **marked, not skipped**: `knownGap: <why>`. It
+  must fail; when a fix makes it pass, the runner fails with "remove the mark".
+  The marked cases are the list of open gaps.
+- Whole packages are tested against a **named baseline**
+  (`test/integration/roundtrip-packages.test.ts`, `snapshot-packages.test.ts`,
+  `test/integration/baselines/*.json`): per package, *which* definitions do not
+  come back the same, and how far apart the rows are. A converter change that
+  moves a baseline fails until the file is regenerated with `UPDATE_BASELINE=1`
+  and committed; its diff names what was fixed and what was broken.
+
+Details and current numbers: [docs/converter-status.md](docs/converter-status.md) §10.
+
+For the validator we deliberately keep starter cases small and curated;
 larger pre-existing test corpora are imported **per feature** as the
 implementation gains the surface to pass them.
 
@@ -1474,8 +1556,8 @@ Update these when importing.
 ### 16.1 External sources
 
 - **aidbox/fhir-clj validator tests**
-  ([../aidbox/box/libs/fhir-clj/test/fhir/validator/core_test.clj](../aidbox/box/libs/fhir-clj/test/fhir/validator/core_test.clj),
-  ~3,400 lines). Internal Atomic-EHR reference validator written in Clojure.
+  (`box/libs/fhir-clj/test/fhir/validator/core_test.clj` in the aidbox repository — not
+  part of this one; ~3,400 lines). Internal Atomic-EHR reference validator written in Clojure.
   Uses `matcho` matchers against full FHIR R4/R5 package contexts. Each test
   case is rewritten by hand into the YAML format here when the relevant
   feature lands. Their error shape `{:type "constraint-error" :schema-id
@@ -1491,7 +1573,7 @@ Update these when importing.
   `fsNNN`.
 
 - **aidbox FHIRSchema fragments**
-  ([../aidbox/box/libs/fhir-clj/resources/fhir-schemas-samples/](../aidbox/box/libs/fhir-clj/resources/fhir-schemas-samples/)).
+  (`box/libs/fhir-clj/resources/fhir-schemas-samples/` in the aidbox repository).
   Hand-written small FHIRSchema profiles (patient with constraint,
   us-core-patient extension, slicing variants). Reusable as fixtures for
   inheritance and slicing tests.
@@ -1532,12 +1614,8 @@ expected outcome:
 | Reslicing (slicing inside slice.schema) | done | recursive walk handles it; hand-crafted (2) |
 | openAtEnd slicing (fs904) | done | hand-crafted (5) |
 | modifierExtension MU rule (fs1102) | done | hand-crafted (3) |
-| Choice types | not yet | §9 |
-| Slicing | not yet | §10 |
-| `pattern[X]` / `fixed[X]` matching | not yet | §15 |
-| FHIRPath constraints | not yet | §15 |
-| Terminology bindings | not yet | §12 |
-| Reference target check | not yet | §12 |
+| Configurable rules (`settings.skip` / `settings.severity`, §5.7) | done | `test/unit/validator-config.test.ts` (71) |
+| Schema paths in issues (§5.8) | done | `test/unit/validator-schema-paths.test.ts` (31) |
 
 When adding a new validator capability:
 
@@ -1565,10 +1643,15 @@ the build pipeline downloads and translates `hl7.fhir.r4.core` on demand:
   [test/test-helpers.ts](test/test-helpers.ts).
 - Refresh: bump `CONVERTER_VERSION`, or `bun run prepare-fixtures --force`.
 
-Current PACKAGES list ([scripts/prepare-fixtures.ts](scripts/prepare-fixtures.ts)):
+The PACKAGES list ([scripts/prepare-fixtures.ts](scripts/prepare-fixtures.ts)) has 26
+entries. The three most cases use:
 - `hl7.fhir.r4.core@4.0.1` — 638 schemas (used by most aidbox imports)
 - `hl7.fhir.us.core@5.0.1` — 51 schemas (used by aidbox `extension-test`)
 - `hl7.fhir.r5.core@5.0.0` — 286 schemas (used by Graham R5 fhir-test-cases samples)
+
+The rest are other versions of US Core and the IGs the imported fhir-test-cases need
+(German base profiles, IPS, SDC, …); `hl7.fhir.test.ver*` and `mimic` come from a local
+clone of fhir-test-cases.
 
 Each test suite file selects which packages it needs via `defaults.usePackages: ['hl7.fhir.r4.core', ...]` or the legacy shortcut `defaults.useR4: true`.
 
@@ -1576,20 +1659,36 @@ Each test suite file selects which packages it needs via `defaults.usePackages: 
 
 Tempting (visible scale of work) but rejected: a tree of skipped cases is
 silent noise, drifts out of sync with the live implementation, and creates
-the illusion of coverage. Keep skipped cases zero — let the import strategy
-above govern incremental growth.
+the illusion of coverage. Let the import strategy above govern incremental
+growth.
+
+The goal "keep skipped cases zero" is not met: `test/cases/validator/` has 113
+cases with `skip: true`, each with a `_skipReason` that names the gap. A skipped
+case can go stale unnoticed; the converter suites use `knownGap` instead, which
+cannot (§16).
 
 ## 17. References
 
 - Design conversations (canonical source of intent):
-  - [docs/new/transcript_04-02-2026.md](docs/new/transcript_04-02-2026.md)
-  - [docs/new/transcript_04-03-2026.md](docs/new/transcript_04-03-2026.md)
+  - [transcripts/transcript_04-02-2026.md](transcripts/transcript_04-02-2026.md)
+  - [transcripts/transcript_04-03-2026.md](transcripts/transcript_04-03-2026.md)
+- Reference documents:
+  - Validator configuration — [docs/validator-config.md](docs/validator-config.md)
+  - Schema paths in issues — [docs/validator-schema-paths.md](docs/validator-schema-paths.md)
+  - Merge and snapshot generation — [docs/snapshoting.md](docs/snapshoting.md)
+  - Reverse converter — [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md)
+  - Measured state of the converter — [docs/converter-status.md](docs/converter-status.md)
+  - Changes between versions — [CHANGELOG.md](CHANGELOG.md)
 - Implementation:
+  - Public API — [src/index.ts](src/index.ts)
   - Translator entry point — [src/converter/index.ts](src/converter/index.ts)
   - Translator helpers — [src/converter/](src/converter/)
+  - Reverse, merge, snapshot — [to-structure-definition.ts](src/converter/to-structure-definition.ts),
+    [merge.ts](src/converter/merge.ts), [snapshot.ts](src/converter/snapshot.ts)
   - Validator entry point — [src/validator/index.ts](src/validator/index.ts)
+  - Validator configuration — [src/validator/config.ts](src/validator/config.ts)
   - Validator primitives — [src/validator/primitives.ts](src/validator/primitives.ts)
-  - Type definitions — [src/types.ts](src/types.ts), [src/converter/types.ts](src/converter/types.ts)
+  - Type definitions — [src/converter/types.ts](src/converter/types.ts)
 - Examples — [spec/examples/](spec/examples/)
 - FHIR upstream:
   - FHIR R6 profiling overview — <https://build.fhir.org/profiling.html>
