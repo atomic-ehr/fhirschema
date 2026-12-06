@@ -144,10 +144,7 @@ function preprocessElement(element: StructureDefinitionElement): StructureDefini
   return element;
 }
 
-function buildElementBinding(
-  element: ProcessingElement,
-  structureDefinition: StructureDefinition,
-): ProcessingElement {
+function buildElementBinding(element: ProcessingElement): ProcessingElement {
   const normalizeBinding = (
     binding: NonNullable<ProcessingElement['binding']>,
   ): NormalizedBinding => {
@@ -168,15 +165,6 @@ function buildElementBinding(
   if (element.choices) {
     const { binding, ...rest } = element;
     return rest;
-  }
-
-  // For choice elements, get binding from parent declaration
-  if (element.choiceOf && structureDefinition.snapshot) {
-    const declPath = `${structureDefinition.id}.${element.choiceOf}[x]`;
-    const decl = structureDefinition.snapshot.element.find((e) => e.path === declPath);
-    if (decl?.binding) {
-      return { ...element, binding: normalizeBinding(decl.binding) };
-    }
   }
 
   // Normal binding
@@ -463,7 +451,7 @@ export function transformElement(
 
   let transformed: ProcessingElement = preprocessElement(element) as ProcessingElement;
   transformed = stripElementMetadata(transformed as StructureDefinitionElement);
-  transformed = buildElementBinding(transformed, structureDefinition);
+  transformed = buildElementBinding(transformed);
   transformed = buildElementConstraints(transformed);
   transformed = buildElementContentReference(transformed, structureDefinition);
   transformed = buildElementExtension(transformed);

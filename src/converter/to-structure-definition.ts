@@ -1,3 +1,4 @@
+import { BINDABLE_TYPES } from './choice-handler.js';
 import type {
   FHIRSchema,
   FHIRSchemaElement,
@@ -648,6 +649,27 @@ function addElementTree(
             }
           );
         });
+      }
+      // translate() moves the binding of a `value[x]` row onto its bindable variants.
+      // When every bindable variant carries the same binding, it is the declaration's
+      // binding again. (One bound variant among several bindable ones is a binding a
+      // profile put on that variant alone.)
+      // Only the variants the declaration allows count: a merged schema still holds the
+      // elements of variants a profile has narrowed away.
+      const allowed = declaredChoices.length > 0 ? declaredChoices : choiceVariantNames;
+      const bindable = allowed.filter((choiceName) =>
+        BINDABLE_TYPES.has(String(elementMap[choiceName]?.type ?? '')),
+      );
+      const variantBindings = bindable.map((choiceName) =>
+        JSON.stringify(buildBinding(elementMap[choiceName]?.binding)),
+      );
+      if (
+        choiceElement.binding === undefined &&
+        variantBindings.length > 0 &&
+        variantBindings[0] !== undefined &&
+        variantBindings.every((b) => b === variantBindings[0])
+      ) {
+        choiceElement.binding = buildBinding(elementMap[bindable[0]].binding);
       }
       elements.push(choiceElement);
 

@@ -360,18 +360,33 @@
               "index": 38
             },
             "answerString": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption3"
+              },
               "short": "Value for question comparison based on operator",
               "type": "string",
               "choiceOf": "answer",
               "index": 39
             },
             "answerCoding": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption3"
+              },
               "short": "Value for question comparison based on operator",
               "type": "Coding",
               "choiceOf": "answer",
               "index": 40
             },
             "answerQuantity": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption3"
+              },
               "short": "Value for question comparison based on operator",
               "type": "Quantity",
               "choiceOf": "answer",
@@ -470,12 +485,22 @@
               "index": 54
             },
             "valueString": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption"
+              },
               "short": "Answer value",
               "type": "string",
               "choiceOf": "value",
               "index": 55
             },
             "valueCoding": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption"
+              },
               "short": "Answer value",
               "type": "Coding",
               "choiceOf": "value",
@@ -562,12 +587,22 @@
               "index": 67
             },
             "valueString": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption2"
+              },
               "short": "Actual value for initializing the question",
               "type": "string",
               "choiceOf": "value",
               "index": 68
             },
             "valueUri": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption2"
+              },
               "short": "Actual value for initializing the question",
               "type": "uri",
               "choiceOf": "value",
@@ -580,12 +615,22 @@
               "index": 70
             },
             "valueCoding": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption2"
+              },
               "short": "Actual value for initializing the question",
               "type": "Coding",
               "choiceOf": "value",
               "index": 71
             },
             "valueQuantity": {
+              "binding": {
+                "strength": "example",
+                "valueSet": "http://hl7.org/fhir/ValueSet/questionnaire-answers",
+                "bindingName": "QuestionnaireQuestionOption2"
+              },
               "short": "Actual value for initializing the question",
               "type": "Quantity",
               "choiceOf": "value",

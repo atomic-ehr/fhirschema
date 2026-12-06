@@ -16,6 +16,22 @@ export function isChoiceElement(element: StructureDefinitionElement): boolean {
 
 const FIXED_OR_PATTERN_KEY = /^(fixed|pattern)[A-Z]/;
 
+// Types a terminology binding can apply to (FHIR eld-11: coded elements, Quantity and
+// its specializations, string, uri).
+export const BINDABLE_TYPES = new Set([
+  'code',
+  'Coding',
+  'CodeableConcept',
+  'CodeableReference',
+  'Quantity',
+  'Age',
+  'Count',
+  'Distance',
+  'Duration',
+  'string',
+  'uri',
+]);
+
 function capitalize(str: string): string {
   if (!str) return str;
   return str.charAt(0).toUpperCase() + str.slice(1);
@@ -170,8 +186,8 @@ export function expandChoiceElement(
       type: [type],
       choiceOf: fieldName,
     };
-    // Remove binding if it exists, it will be handled specially
-    if (element.binding) {
+    // A binding on the declaration applies to the variants that can be bound.
+    if (element.binding && !BINDABLE_TYPES.has(lastUrlSegment(type.code))) {
       delete typedElement.binding;
     }
     expanded.push(typedElement);
