@@ -464,23 +464,21 @@ describe('skip — the rule is not run', () => {
     });
 
     it('a binding written in both the profile and its base: skipping the profile leaves the base', async () => {
-      // The profile brings its own copy of the base chain, so Thing's binding
-      // is checked twice and the profile's once.
+      // Two rules that are alike, with two addresses. (Thing itself is reached
+      // twice — by resourceType and as the profile's base — but is one node of
+      // the schema set, so its binding is checked once.)
       const before = await run(profiled({ code: 'zzz' }));
       expect(before.rules).toEqual([
         { rule: 'binding', schema: THING, path: 'code' },
-        { rule: 'binding', schema: THING, path: 'code' },
         { rule: 'binding', schema: PROFILE, path: 'code' },
       ]);
+      expect(before.asked).toHaveLength(2);
 
       const after = await run(profiled({ code: 'zzz' }), {
         settings: { skip: [{ rule: 'binding', schema: PROFILE }] },
       });
-      expect(after.rules).toEqual([
-        { rule: 'binding', schema: THING, path: 'code' },
-        { rule: 'binding', schema: THING, path: 'code' },
-      ]);
-      expect(after.asked).toHaveLength(2);
+      expect(after.rules).toEqual([{ rule: 'binding', schema: THING, path: 'code' }]);
+      expect(after.asked).toHaveLength(1);
     });
 
     it('no schema: the binding of that path in any schema', async () => {
@@ -1028,36 +1026,32 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
     };
   }
 
-  it('baseline: 13 issues, 8 terminology calls, each issue with its address', async () => {
+  it('baseline: 10 issues, 5 terminology calls, each issue with its address', async () => {
     const r = await check();
     expect(r.issues).toEqual([
-      'fs601 warning (root) <- constraint DomainResource dom-6',
       'fs601 warning (root) <- constraint DomainResource dom-6',
       'fs601 error (root) <- constraint us-core-patient us-core-6',
       'fs301 error identifier <- required us-core-patient identifier',
       'fs501 error gender <- binding Patient gender',
-      'fs501 error gender <- binding Patient gender',
       'fs501 error gender <- binding us-core-patient gender',
       'fs107 error birthDate <- format Patient birthDate',
-      'fs503 warning maritalStatus <- binding Patient maritalStatus',
       'fs503 warning maritalStatus <- binding Patient maritalStatus',
       'fs503 warning address.0.state <- binding us-core-patient address.state',
       'fs1001 error generalPractitioner.0.reference <- reference Patient generalPractitioner',
       'fs201 error nickname <- unknown-element',
     ]);
-    expect(r.asked).toHaveLength(8);
+    expect(r.asked).toHaveLength(5);
     expect(r.notChecked).toEqual([
-      { rule: 'constraint', schema: `${H}Element`, key: 'ele-1', count: 12 },
+      { rule: 'constraint', schema: `${H}Element`, key: 'ele-1', count: 6 },
     ]);
   });
 
   it('skip every binding written in us-core-patient: 2 issues and 2 terminology calls fewer', async () => {
     const r = await check({ skip: [...DEFAULT_CONFIG.skip, { rule: 'binding', schema: US }] });
-    expect(r.issues).toHaveLength(11);
-    expect(r.asked).toHaveLength(6);
+    expect(r.issues).toHaveLength(8);
+    expect(r.asked).toHaveLength(3);
     // `gender` is bound in base Patient too, so it is still checked.
     expect(r.issues.filter((i) => i.includes(' gender '))).toEqual([
-      'fs501 error gender <- binding Patient gender',
       'fs501 error gender <- binding Patient gender',
     ]);
   });
@@ -1080,11 +1074,10 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
       'fs601 warning (root) <- constraint us-core-patient us-core-6',
       'fs301 error identifier <- required us-core-patient identifier',
       'fs501 error gender <- binding Patient gender',
-      'fs501 error gender <- binding Patient gender',
       'fs107 error birthDate <- format Patient birthDate',
       'fs201 warning nickname <- unknown-element',
     ]);
-    expect(r.asked).toHaveLength(4);
+    expect(r.asked).toHaveLength(2);
   });
 
   it('every JSON example in docs/validator-config.md is a valid configuration for these schemas', () => {

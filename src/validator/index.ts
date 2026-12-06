@@ -17,6 +17,7 @@ import {
   isPrimitiveType,
   PRIMITIVE_TYPES,
 } from './primitives.js';
+import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 
 export type {
   NotChecked,
@@ -29,6 +30,8 @@ export type {
 } from './config.js';
 export { DEFAULT_CONFIG, RULE_TYPES } from './config.js';
 export { FS } from './errors.js';
+export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
+export { formatSchemaPath } from './schema-path.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
 
@@ -164,6 +167,14 @@ export interface ValidationIssue {
    * the issues `validate` returns.
    */
   rule?: RuleAddress;
+  /**
+   * Why that rule applied here: every chain of schemas that leads from a schema
+   * the validation started with to the node the rule is written on. Absent for
+   * rules with no place in a schema. See docs/validator-schema-paths.md.
+   */
+  schemaPaths?: SchemaPath[];
+  /** How many more paths there are than `schemaPaths` lists. */
+  schemaPathsOmitted?: number;
   message?: string;
   expected?: unknown;
   got?: unknown;
@@ -232,7 +243,61 @@ function addIssue(ctx: Ctx, issue: ValidationIssue): void {
     const level = levelFor(ctx.config, rule);
     if (level) issue.severity = level;
   }
+  const nodes = ruleNodes.get(rule);
+  if (nodes) attachSchemaPaths(issue, nodes);
   ctx.issues.push(issue);
+}
+
+// The schema node(s) an address was taken from. An address is built right
+// where a rule is checked, from the node the rule is written on; remembering
+// that node lets addIssue report how the validation got there, without every
+// emit site passing it along.
+const ruleNodes = new WeakMap<RuleAddress, SchemaNode[]>();
+
+const MAX_SCHEMA_PATHS = 8;
+// Deeper than any real schema graph; stops a malformed (cyclic) one.
+const MAX_SCHEMA_PATH_STEPS = 64;
+
+function attachSchemaPaths(issue: ValidationIssue, nodes: SchemaNode[]): void {
+  const paths: SchemaPath[] = [];
+  let total = 0;
+  const counts = new Map<SchemaNode, number>();
+  for (const node of nodes) {
+    total += countPaths(node, counts, 0);
+    collectPaths(node, [], paths, 0);
+  }
+  if (paths.length === 0) return;
+  issue.schemaPaths = paths;
+  if (total > paths.length) issue.schemaPathsOmitted = total - paths.length;
+}
+
+// Paths are not stored: a node knows its parent node(s) and one step each, and
+// a path is assembled by walking the parents — only when an issue is created.
+function collectPaths(
+  node: SchemaNode,
+  tail: SchemaStep[],
+  out: SchemaPath[],
+  depth: number,
+): void {
+  if (depth > MAX_SCHEMA_PATH_STEPS) return;
+  for (const origin of node.origins) {
+    if (out.length >= MAX_SCHEMA_PATHS) return;
+    const steps = [origin.step, ...tail];
+    if (origin.parent) collectPaths(origin.parent, steps, out, depth + 1);
+    else out.push(steps);
+  }
+}
+
+function countPaths(node: SchemaNode, counts: Map<SchemaNode, number>, depth: number): number {
+  if (depth > MAX_SCHEMA_PATH_STEPS) return 0;
+  const known = counts.get(node);
+  if (known !== undefined) return known;
+  let total = 0;
+  for (const origin of node.origins) {
+    total += origin.parent ? countPaths(origin.parent, counts, depth + 1) : 1;
+  }
+  counts.set(node, total);
+  return total;
 }
 
 // Is the rule at this address switched off? Recorded in `notChecked` when it is.
@@ -264,6 +329,7 @@ function addressOf(
     if (path) address.path = path;
   }
   if (key !== undefined) address.key = key;
+  if (o) ruleNodes.set(address, [o]);
   return address;
 }
 
@@ -277,11 +343,22 @@ function activeAddress(
   child?: string,
   key?: string,
 ): RuleAddress | undefined {
+  let first: RuleAddress | undefined;
   let skipped: RuleAddress | undefined;
+  const active: SchemaNode[] = [];
   for (const o of nodes.length > 0 ? nodes : [undefined]) {
     const address = addressOf(rule, o, child, key);
-    if (!isSkipped(ctx.config, address)) return address;
-    skipped ??= address;
+    if (isSkipped(ctx.config, address)) {
+      skipped ??= address;
+      continue;
+    }
+    first ??= address;
+    if (o) active.push(o);
+  }
+  if (first) {
+    // The issue is reported once, with the paths of every copy still in force.
+    if (active.length > 0) ruleNodes.set(first, active);
+    return first;
   }
   if (skipped) noteNotChecked(ctx, skipped);
   return undefined;
@@ -301,7 +378,16 @@ function typeNode(schemaSet: SchemaNode[]): SchemaNode | undefined {
 type SchemaNode = {
   // The element/schema rules in effect at this scope.
   el: FHIRSchemaElement;
-  // Which input schema this node traces back to (for issue.schema).
+  // Identity of the definition these rules come from (the schema or element
+  // object itself). Two nodes of one set with the same `def` are one node:
+  // reaching a definition again adds an origin instead of a second copy, so
+  // its rules run once.
+  def: object;
+  // How this node was reached: the node it was stepped from, and the step.
+  // More than one when the definition was reached by several routes.
+  origins: Origin[];
+  // Which input schema this node traces back to (for issue.schema): the root
+  // of the first route.
   source?: string;
   // The address of these rules: the schema they are written in and the place
   // inside it (`address.state`, `component:FlowRate.code`; '' for the schema
@@ -309,6 +395,34 @@ type SchemaNode = {
   declared?: string;
   at?: string;
 };
+
+type Origin = { parent?: SchemaNode; step: SchemaStep };
+
+function sameStep(a: SchemaStep, b: SchemaStep): boolean {
+  if (a.step !== b.step) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  return x.schema === y.schema && x.name === y.name && x.via === y.via && x.path === y.path;
+}
+
+// Add `node` to `set` — or, when its definition is already there, add its
+// origins to the node that is. The first occurrence keeps its place, so a set
+// stays base-first.
+function addNode(set: SchemaNode[], node: SchemaNode): SchemaNode {
+  for (const existing of set) {
+    if (existing.def !== node.def) continue;
+    for (const origin of node.origins) {
+      const known = existing.origins.some(
+        (o) => o.parent === origin.parent && sameStep(o.step, origin.step),
+      );
+      // Replaced, never pushed to: item nodes share the array of their array node.
+      if (!known) existing.origins = [...existing.origins, origin];
+    }
+    return existing;
+  }
+  set.push(node);
+  return node;
+}
 
 // ─── entry point ───────────────────────────────────────────────────────────
 
@@ -438,9 +552,9 @@ function collectSchemaSet(ctx: Ctx, schemas: InputSchema[], data: unknown): Sche
   const strict = ctx.opts.strict === true;
 
   for (const s of schemas) {
-    addSchemas(ctx, s, s.url, schemaSet);
+    addSchemas(ctx, s, s.url, schemaSet, 'argument');
     for (const ap of s.additionalProfiles ?? []) {
-      addResolvedProfile(ctx, ap, schemaSet, {
+      addResolvedProfile(ctx, ap, schemaSet, 'additionalProfiles', {
         reportMissing: true,
         path: [],
         schema: s.url,
@@ -453,33 +567,40 @@ function collectSchemaSet(ctx: Ctx, schemas: InputSchema[], data: unknown): Sche
       noteNotChecked(ctx, { rule: 'profile', key: declared.ref });
       continue;
     }
-    addResolvedProfile(ctx, declared.ref, schemaSet, {
-      reportMissing: strict,
-      path: declared.path,
-    });
+    addResolvedProfile(
+      ctx,
+      declared.ref,
+      schemaSet,
+      declared.fromMeta ? 'meta.profile' : 'resourceType',
+      { reportMissing: strict, path: declared.path },
+    );
   }
 
   return schemaSet;
 }
 
+// Add a schema the validation starts from, with its whole `base` chain.
 function addSchemas(
   ctx: Ctx,
   schema: FHIRSchema,
   source: string | undefined,
   out: SchemaNode[],
+  via: SchemaRootVia,
 ): void {
-  collectChain(ctx, schema, source, out, new Set());
+  const step: SchemaStep = { step: 'root', schema: schema.url ?? schema.name ?? '', via };
+  collectChain(ctx, schema, source, out, new Set(), { step });
 }
 
 function addResolvedProfile(
   ctx: Ctx,
   ref: string,
   out: SchemaNode[],
+  via: SchemaRootVia,
   missing: { reportMissing: boolean; path: (string | number)[]; schema?: string },
 ): void {
   const resolved = ctx.resolve(ref);
   if (resolved) {
-    addSchemas(ctx, resolved, resolved.url, out);
+    addSchemas(ctx, resolved, resolved.url, out, via);
     return;
   }
   if (!missing.reportMissing) return;
@@ -514,34 +635,27 @@ function findDeclaredProfiles(data: unknown): DeclaredProfile[] {
   return out;
 }
 
+// Add `schema` and, before it, its `base` chain (base-first order). A schema
+// already in the set only gains an origin: its bases hang off it already.
 function collectChain(
   ctx: Ctx,
   schema: FHIRSchema,
   source: string | undefined,
   out: SchemaNode[],
   visited: Set<string>,
+  origin: Origin,
 ): void {
+  const existing = out.find((o) => o.def === schema);
+  if (existing) {
+    addNode(out, { ...existing, origins: [origin] });
+    return;
+  }
   const key = schema.url ?? schema.name ?? '';
   if (key && visited.has(key)) return;
   if (key) visited.add(key);
 
-  if (schema.base) {
-    const parent = ctx.resolve(schema.base);
-    if (!parent) {
-      addIssue(ctx, {
-        code: FS.PROFILE_NOT_FOUND,
-        path: [],
-        schema: source,
-        rule: { rule: 'profile', key: schema.base },
-        expected: schema.base,
-      });
-    } else {
-      collectChain(ctx, parent, source, out, visited);
-    }
-  }
-
   // A FHIRSchema's top-level `elements`/`required` act as an element-def at root.
-  out.push({
+  const node: SchemaNode = {
     el: {
       elements: schema.elements,
       required: schema.required,
@@ -549,10 +663,32 @@ function collectChain(
       extensions: schema.extensions,
       constraint: schema.constraint,
     } as FHIRSchemaElement,
+    def: schema,
+    origins: [origin],
     source,
     declared: schema.url,
     at: '',
-  });
+  };
+
+  if (schema.base) {
+    const parent = ctx.resolve(schema.base);
+    if (!parent) {
+      const rule: RuleAddress = { rule: 'profile', key: schema.base };
+      ruleNodes.set(rule, [node]);
+      addIssue(ctx, {
+        code: FS.PROFILE_NOT_FOUND,
+        path: [],
+        schema: source,
+        rule,
+        expected: schema.base,
+      });
+    } else {
+      const step: SchemaStep = { step: 'base', schema: parent.url ?? schema.base };
+      collectChain(ctx, parent, source, out, visited, { parent: node, step });
+    }
+  }
+
+  out.push(node);
 }
 
 // ─── core walker ───────────────────────────────────────────────────────────
@@ -568,7 +704,11 @@ async function walk(
   // Resolve `elementReference`: an element-def may point to another schema's
   // element via `[schemaUrl, ...path]`. The reference is fully substituted —
   // cyclic refs work because resolution happens fresh on each walk-in.
-  const resolvedSchemas = schemaSet.map((o) => resolveElementReference(ctx, o));
+  let resolvedSchemas = schemaSet;
+  if (schemaSet.some((o) => (o.el as { elementReference?: unknown }).elementReference)) {
+    resolvedSchemas = [];
+    for (const o of schemaSet) addNode(resolvedSchemas, resolveElementReference(ctx, o));
+  }
 
   const declaredArray = resolvedSchemas.some((o) => o.el.array === true);
   const self = typeNode(resolvedSchemas);
@@ -979,9 +1119,9 @@ function handleExtension(
     addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity: 'warning', path, rule, got: obj.url });
     return expanded;
   }
-  const chain: SchemaNode[] = [];
-  addSchemas(ctx, extSchema, extSchema.url, chain);
-  return [...expanded, ...chain];
+  const out = [...expanded];
+  addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
+  return out;
 }
 
 // Inline SchemaNode describing the Element complex type: `{id?, extension?[]}`.
@@ -990,15 +1130,23 @@ function handleExtension(
 //
 // Only emitted when Extension is resolvable. If not (e.g. inline-schema
 // tests with no R4 loaded), we fall back to a shape-only check upstream.
-const ELEMENT_SCHEMA: SchemaNode = {
-  el: {
-    elements: {
-      id: { type: 'id' },
-      extension: { type: 'Extension', array: true },
-    },
-  } as FHIRSchemaElement,
-  source: undefined,
-};
+const ELEMENT_SHAPE = {
+  elements: {
+    id: { type: 'id' },
+    extension: { type: 'Extension', array: true },
+  },
+} as FHIRSchemaElement;
+
+// A node belongs to one schema set (addNode may add origins to it), so each
+// use gets its own.
+function elementSchema(): SchemaNode {
+  return {
+    el: ELEMENT_SHAPE,
+    def: ELEMENT_SHAPE,
+    origins: [{ step: { step: 'root', schema: 'Element', via: 'built-in' } }],
+    source: undefined,
+  };
+}
 
 async function validateShadowPayload(
   ctx: Ctx,
@@ -1036,7 +1184,7 @@ async function validateShadowPayload(
         continue;
       }
       if (deep) {
-        await walkObject(ctx, [ELEMENT_SCHEMA], item, [...path, i], false);
+        await walkObject(ctx, [elementSchema()], item, [...path, i], false);
       }
     }
     return;
@@ -1052,7 +1200,7 @@ async function validateShadowPayload(
     return;
   }
   if (deep) {
-    await walkObject(ctx, [ELEMENT_SCHEMA], payload, path, false);
+    await walkObject(ctx, [elementSchema()], payload, path, false);
   }
 }
 
@@ -1086,8 +1234,10 @@ function findChildSchemas(schemaSet: SchemaNode[], key: string): SchemaNode[] {
     // not a valid FHIR JSON field. Variants like `deceasedBoolean` carry
     // `choiceOf` and are real; the virtual parent has `choices` instead.
     if (Array.isArray(child.choices)) continue;
-    out.push({
+    addNode(out, {
       el: child,
+      def: child,
+      origins: [{ parent: o, step: { step: 'element', name: key } }],
       source: o.source,
       declared: o.declared,
       at: o.at ? `${o.at}.${key}` : key,
@@ -1117,11 +1267,16 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
   }
   if (!cursor || typeof cursor !== 'object') return o;
   // `[url, 'elements', 'item', 'elements', 'code']` → place `item.code`.
+  const at = segments.filter((_, i) => i % 2 === 1).join('.');
   return {
     el: cursor as FHIRSchemaElement,
+    def: cursor,
+    origins: [
+      { parent: o, step: { step: 'elementReference', schema: schema.url ?? schemaUrl, path: at } },
+    ],
     source: o.source,
     declared: schema.url,
-    at: segments.filter((_, i) => i % 2 === 1).join('.'),
+    at,
   };
 }
 
@@ -1137,19 +1292,22 @@ function expandTypeSchemas(
     // Resolve named complex type into its element-def.
     const sch = ctx.resolve(type);
     if (!sch) {
+      const rule: RuleAddress = { rule: 'profile', key: type };
+      ruleNodes.set(rule, [o]);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
         path,
         schema: o.source,
-        rule: { rule: 'profile', key: type },
+        rule,
         expected: type,
       });
       continue;
     }
-    // Walk the type's chain too.
-    const chain: SchemaNode[] = [];
-    collectChain(ctx, sch, o.source, chain, new Set());
-    out.push(...chain);
+    // The type's chain too. A type already in the set (two elements of the
+    // same type, or a resource reached both by its type and by `resourceType`)
+    // is not added again.
+    const step: SchemaStep = { step: 'type', schema: sch.url ?? type };
+    collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
   }
   return out;
 }
@@ -1518,7 +1676,9 @@ function withSliceSchema(
     ...schemaSet,
     {
       el: stripArrayAndSlicing(schema),
-      source: undefined,
+      def: schema,
+      origins: [{ parent: origin, step: { step: 'slice', name } }],
+      source: origin?.source,
       // Rules inside a slice are addressed `<element>:<slice>…`.
       declared: origin?.declared,
       at: origin?.declared === undefined ? undefined : `${origin.at ?? ''}:${name}`,
@@ -1826,6 +1986,7 @@ async function checkReferenceTarget(
   const active = declaring.filter((o) => !ruleOff(ctx, addressOf('reference', o)));
   if (declaring.length > 0 ? active.length === 0 : !resolver) return;
   const rule = addressOf('reference', active[0]);
+  if (active.length > 1) ruleNodes.set(rule, active);
   if (active.length === 0 && ruleOff(ctx, rule)) return;
 
   // fs1001 — target type vs refers[]

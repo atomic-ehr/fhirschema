@@ -101,6 +101,11 @@ const ctx = {
 
 See [docs/validator-config.md](docs/validator-config.md).
 
+An issue also says why its rule applied: `issue.schemaPaths` lists every chain of
+schemas that led to it, e.g. `us-core-patient (meta.profile) → base Patient →
+name → type HumanName → use`. See
+[docs/validator-schema-paths.md](docs/validator-schema-paths.md).
+
 The validator iterates over **data**, not schema; inheritance and type
 references resolve at runtime via `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
 

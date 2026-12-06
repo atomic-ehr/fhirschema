@@ -464,9 +464,10 @@ interface ValidationIssue {
   code: string                    // 'fs101' etc, see §13
   severity: 'error' | 'warning' | 'information'
   path: (string | number)[]       // data path
-  schemaPath?: (string | number)[] // path inside the schema that fired
-  schema?: string                 // source canonical URL
+  schema?: string                 // root schema of the first schema path
   rule: RuleAddress               // the rule that was broken, see §5.7
+  schemaPaths?: SchemaPath[]      // why the rule applied here, see §5.8
+  schemaPathsOmitted?: number     // paths beyond the 8 listed
   message?: string                // human-readable, not machine-parsed
   expected?: unknown
   got?: unknown
@@ -483,6 +484,10 @@ always against a set.
 
 This is what makes inheritance, profiles, and `additionalProfiles` cooperate
 without requiring snapshot construction.
+
+A definition is in the set **once**. `Patient` is reached twice for a resource
+that claims a profile of it — by `resourceType` and as the profile's base — but
+it is one node with two origins, so each of its rules runs once (§5.8).
 
 ### 5.3 Walk
 
@@ -616,6 +621,46 @@ starts over).
 
 `constraint.suppress` inside a schema is a different thing: it is the
 profile's own data, not a setting, and keeps working as before.
+
+### 5.8 Schema paths: why a rule applied
+
+Full reference: [docs/validator-schema-paths.md](docs/validator-schema-paths.md).
+
+`issue.rule` says where the broken rule is written. `issue.schemaPaths` says how
+the validation got there: every chain of steps from a schema the validation
+started with to the node the rule is written on.
+
+```text
+fs501 name.0.use   rule: binding, HumanName, use
+  Patient (resourceType) → name → type HumanName → use
+  us-core-patient (meta.profile) → base Patient → name → type HumanName → use
+```
+
+Steps: `root` (with `via`: argument, additionalProfiles, resourceType,
+meta.profile, extension, built-in), `base`, `element`, `type`, `slice`,
+`elementReference`.
+
+Decisions:
+
+- **Each SchemaNode records how it was reached** — `origins: { parent, step }[]`
+  — and nothing more. A path is assembled by walking parents, only when an issue
+  is created; clean data pays for one small array per node.
+- **Nodes with the same definition are merged** (compared by identity of the
+  schema / element object, so no URL is needed). The merged node gets both
+  origins. A rule therefore runs once and reports one issue with several paths,
+  instead of once per route. This removed duplicate issues and duplicate
+  FHIRPath / terminology / resolver calls.
+- **The first occurrence keeps its place**, so a set stays base-first and the
+  order-dependent logic (which node declares the type, which slice definition
+  wins) is unchanged.
+- **Alike rules are not merged.** A profile that restates a base binding has its
+  own rule with its own address; both report.
+- **The emit sites do not pass nodes around.** An address (`RuleAddress`) is
+  built from the node its rule is written on; a WeakMap remembers that node, and
+  the single emission point (`addIssue`) reads it back.
+- At most 8 paths are listed; `schemaPathsOmitted` counts the rest.
+- `skip` / `severity` do not look at paths: an entry addresses where a rule is
+  written, not the route to it.
 
 ---
 
@@ -1031,8 +1076,9 @@ interface ValidationIssue {
   code: string          // e.g. "fs101"
   severity: 'error' | 'warning' | 'information'
   path: (string|number)[]
-  schemaPath?: (string|number)[]
   schema?: string
+  rule: RuleAddress              // §5.7
+  schemaPaths?: SchemaPath[]     // §5.8
   message?: string
   expected?: unknown
   got?: unknown

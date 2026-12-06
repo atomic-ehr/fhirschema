@@ -230,13 +230,14 @@ same object that goes into `skip` or `severity`.
 ```
 
 Note the two paths: `issue.path` is a place in the data, `issue.rule.path` is a
-place in the schema.
+place in the schema. A third field, `issue.schemaPaths`, says how the validation
+reached that rule — see [validator-schema-paths.md](validator-schema-paths.md).
 
 Skipped rules are listed in `result.notChecked`, grouped by address with a count:
 
 ```json
 [
-  { "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/Element", "key": "ele-1", "count": 8 },
+  { "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/Element", "key": "ele-1", "count": 4 },
   { "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "path": "address.state", "count": 1 }
 ]
 ```
@@ -365,8 +366,8 @@ entry wins):
 }
 ```
 
-A full example. On a `us-core-patient` with six problems this turns 13 issues
-and 8 terminology calls into 6 issues and 4 calls (see the "real schemas" tests):
+A full example. On a `us-core-patient` with six problems this turns 10 issues
+and 5 terminology calls into 5 issues and 2 calls (see the "real schemas" tests):
 
 ```json
 {
@@ -406,5 +407,5 @@ Known gaps in what is reported:
   engine or an unresolved value set is not reported there.
 - A rule written in the built-in `Element` shape used for `_field` payloads has
   no schema address; its issues carry only the rule type.
-- A rule that enters the schema set twice (a profile brings its own copy of the
-  base chain) is reported twice, with the same address.
+- An issue names the rule it broke, not the route to it. For that, see
+  `issue.schemaPaths` — [validator-schema-paths.md](validator-schema-paths.md).
