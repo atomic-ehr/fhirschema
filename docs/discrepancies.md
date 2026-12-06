@@ -8,7 +8,7 @@ Six packages: `hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 `davinci-hrex` 1.1.0, `davinci-cdex` 2.1.0. How each number is counted, and the history of
 every cause: [converter-status.md](converter-status.md).
 
-Now: `e307d53`. Was: `095d9b5`.
+Now: `e99ab08`. Was: `e307d53`.
 
 Status: **open** — to be fixed; **by design** — the format does not carry it on purpose;
 **decided** — a deliberate difference from the published result; **notation** — the same
@@ -22,16 +22,16 @@ thing written another way; **fixed** — gone since the previous run.
 | source rows | 9588 | 9588 |  |
 | roundtrip: source rows lost | 106 | 106 |  |
 | roundtrip: rows the source does not have | 106 | 106 |  |
-| roundtrip: definitions with the same rows and no difference in validator fields | 8 | 258 | +250 |
-| roundtrip: differences in validator fields | 3722 | 1813 | −1909 |
-| roundtrip: differences in documentation fields, mode `all` | 2806 | 1806 | −1000 |
+| roundtrip: definitions with the same rows and no difference in validator fields | 258 | 455 | +197 |
+| roundtrip: differences in validator fields | 1813 | 1130 | −683 |
+| roundtrip: differences in documentation fields, mode `all` | 1806 | 1806 |  |
 | roundtrip: definitions identical in every field, mode `all` | 0 | 0 |  |
 | snapshot: shipped rows | 23120 | 23120 |  |
 | snapshot: shipped rows we do not generate | 70 | 70 |  |
 | snapshot: generated rows the shipped one does not have | 45 | 45 |  |
 | snapshot: definitions with the same rows in the same order | 797 | 797 |  |
-| snapshot: differences in validator fields | 29798 | 25451 | −4347 |
-| snapshot: differences in other fields, mode `all` | 8893 | 7654 | −1239 |
+| snapshot: differences in validator fields | 25451 | 25152 | −299 |
+| snapshot: differences in other fields, mode `all` | 7654 | 6805 | −849 |
 
 ## SD → schema → SD: rows lost or added
 
@@ -52,11 +52,9 @@ thing written another way; **fixed** — gone since the previous run.
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| R-F4 | root row cardinality not stored (synthesized `0..*` / `0..1`) | 338 | 338 |  | open | next: keep what the root row says |
 | R-F12 | `type.targetProfile` order changed (sorted) | 297 | 297 |  | open |  |
 | R-F18 | constraint `xpath` / `source` / `requirements` / extension dropped | 177 | 177 |  | open | the schema constraint has expression, human, severity only |
 | R-F5 | explicit `0..1` / `..1` / `0..` restated by a profile is dropped | 173 | 173 |  | open | a stated default cannot be told from an unstated one |
-| R-F8 | root row fields not stored (`short`, `isModifier`, `mustSupport`, `binding`) | 836 | 153 | −683 | open | `short` is kept since v12; `isModifier`, `mustSupport`, `binding` are not |
 | R-F16 | `type` added by the reverse (inferred from pattern / sliced element) | 135 | 135 |  | open |  |
 | R-F7 | other cardinality change | 118 | 118 |  | open |  |
 | R-F15 | `type.extension` / `aggregation` / `_targetProfile` dropped | 93 | 93 |  | open |  |
@@ -69,9 +67,10 @@ thing written another way; **fixed** — gone since the previous run.
 | R-F20 | `mustSupport: false` / `isModifier: false` dropped | 4 | 4 |  | open |  |
 | R-F14 | `type.profile` dropped (non-Extension types) | 3 | 3 |  | open |  |
 | R-F23 | `short` lost on a non-root row | 3 | 3 |  | open |  |
-| R-F2 | reverse adds a `max` the source did not state (`1..` -> `1..1`) | 2 | 2 |  | open |  |
 | R-F13 | `type.targetProfile` moved off the `value[x]` row | 2 | 2 |  | open |  |
-| R-F9 | `binding.description` / binding extensions dropped | 1226 | 0 | −1226 | fixed | |
+| R-F2 | reverse adds a `max` the source did not state (`1..` -> `1..1`) | 2 | 0 | −2 | fixed | |
+| R-F4 | root row cardinality not stored (synthesized `0..*` / `0..1`) | 338 | 0 | −338 | fixed | |
+| R-F8 | root row fields not stored (`short`, `isModifier`, `mustSupport`, `binding`) | 153 | 0 | −153 | fixed | |
 
 ## SD → schema → SD: documentation fields, mode `all`
 
@@ -82,8 +81,8 @@ thing written another way; **fixed** — gone since the previous run.
 |  | extension | 43 | 43 |  | open | mode `all` is meant to carry it |
 |  | alias | 41 | 41 |  | open | mode `all` is meant to carry it |
 |  | requirements | 7 | 7 |  | open | mode `all` is meant to carry it |
-|  | definition | 717 | 3 | −714 | open | mode `all` is meant to carry it |
-|  | comment | 289 | 3 | −286 | open | mode `all` is meant to carry it |
+|  | definition | 3 | 3 |  | open | mode `all` is meant to carry it |
+|  | comment | 3 | 3 |  | open | mode `all` is meant to carry it |
 |  | condition | 2 | 2 |  | open | mode `all` is meant to carry it |
 
 ## SD → schema → SD: documentation fields, mode `minimal`
@@ -119,27 +118,27 @@ thing written another way; **fixed** — gone since the previous run.
 | S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 1052 | 1052 |  | open |  |
 | S-F10 | `slicing` added on `extension` rows the official leaves unsliced | 1036 | 1036 |  | notation | the same slot, written with its slicing block |
 | S-F2 | constraint `xpath` / `source` dropped | 842 | 842 |  | open | same cause as R-F18 |
-| S-F12 | `short` absent or different | 1593 | 762 | −831 | open |  |
+| S-F12 | `short` absent or different | 762 | 762 |  | open |  |
 | S-F11 | `slicing` absent or its `discriminator` / `rules` / `description` dropped | 693 | 693 |  | open |  |
-| S-F4 | other cardinality difference | 220 | 220 |  | open |  |
-| S-F13 | `mustSupport` absent | 171 | 171 |  | open |  |
 | S-F14 | `contentReference` written as `#X.y` instead of the absolute form | 170 | 170 |  | notation | the same reference, local form |
-| S-F5 | `binding.description` / binding extensions dropped | 3678 | 162 | −3516 | open | what is left is mostly an `isCommonBinding` the shipped row does not have; §16 |
-| S-F6 | binding absent | 30 | 30 |  | open |  |
+| S-F5 | `binding.description` / binding extensions dropped | 162 | 162 |  | open | what is left is mostly an `isCommonBinding` the shipped row does not have; §16 |
+| S-F13 | `mustSupport` absent | 171 | 80 | −91 | open |  |
+| S-F4 | other cardinality difference | 220 | 36 | −184 | open |  |
+| S-F6 | binding absent | 30 | 27 | −3 | open |  |
 | S-F16 | `pattern[x]` / `fixed[x]` differs | 27 | 27 |  | open |  |
 | S-F9 | `type` absent | 3 | 3 |  | open |  |
-| | other, not grouped | | 9 | | open | see converter-status.md |
+| | other, not grouped | | 7 | | open | see converter-status.md |
 
 ## Generated snapshot against the shipped one: other fields, mode `all`
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-|  | `definition` / `comment` / `requirements` / `alias` | 5357 | 4118 | −1239 | open |  |
+|  | `definition` / `comment` / `requirements` / `alias` | 4118 | 4118 |  | open |  |
 |  | `mapping` | 1103 | 1103 |  | open |  |
 |  | `extension` / `condition` / `example` | 1066 | 1066 |  | open |  |
-|  | `isModifier` absent or different | 850 | 850 |  | open |  |
 |  | `isSummary` absent or different | 496 | 496 |  | open |  |
 |  | `base` absent or different | 21 | 21 |  | open |  |
+|  | `isModifier` absent or different | 850 | 1 | −849 | open |  |
 
 ## Generated snapshot against the shipped one: other fields, mode `minimal`
 
@@ -147,7 +146,7 @@ thing written another way; **fixed** — gone since the previous run.
 | --- | --- | ---: | ---: | ---: | --- | --- |
 |  | documentation fields absent (`id`, `definition`, `comment`, `mapping`, …) | 78064 | 78064 |  | by design | mode `minimal` |
 |  | `base` absent | 23050 | 23050 |  | by design | mode `minimal`; mode `all` writes it |
-|  | `isModifier` absent | 20826 | 20826 |  | by design | mode `minimal`; mode `all` writes it |
+|  | `isModifier` absent | 20826 | 20748 | −78 | by design | mode `minimal`; mode `all` writes it |
 |  | `isSummary` absent | 13207 | 13207 |  | by design | mode `minimal`; mode `all` writes it |
 | | other, not grouped | | 6 | | open | see converter-status.md |
 
@@ -156,3 +155,4 @@ thing written another way; **fixed** — gone since the previous run.
 - A binding a profile states replaces the name, the description and `isCommonBinding` of its base — as in published snapshots (converter-status.md §16).
 - The additional bindings of the base are inherited; a published snapshot drops them. 3 rows: `Patient.communication.language` of US Core 6.1 / 8.0 and mCODE (§17).
 - Slices the validator cannot recognise are not checked and are listed in `result.notChecked` (52 of 212; DESIGN.md §10.1).
+- The cardinality of a root row is stored by its meaning — `repeats`, `mandatory` — and bounds every use of the type; the validator does not check it yet (§18).
