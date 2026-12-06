@@ -155,6 +155,27 @@ bun test
 
 See [CLAUDE.md](CLAUDE.md) → "Test fixtures" for details.
 
+### Converter tests: roundtrip and snapshot
+
+`StructureDefinition → FHIRSchema → StructureDefinition` and snapshot generation are
+tested by example and on real packages:
+
+- `test/cases/roundtrip/*.yaml` and `test/cases/snapshot/*.yaml` — small cases, one
+  behaviour each. A case that is wrong today carries `knownGap: <why>` and must fail;
+  fix the converter and the test tells you to remove the mark.
+  `SHOW_GAPS=1 bun test ./test/roundtrip.test.ts ./test/snapshot.test.ts` prints what
+  differs in each.
+- `test/integration/roundtrip-packages.test.ts`, `snapshot-packages.test.ts` — every
+  StructureDefinition of six packages, compared with `test/integration/baselines/*.json`.
+  A converter change that moves a baseline fails until you regenerate it and commit the
+  file — its diff shows which definitions were fixed and which were broken:
+
+  ```bash
+  UPDATE_BASELINE=1 bun test ./test/integration/roundtrip-packages.test.ts ./test/integration/snapshot-packages.test.ts
+  ```
+
+See [docs/converter-status.md](docs/converter-status.md) §10.
+
 ## Layout
 
 ```text

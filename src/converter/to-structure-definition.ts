@@ -588,7 +588,13 @@ function addElementTree(
     // extension slot the row is bare: whatever was folded onto the slot is void.
     const prohibited = excludedSet.has(name);
     if (prohibited && (name === 'extension' || name === 'modifierExtension')) {
-      elements.push({ path: elementPath, min: 0, max: '0' });
+      // In a complete description (a snapshot) the row keeps the type of the slot.
+      elements.push({
+        path: elementPath,
+        min: 0,
+        max: '0',
+        ...(options.completeCardinality && child.type ? { type: [{ code: child.type }] } : {}),
+      });
       continue;
     }
     const isRequired = requiredSet.has(name);
@@ -743,7 +749,9 @@ function addElementTree(
       continue;
     }
 
-    if (hasMeaningfulFields(child) || child.elements || child.slicing) {
+    // A profile row that states only `min: 1` leaves an empty element and a name in the
+    // parent's `required` — still a row.
+    if (hasMeaningfulFields(child) || child.elements || child.slicing || isRequired) {
       const isExtensionSlot = name === 'extension' || name === 'modifierExtension';
       // The base extension/modifierExtension row is always the generic 0..* Extension
       // slot. Any specific extension folded onto it (url, max, mustSupport) belongs to
@@ -825,7 +833,7 @@ function addElementTree(
 
           if (sliceNode.match !== undefined) {
             const matchPattern = sliceNode.match as Record<string, unknown>;
-            if (Object.prototype.hasOwnProperty.call(matchPattern, 'url')) {
+            if (Object.hasOwn(matchPattern, 'url')) {
               sliceElement.patternUri = matchPattern.url as string;
             }
           }

@@ -1,6 +1,6 @@
+import { translate } from './index.js';
 import { mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
-import { translate } from './index.js';
 import type { FHIRSchema, StructureDefinition, StructureDefinitionElement } from './types.js';
 
 type MaybePromise<T> = T | Promise<T>;
@@ -121,6 +121,12 @@ async function resolveByCanonical(
 function ensureDifferential(sd: StructureDefinition): StructureDefinition {
   if (sd.differential?.element && sd.differential.element.length > 0) {
     return sd;
+  }
+  // A definition that constrains nothing still has a snapshot: that of its base. Without
+  // a base there is nothing to derive from (R4 ships four logical models as a snapshot
+  // only).
+  if (sd.baseDefinition) {
+    return { ...sd, differential: { element: [] } };
   }
 
   throw new Error(`StructureDefinition ${sd.url || sd.name} has no differential.element`);
@@ -613,15 +619,23 @@ function rehydrateChoiceSliceMarkers(
   const choiceMappings = buildChoiceTypedPrefixMappings(generatedElements);
   const slicedPaths = new Set(generatedElements.filter((e) => e.sliceName).map((e) => e.path));
 
-  const addMarker = (path: string, sliceName: string, src: StructureDefinitionElement): void => {
+  const addMarker = (
+    path: string,
+    sliceName: string,
+    src: StructureDefinitionElement,
+    typeCode?: string,
+  ): void => {
     const key = `${path}|${sliceName}`;
     if (seen.has(key)) return;
+    // A typed variant row (`valueCoding`) implies its type by its name.
+    const type = src.type ?? (typeCode ? [{ code: typeCode }] : undefined);
     target.push({
       path,
       sliceName,
-      ...(src.type ? { type: src.type } : {}),
+      ...(type ? { type } : {}),
       ...(src.min !== undefined ? { min: src.min } : {}),
       ...(src.max !== undefined ? { max: src.max } : {}),
+      ...(src.mustSupport !== undefined ? { mustSupport: src.mustSupport } : {}),
     });
     seen.add(key);
   };
@@ -642,11 +656,31 @@ function rehydrateChoiceSliceMarkers(
       const parentPath = mapping.choicePrefix.slice(0, mapping.choicePrefix.lastIndexOf('.'));
       if (slicedPaths.has(parentPath)) continue;
       const sliceName = mapping.typedPrefix.slice(mapping.typedPrefix.lastIndexOf('.') + 1);
-      addMarker(mapping.choicePrefix, sliceName, src);
+      addMarker(mapping.choicePrefix, sliceName, src, mapping.typeCode);
     }
   }
 
   return target;
+}
+
+// A snapshot row states its full cardinality. A slice row that states none of its own is
+// optional and may repeat as often as the element it slices: the type slice
+// `value[x]:valueQuantity` takes the maximum of the `value[x]` row, `coding:loinc` that
+// of `coding`. (The reverse converter cannot fill this in: where the sliced element comes
+// from a data type, the merged schema holds it by reference and does not know its max.)
+function completeSliceCardinality(
+  elements: StructureDefinitionElement[],
+): StructureDefinitionElement[] {
+  const sliced = new Map<string, StructureDefinitionElement>();
+  return elements.map((element) => {
+    if (!element.sliceName) {
+      sliced.set(element.path, element);
+      return element;
+    }
+    if (element.min !== undefined && element.max !== undefined) return element;
+    const max = element.max ?? sliced.get(element.path)?.max;
+    return { ...element, min: element.min ?? 0, ...(max !== undefined ? { max } : {}) };
+  });
 }
 
 // Slice-aware id of every row (`Observation.component:systolic.code`), read off the row
@@ -762,7 +796,7 @@ export async function generateSnapshot(
   const styledElements = normalizeChoicePathsToXStyle(expandedElements);
   const chainDifferentialElements = chain.flatMap((sd) => sd.differential?.element || []);
   const snapshotElements = rehydrateChoiceSliceMarkers(chainDifferentialElements, styledElements);
-  const finalElements = dedupeElements(snapshotElements);
+  const finalElements = completeSliceCardinality(dedupeElements(snapshotElements));
 
   if (options.preserveSource) {
     synthesizeSnapshotFields(finalElements, buildBaseMap(chain), structureDefinition.type);

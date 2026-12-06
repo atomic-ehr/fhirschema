@@ -115,6 +115,39 @@ export function differenceFromBaseline(
   return problems.length > 0 ? problems : null;
 }
 
+// The baseline file as the project formatter (biome) leaves it, so that regenerating a
+// baseline changes only the lines whose content changed: a list goes on one line when
+// it fits in 100 columns, otherwise one entry per line.
+function baselineText(all: Record<string, Measured>): string {
+  const lines = ['{'];
+  const packages = Object.entries(all);
+  packages.forEach(([name, measured], p) => {
+    lines.push(`  ${JSON.stringify(name)}: {`);
+    const fields = Object.entries(measured);
+    fields.forEach(([field, value], f) => {
+      const comma = f < fields.length - 1 ? ',' : '';
+      const key = `    ${JSON.stringify(field)}: `;
+      if (!Array.isArray(value)) {
+        lines.push(`${key}${JSON.stringify(value)}${comma}`);
+        return;
+      }
+      const inline = `${key}[${value.map((v) => JSON.stringify(v)).join(', ')}]${comma}`;
+      if (inline.length <= 100) {
+        lines.push(inline);
+        return;
+      }
+      lines.push(`${key}[`);
+      value.forEach((v, i) => {
+        lines.push(`      ${JSON.stringify(v)}${i < value.length - 1 ? ',' : ''}`);
+      });
+      lines.push(`    ]${comma}`);
+    });
+    lines.push(`  }${p < packages.length - 1 ? ',' : ''}`);
+  });
+  lines.push('}');
+  return `${lines.join('\n')}\n`;
+}
+
 /**
  * Compare a measured result with the committed baseline file, or rewrite the file when
  * `UPDATE_BASELINE=1`. Returns a message that says what differs, or `null`.
@@ -124,7 +157,7 @@ export function againstBaseline(file: string, key: string, measured: Measured): 
   const all = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
   if (process.env.UPDATE_BASELINE === '1') {
     all[key] = measured;
-    writeFileSync(path, `${JSON.stringify(all, null, 2)}\n`);
+    writeFileSync(path, baselineText(all));
     return null;
   }
   if (!all[key]) return `no baseline for ${key} in test/integration/baselines/${file}`;

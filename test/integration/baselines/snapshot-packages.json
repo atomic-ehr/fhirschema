@@ -3,8 +3,8 @@
     "definitions": 653,
     "missingRows": 142,
     "extraRows": 15,
-    "fieldDistance": 18515,
-    "detailDistance": 93498,
+    "fieldDistance": 18096,
+    "detailDistance": 93079,
     "notGenerated": [
       "Definition: StructureDefinition Definition has no differential.element",
       "Event: StructureDefinition Event has no differential.element",
@@ -46,14 +46,15 @@
       "ldlcholesterol",
       "triglyceride"
     ],
-    "repeatedIds": []
+    "repeatedIds": [],
+    "incompleteRows": []
   },
   "hl7.fhir.us.core@8.0.0-ballot": {
     "definitions": 67,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 4609,
-    "detailDistance": 23623,
+    "fieldDistance": 4557,
+    "detailDistance": 23571,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -65,14 +66,15 @@
       "us-core-observation-sexual-orientation",
       "us-core-smokingstatus"
     ],
-    "repeatedIds": []
+    "repeatedIds": [],
+    "incompleteRows": []
   },
   "hl7.fhir.us.core@6.1.0": {
     "definitions": 59,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 3944,
-    "detailDistance": 20745,
+    "fieldDistance": 3896,
+    "detailDistance": 20697,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -84,56 +86,51 @@
       "us-core-observation-sexual-orientation",
       "us-core-smokingstatus"
     ],
-    "repeatedIds": []
+    "repeatedIds": [],
+    "incompleteRows": []
   },
   "hl7.fhir.us.mcode@4.0.0": {
     "definitions": 53,
     "missingRows": 8,
     "extraRows": 0,
-    "fieldDistance": 3949,
-    "detailDistance": 20421,
+    "fieldDistance": 3896,
+    "detailDistance": 20368,
     "notGenerated": [],
-    "rowsDiffer": [
-      "mcode-radiotherapy-modality-and-technique"
-    ],
+    "rowsDiffer": ["mcode-radiotherapy-modality-and-technique"],
     "orderDiffers": [
       "mcode-cancer-related-medication-request",
       "mcode-genomic-region-studied",
       "mcode-genomic-variant"
     ],
-    "repeatedIds": []
+    "repeatedIds": [],
+    "incompleteRows": []
   },
   "hl7.fhir.us.davinci-hrex@1.1.0": {
     "definitions": 14,
     "missingRows": 14,
     "extraRows": 30,
-    "fieldDistance": 945,
-    "detailDistance": 4320,
+    "fieldDistance": 934,
+    "detailDistance": 4309,
     "notGenerated": [],
     "rowsDiffer": [
       "HRexWellknownDefinition",
       "hrex-organization",
       "hrex-parameters-member-match-out"
     ],
-    "orderDiffers": [
-      "hrex-parameters-member-match-out"
-    ],
-    "repeatedIds": []
+    "orderDiffers": ["hrex-parameters-member-match-out"],
+    "repeatedIds": [],
+    "incompleteRows": []
   },
   "hl7.fhir.us.davinci-cdex@2.1.0": {
     "definitions": 8,
-    "missingRows": 7,
+    "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 878,
-    "detailDistance": 4893,
+    "fieldDistance": 822,
+    "detailDistance": 4833,
     "notGenerated": [],
-    "rowsDiffer": [
-      "cdex-task-data-request"
-    ],
-    "orderDiffers": [
-      "cdex-task-attachment-request",
-      "cdex-task-data-request"
-    ],
-    "repeatedIds": []
+    "rowsDiffer": [],
+    "orderDiffers": ["cdex-task-attachment-request", "cdex-task-data-request"],
+    "repeatedIds": [],
+    "incompleteRows": []
   }
 }

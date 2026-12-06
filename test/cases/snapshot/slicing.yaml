@@ -55,7 +55,6 @@ tests:
               other: { max: 1, match: { system: http://test/other } }
 
   - desc: a slice row states its full cardinality
-    knownGap: a slice row whose minimum is 0 has no min in the snapshot
     of: http://test/P
     definitions: [*sliced]
     rows:

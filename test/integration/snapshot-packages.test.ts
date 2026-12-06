@@ -4,7 +4,8 @@
 // generateSnapshot() builds one from the differential and the base chain, and the rows
 // are compared with the shipped snapshot by slice-aware id. The result is compared with
 // test/integration/baselines/snapshot-packages.json: per package, WHICH definitions do
-// not get the shipped rows or the shipped order, and how far the rows are apart in total
+// not get the shipped rows or the shipped order, have a repeated id or a row without
+// min / max, and how far the rows are apart in total
 // (`fieldDistance` counts a field once, `detailDistance` goes down to the leaves; a
 // missing or an extra row counts everything it carries). Every number and every list
 // only shrinks when the generated snapshots get closer to the shipped ones.
@@ -67,6 +68,7 @@ describe('snapshot through FHIRSchema on packages', () => {
         const rowsDiffer: string[] = [];
         const orderDiffers: string[] = [];
         const repeatedIds: string[] = [];
+        const incompleteRows: string[] = [];
         const readsShippedSnapshot: string[] = [];
         let missingRows = 0;
         let extraRows = 0;
@@ -101,6 +103,10 @@ describe('snapshot through FHIRSchema on packages', () => {
 
           const ids = rows.map(([id]) => id);
           if (new Set(ids).size !== ids.length) repeatedIds.push(name);
+          // A snapshot row states its full cardinality.
+          if (rows.some(([, fields]) => fields.min === undefined || fields.max === undefined)) {
+            incompleteRows.push(name);
+          }
 
           const withoutShipped = await generateSnapshot(
             { ...sd, snapshot: undefined } as StructureDefinition,
@@ -123,6 +129,7 @@ describe('snapshot through FHIRSchema on packages', () => {
           rowsDiffer: rowsDiffer.sort(),
           orderDiffers: orderDiffers.sort(),
           repeatedIds: repeatedIds.sort(),
+          incompleteRows: incompleteRows.sort(),
         });
         if (problem) throw new Error(problem);
       },

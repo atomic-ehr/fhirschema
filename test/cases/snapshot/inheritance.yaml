@@ -87,7 +87,6 @@ tests:
       - Thing.part.part
 
   - desc: a profile with an empty differential has the snapshot of its base
-    knownGap: generateSnapshot rejects a StructureDefinition whose differential has no rows
     of: http://test/P
     definitions:
       - resourceType: StructureDefinition
@@ -313,3 +312,14 @@ tests:
         derivation: constraint
         differential: { element: [{ path: Thing.name, min: 1 }] }
     throws: 'Unable to resolve baseDefinition: http://test/Nope'
+
+  - desc: a definition with neither a differential nor a base has nothing to derive from
+    of: http://test/Bare
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/Bare
+        name: Bare
+        status: active
+        kind: logical
+        type: Bare
+    throws: has no differential.element

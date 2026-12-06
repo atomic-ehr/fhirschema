@@ -73,7 +73,7 @@ tests:
           min: 0
           max: '1'
           type: [{ code: string }, { code: boolean }, { code: Coding }]
-      - Thing.value[x]:valueCoding: { max: '1', type: [{ code: Coding }], mustSupport: true }
+      - Thing.value[x]:valueCoding: { min: 0, max: '1', type: [{ code: Coding }], mustSupport: true }
       - Thing.value[x]:valueCoding.id
       - Thing.value[x]:valueCoding.extension
       - Thing.value[x]:valueCoding.system: { min: 0, max: '1', type: [{ code: uri }], mustSupport: true }
@@ -81,7 +81,7 @@ tests:
       - Thing.value[x]:valueCoding.display
 
   - desc: a typed variant made required, and a child of it made required
-    knownGap: the type-slice row has no min; a child row that states only min is lost
+    knownGap: the minimum stated on a typed variant does not reach its type-slice row
     of: http://test/P
     definitions:
       - resourceType: StructureDefinition
@@ -124,7 +124,6 @@ tests:
       - Thing.value[x]:valueCoding.system: { mustSupport: true }
 
   - desc: a constraint on one typed variant and nothing inside it
-    knownGap: the type-slice row comes out empty — the flag, the type and max are lost
     of: http://test/P
     definitions:
       - resourceType: StructureDefinition
@@ -138,7 +137,7 @@ tests:
         differential: { element: [{ path: Thing.valueCoding, mustSupport: true }] }
     rows:
       - Thing.value[x]: { min: 0, max: '1' }
-      - Thing.value[x]:valueCoding: { max: '1', type: [{ code: Coding }], mustSupport: true }
+      - Thing.value[x]:valueCoding: { min: 0, max: '1', type: [{ code: Coding }], mustSupport: true }
 
   - desc: a choice narrowed to one type, with a child constrained through value[x] — one value[x] row
     of: http://test/P

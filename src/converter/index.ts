@@ -135,13 +135,19 @@ interface IndexableElement extends Record<string, unknown> {
 function sortElementsByIndex(
   elements: Record<string, IndexableElement>,
 ): Record<string, IndexableElement> {
-  // Get all entries and sort by index
+  // Get all entries and sort by index. An element that has no row of its own (a profile
+  // constrains `target.reference` without a `target` row) has no index: it takes the
+  // place of its first descendant, not the end of the list.
+  const place = (element: IndexableElement): number => {
+    if (element.index !== undefined) return element.index;
+    let first = Number.POSITIVE_INFINITY;
+    for (const child of Object.values(element.elements ?? {})) {
+      first = Math.min(first, place(child));
+    }
+    return first;
+  };
   const entries = Object.entries(elements);
-  const sorted = entries.sort((a, b) => {
-    const indexA = a[1].index ?? Number.POSITIVE_INFINITY;
-    const indexB = b[1].index ?? Number.POSITIVE_INFINITY;
-    return indexA - indexB;
-  });
+  const sorted = entries.sort((a, b) => place(a[1]) - place(b[1]));
 
   // Rebuild object in sorted order
   const result: Record<string, IndexableElement> = {};
@@ -218,7 +224,7 @@ function normalizeSchema(schema: unknown, visited = new WeakSet<object>()): unkn
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 6;
+export const CONVERTER_VERSION = 7;
 
 export function translate(
   structureDefinition: StructureDefinition,

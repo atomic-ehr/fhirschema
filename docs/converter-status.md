@@ -379,7 +379,7 @@ Read as:
 | SDs whose output changes when every shipped `snapshot` is removed from the input and the chain (default mode only) | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 - The 4 failures are R4 logical models without a differential (`Definition`, `Event`,
-  `FiveWs`, `Request`): `generateSnapshot` throws "has no differential.element".
+  `FiveWs`, `Request`): `generateSnapshot` throws "has no differential.element". (Still so after §10: they have no base to derive from. A definition with a base and an empty differential now gets the snapshot of its base.)
 - By the `path|sliceName` key set 819 of 850 snapshots match (US Core: 67/67 and 59/59,
   as the existing scripts report). That key does not see slices: by number of rows per
   key 754 match, by slice-aware id 707, and with the same order 88.
@@ -1078,4 +1078,100 @@ lean.
 **Q4** (which typed variants a profile declared — a new boolean in the IR) is not done.
 `rehydrateChoiceSliceMarkers` still reads the chain differentials.
 **Q1** and **Q2** are unchanged.
+
+## 10. Example suites, package baselines, and a third pass of fixes
+
+Added after §9. Two things: tests that hold the state of §2–§9 in place, and six
+fixes that those tests pointed at.
+
+### 10.1 The tests
+
+| suite | what it holds |
+| --- | --- |
+| `test/roundtrip.test.ts` + `test/cases/roundtrip/*.yaml` | 70 small StructureDefinitions through SD -> FHIRSchema -> SD: the expected schema, the rows that come back, the header; and for every case, that the result is a fixpoint and that a second roundtrip changes nothing |
+| `test/snapshot.test.ts` + `test/cases/snapshot/*.yaml` | 38 chains of small StructureDefinitions over a self-contained model (`test/cases/snapshot-world.yaml`, differentials only): snapshot rows by slice-aware id, and the merged schema from `snapshotSchema()` |
+| `test/integration/roundtrip-packages.test.ts` | the six packages of §1: per package, WHICH definitions do not come back with the same rows / order / as a fixpoint / stable, and how far the rows are apart |
+| `test/integration/snapshot-packages.test.ts` | the same packages against their shipped snapshots: which are not generated, have other rows, another order, a repeated id, a row without min / max |
+
+- **A case that is wrong today is marked** `knownGap: <why>` in its YAML file and must
+  fail. When a fix makes it pass, the test says the mark has to be removed.
+  `SHOW_GAPS=1 bun test ./test/roundtrip.test.ts ./test/snapshot.test.ts` prints what
+  exactly differs in each marked case. The marked cases are the list of open gaps —
+  `grep -n knownGap test/cases/roundtrip test/cases/snapshot -r`.
+- **The package baselines** (`test/integration/baselines/*.json`) describe the converter
+  as it is. A change that moves one, either way, fails the test until the file is
+  regenerated with `UPDATE_BASELINE=1` and committed; the diff of the file names the
+  definitions that were fixed and the ones that were broken. Every number and every list
+  only shrinks when the output gets closer to the source: a lost or an extra row counts
+  every field it carries (`fieldDistance`, `detailDistance`), so restoring a row never
+  reads as "more differences".
+- These baselines and the tables of §2–§3 are two measurements of the same thing by
+  separate code (`test/support/sd-rows.ts` and `scripts/lib/measure.ts`). They agree on
+  rows: 113 lost / 106 extra rows after the roundtrip, 77 missing / 45 extra ids in the
+  snapshots, before this section's fixes.
+
+### 10.2 What was fixed
+
+Each fix has a case that failed before it (`CONVERTER_VERSION` 6 -> 7: the order of
+`elements` in `translate()` output changes for the second fix).
+
+| fix | where | cases unmarked |
+| --- | --- | --- |
+| A profile row that states only `min: 1` leaves an empty element and a name in `required`; the reverse dropped the row, and with it the requirement | `to-structure-definition.ts` | roundtrip "making an element required and nothing else"; snapshot "a child of a complex type made required and nothing else" |
+| An element with no row of its own (`Provenance.target` when only `target.reference` is constrained) was sorted to the end of `elements`; it now takes the place of its first descendant | `index.ts` (`sortElementsByIndex`) | new roundtrip case "a nested element without a row for its parent keeps its place" |
+| A slice row of a snapshot that states no cardinality of its own gets `min 0` and the maximum of the element it slices | `snapshot.ts` (`completeSliceCardinality`) | snapshot "a slice row states its full cardinality" |
+| The type-slice row for a typed variant constrained without children (`valueCoding` + `mustSupport`) came out empty; it now has the type the name implies and the flag | `snapshot.ts` (`rehydrateChoiceSliceMarkers`) | snapshot "a constraint on one typed variant and nothing inside it" |
+| A prohibited extension slot keeps its type in a snapshot | `to-structure-definition.ts` | snapshot "a prohibited extension slot keeps its type" |
+| A definition with a base and an empty differential has the snapshot of its base (it used to throw) | `snapshot.ts` (`ensureDifferential`) | snapshot "a profile with an empty differential has the snapshot of its base" |
+
+### 10.3 Before -> after
+
+Package baselines, totals over the six packages (before = commit `f0a7cb0`):
+
+| roundtrip | before | after |
+| --- | ---: | ---: |
+| rows lost | 113 | 106 |
+| rows the source does not have | 106 | 106 |
+| definitions with other rows | 120 | 118 |
+| definitions with another order of the paired rows | 9 | 9 |
+| definitions that are not a fixpoint | 112 | 107 |
+| definitions a second roundtrip still changes | 11 | 10 |
+| field distance / leaf distance | 4650 / 5164 | 4636 / 5150 |
+
+| snapshot | before | after |
+| --- | ---: | ---: |
+| not generated | 4 | 4 |
+| shipped rows missing (including the 94 rows of the 4 not generated) | 171 | 164 |
+| generated rows the shipped snapshot does not have | 45 | 45 |
+| definitions with other rows | 29 | 28 |
+| definitions with another order of the paired rows | 27 | 27 |
+| definitions with a row without min or max | 99 | 0 |
+| field distance / leaf distance | 32840 / 167500 | 32201 / 166857 |
+
+No number and no list of any package grew. The same change measured by the scripts of
+§1 (`measure-roundtrip.ts`, `measure-snapshot.ts`, default mode): source rows lost
+113 -> 106, schema fixpoint 740 -> 745 of 852; snapshot ids missing 77 -> 70, semantic
+field differences 31511 -> 30914, generated rows without cardinality 190 -> 0.
+
+Marked cases: 36 of 106 when the suites were added (27 roundtrip, 9 snapshot); 30 of
+108 now (26 and 4).
+
+### 10.4 What the marked cases say is still open
+
+Roundtrip (26): fields FHIRSchema does not carry or the reverse does not write —
+`binding.description`, `constraint.xpath` / `source`, `type.profile`,
+`slicing.description`, `short` and documentation of the root row, header metadata
+(`status`, `abstract: false`, `id`, `title`, `date`, `publisher`, `fhirVersion`,
+`experimental`, `context`); rows the reverse adds — the parent of a nested row, the
+extension slot, the sliced element of a re-declared slice; rows it changes —
+`max: '*'` added to `min: 2`, `min: 0` added to a slice that states only `max`, a `type`
+added next to `pattern[x]`, a prohibited row moved to the end of its parent; a type
+slice of a choice comes back as a typed variant; the `.value` row of a primitive type;
+a logical model whose `type` is a url; the first slice of an extension leaking onto the
+slot (Q5).
+
+Snapshot (4): the minimum stated on a typed variant does not reach its type-slice row;
+the slicing stated on a `value[x]` row is not in the snapshot; `min` / `mustSupport` of
+a re-declared slice also land on the sliced element; the constrained child of a
+single-typed choice is written after the other children of the type.
 

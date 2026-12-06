@@ -23,6 +23,7 @@
 //       knownGap: <why>              # the case is wrong today and MUST fail; remove when fixed
 //
 // Every case that produces a snapshot also checks, without being asked:
+//   - every row states min and max (a snapshot row is complete);
 //   - no two rows have the same id;
 //   - the input is returned unchanged apart from `snapshot`;
 //   - a snapshot already present on the input is not read: a bogus one changes nothing.
@@ -102,6 +103,10 @@ async function problemsOf(t: SnapshotCase): Promise<string | null> {
       'subset',
     );
     if (rowProblem) problems.push(`snapshot rows:\n${rowProblem}`);
+  }
+  const incomplete = rows.filter(([, f]) => f.min === undefined || f.max === undefined);
+  if (incomplete.length > 0) {
+    problems.push(`rows without min or max: ${incomplete.map(([id]) => id).join(', ')}`);
   }
   const unwanted = (t.absent ?? []).filter((id) => ids.includes(id));
   if (unwanted.length > 0) problems.push(`rows that must not be there: ${unwanted.join(', ')}`);

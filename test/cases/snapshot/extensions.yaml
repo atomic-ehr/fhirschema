@@ -27,7 +27,6 @@ tests:
       - Extension.value[x]: { min: 1, max: '1', type: [{ code: boolean }] }
 
   - desc: a prohibited extension slot keeps its type
-    knownGap: the Extension.extension row loses its type when it is prohibited
     of: http://test/ext/flag
     definitions: [*flag]
     rows:

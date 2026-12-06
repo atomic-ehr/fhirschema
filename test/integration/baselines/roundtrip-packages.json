@@ -137,10 +137,7 @@
       "valueset-otherName",
       "valueset-usage"
     ],
-    "notStable": [
-      "clinicaldocument",
-      "cqf-questionnaire"
-    ]
+    "notStable": ["clinicaldocument", "cqf-questionnaire"]
   },
   "hl7.fhir.us.core@8.0.0-ballot": {
     "definitions": 67,
@@ -180,9 +177,7 @@
       "us-core-smokingstatus",
       "us-core-tribal-affiliation"
     ],
-    "notStable": [
-      "us-core-smokingstatus"
-    ]
+    "notStable": ["us-core-smokingstatus"]
   },
   "hl7.fhir.us.core@6.1.0": {
     "definitions": 59,
@@ -215,13 +210,12 @@
   },
   "hl7.fhir.us.mcode@4.0.0": {
     "definitions": 53,
-    "lostRows": 43,
+    "lostRows": 42,
     "extraRows": 14,
-    "fieldDistance": 404,
-    "detailDistance": 432,
+    "fieldDistance": 402,
+    "detailDistance": 430,
     "rowsDiffer": [
       "mcode-ALL-risk-assessment",
-      "mcode-body-structure-identifier",
       "mcode-cancer-patient",
       "mcode-cancer-related-medication-administration",
       "mcode-cancer-related-surgical-procedure",
@@ -246,7 +240,6 @@
     ],
     "orderDiffers": [],
     "notFixpoint": [
-      "mcode-body-structure-identifier",
       "mcode-cancer-disease-status",
       "mcode-cancer-patient",
       "mcode-cancer-related-medication-administration",
@@ -281,60 +274,45 @@
   },
   "hl7.fhir.us.davinci-hrex@1.1.0": {
     "definitions": 14,
-    "lostRows": 14,
+    "lostRows": 10,
     "extraRows": 13,
-    "fieldDistance": 169,
-    "detailDistance": 183,
+    "fieldDistance": 161,
+    "detailDistance": 175,
     "rowsDiffer": [
       "HRexWellknownDefinition",
       "hrex-organization",
       "hrex-parameters-member-match-out",
       "hrex-practitionerrole",
       "hrex-provenance",
-      "hrex-reference-id",
       "hrex-reference-rest"
     ],
-    "orderDiffers": [
-      "hrex-task-data-request"
-    ],
+    "orderDiffers": ["hrex-task-data-request"],
     "notFixpoint": [
       "HRexWellknownDefinition",
       "hrex-organization",
       "hrex-parameters-member-match-out",
-      "hrex-patient-demographics",
-      "hrex-practitionerrole",
-      "hrex-provenance",
-      "hrex-reference-id",
-      "hrex-reference-rest"
+      "hrex-patient-demographics"
     ],
-    "notStable": [
-      "HRexWellknownDefinition",
-      "hrex-parameters-member-match-out",
-      "hrex-provenance"
-    ]
+    "notStable": ["HRexWellknownDefinition", "hrex-parameters-member-match-out"]
   },
   "hl7.fhir.us.davinci-cdex@2.1.0": {
     "definitions": 8,
-    "lostRows": 2,
+    "lostRows": 0,
     "extraRows": 6,
-    "fieldDistance": 87,
-    "detailDistance": 83,
+    "fieldDistance": 83,
+    "detailDistance": 79,
     "rowsDiffer": [
       "cdex-sdc-questionnaireresponse",
       "cdex-task-attachment-request",
       "cdex-task-data-request"
     ],
-    "orderDiffers": [
-      "cdex-task-data-request"
-    ],
+    "orderDiffers": ["cdex-task-data-request"],
     "notFixpoint": [
       "cdex-parameters-submit-attachment",
       "cdex-sdc-questionnaireresponse",
       "cdex-task-attachment-request",
       "cdex-task-data-request"
     ],
-    "notStable": [
-      "cdex-sdc-questionnaireresponse"
-    ]
+    "notStable": ["cdex-sdc-questionnaireresponse"]
   }
 }

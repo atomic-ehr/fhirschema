@@ -40,7 +40,6 @@ tests:
       required: [gender, identifier]
 
   - desc: making an element required and nothing else
-    knownGap: a row that states only min is lost, and with it the requirement
     sd:
       differential:
         element:
@@ -281,3 +280,18 @@ tests:
           - { path: Patient.identifier, mustSupport: true }
           - { path: Patient.birthDate, mustSupport: true }
           - { path: Patient.active, mustSupport: true }
+
+  - desc: a nested element without a row for its parent keeps its place among the rows
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - { path: Patient.active, mustSupport: true }
+          - { path: Patient.contact.name, min: 1 }
+          - { path: Patient.birthDate, mustSupport: true }
+    back:
+      - Patient: { min: 0, max: '*' }
+      - Patient.active: { mustSupport: true }
+      - Patient.contact: {}
+      - Patient.contact.name: { min: 1 }
+      - Patient.birthDate: { mustSupport: true }

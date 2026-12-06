@@ -38,7 +38,6 @@ tests:
       - Thing.tag.display: { min: 0, max: '1', type: [{ code: string }] }
 
   - desc: a child of a complex type made required and nothing else
-    knownGap: a row that states only min is lost — the child stays optional and the type is not expanded
     of: http://test/P
     definitions:
       - resourceType: StructureDefinition
