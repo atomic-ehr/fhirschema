@@ -214,7 +214,12 @@
             "strength": "preferred",
             "valueSet": "http://hl7.org/fhir/ValueSet/languages",
             "description": "A human language.",
-            "maxValueSet": "http://hl7.org/fhir/ValueSet/all-languages",
+            "additional": [
+              {
+                "purpose": "maximum",
+                "valueSet": "http://hl7.org/fhir/ValueSet/all-languages"
+              }
+            ],
             "bindingName": "Language",
             "isCommonBinding": true
           },

@@ -16,6 +16,11 @@ interface ReverseConversionOptions {
   // schema says nothing about what it does not constrain, and its rows state only the
   // cardinality the profile stated.
   completeCardinality?: boolean;
+  // The FHIR version to write (`4.0.1`, `5.0.0`, `6.0.0-ballot4`). The schema is the
+  // same for every version; an ElementDefinition is not: additional bindings are a
+  // native field from R5 on and extensions before. Default: `fhirVersion` kept by mode
+  // `all`, else the R4 way, which is valid in every version.
+  fhirVersion?: string;
 }
 
 const TYPE_TO_SUFFIX: Record<string, string> = {
@@ -431,6 +436,7 @@ function buildBaseElement(
   rootType: string,
   rootUrl: string,
   definition = false,
+  fhirVersion?: string,
 ): StructureDefinitionElement {
   const element: StructureDefinitionElement = {
     path,
@@ -448,7 +454,7 @@ function buildBaseElement(
   }
 
   if (source.binding) {
-    const binding = buildBinding(source.binding);
+    const binding = buildBinding(source.binding, fhirVersion);
     if (binding) {
       element.binding = binding;
     }
@@ -634,6 +640,7 @@ function addElementTree(
         rootType,
         rootUrl,
         options.completeCardinality,
+        options.fhirVersion,
       );
       if (declaredChoices.length > 0) {
         // The type entry of a variant carries its target profiles (`refers`): take it
@@ -658,7 +665,7 @@ function addElementTree(
         BINDABLE_TYPES.has(String(elementMap[choiceName]?.type ?? '')),
       );
       const variantBindings = bindable.map((choiceName) =>
-        JSON.stringify(buildBinding(elementMap[choiceName]?.binding)),
+        JSON.stringify(buildBinding(elementMap[choiceName]?.binding, options.fhirVersion)),
       );
       if (
         choiceElement.binding === undefined &&
@@ -666,7 +673,7 @@ function addElementTree(
         variantBindings[0] !== undefined &&
         variantBindings.every((b) => b === variantBindings[0])
       ) {
-        choiceElement.binding = buildBinding(elementMap[bindable[0]].binding);
+        choiceElement.binding = buildBinding(elementMap[bindable[0]].binding, options.fhirVersion);
       }
       elements.push(choiceElement);
 
@@ -700,6 +707,8 @@ function addElementTree(
           false,
           rootType,
           rootUrl,
+          false,
+          options.fhirVersion,
         );
         variantElement.type = buildType(choiceVariant) || variantElement.type;
         const shouldEmitVariant =
@@ -760,6 +769,7 @@ function addElementTree(
               rootType,
               rootUrl,
               options.completeCardinality,
+              options.fhirVersion,
             );
 
       if (child.slicing) {
@@ -787,7 +797,15 @@ function addElementTree(
           };
 
           const schema = sliceNode.schema || sliceNode;
-          const sliceElement = buildBaseElement(elementPath, schema, false, rootType, rootUrl);
+          const sliceElement = buildBaseElement(
+            elementPath,
+            schema,
+            false,
+            rootType,
+            rootUrl,
+            false,
+            options.fhirVersion,
+          );
           sliceElement.sliceName = sliceName;
 
           // A slice constrains the sliced element, so it carries the same FHIR type.
@@ -879,6 +897,7 @@ export function toStructureDefinition(
       {
         ...options,
         completeCardinality: options?.completeCardinality ?? schema.derivation !== 'constraint',
+        fhirVersion: options?.fhirVersion ?? (schema.fhir?.fhirVersion as string | undefined),
       },
       schema.excluded,
     );

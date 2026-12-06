@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 12. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 13. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -22,7 +22,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 12)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 13)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -42,7 +42,8 @@ the package.
 | 9 | a `slicing` row with no slice in the same differential | dropped | the block is kept (`discriminator`, `rules`), except on an extension slot |
 | 10 | a slice row with no row for the element it slices (`Patient.extension:race`, `Observation.category:us-core`) | what the row states — `max`, `url`, `type`, `pattern`, `mustSupport` — was also written onto the element itself | only into the slice; the element entry is empty |
 | 11 | a slice whose discriminating value is under a required slice of an element on the discriminator path (R4 `bp`) | `match: {}` | the value of that inner slice: `match: { code: { coding: { code: "8480-6", system: "http://loinc.org" } } }` |
-| 12 | `binding` | `{ strength, valueSet, bindingName }`; `description` and every extension but the name dropped | the whole binding: `description`, `isCommonBinding`, `maxValueSet`, `minValueSet` as fields, R5 `additional` as written, any other extension under `extension` |
+| 12 | `binding` | `{ strength, valueSet, bindingName }`; `description` and every extension but the name dropped | the whole binding: `description`, `isCommonBinding` as fields, R5 `additional` as written, any other extension under `extension` |
+| 13 | further value sets of a binding in R4 / R4B (`maxValueSet`, `minValueSet`, tools `additional-binding`) | (12: fields `maxValueSet`, `minValueSet`; the tools extension under `extension`) | entries of `additional`, the R6 shape: `{ purpose: 'maximum', valueSet }`, `{ purpose: 'minimum', valueSet }`, `{ key, purpose, valueSet, documentation, … }` |
 | 12 | the root row (`Patient`) | only its invariants reached the schema | its `short` is at the top of the schema (and `definition`, `comment` in mode `all`) |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
@@ -148,6 +149,12 @@ Version 11 and the validator change that came with it remove the last of this ki
   other documentation fields are still under `fhir`.
 
 ### Added: converter
+
+- `toStructureDefinition(schema, { fhirVersion })` — which FHIR version to write. Today it
+  decides one thing: additional bindings are the native `binding.additional` from R5 on
+  and extensions before (`maxValueSet`, `minValueSet`, tools `additional-binding`).
+  Default: the `fhirVersion` kept by mode `all`, else the R4 way. `generateSnapshot()`
+  takes the version from the definition it is given.
 
 - `snapshotSchema(schema, { resolve })` — a FHIRSchema merged with its base chain.
 - `mergeFHIRSchema(base, overlay, options?)`, `mergeFHIRSchemaChain(schemas, options?)`,

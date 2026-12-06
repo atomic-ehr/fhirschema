@@ -105,7 +105,9 @@ function measure(
     let output: StructureDefinitionElement[];
     try {
       const schema = translate(sd, context);
-      const back = toStructureDefinition(schema);
+      const back = toStructureDefinition(schema, {
+        fhirVersion: (sd as { fhirVersion?: string }).fhirVersion,
+      });
       output = back.differential?.element ?? [];
       const again = translate(back, context);
       if (deepEqual(stripIndex(schema), stripIndex(again))) totals.schemaFixpoint += 1;

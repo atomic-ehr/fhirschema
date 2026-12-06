@@ -12,8 +12,9 @@ here is estimated. Sections marked **not measured** say so.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
   `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §15 (the type as a
   base, in the snapshot generator), §16 (modes `minimal` / `all`, the whole binding —
-  version 12; it also says what `SD → schema → SD` still loses), §10.4 (what is still
-  wrong). `preserveSource` in the sections above is the old name of mode `all`
+  version 12; it also says what `SD → schema → SD` still loses), §17 (one binding shape
+  for every FHIR version, `fhirVersion` on the way back — version 13), §10.4 (what is
+  still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1480,9 +1481,10 @@ first step.
 
 **Binding** (`src/converter/binding.ts`). The schema had `strength`, `valueSet` and the
 name; `description` and every other extension were dropped. Now nothing is: native fields
-are copied (`description`, R5 `additional`), four extensions become fields — `bindingName`,
-`isCommonBinding`, `maxValueSet`, `minValueSet` — and any other extension stays under
-`binding.extension` as written (R4 `additional-binding`, the build tools' `definition`).
+are copied (`description`, R5 `additional`), two extensions become fields — `bindingName`,
+`isCommonBinding` — and any other extension stays under `binding.extension` as written
+(the build tools' `definition`). Further value sets (`maxValueSet`, `minValueSet`, R4
+`additional-binding`): §17.
 Fields are written in the order of the source and read back in that order, so the
 extensions come back in their original order.
 
@@ -1548,4 +1550,75 @@ Tests: `test/unit/binding.test.ts` (17); the two `preserve-source-*` test files 
 `mode-all-element` / `mode-all-header`; roundtrip cases for a binding with a description
 and for `short` on the root row are no longer known gaps. Checked by mutation: undoing each
 of twelve parts of the change fails a test.
+
+## 17. Change: one binding shape for every FHIR version (`CONVERTER_VERSION = 13`)
+
+A further value set of a binding is written differently in each FHIR version:
+
+| | R4, R4B | R5 | R6 |
+| --- | --- | --- | --- |
+| maximum | extension `elementdefinition-maxValueSet` | `additional { purpose: maximum }` | same |
+| minimum | extension `elementdefinition-minValueSet` | `additional { purpose: minimum }` | same |
+| any other purpose | tools extension `additional-binding` (parts `purpose`, `valueSet`, `documentation`, `usage`, `any`, `key`) | `additional { purpose, valueSet, documentation, shortDoco, usage, any }` | the same plus `key` |
+
+Counted in the cached base definitions (snapshots): `maxValueSet` on 162 elements of R4
+and 158 of R4B, 0 of R5 and R6; `additional` with `maximum` 0 / 0 / 4 / 4. (Most R4
+elements with a maximum were rewritten rather than moved: `Account.language` is
+`preferred languages` + max `all-languages` in R4 and `required all-languages` +
+`starter: languages` in R5. Seen on four `language` elements; the rest not examined.)
+
+The schema now has **one** shape, R6's: `binding.additional: [{ key?, purpose, valueSet,
+documentation?, shortDoco?, usage?, any? }]`. translate() turns the R4 extensions into
+entries; an extension written in a way an entry cannot hold (an unknown part, an `id`,
+another value type) is left under `binding.extension` as it is. So an R4 and an R6
+definition that say the same give the same schema binding.
+
+The way back needs the version: `toStructureDefinition(schema, { fhirVersion })`. From 5
+on `additional` is written natively; before, as extensions — a bare maximum / minimum as
+the HL7 extension, anything else as the tools extension. With no version given, the
+`fhirVersion` kept by mode `all` is used, else the R4 way, which every version accepts.
+`generateSnapshot()` passes the version of the definition it is given.
+
+Measured, bindings of non-root elements that come back equal, with the version passed /
+without:
+
+| package | bindings | with version | without |
+| --- | ---: | ---: | ---: |
+| r4.core 4.0.1 | 1130 | 1129 | 1129 |
+| r4b.core 4.3.0 | 1294 | 1292 | 1292 |
+| us.core 8.0.0-ballot | 114 | 112 | 112 |
+| r5.core 5.0.0 | 1491 | 1491 | 1465 |
+| r6.core 6.0.0-ballot4 | 1390 | 1387 | 1359 |
+
+The ones that do not come back are bindings on rows that are lost as a whole (a
+`value[x]` row without types, a `value[x]:valueQuantity` slice row) — not this change.
+Package baselines: unchanged.
+
+**From chat.fhir.org** (statements of people, not the specification; local mirror):
+
+- `binding.additional.key` exists from R6 ballot 3; R5 to R6 ballot 2 have `additional`
+  without a key; R4 needs an extension (Chris Moesel, #shorthand, 2025-08-01). The cached
+  R6 ballot4 `ElementDefinition` has the element: "Unique identifier so additional
+  bindings to be matched across profiles". None of the 33 additional bindings of R6
+  ballot4 core states a key.
+- The tools `additional-binding` extension is the one to use in R4; it was not moved to
+  the extensions pack and replaces the cross-version extension (Grahame Grieve,
+  #IG creation, 2025-10-06). Its `key` part is `valueId` (seen in an R4 profile quoted in
+  #tooling, 2026-07-20). The cross-version extension
+  (`…/5.0/StructureDefinition/extension-ElementDefinition.binding.additional`) is not
+  turned into an entry here; it is in none of the 17 cached packages.
+- `elementdefinition-maxValueSet` is deprecated from version 5.2.0 of the extensions pack
+  (#IG creation, 2025-02).
+- **Inheritance of additional bindings goes by key**: "Additional binding has a 'key'. If
+  you're constraining a binding, leave the key the same and your binding will override the
+  one there. … Beyond that, all bindings continue to apply", and an inherited one cannot
+  be removed (Lloyd McKenzie, #IG creation, 2026-03-12).
+
+The last point is **not implemented**: the merge still replaces a binding whole (§16), so a
+profile that restates a binding drops the additional bindings of its base. Merging
+`additional` by key would follow the statement above; there is nothing to measure it on —
+no profile in the cached packages restates a binding whose base has `additional`.
+
+Tests: `test/unit/binding.test.ts` (25). Checked by mutation: undoing each of eleven
+parts of the change fails a test.
 

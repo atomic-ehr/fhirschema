@@ -194,7 +194,7 @@ function translate(sd):
 | `type[0].targetProfile` | `refers: [canonical, ...]` | Reference targets |
 | `pattern[X]` | `pattern: { type: 'X', value }` | type prefix dropped |
 | `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
-| `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, maxValueSet?, minValueSet?, additional?, extension? }` | the whole binding, in both modes: native fields as they are, the four known extensions as fields, any other extension under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9) |
+| `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, additional?, extension? }` | the whole binding, in both modes, in the R6 shape whatever the FHIR version of the source: every further value set is an entry of `additional` — R4 `maxValueSet` is `{ purpose: 'maximum' }`, `minValueSet` is `{ purpose: 'minimum' }`, the tools `additional-binding` extension is an entry with the same fields. Any other extension stays under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9) |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
 | `contentReference: "#X.y"` | `elementReference: ["X","elements","y"]` | |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
@@ -293,7 +293,7 @@ validator) hold. Each has its own reference; this section only says what exists.
 
 | function | what it does | reference |
 | --- | --- | --- |
-| `toStructureDefinition(schema, options?)` | FHIRSchema → `StructureDefinition` with a differential. A profile row gets back only the cardinality the profile stated; `completeCardinality` writes `min` and `max` on every row | [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md) |
+| `toStructureDefinition(schema, options?)` | FHIRSchema → `StructureDefinition` with a differential. A profile row gets back only the cardinality the profile stated; `completeCardinality` writes `min` and `max` on every row. `fhirVersion` says which FHIR version to write: the schema is one for all versions, an ElementDefinition is not (additional bindings are a native field from R5 on, extensions before; default — the R4 way) | [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md) |
 | `mergeFHIRSchema`, `mergeFHIRSchemaChain`, `resolveFHIRSchemaChain`, `snapshotSchema(schema, { resolve })` | a schema merged with its base chain: every element of the chain with the profile's constraints on top. A pure merge — types stay references | [docs/snapshoting.md](docs/snapshoting.md) |
 | `generateSnapshot(sd, { resolver })` | `StructureDefinition.snapshot` from differentials: translate the chain, merge, reverse, expand data types. Never reads the input's own `snapshot` | [docs/snapshoting.md](docs/snapshoting.md) |
 
@@ -390,8 +390,11 @@ interface FHIRSchemaElement {
   fixed?: { type: string; value: unknown }     // fixed[X]: exact match
   binding?: { strength: 'required'|'extensible'|'preferred'|'example'
               valueSet?: string; description?: string; bindingName?: string
-              isCommonBinding?: boolean; maxValueSet?: string; minValueSet?: string
-              additional?: object[]      // R5+ additional bindings, as written
+              isCommonBinding?: boolean
+              // further value sets, R6 shape for every FHIR version
+              additional?: { key?: string; purpose: string; valueSet: string
+                             documentation?: string; shortDoco?: string
+                             usage?: object[]; any?: boolean }[]
               extension?: object[] }     // extensions with no field of their own
 
   // documentation: `short` always, the rest in mode `all`

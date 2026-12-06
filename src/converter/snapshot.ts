@@ -785,6 +785,7 @@ export async function generateSnapshot(
     status: structureDefinition.status,
     emitChoiceVariants: 'strict',
     completeCardinality: true,
+    fhirVersion: (structureDefinition as { fhirVersion?: string }).fhirVersion,
   });
   const generatedElements = asStructureDefinition.differential?.element || [
     { path: structureDefinition.type },

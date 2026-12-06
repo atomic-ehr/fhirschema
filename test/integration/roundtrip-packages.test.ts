@@ -60,7 +60,7 @@ describe('SD → FHIRSchema → SD on packages', () => {
           const name = names.get(sd) as string;
           try {
             const schema = translate(sd);
-            const back = toStructureDefinition(schema);
+            const back = toStructureDefinition(schema, { fhirVersion: sd.fhirVersion });
             const again = translate(back);
 
             const source = toIdRows(sd.differential?.element ?? [], DOCUMENTATION);
@@ -75,7 +75,10 @@ describe('SD → FHIRSchema → SD on packages', () => {
             detailDistance += apart.details;
 
             if (!same(withoutIndex(schema), withoutIndex(again))) notFixpoint.push(name);
-            const second = toIdRows(toStructureDefinition(again).differential?.element ?? []);
+            const second = toIdRows(
+              toStructureDefinition(again, { fhirVersion: sd.fhirVersion }).differential?.element ??
+                [],
+            );
             if (!same(toIdRows(back.differential?.element ?? []), second)) notStable.push(name);
           } catch (error) {
             threw.push(`${name}: ${(error as Error).message}`);

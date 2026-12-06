@@ -436,17 +436,25 @@ export type FHIRSchemaElement = {
   // Mode `all`: the element's documentation. (`short` is kept in both modes.)
   definition?: string;
   comment?: string;
-  // The whole ElementDefinition.binding, in both modes (src/converter/binding.ts): the
-  // native fields as they are, the known extensions as fields, the rest in `extension`.
+  // The whole ElementDefinition.binding, in both modes, in the R6 shape whatever the
+  // version of the source (src/converter/binding.ts): R4 `maxValueSet` / `minValueSet` /
+  // `additional-binding` extensions are entries of `additional`.
   binding?: {
     strength: string;
     valueSet?: string;
     description?: string;
     bindingName?: string;
     isCommonBinding?: boolean;
-    maxValueSet?: string;
-    minValueSet?: string;
-    additional?: Array<Record<string, unknown>>;
+    additional?: Array<{
+      key?: string;
+      purpose: string; // maximum | minimum | required | extensible | current | preferred | ui | starter | …
+      valueSet: string;
+      documentation?: string;
+      shortDoco?: string;
+      usage?: unknown[];
+      any?: boolean;
+      [field: string]: unknown;
+    }>;
     extension?: StructureDefinitionExtension[];
   };
   pattern?: {

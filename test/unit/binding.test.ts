@@ -2,8 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
 import { mergeFHIRSchema, toStructureDefinition, translate } from '../../src/index';
 
-// The whole ElementDefinition.binding is in the schema, in both modes: native fields as
-// they are, the known extensions as fields, any other extension under `extension`.
+// The whole ElementDefinition.binding is in the schema, in both modes, in the R6 shape:
+// native fields as they are, `bindingName` / `isCommonBinding` as fields, every further
+// value set as an entry of `additional`, any other extension under `extension`.
 // Inheritance is as in published snapshots: a binding a profile states replaces the
 // binding of its base; only a missing value set is taken from the base.
 
@@ -52,7 +53,7 @@ describe('binding: everything the element states is in the schema', () => {
       strength: 'preferred',
       valueSet: 'http://test/vs/languages',
       description: 'A human language.',
-      maxValueSet: 'http://test/vs/all-languages',
+      additional: [{ purpose: 'maximum', valueSet: 'http://test/vs/all-languages' }],
       bindingName: 'Language',
       isCommonBinding: true,
     });
@@ -60,42 +61,6 @@ describe('binding: everything the element states is in the schema', () => {
 
   it('the same in both modes', () => {
     expect(bindingOf(sd(full), 'all')).toEqual(bindingOf(sd(full), 'minimal'));
-  });
-
-  it('minValueSet', () => {
-    const binding = {
-      strength: 'required',
-      valueSet: 'http://test/vs/a',
-      extension: [{ url: `${E}minValueSet`, valueCanonical: 'http://test/vs/min' }],
-    };
-    expect(bindingOf(sd(binding))?.minValueSet).toBe('http://test/vs/min');
-  });
-
-  it('R5 additional bindings are kept as written', () => {
-    const additional = [
-      { purpose: 'maximum', valueSet: 'http://test/vs/max' },
-      { purpose: 'starter', valueSet: 'http://test/vs/s', documentation: 'A start.' },
-    ];
-    const binding = { strength: 'extensible', valueSet: 'http://test/vs/a', additional };
-    expect(bindingOf(sd(binding))?.additional).toEqual(additional);
-    expect(back(sd(binding))).toEqual(binding);
-  });
-
-  it('an extension without a field of its own stays under `extension` (R4 additional-binding)', () => {
-    const additional = {
-      url: ADDITIONAL,
-      extension: [
-        { url: 'purpose', valueCode: 'current' },
-        { url: 'valueSet', valueCanonical: 'http://test/vs/current' },
-      ],
-    };
-    const binding = {
-      strength: 'preferred',
-      valueSet: 'http://test/vs/a',
-      extension: [additional],
-    };
-    expect(bindingOf(sd(binding))?.extension).toEqual([additional]);
-    expect(back(sd(binding))).toEqual(binding);
   });
 
   it('a known extension written another way is not turned into a field', () => {
@@ -107,6 +72,184 @@ describe('binding: everything the element states is in the schema', () => {
       extension: [odd],
     });
     expect(back(sd(binding))).toEqual(binding);
+  });
+
+  it('an extension the schema has no place for stays under `extension`', () => {
+    const other = { url: 'http://test/ext/note', valueString: 'n' };
+    const binding = { strength: 'required', valueSet: 'http://test/vs/a', extension: [other] };
+    expect(bindingOf(sd(binding))?.extension).toEqual([other]);
+    expect(back(sd(binding))).toEqual(binding);
+  });
+});
+
+// The schema has the R6 shape whatever the version of the source: every further value
+// set is an entry of `additional`. R4 writes the same thing as extensions.
+describe('binding: additional bindings are in the R6 shape', () => {
+  const r4 = (extension: unknown[]) => ({
+    strength: 'extensible',
+    valueSet: 'http://test/vs/a',
+    extension,
+  });
+  const toolsExtension = {
+    url: ADDITIONAL,
+    extension: [
+      { url: 'key', valueId: 'k1' },
+      { url: 'purpose', valueCode: 'current' },
+      { url: 'valueSet', valueCanonical: 'http://test/vs/current' },
+      { url: 'documentation', valueMarkdown: 'Use this one.' },
+      { url: 'usage', valueUsageContext: { code: { code: 'a' } } },
+      { url: 'usage', valueUsageContext: { code: { code: 'b' } } },
+      { url: 'any', valueBoolean: true },
+    ],
+  };
+
+  it('R4 maxValueSet is `maximum`, minValueSet is `minimum`', () => {
+    const binding = r4([
+      { url: `${E}maxValueSet`, valueCanonical: 'http://test/vs/max' },
+      { url: `${E}minValueSet`, valueCanonical: 'http://test/vs/min' },
+    ]);
+    expect(bindingOf(sd(binding))).toEqual({
+      strength: 'extensible',
+      valueSet: 'http://test/vs/a',
+      additional: [
+        { purpose: 'maximum', valueSet: 'http://test/vs/max' },
+        { purpose: 'minimum', valueSet: 'http://test/vs/min' },
+      ],
+    });
+  });
+
+  it('the R4 additional-binding extension is an entry with the same fields', () => {
+    expect(bindingOf(sd(r4([toolsExtension])))?.additional).toEqual([
+      {
+        key: 'k1',
+        purpose: 'current',
+        valueSet: 'http://test/vs/current',
+        documentation: 'Use this one.',
+        usage: [{ code: { code: 'a' } }, { code: { code: 'b' } }],
+        any: true,
+      },
+    ]);
+  });
+
+  it('R5 / R6 `additional` is taken as written', () => {
+    const additional = [
+      { purpose: 'maximum', valueSet: 'http://test/vs/max' },
+      { key: 's1', purpose: 'starter', valueSet: 'http://test/vs/s', documentation: 'A start.' },
+    ];
+    const binding = { strength: 'extensible', valueSet: 'http://test/vs/a', additional };
+    expect(bindingOf(sd(binding, { fhirVersion: '6.0.0-ballot4' }))?.additional).toEqual(
+      additional,
+    );
+  });
+
+  it('R4 and R6 sources that say the same give the same schema binding', () => {
+    const fromR4 = r4([{ url: `${E}maxValueSet`, valueCanonical: 'http://test/vs/max' }]);
+    const fromR6 = {
+      strength: 'extensible',
+      valueSet: 'http://test/vs/a',
+      additional: [{ purpose: 'maximum', valueSet: 'http://test/vs/max' }],
+    };
+    expect(bindingOf(sd(fromR4))).toEqual(bindingOf(sd(fromR6)));
+  });
+
+  it('an additional-binding extension with a part the entry cannot hold stays an extension', () => {
+    const odd = {
+      url: ADDITIONAL,
+      extension: [
+        { url: 'purpose', valueCode: 'current' },
+        { url: 'valueSet', valueCanonical: 'http://test/vs/c' },
+        { url: 'somethingElse', valueString: 'x' },
+      ],
+    };
+    const binding = r4([odd]);
+    expect(bindingOf(sd(binding))?.additional).toBeUndefined();
+    expect(bindingOf(sd(binding))?.extension).toEqual([odd]);
+    expect(back(sd(binding))).toEqual(binding);
+  });
+});
+
+// The schema is one for every FHIR version; an ElementDefinition is not. The version to
+// write is an option of toStructureDefinition (and comes from the definition itself in
+// generateSnapshot).
+describe('binding: written back for a FHIR version', () => {
+  const schemaBinding = {
+    strength: 'extensible',
+    valueSet: 'http://test/vs/a',
+    additional: [
+      { purpose: 'maximum', valueSet: 'http://test/vs/max' },
+      { purpose: 'minimum', valueSet: 'http://test/vs/min' },
+      { key: 'k1', purpose: 'current', valueSet: 'http://test/vs/c', documentation: 'Doc.' },
+    ],
+  };
+  const schema = { ...translate(sd(undefined)), elements: { code: { binding: schemaBinding } } };
+  const written = (fhirVersion?: string) =>
+    toStructureDefinition(schema, { fhirVersion }).differential?.element.find(
+      (e) => e.path === 'T.code',
+    )?.binding;
+  const asExtensions = {
+    strength: 'extensible',
+    valueSet: 'http://test/vs/a',
+    extension: [
+      { url: `${E}maxValueSet`, valueCanonical: 'http://test/vs/max' },
+      { url: `${E}minValueSet`, valueCanonical: 'http://test/vs/min' },
+      {
+        url: ADDITIONAL,
+        extension: [
+          { url: 'key', valueId: 'k1' },
+          { url: 'purpose', valueCode: 'current' },
+          { url: 'valueSet', valueCanonical: 'http://test/vs/c' },
+          { url: 'documentation', valueMarkdown: 'Doc.' },
+        ],
+      },
+    ],
+  };
+
+  it('R4 and R4B: extensions', () => {
+    expect(written('4.0.1')).toEqual(asExtensions);
+    expect(written('4.3.0')).toEqual(asExtensions);
+  });
+
+  it('R5 and R6: the native `additional`', () => {
+    expect(written('5.0.0')).toEqual(schemaBinding);
+    expect(written('6.0.0-ballot4')).toEqual(schemaBinding);
+  });
+
+  it('R4: a maximum that says more than its value set is not the bare maxValueSet', () => {
+    const withKey = {
+      ...schema,
+      elements: {
+        code: {
+          binding: {
+            strength: 'extensible',
+            additional: [{ key: 'm1', purpose: 'maximum', valueSet: 'http://test/vs/max' }],
+          },
+        },
+      },
+    };
+    const binding = toStructureDefinition(withKey, { fhirVersion: '4.0.1' }).differential
+      ?.element[1]?.binding;
+    expect(binding?.extension).toEqual([
+      {
+        url: ADDITIONAL,
+        extension: [
+          { url: 'key', valueId: 'm1' },
+          { url: 'purpose', valueCode: 'maximum' },
+          { url: 'valueSet', valueCanonical: 'http://test/vs/max' },
+        ],
+      },
+    ]);
+  });
+
+  it('no version given: the R4 way, which every version accepts', () => {
+    expect(written()).toEqual(asExtensions);
+  });
+
+  it('mode `all` remembers the version of the source', () => {
+    const r6 = sd(schemaBinding, { fhirVersion: '6.0.0-ballot4' });
+    const row = toStructureDefinition(translate(r6, { mode: 'all' })).differential?.element.find(
+      (e) => e.path === 'T.code',
+    );
+    expect(row?.binding).toEqual(schemaBinding);
   });
 });
 
