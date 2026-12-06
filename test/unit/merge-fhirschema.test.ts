@@ -70,3 +70,52 @@ describe('merge: required/excluded arrays are unioned, not replaced', () => {
     expect(new Set(merged.excluded)).toEqual(new Set(['a', 'b']));
   });
 });
+
+// Constraints are keyed invariants. A derived layer adds keys or overrides one key; it
+// never withdraws the invariants it inherits.
+describe('merge: constraint maps are merged by key', () => {
+  const inv = (human: string) => ({ expression: 'true', human, severity: 'error' });
+
+  it('keeps inherited keys at the root when the overlay declares its own', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { constraint: { 'dom-2': inv('dom-2'), 'dom-3': inv('dom-3') } } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const overlay = { constraint: { 'us-core-6': inv('us-core-6') } } as any;
+
+    const merged = mergeFHIRSchema(base, overlay) as { constraint?: Record<string, unknown> };
+    expect(Object.keys(merged.constraint ?? {})).toEqual(['dom-2', 'dom-3', 'us-core-6']);
+  });
+
+  it('keeps inherited keys on a nested element', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { elements: { name: { constraint: { 'ele-1': inv('ele-1') } } } } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const overlay = { elements: { name: { constraint: { 'p-1': inv('p-1') } } } } as any;
+
+    const merged = mergeFHIRSchema(base, overlay) as {
+      elements?: { name?: { constraint?: Record<string, unknown> } };
+    };
+    expect(Object.keys(merged.elements?.name?.constraint ?? {})).toEqual(['ele-1', 'p-1']);
+  });
+
+  it('the overlay wins for a key both layers declare', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { constraint: { 'k-1': inv('base'), 'k-2': inv('base') } } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const overlay = { constraint: { 'k-1': inv('overlay') } } as any;
+
+    const merged = mergeFHIRSchema(base, overlay) as {
+      constraint?: Record<string, { human: string }>;
+    };
+    expect(merged.constraint?.['k-1'].human).toBe('overlay');
+    expect(merged.constraint?.['k-2'].human).toBe('base');
+  });
+
+  it('does not modify the base constraint map', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { constraint: { 'dom-2': inv('dom-2') } } as any;
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    mergeFHIRSchema(base, { constraint: { 'x-1': inv('x-1') } } as any);
+    expect(Object.keys(base.constraint)).toEqual(['dom-2']);
+  });
+});

@@ -13,7 +13,7 @@ type FHIRSchemaNode = Pick<FHIRSchemaElement, 'elements' | 'slicing' | 'required
 // Overlay-merge two FHIRSchema nodes: a `base` and an `overlay` that constrains it.
 // This is the "smart merge" at the heart of snapshot generation — folding a
 // base→leaf profile chain into one effective schema. Overlay scalar fields win;
-// `elements` and `slicing.slices` merge recursively.
+// `elements` and `slicing.slices` merge recursively, `constraint` merges by key.
 export const mergeFHIRSchema = (
   base?: FHIRSchemaNode,
   overlay?: FHIRSchemaNode,
@@ -39,11 +39,19 @@ export const mergeFHIRSchema = (
   const elements = deepMerge(base.elements, overlay.elements);
   const slices = deepMerge(base.slicing?.slices, overlay.slicing?.slices);
 
+  // Constraints are keyed invariants: a derived layer adds or overrides single keys, it
+  // does not withdraw the ones it inherits (Consent keeps DomainResource's dom-2 … dom-6).
+  const baseConstraint = (base as { constraint?: Record<string, unknown> }).constraint;
+  const overlayConstraint = (overlay as { constraint?: Record<string, unknown> }).constraint;
+  const constraint =
+    baseConstraint && overlayConstraint ? { ...baseConstraint, ...overlayConstraint } : undefined;
+
   const cleanFields = ({ url, name, base, ...rest }: FHIRSchemaNode) => rest;
   const result = Object.assign(
     cleanFields(base),
     overlay,
     elements && { elements: elements },
+    constraint && { constraint: constraint },
     overlay.slicing && { slicing: { ...overlay.slicing, slices: slices } },
   );
 

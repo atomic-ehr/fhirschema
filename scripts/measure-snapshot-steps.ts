@@ -146,41 +146,50 @@ class Counter {
   }
 }
 
-// What one fold step (base, overlay) of mergeFHIRSchema throws away: both sides are
-// walked in parallel, node by node.
+// What one fold step of mergeFHIRSchema throws away. Measured on the RESULT: something
+// the base had and the merged node no longer has. (`overlay` is only used to walk the
+// part of the tree the overlay touches — nothing else can change.)
 const MERGE_LOSSES = [
-  'constraint map replaced: inherited constraint keys dropped',
-  'slice re-declared: base slice schema keys dropped',
-  'slice re-declared: base slice child elements dropped',
-  'slicing re-declared without discriminator: base discriminator dropped',
-  'slicing re-declared without rules: base rules dropped',
+  'constraint: inherited constraint keys absent from the merged node',
+  'slice re-declared: base slice schema keys absent from the merged slice',
+  'slice re-declared: base slice child elements absent from the merged slice',
+  'slicing re-declared: base discriminator absent from the merged slicing',
+  'slicing re-declared: base rules absent from the merged slicing',
   'binding replaced by a weaker or valueSet-less overlay binding',
   'pattern/fixed replaced by the overlay value',
+  'slice re-declared: non-empty base match replaced by an empty match',
 ];
 
-function mergeLosses(base: Node | undefined, overlay: Node | undefined, counter: Counter): void {
-  if (!base || !overlay) return;
-  if (base.constraint && overlay.constraint) {
-    const lost = Object.keys(base.constraint).filter((k) => !(k in overlay.constraint));
+function mergeLosses(
+  base: Node | undefined,
+  overlay: Node | undefined,
+  merged: Node | undefined,
+  counter: Counter,
+): void {
+  if (!base || !overlay || !merged) return;
+  if (base.constraint) {
+    const lost = Object.keys(base.constraint).filter((k) => !(k in (merged.constraint ?? {})));
     if (lost.length > 0) counter.add(MERGE_LOSSES[0], lost.length);
   }
   if (base.slicing && overlay.slicing) {
-    if (base.slicing.discriminator && !overlay.slicing.discriminator) counter.add(MERGE_LOSSES[3]);
-    if (base.slicing.rules && !overlay.slicing.rules) counter.add(MERGE_LOSSES[4]);
-    for (const [name, overlaySlice] of Object.entries<Node>(overlay.slicing.slices ?? {})) {
+    if (base.slicing.discriminator && !merged.slicing?.discriminator) counter.add(MERGE_LOSSES[3]);
+    if (base.slicing.rules && !merged.slicing?.rules) counter.add(MERGE_LOSSES[4]);
+    for (const name of Object.keys(overlay.slicing.slices ?? {})) {
       const baseSlice: Node | undefined = base.slicing.slices?.[name];
-      if (!baseSlice) continue;
+      const mergedSlice: Node | undefined = merged.slicing?.slices?.[name];
+      if (!baseSlice || !mergedSlice) continue;
       const lostKeys = [
-        ...Object.keys(baseSlice).filter((k) => !(k in overlaySlice)),
-        ...(baseSlice.schema && overlaySlice.schema
-          ? Object.keys(baseSlice.schema).filter((k) => !(k in overlaySlice.schema))
-          : []),
+        ...Object.keys(baseSlice).filter((k) => !(k in mergedSlice)),
+        ...Object.keys(baseSlice.schema ?? {}).filter((k) => !(k in (mergedSlice.schema ?? {}))),
       ];
       if (lostKeys.length > 0) counter.add(MERGE_LOSSES[1], lostKeys.length);
       const lostChildren = Object.keys(baseSlice.schema?.elements ?? {}).filter(
-        (k) => overlaySlice.schema && !(k in (overlaySlice.schema.elements ?? {})),
+        (k) => !(k in (mergedSlice.schema?.elements ?? {})),
       );
       if (lostChildren.length > 0) counter.add(MERGE_LOSSES[2], lostChildren.length);
+      const isEmpty = (m: unknown) =>
+        m === undefined || (typeof m === 'object' && m !== null && Object.keys(m).length === 0);
+      if (!isEmpty(baseSlice.match) && isEmpty(mergedSlice.match)) counter.add(MERGE_LOSSES[7]);
     }
   }
   const strength = ['example', 'preferred', 'extensible', 'required'];
@@ -190,7 +199,7 @@ function mergeLosses(base: Node | undefined, overlay: Node | undefined, counter:
   }
   if ((base.pattern && overlay.pattern) || (base.fixed && overlay.fixed)) counter.add(MERGE_LOSSES[6]);
   for (const [name, child] of Object.entries<Node>(overlay.elements ?? {})) {
-    mergeLosses(base.elements?.[name], child, counter);
+    mergeLosses(base.elements?.[name], child, merged.elements?.[name], counter);
   }
 }
 
@@ -333,8 +342,11 @@ for (const target of TARGETS) {
         losses.startProfile();
         let folded: Node | undefined;
         for (const schema of got.schemas) {
-          mergeLosses(folded, schema, losses);
-          folded = folded ? (mergeFHIRSchema(folded, schema, { unionArrays: true }) as Node) : schema;
+          const next: Node = folded
+            ? (mergeFHIRSchema(folded, schema, { unionArrays: true }) as Node)
+            : schema;
+          mergeLosses(folded, schema, next, losses);
+          folded = next;
         }
         cases.startProfile();
         reverseCases(got.merged.elements, got.merged.excluded, cases);
