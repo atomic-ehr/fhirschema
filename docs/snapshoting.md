@@ -21,23 +21,71 @@ element list.
 > This mirrors the validator's snapshot-less property: everything inherited is resolved
 > structurally at generation time, not copied from an answer key.
 
+## The merged schema: `snapshotSchema`
+
+The merge is public API on its own (`src/converter/merge.ts`, exported from the package
+root). It works on FHIRSchemas, with the same `resolve` the validator takes:
+
+```ts
+import { snapshotSchema, translate } from '@atomic-ehr/fhirschema';
+
+const schemas = new Map(structureDefinitions.map((sd) => [sd.url, translate(sd)]));
+const merged = snapshotSchema(schemas.get(profileUrl), { resolve: (url) => schemas.get(url) });
+// merged.elements: every element of the base chain, with the profile's constraints on top
+```
+
+| function | what it does |
+| --- | --- |
+| `mergeFHIRSchema(base, overlay, options?)` | one step: `overlay` constrains `base` |
+| `mergeFHIRSchemaChain([root, …, leaf])` | folds a base→leaf list with `mergeFHIRSchema` |
+| `resolveFHIRSchemaChain(schema, { resolve })` | the `base` chain, root first; throws on an unresolved or circular base |
+| `snapshotSchema(schema, { resolve })` | `mergeFHIRSchemaChain(resolveFHIRSchemaChain(...))` |
+
+Merge rules (each has a test in `test/unit/merge-fhirschema.test.ts` /
+`test/unit/snapshot-schema.test.ts`):
+
+| part of a node | rule |
+| --- | --- |
+| scalar fields (`type`, `min`, `max`, `binding`, `pattern`, `choices`, flags, …) | the overlay's value replaces the base's; absent in the overlay = inherited |
+| `elements`, `extensions` | merged by name, recursively |
+| `required`, `excluded` | union (`unionArrays: false` = overlay replaces) |
+| `constraint` | merged by key; the overlay wins for a key both declare |
+| `slicing` | `discriminator` / `rules` / `ordered` inherited unless restated; `slices` merged by name |
+| a slice declared in both layers | fields merged; an empty overlay `match` keeps the inherited one; the slice `schema` is the overlay's (not merged — see docs/converter-status.md §8) |
+| header (`url`, `name`, `base`, `derivation`, …) | the leaf's |
+
+It is a pure merge: nothing is expanded. `type` stays a reference to another schema, as in
+every FHIRSchema; `Patient.name` has only the children the chain itself constrains.
+The input schemas are not modified.
+
+`max` and narrowing: plain `translate()` drops `max: 1` on an element that is not an
+array in that one differential, so a profile that narrows an inherited array to one item
+(`Coverage.payor ..1`) merges to an unbounded array. `translate(sd, { explicitMaxCardinality:
+true })` keeps it; `generateSnapshot` translates that way. Measured on 850 profiles:
+`snapshotSchema` over plain `translate()` output and the schema `generateSnapshot` merges
+internally differ in the `max` key and in nothing else.
+
 ## Pipeline
 
-Implemented in `src/converter/snapshot.ts`:
+`generateSnapshot` is implemented in `src/converter/snapshot.ts`. Steps 1–3 produce the
+merged schema; step 4 is the reverse conversion; steps 5–9 are what a FHIR snapshot needs
+beyond that (docs/converter-status.md §4 and §8 say how often each one changes the output
+and why it is still there):
 
-1. **`buildResolvedBaseChain`** — walk `baseDefinition` from leaf to root, plus any
-   profiles referenced by `structuredefinition-implements` extensions. Returns
+1. **`buildResolvedBaseChain`** — walk `baseDefinition` from leaf to root. Returns
    base→leaf order. Each link must have a `differential.element` (`ensureDifferential`).
-2. **`translate`** (`src/converter/index.ts`) — each SD differential → FHIRSchema
-   (snapshot mode passes `{ explicitMaxCardinality: true }`, see "array → max" below).
-3. **`foldSchemaChain`** — fold the chain with `mergeFHIRSchema` (`src/converter/merge.ts`)
-   in base→leaf order. Snapshot mode passes `{ unionArrays: true }` so `required` /
-   `excluded` are **unioned** across the chain (a base requirement must survive a
-   derived layer that doesn't restate it). This is the overlay-merge primitive at the
-   heart of snapshot generation; overlay scalar fields win, `elements` and
-   `slicing.slices` merge recursively.
+   An SD that is itself an interface (`structuredefinition-interface`) also gets the
+   chain of the interface it names in `structuredefinition-implements` (R5
+   `MetadataResource` implements `CanonicalResource`). A concrete resource that
+   implements an interface does **not**: it declares the elements it has in its own
+   differential.
+2. **`translate`** (`src/converter/index.ts`) — each SD differential → FHIRSchema, with
+   `{ explicitMaxCardinality: true }` (see "max and narrowing" above).
+3. **`mergeFHIRSchemaChain`** (`src/converter/merge.ts`) — the fold described above.
 4. **`toStructureDefinition`** (`src/converter/to-structure-definition.ts`) — merged FHIRSchema → SD
-   differential-style element list (the reverse converter).
+   differential-style element list (the reverse converter), with
+   `emitChoiceVariants: 'strict'`: the merged schema lists every type of every `value[x]`,
+   and only variants that have children become rows.
 5. **`fillChoiceVariantTypes`** — a typed choice-variant row may omit its type
    (`component.valueQuantity` with no `type`); infer it from the variant name so the
    next step can expand it.
@@ -66,30 +114,34 @@ Implemented in `src/converter/snapshot.ts`:
 ## Parity against official distribution snapshots
 
 The IG packages ship official snapshots, so we generate ours **blind** (the input
-snapshot is ignored) and diff element key-sets (`path|sliceName`). Measured against
-cached packages (`test/integration/ig-snapshot-packages.test.ts`):
+snapshot is ignored) and compare with the shipped one:
 
-| package | profiles | exact key-set | precision | recall |
-| --- | --- | --- | --- | --- |
-| hl7.fhir.us.core 8.0.0-ballot | 67 | **67** | 1.000 | 1.000 |
-| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 6 | 0.996 | 0.993 |
-| hl7.fhir.us.davinci-hrex 1.1.0 | 14 | 11 | 0.911 | 0.929 |
-| hl7.fhir.r4.core 4.0.1 | 653 | 624 | 0.994 | 0.985 |
-| hl7.fhir.r4b.core 4.3.0 | 649 | 621 | 0.994 | 0.985 |
-| hl7.fhir.r5.core 5.0.0 | 305 | 260 | 0.965 | 0.949 |
-| hl7.fhir.r6.core 6.0.0-ballot4 | 239 | 196 | 0.956 | 0.935 |
+| package | SDs with a shipped snapshot | generated | same `path|sliceName` key set | same slice-aware id set |
+| --- | ---: | ---: | ---: | ---: |
+| hl7.fhir.r4.core 4.0.1 | 653 | 649 | 624 | 577 |
+| hl7.fhir.us.core 8.0.0-ballot | 67 | 67 | **67** | 43 |
+| hl7.fhir.us.core 6.1.0 | 59 | 59 | **59** | 38 |
+| hl7.fhir.us.mcode 4.0.0 | 53 | 53 | 51 | 40 |
+| hl7.fhir.us.davinci-hrex 1.1.0 | 14 | 14 | 12 | 6 |
+| hl7.fhir.us.davinci-cdex 2.1.0 | 8 | 8 | 6 | 3 |
+| hl7.fhir.r4b.core 4.3.0 | 649 | 645 | 621 | 573 |
+| hl7.fhir.r5.core 5.0.0 | 305 | 295 | 271 | 247 |
+| hl7.fhir.r6.core 6.0.0-ballot4 | 239 | 229 | 206 | 199 |
 
-- **precision** = generated keys also in official / generated keys (no invented rows).
-- **recall** = generated keys also in official / official keys (no missing rows).
-- These are the **honest self-contained** numbers (no input-snapshot oracle). US Core
-  is exact; the cores are slightly lower — the cost of deriving everything structurally
-  rather than peeking at the shipped snapshot. The earlier "1.000 precision" figures
-  for the cores were oracle-assisted.
+Measured with `bun run scripts/measure-snapshot.ts --extra` at commit `1db3907`.
+The key set (`path|sliceName`) does not see slices: `component:systolic.code` and
+`component.code` are the same key. The id column is the stricter comparison; what is
+behind the difference, and the field-level numbers, are in `docs/converter-status.md` §3.
+Every SD that is not generated is one without a `differential.element`.
 
 ### How to reproduce
 
 ```bash
-# full report (downloads to /tmp, prints totals + heavy-miss/extra lists)
+# the numbers in this file and in docs/converter-status.md (offline, .cache/ig-packages)
+bun run scripts/measure-snapshot.ts --extra [--samples] [--json out.json]
+bun run scripts/measure-snapshot-steps.ts          # what each step beyond the merge does
+
+# older report, US Core only (downloads to /tmp, compares by path|sliceName)
 bun run scripts/compare-uscore-snapshots.ts
 
 # any package vs its distribution snapshot:
@@ -101,8 +153,10 @@ bun test test/integration/ig-snapshot-packages.test.ts
 
 ## Known field-level gaps
 
-Element **key-set** parity is full for US Core and near-full for the cores; the
-remaining diffs are at the *field* level (they don't add/remove element keys).
+The gaps below are at the *field* level. They are not the whole picture: by slice-aware
+id the element sets differ too (rows under a slice are not produced per slice) — see the
+table above and `docs/converter-status.md` §3.2. Measured counts for every field are in
+§3.3 there; the notes below explain three of them.
 
 ### 1. R4 `System.*` primitive type representation (cosmetic — intentionally not fixed)
 

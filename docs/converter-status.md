@@ -756,3 +756,147 @@ measured and dropped: it did not fix these 8 rows and it made two rows of the r4
 snapshot comparison worse (`capabilitystatement-search-parameter-combination`: slot
 `0..*` shipped, `1..*` generated). Only `min >= 2` is restored. Telling the cases apart needs Q1 settled
 or one more fact in the IR.
+
+## 8. Change: snapshot through a merge of schemas
+
+Goal (user): get a snapshot by a simple merge of schemas, as an explicit and tested
+capability. Commits `96b6789` … `1db3907`.
+
+### 8.1 What exists now
+
+- `snapshotSchema(schema, { resolve })` — the schema merged with its whole `base` chain —
+  is public API, together with `mergeFHIRSchema`, `mergeFHIRSchemaChain`,
+  `resolveFHIRSchemaChain` (docs/snapshoting.md, "The merged schema").
+- `generateSnapshot` folds its chain with the same `mergeFHIRSchemaChain`.
+- Tests: `test/unit/snapshot-schema.test.ts` (20: inheritance, `required` / `excluded`
+  union, cardinality narrowing, choice, binding, constraint, slicing including a slice
+  re-declared with and without `sliceIsConstraining`, and `us-core-patient`,
+  `us-core-blood-pressure`, `us-core-observation-lab` from the fixtures);
+  `test/unit/merge-fhirschema.test.ts` (18).
+- None of the six packages uses `sliceIsConstraining` in a differential (0 rows), so that
+  case is covered by handmade schemas only. The merge does not read the flag: a slice
+  re-declared under an inherited name is merged the same way with or without it.
+
+### 8.2 What the merge used to drop, and drops now
+
+Measured by `measure-snapshot-steps.ts` while folding every chain (occurrences over the
+six packages; the counter compares the base node with the merged node):
+
+| loss | before | after | commit |
+| --- | ---: | ---: | --- |
+| inherited constraint keys dropped (a derived layer with own invariants replaced the map) | 1650 | 0 | `73e0632` |
+| inherited `slicing.discriminator` dropped by a re-declared slicing block | 12 | 0 | `56918cd` |
+| inherited `slicing.rules` dropped likewise | 12 | 0 | `56918cd` |
+| non-empty inherited slice `match` replaced by `{}` | 3 | 0 | `6de28f1` |
+| profiles losing inherited `extensions` map entries | 6 (12 entries) | 0 | `1db3907` |
+| nested nodes losing an inherited extension `url` | 8 (in 4 SDs) | 0 | `1db3907` |
+| keys of a re-declared slice's `schema` lost | 69 | 69 | open, below |
+| child elements of a re-declared slice's `schema` lost | 39 | 39 | open, below |
+
+Effect on the comparison with the shipped snapshots (§3), six packages, before -> after:
+
+| | before | after |
+| --- | ---: | ---: |
+| constraint keys of the shipped row missing on the generated row, root rows | 1590 | 1 |
+| … all rows | 22479 | 20884 |
+| constraint keys on the generated row that the shipped row lacks | 1 | 1 |
+| semantic field differences on matched rows | 44912 | 44907 |
+| every other total of §3.1 (rows, key sets, id sets, order) | | unchanged |
+| roundtrip report (§2) | | unchanged, 0 values moved |
+
+The remaining 20884 missing keys are `ele-1` / `ext-1` on non-root rows: constraints of
+the element's *type*, which a merge of the base chain does not see (§8.4, step 6).
+
+**R5 / R6 core** (measured with `--extra`; not part of the tables above). The constraint
+merge has a cost there. In R5 and R6 the shipped root row of every resource that declares
+`structuredefinition-implements` (36 / 30 SDs), and of the 27 R5 profiles derived from
+them, does not carry DomainResource's `dom-2` … `dom-6`; the merged schema does.
+Before = `96b6789`, after = `1db3907`:
+
+| root rows, constraint keys | r5.core before -> after | r6.core before -> after |
+| --- | ---: | ---: |
+| shipped key missing on the generated row | 274 -> 1 | 293 -> 0 |
+| generated key the shipped row lacks | 17 -> 316 | 8 -> 151 |
+
+(After the constraint commit alone the second line was 317 and 154; the `implements`
+change below took off 1 and 3.) In r4.core and r4b.core the second line is 0 before and
+after.
+
+Why the shipped snapshots omit them was not investigated. The keys are inherited by the
+`base` chain in the SDs themselves, so the merge was not changed to imitate it.
+
+The same run shows the `implements` change (`3436568`): a concrete resource no longer
+gets the elements of the interface it implements.
+
+| | r5.core before -> after | r6.core before -> after |
+| --- | ---: | ---: |
+| generated rows with no shipped row | 55 -> 1 | 36 -> 0 |
+| generated ids not in the shipped list | 283 -> 229 | 36 -> 0 |
+| SDs with the shipped key set | 260 -> 271 | 196 -> 206 |
+| SDs with the shipped id set | 236 -> 247 | 189 -> 199 |
+| shipped ids missing | 1032 | 760 (both unchanged) |
+
+### 8.3 Is the snapshot a reverse conversion of the merged schema?
+
+Partly. Measured (ablation of §4.2, re-run after these changes, unchanged):
+
+| | profiles with the shipped key set (of 850) |
+| --- | ---: |
+| reverse conversion of the merged schema, nothing else | 462 |
+| + the five steps after it (the full `generateSnapshot`) | 819 |
+
+So merge + reverse alone gives the shipped element set for a little over half of the
+profiles: those where no datatype has to be opened and no choice is narrowed.
+
+### 8.4 Each step beyond the merge: decision
+
+| step (§4.1) | decision | reason |
+| --- | --- | --- |
+| chain also follows `structuredefinition-implements` | **narrowed** to interface definitions (`3436568`) | numbers in §8.2; rests on one interface SD per package for the "do inherit" half |
+| `unionArrays: true` passed by the caller | **moved into the merge** as its default (`215b0b8`) | dropping an inherited requirement is never right for a schema merge; reports identical |
+| `translate(…, { explicitMaxCardinality })` | **kept** | plain `translate()` drops `max: 1` on a non-array row, so an array narrowed to one item would merge to unbounded. Removing it needs `max` kept by `translate()` itself — an IR decision, Q3 |
+| reverse with `emitChoiceVariants: 'strict'` | **kept** | without it 26174 typed variants become rows (key set: 819 -> 139 profiles). It is a property of the reverse converter's default, addressed with R-E1 |
+| `fillChoiceVariantTypes` (3 profiles, 5 rows) | **kept** | two causes, both in what the reverse emits. `us-core-pulse-oximetry` (both versions, 4 rows): `component:FlowRate.valueQuantity` is declared without a type inside a *slice schema*, where the node has neither `type` nor `choiceOf`. R4 `bp` (1 row): the prohibited variant `Observation.valueQuantity 0..0` is re-emitted from `excluded[]` as a bare `max=0` row. Removing the step means fixing those two in the reverse converter |
+| `expandInheritedTypeElements` (365 profiles, +3930 rows) | **kept — cannot be a merge** | FHIRSchema keeps a type by reference; a snapshot lists the type's children inline once a profile constrains one of them. This is the one step that is inherent to the SD snapshot format |
+| `normalizeChoicePathsToXStyle` (38 profiles) | **kept** | SD spelling of a narrowed choice (`value[x]:valueQuantity`); no schema content involved |
+| `rehydrateChoiceSliceMarkers` (19 profiles, +30 rows) | **kept; reads the chain differentials, not the merged schema** | the reverse cannot tell a variant a profile declared from one the base definition lists. Tried: reverse mode `'constrained'` instead of `'strict'` and no rehydrate — same-key-set profiles 819 -> 138 (25469 rows with no shipped row). See Q4 |
+| `dedupeElements` (83 profiles, −425 rows) | **kept; known to be wrong for slices** | 359 of the 425 rows it folds away belong to another slice than the row it keeps (§4.1). Replacing it is part of S-E1 |
+
+Not simplified, with the numbers that would have got worse: a variant of
+`mergeFHIRSchema` that also merges the `schema` of a re-declared slice (the two open rows
+of §8.2) was measured and not committed. All of its row changes are in one mCODE profile,
+`mcode-genomic-variant`: 11 more generated rows, of which 7 fill shipped rows that were
+absent and 4 are in no shipped row (`Observation.component.value[x].coding` / `.text` /
+`.low` / `.high`: children of the `value[x]` types of two different slices end up under
+one path). Ids not in the shipped list go from 37 to 47; semantic field differences drop
+by 33 over the six packages (mcode 28, cdex 4, us.core 8.0.0-ballot 1). It needs per-slice
+rows first (S-E1).
+
+### 8.5 Open questions added by this task
+
+**Q3. Should `translate()` keep `max: 1` when a profile states it?**
+Today only `generateSnapshot` keeps it (`explicitMaxCardinality`). In the fixtures and in
+`snapshotSchema` over plain `translate()` output the narrowing is absent, and the
+validator does not report a second item: checked on a synthetic profile
+(`Coverage.payor ..1` over an array) — two payors validate without issues; with
+`explicitMaxCardinality` the same data gives `fs302`. Profile rows that narrow an
+inherited array to `max 1`: 16 in r4.core, 4 + 4 in us.core, 5 in mcode, 3 in hrex, 1 in
+cdex (33 rows, 26 profiles). Keeping `max: 1` for every stated `max = 1` would put
+`max: 1` on every scalar of every base definition (2520 rows in r4.core state `0..1`);
+keeping it only for `derivation: constraint` changes the fixture output of profiles
+only. Either is a change of the canonical FHIRSchema output, so it was not made.
+
+**Q4. Which typed variants of a choice did a profile declare?**
+A snapshot has a `value[x]:valueQuantity` row when some profile in the chain declared
+that variant (as a `value[x]` slice row — 9 of the 30 rows step 8 adds — or as a
+`valueQuantity` row — 21). In the merged schema every variant of the base definition is
+an element too, so "declared by a profile" is a question about *which layer* set a
+field, and a merged schema has no layers. Measured: removing the declaring row from the
+chain changes the merged schema in all 30 cases (`mustSupport`, `binding`, `short`,
+`required`, …), so the information is not absent — but the reverse converter's rules
+cannot use it: `'strict'` emits none of the 30, `'constrained'` emits them together with
+about 25 000 variants of the base definitions. Today step 8 answers the question from the
+chain differentials. Options: (a) keep it; (b) `translate()` marks a variant element that
+its own differential declares (one boolean in the IR, merged like any field), and the
+reverse emits marked variants. With (b) the snapshot becomes a function of the merged
+schema and `snapshotSchema()` output can be turned into it without the SDs.
