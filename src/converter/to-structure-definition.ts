@@ -301,6 +301,9 @@ function buildType(source: FHIRSchemaElement): StructureDefinitionElement['type'
     const referenceType: NonNullable<StructureDefinitionElement['type']>[number] = {
       code: 'Reference',
     };
+    if (source.profiles && source.profiles.length > 0) {
+      referenceType.profile = source.profiles;
+    }
     if (source.refers && source.refers.length > 0) {
       referenceType.targetProfile = source.refers;
     }
@@ -315,6 +318,9 @@ function buildType(source: FHIRSchemaElement): StructureDefinitionElement['type'
   const typeEntry: NonNullable<StructureDefinitionElement['type']>[number] = {
     code: source.type as string,
   };
+  if (source.profiles && source.profiles.length > 0) {
+    typeEntry.profile = source.profiles;
+  }
   if (source.refers && source.refers.length > 0) {
     typeEntry.targetProfile = source.refers;
   }
@@ -394,6 +400,7 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   for (const key of Object.keys(element as Record<string, unknown>)) {
     if (
       key !== 'type' &&
+      key !== 'profiles' &&
       key !== 'choiceOf' &&
       key !== 'index' &&
       key !== 'base' &&
@@ -521,6 +528,7 @@ function buildBaseElement(
   const structuralKeys = new Set([
     'fhir',
     'type',
+    'profiles',
     'array',
     'min',
     'max',

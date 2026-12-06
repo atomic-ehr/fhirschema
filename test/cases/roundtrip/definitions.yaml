@@ -275,7 +275,6 @@ tests:
         code: { maxLength: 10 }
 
   - desc: an element typed by a profile of its type
-    knownGap: type.profile is lost
     sd:
       differential:
         element:
@@ -286,6 +285,68 @@ tests:
             type:
               - code: Quantity
                 profile: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+    schema:
+      elements:
+        amount:
+          type: Quantity
+          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+
+  - desc: a choice with a profile on one of its types
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.value[x]
+            min: 0
+            max: '1'
+            type:
+              - code: Quantity
+                profile: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+              - code: Money
+    schema:
+      elements:
+        value: { choices: [valueQuantity, valueMoney] }
+        valueQuantity:
+          type: Quantity
+          choiceOf: value
+          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+        valueMoney: { type: Money, choiceOf: value }
+
+  - desc: a Reference with a profile of the type and target profiles
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.who
+            min: 0
+            max: '1'
+            type:
+              - code: Reference
+                profile: [http://test/RestReference]
+                targetProfile: [http://hl7.org/fhir/StructureDefinition/Patient]
+    schema:
+      elements:
+        who:
+          type: Reference
+          profiles: [http://test/RestReference]
+          refers: [http://hl7.org/fhir/StructureDefinition/Patient]
+
+  - desc: several profiles on one type are all kept
+    sd:
+      differential:
+        element:
+          - { path: T, min: 0, max: '*' }
+          - path: T.item
+            min: 0
+            max: '1'
+            type:
+              - code: Resource
+                profile: [http://test/A, http://test/B]
+    schema:
+      elements:
+        item:
+          type: Resource
+          profiles: [http://test/A, http://test/B]
 
   - desc: documentation fields are dropped by default
     sd:

@@ -329,7 +329,12 @@ tests:
   _loadProfile:
   - parameters-profiled-resource-profile-params.json
   - parameters-profiled-resource-profiles-patient.json
-  _applyProfile: true
+  # The manifest applies the Parameters profile only; the Patient profile is "supporting"
+  # and reaches the inner resource as the profile of its type (`resource` is typed
+  # Resource with profile …-profiles-patient). Java reports the missing name at
+  # Parameters.parameter[0].resource. (Before `profiles` existed this case applied both
+  # profiles to the Parameters root and got fs301 at the root-level `name`.)
+  _applyProfileUrl: http://hl7.org/fhir/test/StructureDefinition/parameters-profiled-resource-profile-params
   data:
     resourceType: Parameters
     parameter:
@@ -338,7 +343,7 @@ tests:
         resourceType: Patient
         id: '1'
   issues:
-  - { code: fs301, path: [name] }
+  - { code: fs301, path: [parameter, 0, resource, name] }
 - desc: fhir-tests/parameters-profiled-resource-multiple
   schemas: []
   _loadProfile:

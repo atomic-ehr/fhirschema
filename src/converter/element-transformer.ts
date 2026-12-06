@@ -32,6 +32,7 @@ interface ProcessingElement extends Record<string, unknown> {
   choiceOf?: string;
   choices?: string[];
   refers?: string[];
+  profiles?: string[];
   url?: string;
   array?: boolean;
   _required?: boolean;
@@ -136,7 +137,8 @@ function preprocessElement(element: StructureDefinitionElement): StructureDefini
     const refers = buildReferenceTargets(element.type);
     return {
       ...element,
-      type: [{ code: firstType.code }],
+      // `targetProfile` becomes `refers`; a profile of the type itself stays on the type.
+      type: [{ code: firstType.code, ...(firstType.profile && { profile: firstType.profile }) }],
       ...(refers && { refers }),
     };
   }
@@ -241,6 +243,18 @@ function buildElementType(element: ProcessingElement): ProcessingElement {
   }
 
   return element;
+}
+
+// `type.profile` of a type other than Extension: the profiles the value must conform to.
+// It stays next to the type name (`profiles`), which keeps naming the FHIR type. An
+// Extension's profile is the extension definition and is kept as `url` (below).
+function buildElementTypeProfiles(element: ProcessingElement): ProcessingElement {
+  if (!Array.isArray(element.type) || element.type.length === 0) return element;
+  const firstType = element.type[0];
+  if (firstType.code === 'Extension') return element;
+  const profiles = firstType.profile;
+  if (!Array.isArray(profiles) || profiles.length === 0) return element;
+  return { ...element, profiles: [...profiles] };
 }
 
 function buildElementExtension(element: ProcessingElement): ProcessingElement {
@@ -455,6 +469,7 @@ export function transformElement(
   transformed = buildElementConstraints(transformed);
   transformed = buildElementContentReference(transformed, structureDefinition);
   transformed = buildElementExtension(transformed);
+  transformed = buildElementTypeProfiles(transformed);
   // explicitMax never applies to a slice row: a slice's `max` belongs to its
   // `slicing.slices[name]` wrapper (carried independently). Leaking it onto the
   // parent element node would wrongly narrow the sliced array (e.g. a lone

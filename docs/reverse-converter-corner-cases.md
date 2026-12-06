@@ -35,6 +35,11 @@ the cardinality the profile stated: `min: 1` comes back as `1..`, a prohibited e
 `..0`. `toStructureDefinition(schema, { completeCardinality: true })` writes `min` and
 `max` on every row; that is the default for a schema that is not a profile.
 
+9. Profile of a type
+`profiles` goes back to `type[].profile` (`Quantity` with profile `SimpleQuantity`), on
+a `value[x]` row for the type that has it. A variant whose only content is the profile
+is not a row of its own.
+
 ## Measured state
 
 Numbers for the roundtrip and for snapshot generation, with every remaining category of

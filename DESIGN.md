@@ -185,6 +185,7 @@ function translate(sd):
 | ElementDefinition | FHIRSchemaElement | Notes |
 |-------------------|--------------------|-------|
 | `type[0].code` | `type` | first-type fast path; multi-type → choice expansion (§3.6) |
+| `type[0].profile` (type other than Extension) | `profiles: [canonical, ...]` | profiles of the type the value must conform to; `type` keeps naming the FHIR type. On a `value[x]` row each profile goes to the variant of its own type. An Extension's profile is its definition and is kept as `url` (§3.8) |
 | `min > 0` | parent's `required[]` adds name | required is hoisted to parent (JSON-schema style); any min, not only 1 — an array with `min: 2` is both `required` and `min: 2` |
 | `max === '*'` or `max > 1` | `array: true` | scalar otherwise |
 | `min > 0 && array` | `min: N` | array-cardinality |
@@ -276,7 +277,7 @@ validator) hold. Each has its own reference; this section only says what exists.
 | `generateSnapshot(sd, { resolver })` | `StructureDefinition.snapshot` from differentials: translate the chain, merge, reverse, expand data types. Never reads the input's own `snapshot` | [docs/snapshoting.md](docs/snapshoting.md) |
 
 `SD → FHIRSchema → SD` is not lossless: the IR does not carry what a validator does not
-need (`binding.description`, `constraint.xpath`, `type.profile`, most header metadata).
+need (`binding.description`, `constraint.xpath`, most header metadata).
 How close the roundtrip and the generated snapshots are to the published ones is measured,
 not estimated: [docs/converter-status.md](docs/converter-status.md).
 
@@ -335,6 +336,7 @@ constraints at the parent level too.
 interface FHIRSchemaElement {
   // type
   type?: string                   // FHIR type name; resolved at runtime
+  profiles?: string[]             // profiles of that type the value must conform to
   array?: boolean
 
   // cardinality
@@ -553,8 +555,10 @@ walk(value, overlays, path):
   else if type is complex:                emit fs202 (expected object)
 
 walkObject(obj, overlays, path):
-  # bring in element-defs from the type that each overlay points to
+  # bring in element-defs from the type that each overlay points to,
+  # and from the profile of that type when the overlay names one
   expanded = overlays + resolveTypes(overlays via ctx)
+                      + resolveTypeProfiles(overlays via ctx)
 
   required = ⋃ overlay.required across `expanded`
   for r in required:
@@ -566,6 +570,23 @@ walkObject(obj, overlays, path):
     if childOverlays empty:               emit fs201 (unknown element)
     else: walk(obj[key], childOverlays, path + key)
 ```
+
+**Profiles of the type** (`profiles`, from `ElementDefinition.type.profile`):
+`amount: { type: 'Quantity', profiles: ['…/SimpleQuantity'] }`.
+
+- The schema of the profile joins the set at that node. Through its `base` it
+  leads to the type, and a definition is in the set once (§5.2), so the type's
+  own rules still run once.
+- A profile that does not resolve is `fs701` — a **warning**, an error with
+  `strict`. The node is validated by its type either way.
+- Several profiles mean "at least one of them". That needs a trial validation
+  per candidate, which the walk does not do (§15): none is applied, and each is
+  listed in `result.notChecked` as `{ rule: 'profile', key }`.
+- A profile of a **primitive** type is not applied either (a primitive value is
+  checked in code, without a node set) and is listed the same way — unless it is
+  the type's own definition, which adds nothing.
+- The rules a profile brings are addressed like any other: written in the
+  profile's schema, so `skip` / `severity` select them by that schema.
 
 ### 5.4 "Tightest" semantics across overlays
 
@@ -686,8 +707,8 @@ fs501 name.0.use   rule: binding, HumanName, use
 ```
 
 Steps: `root` (with `via`: argument, additionalProfiles, resourceType,
-meta.profile, extension, built-in), `base`, `element`, `type`, `slice`,
-`elementReference`.
+meta.profile, extension, built-in), `base`, `element`, `type`, `typeProfile`,
+`slice`, `elementReference`.
 
 Decisions:
 
@@ -1399,8 +1420,9 @@ priority order:
 - **A result that checked nothing.** With `strict: false` an unknown
   `resourceType` and no schemas gives `{ valid: true, issues: [] }`. With
   `{ fhirpath: false }`, or without a terminology hook, invariants and bindings
-  are not evaluated and nothing in the result says so: `notChecked` lists only
-  what `settings.skip` switched off (§5.7).
+  are not evaluated and nothing in the result says so: `notChecked` lists what
+  `settings.skip` switched off (§5.7) and the profiles of a type that were not
+  applied (§5.3), nothing else.
 - **The first slice of an extension slot leaks onto the slot.** A profile that
   slices `extension` without a row for the slot itself gets the first slice's
   `url` / `max` on `elements.extension`; `us-core-patient` with two different
@@ -1409,6 +1431,11 @@ priority order:
 - **A slice with `min > 0` does not make its array required** unless the row
   of the array states `min` itself: an absent array is not reported. Q1 there.
 - **Declared codes that are never emitted:** `fs402`, `fs702`, `fs1005` (§13).
+- **"At least one of several profiles" of a type is not checked** (§5.3). It
+  needs an operation "does this node conform to profile X" that validates into
+  a separate issue list and stops at the first error. In 17 packages one element
+  has several profiles on a type (SDC `Parameters.parameter:in.resource`).
+- **A profile of a primitive type is not applied** (§5.3).
 - **`refers` is united across overlays, not intersected.** A base that allows
   `Patient | Group` and a profile that allows only `Patient` accept
   `Group/1`.

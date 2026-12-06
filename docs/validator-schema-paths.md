@@ -73,6 +73,7 @@ us-core-patient (meta.profile) → base Patient → name → type HumanName → 
 | `base` | `schema` | to the schema's `base` | `base DomainResource` |
 | `element` | `name` | into `elements.<name>` | `name` |
 | `type` | `schema` | to the schema of the element's `type` | `type HumanName` |
+| `typeProfile` | `schema` | to a profile of the element's type (`profiles`) | `profile SimpleQuantity` |
 | `slice` | `name` | into the schema of the slice the item matched | `slice FlowRate` |
 | `elementReference` | `schema`, `path` | the element is defined elsewhere (`Questionnaire.item.item` → `item`) | `ref Questionnaire item` |
 

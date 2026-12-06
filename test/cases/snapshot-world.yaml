@@ -114,6 +114,35 @@
       - { path: Coding.display, min: 0, max: '1', type: [{ code: string }] }
 
 - resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/Quantity
+  name: Quantity
+  status: active
+  kind: complex-type
+  type: Quantity
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Element
+  derivation: specialization
+  differential:
+    element:
+      - { path: Quantity, min: 0, max: '*' }
+      - { path: Quantity.value, min: 0, max: '1', type: [{ code: integer }] }
+      - { path: Quantity.comparator, min: 0, max: '1', type: [{ code: code }] }
+      - { path: Quantity.unit, min: 0, max: '1', type: [{ code: string }] }
+
+# A profile of a data type: a quantity without a comparator.
+- resourceType: StructureDefinition
+  url: http://hl7.org/fhir/StructureDefinition/SimpleQuantity
+  name: SimpleQuantity
+  status: active
+  kind: complex-type
+  type: Quantity
+  baseDefinition: http://hl7.org/fhir/StructureDefinition/Quantity
+  derivation: constraint
+  differential:
+    element:
+      - { path: Quantity, min: 0, max: '*' }
+      - { path: Quantity.comparator, max: '0' }
+
+- resourceType: StructureDefinition
   url: http://hl7.org/fhir/StructureDefinition/Resource
   name: Resource
   status: active
@@ -151,6 +180,12 @@
         binding: { strength: preferred, valueSet: http://test/vs/status }
       - { path: Thing.name, short: Name of the thing, min: 0, max: '1', type: [{ code: string }] }
       - { path: Thing.tag, min: 0, max: '*', type: [{ code: Coding }] }
+      - path: Thing.amount
+        min: 0
+        max: '1'
+        type:
+          - code: Quantity
+            profile: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
       - path: Thing.value[x]
         min: 0
         max: '1'

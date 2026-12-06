@@ -426,6 +426,10 @@ export type FhirSchemaSlicing = {
 
 export type FHIRSchemaElement = {
   type?: string;
+  // Profiles of the type the value must conform to (ElementDefinition.type.profile):
+  // `type: 'Quantity', profiles: ['…/SimpleQuantity']`. Several mean "at least one of
+  // them". An extension keeps its definition in `url`, not here.
+  profiles?: string[];
   array?: boolean;
   min?: number;
   max?: number;

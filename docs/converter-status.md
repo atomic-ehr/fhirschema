@@ -9,9 +9,10 @@ here is estimated. Sections marked **not measured** say so.
   870 pass / 114 skip / 0 fail.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
-- **The file is a log, oldest first.** For the state at commit `871ef78`
-  (`CONVERTER_VERSION = 7`) read §10.3 (totals), §10.4 (what is still wrong) and §10.5
-  (open questions). §2–§5 describe the converter as it was before any of the changes.
+- **The file is a log, oldest first.** For the current state read §10.3 (totals at
+  `CONVERTER_VERSION = 7`), §11 (the change of version 8), §10.4 (what is still wrong)
+  and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
+  changes.
 
 ## 1. How it is measured
 
@@ -1161,8 +1162,9 @@ Marked cases: 36 of 106 when the suites were added (27 roundtrip, 9 snapshot); 3
 
 ### 10.4 What the marked cases say is still open
 
-Roundtrip (26): fields FHIRSchema does not carry or the reverse does not write —
-`binding.description`, `constraint.xpath` / `source`, `type.profile`,
+Roundtrip (26; 25 after §11): fields FHIRSchema does not carry or the reverse does not
+write — `binding.description`, `constraint.xpath` / `source`, `type.profile` (kept since
+§11),
 `slicing.description`, `short` and documentation of the root row, header metadata
 (`status`, `abstract: false`, `id`, `title`, `date`, `publisher`, `fhirVersion`,
 `experimental`, `context`); rows the reverse adds — the parent of a nested row, the
@@ -1190,4 +1192,59 @@ single-typed choice is written after the other children of the type.
 | Q6 | Should a snapshot repeat `ele-1` / `ext-1` on every row? | **open, not done.** The default snapshot is documented as lean | §9.4 |
 
 The counts for Q1 and Q2 were re-measured at `871ef78`.
+
+## 11. Change: the profile of a type is kept (`CONVERTER_VERSION = 8`)
+
+`ElementDefinition.type.profile` on a type other than Extension (R-F14 of §2.3: 75 rows
+in the six packages, 60 of them `Quantity` with `SimpleQuantity`) was dropped by
+`translate()`. It is now kept next to the type name: `{ type: "Quantity", profiles:
+["…/SimpleQuantity"] }`. `type` still names the FHIR type. Design: DESIGN.md §3.4, §5.3.
+
+| where | what changed |
+| --- | --- |
+| `translate()` | writes `profiles`; on a `value[x]` row each profile goes to the variant of its own type; a Reference keeps both `profiles` and `refers` |
+| `toStructureDefinition()` | writes it back to `type[].profile` |
+| `mergeFHIRSchema` | `profiles` follows `type`: a layer that restates the type without profiles drops the inherited ones. `us-core-medicationdispense` re-types `MedicationDispense.quantity` as a plain `Quantity`, and its shipped snapshot has no `SimpleQuantity` (the one such row in the six packages) |
+| validator | the profile's schema joins the set at that node; a missing profile is `fs701` as a warning (error with `strict`) and the node is still validated by its type; several profiles on one type, and a profile of a primitive type, are not applied and are listed in `result.notChecked` |
+
+Measured, before (`871ef78`) -> after:
+
+| | before | after |
+| --- | ---: | ---: |
+| roundtrip: semantic field differences (`measure-roundtrip.ts`) | 3796 | 3726 |
+| roundtrip: matched rows with a semantic difference | 3006 | 2936 |
+| snapshot: semantic field differences (`measure-snapshot.ts`) | 30914 | 30635 |
+| package baseline, roundtrip field distance | 4636 | 4566 |
+| package baseline, snapshot field distance | 32201 | 31922 |
+| snapshot rows whose `type.profile` differs from the shipped one | 284 | 4 |
+
+Rows, ids and order are unchanged; no number and no list of any package baseline grew.
+The 4 rows left are older causes: three extension slices that lose the extension's url
+(`mcode-cancer-patient` `Patient.extension:birthsex`, two in
+`cdex-sdc-questionnaireresponse`) and one type-sliced `value[x]`
+(`hrex-parameters-member-match-out`).
+
+Fixtures: 137 of 1717 schema files gain the key (384 elements; 61 of them in 27 schemas of
+R4 core). One element has several profiles on a type.
+
+Validator results on real schemas change: with R4 core, a `comparator` in
+`Observation.referenceRange.low` is `fs207` and a violation of `sqty-1`. One imported
+case changed its expectation: `fhir-tests/parameters-profiled-resource-invalid` now
+reports the missing `name` at `parameter[0].resource`, where the Java validator reports
+it (before, the case had to apply the Patient profile to the Parameters root by hand).
+
+Tests: `test/unit/type-profiles.test.ts` (23), four roundtrip cases and three snapshot
+cases; the `knownGap` mark "type.profile is lost" is removed (29 marks of 114 cases).
+Checked by mutation: undoing each of the changes fails a test.
+
+Not done:
+
+- **"At least one of several profiles"** is not checked: it needs an operation "does this
+  node conform to profile X" with its own issue list. In the 17 packages of
+  `.cache/ig-packages` one element out of 355 typed with a profile has several (SDC 3.0.0,
+  `Parameters.parameter:in.resource`).
+- **A profile of a primitive type** is not applied (a primitive value is checked in code).
+  In the fixtures the 20 such elements all name the type's own definition (a German
+  logical model writes `code` with profile `…/StructureDefinition/code`), which adds
+  nothing.
 

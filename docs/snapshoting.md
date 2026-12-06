@@ -50,6 +50,7 @@ Merge rules (each has a test in `test/unit/merge-fhirschema.test.ts` /
 | `elements`, `extensions` | merged by name, recursively |
 | `required`, `excluded` | union (`unionArrays: false` = overlay replaces) |
 | `constraint` | merged by key; the overlay wins for a key both declare |
+| `profiles` (profiles of the type) | they belong to `type`: an overlay that restates `type` without `profiles` drops the inherited ones; an overlay that does not restate `type` inherits both |
 | `slicing` | `discriminator` / `rules` / `ordered` inherited unless restated; `slices` merged by name |
 | a slice declared in both layers | fields merged; an empty overlay `match` keeps the inherited one; the slice `schema` is the overlay's (not merged — see docs/converter-status.md §8) |
 | header (`url`, `name`, `base`, `derivation`, …) | the leaf's |

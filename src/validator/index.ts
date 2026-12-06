@@ -768,6 +768,7 @@ async function walk(
   const type = pickType(resolvedSchemas);
 
   if (type && isPrimitiveType(type)) {
+    notePrimitiveTypeProfiles(ctx, resolvedSchemas, type);
     if (value === null) return; // primitive extension placeholder
     if (typeof value === 'object') {
       // object/array where a primitive value was expected
@@ -1309,7 +1310,61 @@ function expandTypeSchemas(
     const step: SchemaStep = { step: 'type', schema: sch.url ?? type };
     collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
   }
+  addTypeProfiles(ctx, schemaSet, out, path);
   return out;
+}
+
+// A primitive value is validated in code, without a node set, so a profile of a primitive
+// type is not applied. The result says so — unless the "profile" is the type's own
+// definition (logical models write `code` with profile `…/StructureDefinition/code`).
+function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: string): void {
+  for (const o of schemaSet) {
+    for (const canonical of o.el.profiles ?? []) {
+      const sch = ctx.resolve(canonical);
+      if (sch && sch.type === type && sch.derivation !== 'constraint') continue;
+      noteNotChecked(ctx, { rule: 'profile', key: canonical });
+    }
+  }
+}
+
+// `profiles`: profiles of the element's type (`Quantity` that must be a SimpleQuantity).
+// The profile's schema joins the set like any other; through `base` it leads to the
+// type, which is in the set once however it was reached.
+function addTypeProfiles(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  out: SchemaNode[],
+  path: (string | number)[],
+): void {
+  for (const o of schemaSet) {
+    const profiles = o.el.profiles;
+    if (!profiles || profiles.length === 0) continue;
+    if (profiles.length > 1) {
+      // Several profiles mean "at least one of them": that takes a trial validation per
+      // candidate, which the walk does not do. None is applied, and the result says so.
+      for (const canonical of profiles) noteNotChecked(ctx, { rule: 'profile', key: canonical });
+      continue;
+    }
+    const canonical = profiles[0];
+    const sch = ctx.resolve(canonical);
+    if (!sch) {
+      // The node is still validated against its type. A missing profile is a missing
+      // part of the schemas, not a fault of the data: a warning unless `strict`.
+      const rule: RuleAddress = { rule: 'profile', key: canonical };
+      ruleNodes.set(rule, [o]);
+      addIssue(ctx, {
+        code: FS.PROFILE_NOT_FOUND,
+        severity: ctx.opts.strict === true ? 'error' : 'warning',
+        path,
+        schema: o.source,
+        rule,
+        expected: canonical,
+      });
+      continue;
+    }
+    const step: SchemaStep = { step: 'typeProfile', schema: sch.url ?? canonical };
+    collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
+  }
 }
 
 /**

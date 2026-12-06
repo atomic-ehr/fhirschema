@@ -19,6 +19,12 @@ tests:
           binding: { strength: preferred, valueSet: http://test/vs/status }
       - Thing.name: { min: 0, max: '1', type: [{ code: string }], short: Name of the thing }
       - Thing.tag: { min: 0, max: '*', type: [{ code: Coding }] }
+      - Thing.amount:
+          min: 0
+          max: '1'
+          type:
+            - code: Quantity
+              profile: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
       - Thing.value[x]:
           min: 0
           max: '1'
@@ -36,6 +42,9 @@ tests:
         id: { type: string }
         status: { type: code }
         tag: { type: Coding, array: true }
+        amount:
+          type: Quantity
+          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
         part:
           array: true
           required: [size]
@@ -78,6 +87,7 @@ tests:
       - Thing.status: { min: 1, max: '1' }
       - Thing.name: { min: 0, max: '1' }
       - Thing.tag: { min: 0, max: '*' }
+      - Thing.amount
       - Thing.value[x]
       - Thing.part
       - Thing.part.id

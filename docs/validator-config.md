@@ -183,7 +183,7 @@ Every issue code belongs to exactly one type.
 | `primitive-extension` | fs401, fs402 | `_field` shape | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
-| `profile` | fs701 | profile, base or type not found | key (canonical) |
+| `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical) |
 | `choice` | fs801, fs802 | `value[x]` variants | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002 | reference target type, resolver | schema, path |
@@ -250,6 +250,10 @@ Skipped rules are listed in `result.notChecked`, grouped by address with a count
 - The count means "times the rule was passed over" for the rules whose work is
   skipped, and "issues not reported" for the cheap ones (last row of the table
   in [`skip`](#skip)).
+- Two entries are there without any configuration: `{ rule: 'profile', key }`
+  for a profile of a type the validator does not apply — one of several profiles
+  on a type ("at least one of"), or a profile of a primitive type. See
+  DESIGN.md §5.3.
 
 ## Errors in the configuration
 
@@ -403,8 +407,9 @@ What this configuration cannot express:
 
 Known gaps in what is reported:
 
-- `notChecked` lists only what the configuration skipped. A missing terminology
-  engine or an unresolved value set is not reported there.
+- `notChecked` lists what the configuration skipped, and the profiles of a type
+  that were not applied. A missing terminology engine or an unresolved value set
+  is not reported there.
 - A rule written in the built-in `Element` shape used for `_field` payloads has
   no schema address; its issues carry only the rule type.
 - An issue names the rule it broke, not the route to it. For that, see

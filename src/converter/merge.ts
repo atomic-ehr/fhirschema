@@ -149,6 +149,15 @@ const mergeNode = (
     (result as Record<string, unknown>).fhir = { ...baseFhir, ...overlayFhir };
   }
 
+  // The profiles belong to the type. A layer that restates the type states them too:
+  // restating it without profiles drops the inherited ones (us-core-medicationdispense
+  // re-types `quantity` as a plain Quantity, and its shipped snapshot has no
+  // SimpleQuantity). A layer that does not restate the type inherits both.
+  const overlayType = overlay as { type?: unknown; profiles?: unknown };
+  if (overlayType.type !== undefined && overlayType.profiles === undefined) {
+    delete (result as Record<string, unknown>).profiles;
+  }
+
   if (options.unionArrays !== false) {
     const unionArr = (a?: string[], b?: string[]): string[] | undefined =>
       a || b ? [...new Set([...(a || []), ...(b || [])])] : undefined;

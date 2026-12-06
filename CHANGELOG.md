@@ -4,7 +4,8 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..871ef78` on `v2`. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to the commit that adds `profiles`
+(`CONVERTER_VERSION` 8). Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -22,7 +23,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 7)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 8)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -37,9 +38,14 @@ the package.
 | 5 | a `binding` on a `value[x]` row | lost, unless the input carried a `snapshot` — then read from it | on every variant a binding applies to (`valueCode`, `valueCoding`, …; not `valueInteger`). `translate()` does not read `sd.snapshot` |
 | 6 | `value[x]` with `max = 0` and no type list | row dropped: nothing said the value is prohibited | `value: { choices: [] }`; any variant in the data is `fs801` |
 | 7 | an element with no row of its own (`contact` when only `contact.name` is constrained) | sorted to the end of `elements` | at the place of its first descendant |
+| 8 | a profile of the type (`type: [{ code: Quantity, profile: […/SimpleQuantity] }]`) | lost: `{ type: "Quantity" }` | `{ type: "Quantity", profiles: ["…/SimpleQuantity"] }` — a new key; `type` still names the FHIR type. In R4 core 61 elements of 27 schemas have it |
 
-Versions 2, 4 and 6 make the validator report what it used to accept. On a real profile:
-with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4).
+Versions 2, 4, 6 and 8 make the validator report what it used to accept. On real schemas:
+with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4
+core a `comparator` in `Observation.referenceRange.low` is now `fs207` plus the invariant
+`sqty-1` — the element must be a `SimpleQuantity` (version 8). To keep accepting it, skip
+the rules written in that profile:
+`skip: [...DEFAULT_CONFIG.skip, { rule: 'excluded', schema: '…/SimpleQuantity' }, { rule: 'constraint', schema: '…/SimpleQuantity' }]`.
 
 ### Breaking: `toStructureDefinition()`
 
@@ -52,6 +58,7 @@ with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4)
 | a prohibited child inside a slice | lost | a row `..0` under its slice |
 | a prohibited `value[x]` | lost | a row `value[x] ..0` |
 | a `binding` on `value[x]` | lost | on the `value[x]` row |
+| a profile of the type | lost | back in `type[].profile` |
 
 ### Changed: `generateSnapshot()`
 
@@ -74,6 +81,12 @@ with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4)
   `{ rule, schema?, path?, key? }`. An issue that is only a warning does not make the
   result invalid.
 - `ctx.settings.metaProfiles: false` — do not apply `meta.profile`.
+- A profile of an element's type (`profiles` in the schema) is applied: its schema joins
+  the set at that node. Not resolved: `fs701`, a warning (an error with `strict`), and
+  the node is still validated by its type. Several profiles on one type ("at least one
+  of") and a profile of a primitive type are not applied; each is listed in
+  `result.notChecked` as `{ rule: 'profile', key }`.
+- `issue.schemaPaths` has a new step, `typeProfile`, printed `profile SimpleQuantity`.
 - `issue.rule` — the address of the rule that was broken, in the form `skip` takes.
 - `issue.schemaPaths` — every chain of schemas that led to the rule (at most 8;
   `schemaPathsOmitted` counts the rest). `formatSchemaPath(path)` prints one:
@@ -92,7 +105,8 @@ with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4)
   the way: `required` / `excluded` are united (`{ unionArrays: false }` = the overlay
   replaces), `constraint` and `extensions` are merged by key, a re-declared `slicing`
   inherits `discriminator` / `rules` / `ordered`, a re-declared slice keeps the inherited
-  `match`. The inputs are not modified; an unresolved base throws.
+  `match`, `profiles` follows `type` (a layer that restates the type without profiles
+  drops the inherited ones). The inputs are not modified; an unresolved base throws.
 
 ### Measured
 
@@ -119,7 +133,14 @@ Six packages (`hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 | field differences on paired rows (documentation fields aside) | 44913 | 30914 |
 
 No definition comes back identical in every field: FHIRSchema does not carry
-`binding.description`, `constraint.xpath`, `type.profile`, most header metadata.
+`binding.description`, `constraint.xpath`, most header metadata.
+
+The tables above are at `871ef78` (`CONVERTER_VERSION` 7). Version 8 adds the profile of a
+type. On the fields a validator acts on (cardinality, type and its profiles, binding,
+fixed / pattern, slicing, invariants, flags), generated snapshot against the shipped one,
+23120 rows: rows that differ because of us 934 → 659; `type.profile` lost on 284 rows → 4
+(three extension slices and one sliced `value[x]`, both older causes). No package baseline
+got worse.
 `grep -rn knownGap test/cases` lists what is known to be wrong, one example each.
 
 ### Known issues

@@ -73,3 +73,73 @@ tests:
           array: true
           elements:
             system: { mustSupport: true }
+
+  - desc: the profile of a type is inherited by a profile that does not restate the type
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential: { element: [{ path: Thing.amount, mustSupport: true }] }
+    rows:
+      - Thing.amount:
+          min: 0
+          max: '1'
+          type:
+            - code: Quantity
+              profile: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+          mustSupport: true
+    schema:
+      elements:
+        amount:
+          type: Quantity
+          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+          mustSupport: true
+
+  - desc: a profile that restates the type without the profile drops the inherited profile
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - { path: Thing.amount, type: [{ code: Quantity }], mustSupport: true }
+    rows:
+      - Thing.amount: { min: 0, max: '1', type: [{ code: Quantity }], mustSupport: true }
+
+  - desc: a profile can put a profile on a type the base left plain
+    of: http://test/P
+    definitions:
+      - resourceType: StructureDefinition
+        url: http://test/P
+        name: P
+        status: active
+        kind: resource
+        type: Thing
+        baseDefinition: http://test/Thing
+        derivation: constraint
+        differential:
+          element:
+            - path: Thing.tag
+              type:
+                - code: Coding
+                  profile: [http://test/MyCoding]
+    rows:
+      - Thing.tag:
+          min: 0
+          max: '*'
+          type:
+            - code: Coding
+              profile: [http://test/MyCoding]
+
