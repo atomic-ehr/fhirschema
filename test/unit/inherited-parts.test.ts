@@ -354,6 +354,99 @@ describe('a sub-extension slice added by a profile of an extension', () => {
   });
 });
 
+// Known false errors, pinned. Each test states the RIGHT result and is marked
+// `it.failing`: it must fail today. When a fix makes it pass, bun fails the test until the
+// mark is removed — so the gap cannot be closed, or get worse, unnoticed. DESIGN.md §15.
+describe('known gaps: slices that are still not recognised', () => {
+  const CodeableConcept = sd(
+    'CodeableConcept',
+    [
+      { path: 'CodeableConcept', min: 0, max: '*' },
+      { path: 'CodeableConcept.coding', min: 0, max: '*', type: [{ code: 'Coding' }] },
+    ],
+    {
+      url: `${H}CodeableConcept`,
+      type: 'CodeableConcept',
+      kind: 'complex-type',
+      derivation: 'specialization',
+    },
+  );
+  const BackboneElement = sd('BackboneElement', [{ path: 'BackboneElement', min: 0, max: '*' }], {
+    url: `${H}BackboneElement`,
+    type: 'BackboneElement',
+    kind: 'complex-type',
+    derivation: 'specialization',
+  });
+  const WithParts = sd(
+    'T',
+    [
+      { path: 'T', min: 0, max: '*' },
+      { path: 'T.tag', min: 0, max: '*', type: [{ code: 'Coding' }] },
+      { path: 'T.part', min: 0, max: '*', type: [{ code: 'BackboneElement' }] },
+      { path: 'T.part.code', min: 1, max: '1', type: [{ code: 'CodeableConcept' }] },
+    ],
+    { derivation: 'specialization' },
+  );
+  const types = [WithParts, Coding, CodeableConcept, BackboneElement];
+
+  // The shape of R4 `bp`: `component` is sliced by `code.coding.code`, and the value is
+  // a fixedCode under a slice of `coding`. No match is computed for the outer slice, so
+  // the item is not counted and the slice's minimum is reported.
+  it.failing('the discriminating value is stated under a nested slice', async () => {
+    const profile = sd(
+      'Nested',
+      [
+        {
+          path: 'T.part',
+          slicing: { discriminator: [{ type: 'value', path: 'code.coding.code' }], rules: 'open' },
+        },
+        { path: 'T.part', sliceName: 'systolic', min: 1, max: '1' },
+        {
+          path: 'T.part.code.coding',
+          slicing: { discriminator: [{ type: 'value', path: 'code' }], rules: 'open' },
+        },
+        { path: 'T.part.code.coding', sliceName: 'loinc', min: 1, max: '1' },
+        { path: 'T.part.code.coding.code', min: 1, fixedCode: '8480-6' },
+      ],
+      { baseDefinition: 'http://test/T' },
+    );
+    const data = { part: [{ code: { coding: [{ code: '8480-6' }] } }] };
+    expect((await run([...types, profile], 'Nested', data)).issues).toEqual([]);
+  });
+
+  // The shape of us-core-observation-lab `category:us-core`: a slice row that carries the
+  // pattern itself, with no row for the sliced element in the same differential. The
+  // pattern also lands on the element, so every item — not only those of the slice — is
+  // held to it. (With the `slicing` row in the same differential it does not.)
+  it.failing('the pattern of a slice row does not apply to items outside the slice', async () => {
+    const slicing = sd(
+      'A',
+      [
+        {
+          path: 'T.tag',
+          slicing: { discriminator: [{ type: 'pattern', path: '$this' }], rules: 'open' },
+        },
+      ],
+      { baseDefinition: 'http://test/T' },
+    );
+    const slice = sd(
+      'B',
+      [
+        {
+          path: 'T.tag',
+          sliceName: 'a',
+          min: 1,
+          max: '1',
+          patternCoding: { system: 'http://a' },
+        },
+      ],
+      { baseDefinition: 'http://test/A' },
+    );
+    const data = { tag: [{ system: 'http://a' }, { system: 'http://z' }] };
+    expect((await run([...types, slicing, slice], 'B', data)).issues).toEqual([]);
+  });
+});
+
 const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.us.core@8.0.0'].every(packageFixturesAvailable);
 
 describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
@@ -419,5 +512,43 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
     const r = await check('us-core-observation-clinical-result', 'laboratory');
     expect(r.asked).toContain('observation-codes as extensible');
     expect(r.code).toEqual(['fs503/warning us-core-observation-clinical-result']);
+  });
+
+  // The two known gaps above, on the published profiles they come from.
+  const errors = async (data: unknown) =>
+    (await validate({ resolve: (ref) => map.get(ref) }, [], data, { fhirpath: false })).issues
+      .filter((i) => i.severity === 'error')
+      .map((i) => `${i.code} ${i.path.join('.')}`);
+
+  it.failing('known gap — R4 bp: a correct blood pressure is valid', async () => {
+    const loinc = (code: string) => ({ coding: [{ system: 'http://loinc.org', code }] });
+    const mmHg = (value: number) => ({
+      value,
+      unit: 'mmHg',
+      system: 'http://unitsofmeasure.org',
+      code: 'mm[Hg]',
+    });
+    const data = {
+      resourceType: 'Observation',
+      meta: { profile: ['http://hl7.org/fhir/StructureDefinition/bp'] },
+      status: 'final',
+      category: category('vital-signs'),
+      code: loinc('85354-9'),
+      subject: { reference: 'Patient/1' },
+      effectiveDateTime: '2024-01-01',
+      component: [
+        { code: loinc('8480-6'), valueQuantity: mmHg(120) },
+        { code: loinc('8462-4'), valueQuantity: mmHg(80) },
+      ],
+    };
+    expect(await errors(data)).toEqual([]);
+  });
+
+  it.failing('known gap — us-core-observation-lab: a second category is allowed', async () => {
+    const data = {
+      ...observation('us-core-observation-lab', 'laboratory'),
+      category: [...category('laboratory'), ...category('vital-signs')],
+    };
+    expect(await errors(data)).toEqual([]);
   });
 });

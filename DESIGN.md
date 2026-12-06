@@ -1493,6 +1493,18 @@ priority order:
   has an empty `match` too (33 slices in the six packages, e.g. R4 `bp`
   `component:SystolicBP`: the discriminator is `code.coding.code` +
   `code.coding.system`, the value is a `fixedCode` under a slice of `coding`).
+- **The value of a slice row leaks onto the sliced element.** A slice row that
+  carries a `pattern[x]` / `fixed[x]` itself, with no row for the sliced
+  element in the same differential, leaves the value on the element as well as
+  in the slice — so every item is held to it, not only the items of the slice
+  (`fs205` / `fs206` on the others). `us-core-observation-lab`
+  `category:us-core`: a second category next to `laboratory` is reported. Two
+  elements in the six packages, both that profile. With the `slicing` row in
+  the same differential it does not happen. Translator.
+
+  The three slice gaps above are pinned by tests marked `it.failing` in
+  `test/unit/inherited-parts.test.ts`: each states the right result and must
+  fail until the gap is fixed.
 - **"At least one of several profiles" of a type is not checked** (§5.3). It
   needs an operation "does this node conform to profile X" that validates into
   a separate issue list and stops at the first error. In 17 packages one element

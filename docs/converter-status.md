@@ -1304,6 +1304,13 @@ blocks without slices in 86 schemas.
 Tests: `test/unit/inherited-parts.test.ts` (21), three roundtrip and two snapshot example
 cases. Checked by mutation: undoing each change fails a test.
 
+Pinned as known gaps (four tests marked `it.failing` in
+`test/unit/inherited-parts.test.ts`, two on a small model and two on the published
+profiles): a correct blood pressure under R4 `bp` gets `fs902` twice, and
+`us-core-observation-lab` with a second category gets `fs205` — there the pattern of the
+slice row `category:us-core` also lands on `category` itself, a translator fault older
+than this work (2 elements in the six packages).
+
 Not done — the 47 slices that still have no `match` (rows 4 and 5 of the table). A
 minimum on such a slice is reported as `fs902` on correct data. They need a classifier
 that reads the discriminator directly (`type`, `profile`, `exists`) and one that follows

@@ -169,7 +169,11 @@ got worse.
 - A slice discriminated by `type`, `profile` or `exists`, or by a `value` / `pattern`
   path the slice states no value at, is not recognised: no item is counted for it, and a
   minimum on it is a false `fs902` (47 slices in the six packages; mCODE
-  `Bundle.entry:cancerPatient` is one). DESIGN.md §15.
+  `Bundle.entry:cancerPatient` is one; with R4 `bp` a correct blood pressure gets two).
+  DESIGN.md §15.
+- `us-core-observation-lab` with a second category next to `laboratory` gets a false
+  `fs205`: the pattern of the slice row `category:us-core` also lands on `category`
+  itself. Present before this work too. DESIGN.md §15.
 - `result.notChecked` lists what `skip` switched off, not what could not be checked:
   with `{ fhirpath: false }` or no terminology hook the invariants and bindings are
   silently not evaluated.

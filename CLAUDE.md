@@ -98,6 +98,9 @@ under `test/fixtures/<pkg>[@version]/` (gitignored) by
     remove the mark in the same commit.
   * Found a new wrong behaviour? Add a case that states the right result and
     mark it. Do not write the wrong result as the expectation.
+  * In a unit test the same thing is `it.failing(...)`: the test states the right
+    result and must fail; bun fails it when it starts to pass. Use it for a known
+    wrong behaviour of the validator instead of asserting the wrong result.
   * `SHOW_GAPS=1 bun test ./test/roundtrip.test.ts ./test/snapshot.test.ts`
     prints what differs in each marked case.
     `grep -rn knownGap test/cases` is the list of open gaps.
