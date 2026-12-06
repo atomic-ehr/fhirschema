@@ -1568,6 +1568,7 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
     }
     if (s.ordered === true) merged.ordered = true;
   }
+  if (merged) addResourceTypeMatches(ctx, schemaSet, merged);
   return merged;
 }
 
@@ -1595,15 +1596,61 @@ function withComputedMatch(
   return isEmptyMatch(match) ? def : { ...def, match };
 }
 
+// A discriminator of type `type` on a slot that holds a resource (`Bundle.entry` sliced by
+// `resource`, `contained` sliced by `$this`): the slice is the one whose schema names that
+// resource type, and an item shows its type in `resourceType`. So the discriminator turns
+// into an ordinary match, `{ resource: { resourceType: 'Patient' } }`.
+//
+// Done only where the type alone tells the slices apart: the block has a single
+// discriminator, and no two slices name the same type. (hl7.fhir.uv.cgm slices
+// `Bundle.entry` by type AND by `resource.ofType(Observation).code`, with ten slices of
+// type Observation: matching those by type would put one item into all ten.)
+function addResourceTypeMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing): void {
+  let discriminator: Discriminator | undefined;
+  for (const o of schemaSet) discriminator = discriminatorOf(o) ?? discriminator;
+  if (discriminator?.length !== 1 || discriminator[0]?.type !== 'type') return;
+  const parts = (discriminator[0].path ?? '')
+    .split('.')
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && part !== '$this');
+  if (parts.some((part) => part.includes('('))) return; // resolve(), ofType(), …
+
+  const slices = slicing.slices as Record<string, SliceDef>;
+  const typeOf = new Map<string, string>();
+  for (const [name, def] of Object.entries(slices)) {
+    if (name === '@default' || !isEmptyMatch(def.match)) continue;
+    let node: FHIRSchemaElement | undefined = def.schema;
+    for (const part of parts) node = node?.elements?.[part];
+    const schema = node?.type ? ctx.resolve(node.type) : undefined;
+    if (schema?.kind !== 'resource' || schema.abstract === true) continue;
+    if (schema.derivation === 'constraint') continue;
+    typeOf.set(name, schema.type ?? (node?.type as string));
+  }
+  const seen = new Map<string, number>();
+  for (const type of typeOf.values()) seen.set(type, (seen.get(type) ?? 0) + 1);
+
+  for (const [name, type] of typeOf) {
+    if (seen.get(type) !== 1) continue;
+    const match: Record<string, unknown> = {};
+    let cursor = match;
+    for (const part of parts) {
+      cursor[part] = {};
+      cursor = cursor[part] as Record<string, unknown>;
+    }
+    cursor.resourceType = type;
+    slices[name] = { ...(slices[name] as SliceDef), match };
+  }
+}
+
 /**
  * Return slice names whose `match` pattern is satisfied by the item.
  * The `@default` slice is excluded — it's a fallback, not a match-by-pattern.
  */
-function classifyItem(item: unknown, slicing: Slicing): string[] {
+function classifyItem(item: unknown, slicing: Slicing, ofExtensions: boolean): string[] {
   const out: string[] = [];
   for (const [name, def] of Object.entries(slicing.slices ?? {})) {
     if (name === '@default') continue;
-    const effective = effectiveMatch(def, name);
+    const effective = effectiveMatch(def, name, ofExtensions);
     if (effective === undefined) continue;
     if (matchPattern(effective, item)) out.push(name);
   }
@@ -1621,15 +1668,15 @@ function classifyItem(item: unknown, slicing: Slicing): string[] {
  *    names). In that case, the slice name conventionally equals the
  *    sub-extension's `url` value, so fall back to `{url: <sliceName>}`.
  */
-function effectiveMatch(def: SliceDef, sliceName?: string): unknown | undefined {
-  if (def.match !== undefined) {
-    const isEmptyObj =
-      def.match !== null &&
-      typeof def.match === 'object' &&
-      !Array.isArray(def.match) &&
-      Object.keys(def.match as Record<string, unknown>).length === 0;
-    if (!isEmptyObj) return def.match;
-  }
+function effectiveMatch(
+  def: SliceDef,
+  sliceName: string | undefined,
+  ofExtensions: boolean,
+): unknown | undefined {
+  if (!isEmptyMatch(def.match)) return def.match;
+  // The url conventions hold for extensions only. Any other slice with no match is one
+  // the validator cannot tell apart from the other items (see `unrecognisable` below).
+  if (!ofExtensions) return undefined;
   const url = (def.schema as { url?: unknown } | undefined)?.url;
   if (typeof url === 'string') return { url };
   if (sliceName) return { url: sliceName };
@@ -1650,6 +1697,11 @@ async function walkArrayItems(
   }));
 
   const slicing = mergeSlicing(ctx, schemaSet);
+  const lastKey = [...path].reverse().find((segment) => typeof segment === 'string');
+  const ofExtensions =
+    lastKey === 'extension' ||
+    lastKey === 'modifierExtension' ||
+    schemaSet.some((o) => o.el.type === 'Extension');
 
   if (!slicing) {
     for (let i = 0; i < arr.length; i++) {
@@ -1665,9 +1717,23 @@ async function walkArrayItems(
   let sawUnmatched = false; // for openAtEnd: matched-after-unmatched → fs904
   const defaultSlice = (slicing.slices as Record<string, SliceDef> | undefined)?.['@default'];
 
+  // Slices the validator cannot tell apart: no match could be computed (the discriminator
+  // is of type `profile` / `exists`, goes through `resolve()`, or is not stated anywhere
+  // in the chain). No item is ever counted for such a slice, so its cardinality is not
+  // checked — reporting "found 0" for it would blame correct data. The result lists it as
+  // not checked. With such a slice around, an item that matched nothing may belong to it:
+  // the closed-slicing error is not raised either.
+  const unrecognisable = new Set<string>();
+  for (const [name, def] of Object.entries(slicing.slices ?? {})) {
+    if (name !== '@default' && effectiveMatch(def, name, ofExtensions) === undefined) {
+      unrecognisable.add(name);
+      noteNotChecked(ctx, addressOf('slicing', slicing.origins?.get(name), undefined, name));
+    }
+  }
+
   for (let i = 0; i < arr.length; i++) {
     const item = arr[i];
-    const matched = classifyItem(item, slicing);
+    const matched = classifyItem(item, slicing, ofExtensions);
 
     if (matched.length > 1) {
       addIssue(ctx, {
@@ -1700,7 +1766,7 @@ async function walkArrayItems(
         );
         continue;
       }
-      if (slicing.rules === 'closed') {
+      if (slicing.rules === 'closed' && unrecognisable.size === 0) {
         addIssue(ctx, {
           code: FS.SLICE_NOT_MATCHED,
           path: [...path, i],
@@ -1754,6 +1820,7 @@ async function walkArrayItems(
 
   // Per-slice cardinality
   for (const [name, slice] of Object.entries(slicing.slices ?? {})) {
+    if (unrecognisable.has(name)) continue;
     const count = counts.get(name) ?? 0;
     const rule = addressOf('slicing', slicing.origins?.get(name), undefined, name);
     if (typeof slice.min === 'number' && count < slice.min) {

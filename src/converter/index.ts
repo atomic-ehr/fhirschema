@@ -246,7 +246,7 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 10;
+export const CONVERTER_VERSION = 11;
 
 export function translate(
   structureDefinition: StructureDefinition,

@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 10. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 11. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -22,7 +22,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 10)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 11)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -41,6 +41,7 @@ the package.
 | 9 | a binding that states only a strength (`binding: { strength: extensible }`, the value set being in the base) | dropped | kept as stated: `binding: { strength: "extensible" }` |
 | 9 | a `slicing` row with no slice in the same differential | dropped | the block is kept (`discriminator`, `rules`), except on an extension slot |
 | 10 | a slice row with no row for the element it slices (`Patient.extension:race`, `Observation.category:us-core`) | what the row states — `max`, `url`, `type`, `pattern`, `mustSupport` — was also written onto the element itself | only into the slice; the element entry is empty |
+| 11 | a slice whose discriminating value is under a required slice of an element on the discriminator path (R4 `bp`) | `match: {}` | the value of that inner slice: `match: { code: { coding: { code: "8480-6", system: "http://loinc.org" } } }` |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
 with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4
@@ -62,6 +63,13 @@ Version 10 removes two more:
 | --- | --- | --- |
 | `us-core-patient` 5.0.1 with race and ethnicity | `fs302` at `extension`: the slot carried `max: 1` of its first slice | no issue; the same extension twice is `fs902` for that slice |
 | `us-core-observation-lab` 8.0.0 with categories `laboratory` and `vital-signs` | `fs205` on the second: the pattern of the slice was on `category` itself | no issue |
+
+Version 11 and the validator change that came with it remove the last of this kind:
+
+| data | before | after |
+| --- | --- | --- |
+| R4 `bp`: a correct blood pressure (systolic + diastolic component) | `fs902` twice — neither slice was recognised | no issue; without a systolic component, `fs902` |
+| mCODE `mcode-patient-bundle` with a Patient entry | `fs902` — `entry:cancerPatient` "found 0 times" | no issue; without a Patient entry, `fs902` |
 
 ### Breaking: `toStructureDefinition()`
 
@@ -103,6 +111,14 @@ Version 10 removes two more:
   of") and a profile of a primitive type are not applied; each is listed in
   `result.notChecked` as `{ rule: 'profile', key }`.
 - `issue.schemaPaths` has a new step, `typeProfile`, printed `profile SimpleQuantity`.
+- A slot that holds a resource, sliced by `type`, is recognised by the resource type of
+  the item (`Bundle.entry` sliced by `resource`).
+- A slice the validator cannot recognise — discriminated by `profile` or `exists`, through
+  `resolve()`, or with no discriminator in the chain — is **not checked** instead of
+  being reported as missing: no false `fs902`, and no `fs901` from closed slicing for an
+  item that may belong to it. The slice is listed in `result.notChecked` as
+  `{ rule: 'slicing', schema, path, key }`. (The url conventions that used to be applied
+  to every slice without a match now apply to extension slices only.) DESIGN.md §10.1.
 - What a profile leaves to its base is completed along the base chain (DESIGN.md §5.9):
   a binding that states only a strength takes the value set of the nearest ancestor that
   has one; a slice of an element whose `slicing` row is in a base gets its `match`
@@ -171,11 +187,9 @@ got worse.
   (8 of the 9 rows in the six packages). Q2.
 - A slice with `min > 0` does not put its array into `required`, unless the row of the
   array itself states `min` (18 sliced arrays in the six packages). Q1.
-- A slice discriminated by `type`, `profile` or `exists`, or by a `value` / `pattern`
-  path the slice states no value at, is not recognised: no item is counted for it, and a
-  minimum on it is a false `fs902` (47 slices in the six packages; mCODE
-  `Bundle.entry:cancerPatient` is one; with R4 `bp` a correct blood pressure gets two).
-  DESIGN.md §15.
+- Slices discriminated by `profile` or `exists`, through `resolve()`, or with no
+  discriminator are not checked (52 of 212 non-extension slices in the six packages);
+  `result.notChecked` names them. DESIGN.md §15.
 - `result.notChecked` lists what `skip` switched off, not what could not be checked:
   with `{ fhirpath: false }` or no terminology hook the invariants and bindings are
   silently not evaluated.

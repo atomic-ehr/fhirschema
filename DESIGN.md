@@ -790,8 +790,8 @@ its child `us-core-observation-lab` adds the slice `category:us-core` with a
 pattern. Without this step a foreign code passed unreported, and a correct
 laboratory Observation got `fs902` for a slice that could not be recognised.
 
-Not covered: a discriminator of type `type`, `profile` or `exists` gives no
-`match` (§15), in the same definition or across the chain.
+A slice that still has no `match` after this — the discriminator is of a type
+that gives none, or is nowhere in the chain — is handled as §10.1 says.
 
 ---
 
@@ -1001,6 +1001,23 @@ The classifier uses `match`. The `discriminator` array in `slicing` is what
 `match` is computed from: by the translator when the slice and the `slicing`
 row are in the same definition, by the validator when the row is in a base
 (§5.9).
+
+Where `match` comes from, by discriminator:
+
+| discriminator | `match` |
+| --- | --- |
+| `value` / `pattern` at a path | the fixed / pattern value the slice states at that path. If it states none there, the value of the one **required** slice (min ≥ 1) of an element on the path: R4 `bp` slices `component` by `code.coding.code` and states the code under `coding:SBPCode` 1..1 — every item of the outer slice has that inner slice, so its value tells the outer one apart |
+| `type`, alone, on a slot that holds a resource (`Bundle.entry` by `resource`, `contained` by `$this`) | `{ resource: { resourceType: 'Patient' } }` — the resource type the slice's schema names. Only when no two slices name the same type. Computed by the validator (it needs `ctx.resolve` to know the type is a resource) |
+| an extension slice | `{ url }` from the slice's schema, else the slice name |
+| `profile`, `exists`, a path through `resolve()` / `ofType()`, `type` next to another discriminator, none at all | none |
+
+**A slice with no `match` cannot be recognised, and is not checked.** No item is
+ever counted for it, so its `min` / `max` are not enforced — "found 0" would
+blame correct data — and the slice is listed in `result.notChecked` as
+`{ rule: 'slicing', schema, path, key: <slice name> }`. While such a slice is
+among the slices of an element, an item that matched nothing may belong to it:
+closed slicing does not reject the item (`fs901` is not raised). The other
+slices of the element are checked as usual.
 
 ### 10.2 Extension slicing sugar
 
@@ -1488,19 +1505,13 @@ priority order:
 - **A slice with `min > 0` does not make its array required** unless the row
   of the array states `min` itself: an absent array is not reported. Q1 there.
 - **Declared codes that are never emitted:** `fs402`, `fs702`, `fs1005` (§13).
-- **A slice discriminated by `type`, `profile` or `exists` is not recognised.**
-  `match` is computed for `value` and `pattern` discriminators only; such a
-  slice has `match: {}`, no item is counted for it, and a minimum on it is
-  reported as `fs902`. In the six measured packages 14 slices are discriminated
-  this way (mCODE `Bundle.entry` by resource type, genomics `result` by
-  profile).
-- **A slice with a `value` / `pattern` discriminator and no value at its path**
-  has an empty `match` too (33 slices in the six packages, e.g. R4 `bp`
-  `component:SystolicBP`: the discriminator is `code.coding.code` +
-  `code.coding.system`, the value is a `fixedCode` under a slice of `coding`).
-  The two slice gaps above are pinned by tests marked `it.failing` in
-  `test/unit/inherited-parts.test.ts`: each states the right result and must
-  fail until the gap is fixed.
+- **Slices the validator cannot recognise are not checked** (§10.1): a
+  discriminator of type `profile` or `exists`, one that goes through
+  `resolve()`, several slices of the same resource type, or no discriminator
+  anywhere in the chain. Their cardinality is skipped and listed in
+  `result.notChecked` — an honest gap instead of a false `fs902`. 52 of the 212
+  non-extension slices in the six measured packages. Recognising them needs the
+  operation "does this node conform to profile X" (same as the next item).
 - **"At least one of several profiles" of a type is not checked** (§5.3). It
   needs an operation "does this node conform to profile X" that validates into
   a separate issue list and stops at the first error. In 17 packages one element

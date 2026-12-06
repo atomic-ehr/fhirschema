@@ -10,8 +10,8 @@ here is estimated. Sections marked **not measured** say so.
 - Later sections of this file ("After", "Open questions") are added by the tasks that
   change the converter; the baseline tables stay as the "before" numbers.
 - **The file is a log, oldest first.** For the current state read §10.3 (totals at
-  `CONVERTER_VERSION = 7`), §11–§13 (the changes of versions 8, 9 and 10), §10.4 (what
-  is still wrong)
+  `CONVERTER_VERSION = 7`), §11–§14 (the changes of versions 8 to 11), §10.4 (what is
+  still wrong)
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1359,4 +1359,43 @@ cardinality" tests of `test/unit/converter.test.ts` rewritten to the new behavio
 asserted the slice's bound on `elements.extension`); the case
 `rh/extension_test::test_multiple_extensions` in `us-core.yaml` is no longer skipped; the
 `it.failing` mark for the second category is removed. Checked by mutation.
+
+## 14. Change: slices that were not recognised (`CONVERTER_VERSION = 11`)
+
+After §12 and §13 a slice with an empty `match` was still matched by a guess,
+`{ url: <slice name> }` — a convention that holds for extensions — so no item was ever
+counted for it and a minimum on it was reported as `fs902` on correct data. Three changes;
+the first is in the translator, the other two in the validator. Design: DESIGN.md §10.1.
+
+| | what | who |
+| --- | --- | --- |
+| a value under a nested slice | a `value` / `pattern` discriminator whose path leads through an element that is itself sliced: the value is taken from the one required slice (min ≥ 1) of that element. R4 `bp`: `component` sliced by `code.coding.code`, the code stated under `coding:SBPCode` 1..1 | `translate()`, `mergeFHIRSchema`, validator — all through `buildSliceMatch` |
+| a resource slot sliced by `type` | `Bundle.entry` sliced by `resource`: the slice is recognised by the resource type its schema names. Only with `type` as the single discriminator and no two slices of the same type | validator (needs `ctx.resolve`) |
+| a slice that cannot be recognised | its cardinality is not checked, closed slicing does not reject an item that may belong to it, and the slice is listed in `result.notChecked` | validator |
+
+Non-extension slices of the 641 profiles of the six packages, in the merged schema:
+
+| | before (§12) | now |
+| --- | ---: | ---: |
+| recognised by a computed `match` | 147 | 149 |
+| recognised by resource type (validator) | 0 | 11 |
+| no `match`: matched by a guess, so a required one was reported as missing | 65 | 0 |
+| no `match`: not checked, listed in `notChecked` | 0 | 52 |
+
+The 52: a `value` / `pattern` discriminator with no value at its path (27), one whose path
+goes through `resolve()` / `ofType()` (4), no discriminator anywhere in the chain (18),
+`profile` (3). They need the operation "does this node conform to profile X".
+
+On real schemas, checked by running: a correct blood pressure under R4 `bp` got `fs902`
+twice and is valid now (without a systolic component it is still `fs902`);
+`mcode-patient-bundle` with a Patient entry got `fs902` for `entry:cancerPatient` and is
+valid now (without one it is still `fs902`). The imported case `fhir-tests/bnd-slicing-cgm`
+(ten slices of type Observation, two discriminators) is why the type rule is limited to a
+single discriminator: with it applied there, one Observation fell into all ten slices.
+
+Package baselines: unchanged (the `match` is not part of a snapshot row).
+
+Tests: `test/unit/slices-not-recognised.test.ts` (13); the two `it.failing` marks for the
+nested slice are removed and the tests assert both directions. Checked by mutation:
+undoing each of nine parts of the change fails a test.
 

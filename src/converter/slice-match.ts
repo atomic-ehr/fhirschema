@@ -21,6 +21,40 @@ export const isEmptyMatch = (match: unknown): boolean =>
     !Array.isArray(match) &&
     Object.keys(match).length === 0);
 
+function setAtPath(target: Record<string, unknown>, path: string[], value: unknown): void {
+  let cursor = target;
+  for (let i = 0; i < path.length - 1; i++) {
+    const part = path[i] as string;
+    if (!cursor[part] || typeof cursor[part] !== 'object') cursor[part] = {};
+    cursor = cursor[part] as Record<string, unknown>;
+  }
+  cursor[path[path.length - 1] as string] = value;
+}
+
+type SchemaNode = {
+  elements?: Record<string, SchemaNode>;
+  pattern?: PatternInfo;
+  fixed?: PatternInfo;
+  slicing?: { slices?: Record<string, { min?: number; schema?: SchemaNode }> };
+};
+
+// The fixed / pattern value at `path` below `node`, looking also into the slices of the
+// elements on the way — but only when exactly one slice is required there (min >= 1):
+// then every item has it, and the value is not a guess.
+function valueThroughRequiredSlices(node: SchemaNode, path: string[]): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined) return (node.pattern ?? node.fixed)?.value;
+  const child = node.elements?.[head];
+  if (!child) return undefined;
+  const direct = valueThroughRequiredSlices(child, rest);
+  if (direct !== undefined) return direct;
+  const required = Object.values(child.slicing?.slices ?? {}).filter(
+    (slice) => (slice.min ?? 0) >= 1 && slice.schema,
+  );
+  if (required.length !== 1) return undefined;
+  return valueThroughRequiredSlices(required[0]?.schema as SchemaNode, rest);
+}
+
 export function buildSliceMatch(
   discriminator: Discriminator[] | undefined,
   sliceSchema: ProcessingObject,
@@ -82,6 +116,7 @@ export function buildSliceMatch(
       }
 
       // Try both 'pattern' and 'fixed' suffixes
+      let found = false;
       for (const suffix of ['pattern', 'fixed']) {
         const currentPath = [...basePath, suffix];
 
@@ -99,19 +134,20 @@ export function buildSliceMatch(
         if (value && typeof value === 'object' && 'value' in value) {
           const matchValue = (value as { value?: unknown }).value;
           if (matchValue !== undefined) {
-            // Set value in match object
-            let matchTarget: Record<string, unknown> = match;
-            for (let i = 0; i < pathParts.length - 1; i++) {
-              const part = pathParts[i];
-              if (!matchTarget[part] || typeof matchTarget[part] !== 'object') {
-                matchTarget[part] = {};
-              }
-              matchTarget = matchTarget[part] as Record<string, unknown>;
-            }
-            matchTarget[pathParts[pathParts.length - 1]] = matchValue;
+            setAtPath(match, pathParts, matchValue);
+            found = true;
             break; // Found a match, no need to check the other suffix
           }
         }
+      }
+
+      // The value may sit one level further in: under a required slice of an element on
+      // the path. R4 `bp` slices `component` by `code.coding.code`, and states the code
+      // as a fixedCode of the slice `coding:SBPCode` (1..1). Every item of the outer
+      // slice must have that inner slice, so its value tells the outer slice apart.
+      if (!found) {
+        const nested = valueThroughRequiredSlices(sliceSchema, pathParts);
+        if (nested !== undefined) setAtPath(match, pathParts, nested);
       }
     }
   }

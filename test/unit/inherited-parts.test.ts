@@ -354,10 +354,9 @@ describe('a sub-extension slice added by a profile of an extension', () => {
   });
 });
 
-// Known false errors, pinned. Each test states the RIGHT result and is marked
-// `it.failing`: it must fail today. When a fix makes it pass, bun fails the test until the
-// mark is removed — so the gap cannot be closed, or get worse, unnoticed. DESIGN.md §15.
-describe('known gap: a slice that is still not recognised', () => {
+// The discriminating value may sit one level further in than the discriminator path
+// says: under a required slice of an element on the path.
+describe('a slice whose discriminating value is under a nested slice', () => {
   const CodeableConcept = sd(
     'CodeableConcept',
     [
@@ -390,10 +389,9 @@ describe('known gap: a slice that is still not recognised', () => {
   const types = [WithParts, Coding, CodeableConcept, BackboneElement];
 
   // The shape of R4 `bp`: `component` is sliced by `code.coding.code`, and the value is
-  // a fixedCode under a slice of `coding`. No match is computed for the outer slice, so
-  // the item is not counted and the slice's minimum is reported.
-  it.failing('the discriminating value is stated under a nested slice', async () => {
-    const profile = sd(
+  // a fixedCode under the required slice `coding:loinc`.
+  const nested = (innerMin: number) =>
+    sd(
       'Nested',
       [
         {
@@ -405,13 +403,25 @@ describe('known gap: a slice that is still not recognised', () => {
           path: 'T.part.code.coding',
           slicing: { discriminator: [{ type: 'value', path: 'code' }], rules: 'open' },
         },
-        { path: 'T.part.code.coding', sliceName: 'loinc', min: 1, max: '1' },
+        { path: 'T.part.code.coding', sliceName: 'loinc', min: innerMin, max: '1' },
         { path: 'T.part.code.coding.code', min: 1, fixedCode: '8480-6' },
       ],
       { baseDefinition: 'http://test/T' },
     );
-    const data = { part: [{ code: { coding: [{ code: '8480-6' }] } }] };
-    expect((await run([...types, profile], 'Nested', data)).issues).toEqual([]);
+  const part = (code: string) => ({ part: [{ code: { coding: [{ code }] } }] });
+
+  it('the outer slice is recognised by the value of the required inner slice', async () => {
+    const defs = [...types, nested(1)];
+    expect((await run(defs, 'Nested', part('8480-6'))).issues).toEqual([]);
+    expect((await run(defs, 'Nested', part('other'))).issues).toEqual(['fs902/error part']);
+  });
+
+  it('an optional inner slice tells nothing: the outer slice is not checked, and the result says so', async () => {
+    const r = await run([...types, nested(0)], 'Nested', part('other'));
+    expect(r.issues).toEqual([]);
+    expect(r.notChecked).toEqual([
+      { rule: 'slicing', schema: 'http://test/Nested', path: 'part', key: 'systolic', count: 1 },
+    ]);
   });
 });
 
@@ -488,7 +498,7 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);
 
-  it.failing('known gap — R4 bp: a correct blood pressure is valid', async () => {
+  it('R4 bp: a correct blood pressure is valid', async () => {
     const loinc = (code: string) => ({ coding: [{ system: 'http://loinc.org', code }] });
     const mmHg = (value: number) => ({
       value,
@@ -510,6 +520,10 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
       ],
     };
     expect(await errors(data)).toEqual([]);
+    // … and one whose first component is not a systolic pressure is not.
+    const first = { code: loinc('8478-0'), valueQuantity: mmHg(100) };
+    const noSystolic = { ...data, component: [first, data.component[1]] };
+    expect(await errors(noSystolic)).toEqual(['fs902 component']);
   });
 
   it('us-core-observation-lab: a second category next to laboratory is allowed', async () => {
