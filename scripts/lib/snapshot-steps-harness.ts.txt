@@ -1,0 +1,172 @@
+
+// ---- measurement harness appended by scripts/measure-snapshot-steps.ts ----
+// Everything above this line is src/converter/snapshot.ts verbatim. This file is a
+// template (not compiled on its own): it only makes sense appended to that source.
+
+export type StepName =
+  | 'explicitMax'
+  | 'unionArrays'
+  | 'strictChoiceVariants'
+  | 'fillChoiceVariantTypes'
+  | 'expand'
+  | 'normalizeChoicePaths'
+  | 'rehydrateChoiceSliceMarkers'
+  | 'dedupe';
+
+export interface StepStats {
+  changed: boolean;
+  added: number;
+  removed: number;
+  modified: number;
+  detail?: Record<string, number>;
+}
+
+const rowKey = (e: StructureDefinitionElement): string => e.path + '|' + (e.sliceName || '');
+
+function diffLists(a: StructureDefinitionElement[], b: StructureDefinitionElement[]): StepStats {
+  const count = (list: StructureDefinitionElement[]) => {
+    const m = new Map<string, number>();
+    for (const e of list) m.set(rowKey(e), (m.get(rowKey(e)) || 0) + 1);
+    return m;
+  };
+  const am = count(a);
+  const bm = count(b);
+  let added = 0;
+  let removed = 0;
+  for (const [k, n] of bm) added += Math.max(0, n - (am.get(k) || 0));
+  for (const [k, n] of am) removed += Math.max(0, n - (bm.get(k) || 0));
+  const signatures = new Map<string, number>();
+  for (const e of a) signatures.set(JSON.stringify(e), (signatures.get(JSON.stringify(e)) || 0) + 1);
+  let unchanged = 0;
+  for (const e of b) {
+    const s = JSON.stringify(e);
+    const n = signatures.get(s) || 0;
+    if (n > 0) {
+      unchanged += 1;
+      signatures.set(s, n - 1);
+    }
+  }
+  const modified = Math.max(0, b.length - unchanged - added);
+  return { changed: added + removed + modified > 0, added, removed, modified };
+}
+
+// Slice-aware id of every row, derived from list order (same rule as orderIds in
+// scripts/lib/measure.ts; duplicated because this template is compiled standalone).
+function sliceContextIds(elements: StructureDefinitionElement[]): string[] {
+  const stack: Array<{ path: string; sliceName?: string }> = [];
+  return elements.map((el) => {
+    while (stack.length > 0 && !el.path.startsWith(stack[stack.length - 1].path + '.')) stack.pop();
+    stack.push({ path: el.path, sliceName: el.sliceName });
+    const segments = el.path.split('.');
+    return segments
+      .map((segment, i) => {
+        const entry = stack.find((s) => s.path === segments.slice(0, i + 1).join('.'));
+        return entry?.sliceName ? segment + ':' + entry.sliceName : segment;
+      })
+      .join('.');
+  });
+}
+
+// generateSnapshot with each step individually switchable. With `off` empty it must
+// produce exactly what generateSnapshot produces (the caller checks this).
+export async function instrumented(
+  structureDefinition: StructureDefinition,
+  options: SnapshotGenerationOptions,
+  off: Set<StepName>,
+): Promise<{
+  elements: StructureDefinitionElement[];
+  steps: Record<string, StepStats>;
+  implementsLinks: number;
+  schemas: FHIRSchema[];
+  merged: FHIRSchema;
+}> {
+  const maxDepth = options.maxDepth ?? 32;
+  const chain = await buildResolvedBaseChain(structureDefinition, options.resolver, maxDepth);
+  const plain = await buildBaseDefinitionChain(structureDefinition, options.resolver, maxDepth);
+  const schemas = chain.map((sd) =>
+    translate(sd, { explicitMaxCardinality: !off.has('explicitMax') }),
+  );
+  const merged = schemas.reduce(
+    (acc, schema) =>
+      mergeFHIRSchema(acc, schema, { unionArrays: !off.has('unionArrays') }) as FHIRSchema,
+  );
+  const reversed = toStructureDefinition(merged, {
+    status: structureDefinition.status,
+    emitChoiceVariants: off.has('strictChoiceVariants') ? undefined : 'strict',
+  });
+
+  const steps: Record<string, StepStats> = {};
+  let current = reversed.differential?.element || [{ path: structureDefinition.type }];
+  const run = async (
+    name: StepName,
+    fn: (
+      els: StructureDefinitionElement[],
+    ) => StructureDefinitionElement[] | Promise<StructureDefinitionElement[]>,
+  ): Promise<void> => {
+    if (off.has(name)) {
+      steps[name] = { changed: false, added: 0, removed: 0, modified: 0 };
+      return;
+    }
+    const before: StructureDefinitionElement[] = JSON.parse(JSON.stringify(current));
+    const after = await fn(current);
+    steps[name] = diffLists(before, after);
+    if (name === 'expand') {
+      const beforeKeys = new Set(before.map(rowKey));
+      const crefParents = new Set(after.filter((e) => e.contentReference).map((e) => e.path));
+      let fromContentReference = 0;
+      let fromDatatype = 0;
+      for (const e of after) {
+        if (beforeKeys.has(rowKey(e))) continue;
+        const parent = e.path.slice(0, e.path.lastIndexOf('.'));
+        if (crefParents.has(parent)) fromContentReference += 1;
+        else fromDatatype += 1;
+      }
+      let typeFilled = 0;
+      before.forEach((e, i) => {
+        if (!e.type && after[i]?.type) typeFilled += 1;
+      });
+      steps[name].detail = {
+        rowsFromDatatype: fromDatatype,
+        rowsFromContentReference: fromContentReference,
+        typeFilledOnExistingRow: typeFilled,
+      };
+    }
+    if (name === 'dedupe') {
+      // dedupe keys rows by path|sliceName. Rows under different slices share that key
+      // (component:systolic.code / component:diastolic.code), so count how many of the
+      // rows it folds away sat in a slice context different from the row that is kept.
+      const ids = sliceContextIds(before);
+      const firstIdByKey = new Map<string, string>();
+      let otherContext = 0;
+      let sameContext = 0;
+      before.forEach((e, i) => {
+        const kept = firstIdByKey.get(rowKey(e));
+        if (kept === undefined) firstIdByKey.set(rowKey(e), ids[i]);
+        else if (kept === ids[i]) sameContext += 1;
+        else otherContext += 1;
+      });
+      steps[name].detail = {
+        foldedRowsSameSliceContext: sameContext,
+        foldedRowsOtherSliceContext: otherContext,
+      };
+    }
+    current = after;
+  };
+
+  await run('fillChoiceVariantTypes', (els) => fillChoiceVariantTypes(els));
+  await run('expand', (els) => expandInheritedTypeElements(els, options.resolver, maxDepth, false));
+  await run('normalizeChoicePaths', (els) => normalizeChoicePathsToXStyle(els));
+  const chainDifferential = chain.flatMap((sd) => sd.differential?.element || []);
+  await run('rehydrateChoiceSliceMarkers', (els) =>
+    rehydrateChoiceSliceMarkers(chainDifferential, els),
+  );
+  await run('dedupe', (els) => dedupeElements(els));
+
+  return {
+    elements: current,
+    steps,
+    implementsLinks: chain.length - plain.length,
+    schemas,
+    merged,
+  };
+}

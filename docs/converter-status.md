@@ -1,0 +1,647 @@
+# Converter and snapshot status
+
+Measured state of `StructureDefinition -> FHIRSchema -> StructureDefinition` and of
+`generateSnapshot`. Every number below is produced by a script in `scripts/`; nothing
+here is estimated. Sections marked **not measured** say so.
+
+- Baseline commit: `7cb8141` (`CONVERTER_VERSION = 1`). No converter code was changed
+  for this baseline. On it `bunx tsc --noEmit` exits 0 and `bun run test` reports
+  870 pass / 114 skip / 0 fail.
+- Later sections of this file ("After", "Open questions") are added by the tasks that
+  change the converter; the baseline tables stay as the "before" numbers.
+
+## 1. How it is measured
+
+```
+bun run scripts/measure-roundtrip.ts      --json /tmp/rt.json     [--samples] [--only <pkg>]
+bun run scripts/measure-snapshot.ts       --json /tmp/snap.json   [--samples] [--only <pkg>]
+bun run scripts/measure-snapshot-steps.ts --json /tmp/steps.json
+bun run scripts/measure-report.ts /tmp/rt.json /tmp/snap.json /tmp/steps.json   # the tables below
+```
+
+`--samples` prints up to three example elements per cause. The three measuring runs take
+about 11 seconds together (0.8 s + 2.0 s + 8.2 s on the machine they were run on).
+
+**Packages.** Read from `.cache/ig-packages/*.ndjson.gz` (the cache
+`test/integration/ig-snapshot-packages.test.ts` and `scripts/compare-*.ts` already use):
+
+| target | base chains resolve into |
+| --- | --- |
+| hl7.fhir.r4.core 4.0.1 | itself |
+| hl7.fhir.us.core 8.0.0-ballot | r4.core, uv.sdc 3.0.0 |
+| hl7.fhir.us.core 6.1.0 | r4.core, uv.sdc 3.0.0 |
+| hl7.fhir.us.mcode 4.0.0 | r4.core, us.core 6.1.0, uv.genomics-reporting 2.0.0, uv.extensions.r4 5.2.0 |
+| hl7.fhir.us.davinci-hrex 1.1.0 | r4.core, us.core 8.0.0-ballot, uv.sdc 3.0.0, r5.core 5.0.0 |
+| hl7.fhir.us.davinci-cdex 2.1.0 | r4.core, us.core 8.0.0-ballot, davinci-hrex, uv.sdc, r5.core |
+
+Checked that the cache is the published content: for `hl7.fhir.r4.core#4.0.1` in
+`~/.fhir/packages`, 655 of 658 StructureDefinition files have an identical
+`differential` + `snapshot` in the cache (JSON compared after sorting keys) (the 3 others — `structuredefinition-xml-type`,
+`-json-type`, `-rdf-type` — are not in the cache); `hl7.fhir.us.core#6.1.0`: 59 of 59;
+`.cache/fhir-packages/hl7.fhir.us.core@8.0.0-ballot.tgz`: 67 of 67.
+R4B, R5 and R6 core are **not measured** by these scripts (only by the integration test,
+which passes its thresholds).
+
+**Element identity.** A row is identified by its slice-aware id
+(`Observation.component:systolic.code`), not by `path|sliceName`: the latter is the same
+string for `component:systolic.code`, `component:diastolic.code` and `component.code`.
+Converter output carries no `id`, so the id is derived from row order — a row with a
+`sliceName` opens that slice at its path, and the rows under that path belong to it until
+a sibling row replaces it. This is how a consumer reads an element list. Method check: on
+the shipped content the derived id equals `ElementDefinition.id` for all 9588
+differential rows and all 23120 snapshot rows (tables below, "method check" lines).
+
+**Field groups.**
+- *documentation*: `id`, `definition`, `comment`, `requirements`, `alias`, `mapping`,
+  `example`, `condition`, `extension` — dropped by `translate` by design, kept only under
+  `preserveSource`.
+- *snapshot bookkeeping* (snapshot only): `base`, `isModifier`, `isSummary`.
+- *semantic*: everything else (`min`, `max`, `type`, `binding`, `constraint`, `slicing`,
+  `fixed[x]`, `pattern[x]`, `mustSupport`, `short`, `contentReference`, …).
+  `fixed[x]`/`pattern[x]`/`defaultValue[x]`/`minValue[x]`/`maxValue[x]` are one logical
+  field each; `min` + `max` are counted as two field differences in the totals and as one
+  "cardinality" cause per row in the cause tables.
+
+**Existing scripts** (all three run):
+
+| script | result on this commit | note |
+| --- | --- | --- |
+| `scripts/compare-uscore-snapshots.ts` | 67 profiles, 67 generated, 67 exact key-set, avg 1.75 element mismatches per profile | downloads 3 packages from fs.get-ig.org into `/tmp/uscore-snapshot-compare` on first run |
+| `scripts/compare-ig-snapshots.ts --target hl7.fhir.r4.core@4.0.1 --tmp .cache/ig-packages` | 653 profiles, 649 generated, 4 failed, 624 exact key-set | offline when `--tmp` points at the cache; writes its report into that directory |
+| `scripts/field-fidelity-compare.ts` | 786 profiles (r4 + sdc + us-core 8), 18326 official / 17664 generated rows, 17653 matched keys | hard-coded absolute cache path |
+| `bun test ./test/integration/ig-snapshot-packages.test.ts` | 5 pass | |
+
+All of them identify a row by `path|sliceName`. The "exact key-set" figures of the first
+two (67 and 624) agree with the "same set of `path|sliceName` keys" line in §3.1; the
+slice-aware lines below that line are new in this measurement.
+
+## 2. Roundtrip: SD.differential -> translate -> toStructureDefinition
+
+`toStructureDefinition(translate(sd))` with default options, compared with
+`sd.differential.element`.
+
+### 2.1 Totals
+
+| metric | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SDs with a differential | 651 | 67 | 59 | 53 | 14 | 8 | 852 |
+| SDs where translate or the reverse threw | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| source differential rows | 7420 | 733 | 593 | 501 | 148 | 193 | 9588 |
+| rows after the roundtrip | 8348 | 929 | 750 | 476 | 151 | 225 | 10879 |
+| source rows found again (same slice-aware id) | 7234 | 715 | 581 | 448 | 134 | 190 | 9302 |
+| source rows lost | 185 | 9 | 5 | 52 | 14 | 2 | 267 |
+| source rows re-attached to another slice | 1 | 9 | 7 | 1 | 0 | 1 | 19 |
+| output rows the source does not have | 1113 | 205 | 162 | 27 | 17 | 34 | 1558 |
+| SDs with the same row set | 415 | 34 | 33 | 24 | 5 | 3 | 514 |
+| SDs with the same row set in the same order | 130 | 31 | 32 | 13 | 4 | 3 | 213 |
+| SDs with the same row set and no semantic field difference | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| SDs identical (rows, order, every field) | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| SDs where SD -> FS -> SD -> FS gives the same FHIRSchema | 435 | 31 | 30 | 26 | 4 | 2 | 528 |
+| matched rows with at least one semantic field difference | 4843 | 344 | 275 | 185 | 81 | 98 | 5826 |
+| semantic field differences on matched rows | 8578 | 540 | 443 | 327 | 113 | 117 | 10118 |
+| documentation field differences on matched rows | 19844 | 1043 | 1355 | 575 | 183 | 270 | 23270 |
+
+No StructureDefinition roundtrips to an identical differential; one (of 852) has the
+same rows and no semantic field difference. 9302 of 9588 source rows (97.0%) are found
+again; 5826 of those (62.6%) differ in at least one semantic field.
+
+With `preserveSource` the same run changes only in these lines. The sidecar restores
+most documentation. The 513 additional extra rows are all typed choice variant rows
+(R-E1 goes from 1457 to 1970): a variant that carries only documentation now counts as
+"has fields" and is emitted.
+
+| metric | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| rows after the roundtrip | 8783 | 948 | 764 | 518 | 152 | 227 | 11392 |
+| output rows the source does not have | 1548 | 224 | 176 | 69 | 18 | 36 | 2071 |
+| SDs with the same row set | 132 | 25 | 26 | 2 | 4 | 3 | 192 |
+| SDs with the same row set in the same order | 129 | 25 | 26 | 2 | 4 | 3 | 189 |
+| SDs where SD -> FS -> SD -> FS gives the same FHIRSchema | 429 | 31 | 30 | 23 | 4 | 2 | 519 |
+| documentation field differences on matched rows | 2268 | 116 | 191 | 93 | 32 | 12 | 2712 |
+
+### 2.2 Rows lost or added, by cause
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| R-E1 typed choice variant rows emitted next to `value[x]` (extra) | 1059 | 193 | 156 | 15 | 6 | 28 | 1457 |
+| R-E2 prohibited row (`max=0`) lost | 136 | 5 | 3 | 5 | 0 | 0 | 149 |
+| R-E3 extension-slot / slicing base row synthesized (extra) | 51 | 9 | 5 | 4 | 0 | 4 | 73 |
+| R-E4 `value[x]` declaration or type-slice row lost | 14 | 3 | 1 | 41 | 3 | 0 | 62 |
+| R-E5 primitive-type `.value` row lost (by design, DESIGN §3.5) | 20 | 0 | 0 | 0 | 0 | 0 | 20 |
+| R-E6 row re-attached to another slice / emitted twice | 1 | 10 | 7 | 1 | 0 | 3 | 22 |
+| R-E7 cardinality-only row lost (`min`/`max` and nothing else) | 6 | 0 | 0 | 5 | 4 | 2 | 17 |
+| R-E8 root or intermediate parent row synthesized (extra) | 0 | 2 | 1 | 8 | 4 | 0 | 15 |
+| R-E9 row with documentation only lost | 1 | 1 | 1 | 1 | 0 | 0 | 4 |
+| R-E10 same rows, different order: prohibited (`max=0`) row emitted at the end of its level | 285 | 3 | 1 | 11 | 1 | 0 | 301 |
+| other (9 labels) | 11 | 0 | 0 | 0 | 14 | 0 | 25 |
+|   · extra: element row inside a slice | 0 | 0 | 0 | 0 | 7 | 0 | 7 |
+|   · lost: slice row inside a slice (with children; fields: isModifier,max,min,short,type) | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+|   · lost: element row inside a slice (fields: fixed[x],type) | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+|   · extra: value[x] declaration row synthesized | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
+|   · lost: element row (fields: max,min,short,type) | 0 | 0 | 0 | 0 | 3 | 0 | 3 |
+|   · lost: element row inside a slice (fields: min,mustSupport,pattern[x]) | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
+|   · lost: element row inside a slice (fields: min,mustSupport) | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
+|   · lost: root row | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
+|   · lost: element row (fields: binding,max,min,short,type) | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
+
+What each category is, with one measured example:
+
+- **R-E1** — the reverse emits one row per typed variant besides the `value[x]` row
+  (`emitChoiceVariants` defaults to `'all'`): source `Immunization.occurrence[x]` comes
+  back as `occurrence[x]` + `occurrenceDateTime` + `occurrenceString`.
+- **R-E2** — `max = 0` rows disappear. Two different places: (a) a prohibited `value[x]`
+  (`Extension.value[x] 0..0`, 49 rows, plus 1 inside a slice) — `translate` emits nothing
+  for it (checked on a synthetic SD: the schema has neither `excluded` nor the element);
+  (b) a prohibited child inside a slice (`Extension.extension:substance.extension 0..0`,
+  98 rows) — the schema has `excluded: ["extension"]` on the slice, the reverse does not
+  emit it. The remaining 1 is `xhtml.extension` (a primitive type, see R-E5).
+- **R-E3** — the reverse adds an `extension` (or sliced element) base row that the source
+  differential does not have. Across all output rows, 86 carry an empty `slicing: {}`
+  (§2.5).
+- **R-E4** — `value[x]` rows that only carry `mustSupport` / `binding` / `short`, and
+  `value[x]:valueX` type-slice rows, are not re-emitted (mCODE: 41).
+- **R-E5** — `string.value` etc. Primitive types translate to a header-only schema
+  (DESIGN §3.5), so the row cannot come back. By design.
+- **R-E6** — rows change owner: `Provenance.agent.type` (declared before the slices) comes
+  back after `agent:ProvenanceTransmitter` and therefore reads as that slice's child.
+- **R-E7** — a row that only states cardinality (`GuidanceResponse.identifier 1..1`):
+  the name is in `required[]`, the element node is empty, the reverse emits no row.
+- **R-E10** — same rows, other order: prohibited rows are appended at the end of their
+  level (`Extension.extension 0..0` moves from position 1 to the end).
+
+### 2.3 Semantic field differences on matched rows, by cause
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| R-F1 base definition: optional scalar `0..1` not restored | 2520 | 0 | 0 | 0 | 0 | 0 | 2520 |
+| R-F2 reverse adds a `max` the source did not state (`1..` -> `1..1`) | 453 | 76 | 66 | 27 | 35 | 51 | 708 |
+| R-F3 reverse adds a `min` the source did not state (`..N` -> `0..N`) | 358 | 8 | 6 | 12 | 9 | 0 | 393 |
+| R-F4 root row cardinality not stored (synthesized `0..*` / `0..1`) | 163 | 57 | 51 | 49 | 10 | 8 | 338 |
+| R-F5 explicit `0..1` / `..1` / `0..` restated by a profile is dropped | 98 | 41 | 36 | 6 | 11 | 5 | 197 |
+| R-F6 required array loses `min` (`1..` / `2..` -> `0..*`) | 0 | 4 | 3 | 2 | 0 | 0 | 9 |
+| R-F7 other cardinality change | 0 | 1 | 1 | 16 | 2 | 6 | 26 |
+| R-F8 root row fields not stored (`short`, `isModifier`, `mustSupport`, `binding`) | 686 | 69 | 62 | 15 | 3 | 1 | 836 |
+| R-F9 `binding.description` / binding extensions dropped | 958 | 46 | 40 | 5 | 2 | 1 | 1052 |
+| R-F10 binding on a `value[x]` declaration dropped | 135 | 19 | 16 | 15 | 0 | 5 | 190 |
+| R-F11 binding without `valueSet` dropped | 20 | 2 | 2 | 0 | 0 | 0 | 24 |
+| R-F12 `type.targetProfile` order changed (sorted) | 195 | 50 | 15 | 7 | 4 | 0 | 271 |
+| R-F13 `type.targetProfile` moved off the `value[x]` row | 161 | 4 | 3 | 4 | 1 | 4 | 177 |
+| R-F14 `type.profile` dropped (non-Extension types) | 61 | 2 | 0 | 3 | 4 | 5 | 75 |
+| R-F15 `type.extension` / `aggregation` / `_targetProfile` dropped | 12 | 31 | 28 | 16 | 0 | 3 | 90 |
+| R-F16 `type` added by the reverse (inferred from pattern / sliced element) | 3 | 31 | 25 | 45 | 15 | 16 | 135 |
+| R-F17 `type` lost | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
+| R-F18 constraint `xpath` / `source` / `requirements` / extension dropped | 132 | 18 | 17 | 7 | 3 | 0 | 177 |
+| R-F19 slicing: `description` dropped, empty `slicing: {}` added, type slicing lost | 5 | 2 | 1 | 20 | 3 | 1 | 32 |
+| R-F20 `mustSupport: false` / `isModifier: false` dropped | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+| R-F21 `mustSupport: true` lost | 0 | 0 | 0 | 10 | 0 | 0 | 10 |
+| R-F22 `patternUri` added on an extension slice row (from `match.url`) | 0 | 11 | 8 | 0 | 0 | 0 | 19 |
+| R-F23 `short` lost on a non-root row | 2 | 0 | 0 | 0 | 0 | 1 | 3 |
+| other (1 labels) | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+|   · semantic / pattern[x] lost / value[x] row | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+
+- **R-F1** — base definitions state `0..1` on every optional scalar; FHIRSchema keeps no
+  cardinality for a scalar, and the reverse emits none. The schema's own meaning is
+  unchanged (no `array`, not in `required` = optional scalar, DESIGN §3.4); the SD text
+  is not restored.
+- **R-F2** — the source states only `min: 1`; the reverse writes `1..1`. A separate check
+  (§2.5) takes every non-root row where the source has no `max` and the output has
+  `max: "1"` and looks up the inherited max in the shipped snapshot of the same SD: in
+  638 cases it is `1` (same meaning), in **49 cases it is `*` or greater than 1** — the
+  roundtrip narrows an inherited array to one item (`DocumentReference.category 1..` ->
+  `1..1` in US Core), in 19 cases there is no shipped row to compare with.
+- **R-F3** — source `max: "0"` without `min`; the reverse writes `0..0`. Same meaning.
+- **R-F4 / R-F8** — nothing on the root row survives except constraints: cardinality,
+  `short`, `isModifier`, `mustSupport`, `binding` are not in the IR; the reverse
+  synthesizes `0..*` (`0..1` for extensions).
+- **R-F5** — a profile restates `0..1` or `..1` on an element; nothing is kept. When the
+  base element is an array (`Coverage.payor ..1`) this is a lost narrowing; the snapshot
+  path keeps it through `explicitMaxCardinality`, plain `translate` does not.
+- **R-F6** — a required array loses `min`. All 9 rows are `Extension.extension` in
+  complex extensions: `1..` (US Core race, ethnicity, tribal-affiliation; two mCODE
+  radiotherapy extensions) and `2..` (US Core medication-adherence) come back as `0..*`,
+  because the extension slot base row is always written as `0..* Extension`.
+- **R-F9 – R-F11** — bindings: `description` and binding extensions are dropped
+  (extensions lost on matched rows: `isCommonBinding` 161, `bindingName` 160 — all 160 on
+  rows whose whole binding is dropped —, `maxValueSet` 32, `additional-binding` 7,
+  `minValueSet` 5); a binding declared on a `value[x]` row is dropped
+  (`us-core-birthsex Extension.value[x]`: required binding in, no binding on `valueCode`
+  out); a binding without `valueSet` is dropped.
+- **R-F12 / R-F13** — `targetProfile` is sorted, and on a `value[x]` row it moves to the
+  typed variant row.
+- **R-F14** — `type.profile` on a non-Extension type is dropped by `translate`
+  (`Quantity` + `SimpleQuantity`; `Bundle.entry.resource` typed `Patient` with an mCODE
+  profile). Checked on a synthetic SD: the schema keeps only `type: "HumanName"`.
+- **R-F15** — `type.extension` (in the sources: `elementdefinition-type-must-support`
+  106, `structuredefinition-hierarchy` 8), `aggregation`, `_targetProfile` are dropped.
+- **R-F16** — the reverse writes a `type` the source did not state (slice rows get the
+  sliced element's type; rows with a pattern get the pattern's type).
+- **R-F18** — constraint `xpath`, `source`, `requirements`, extensions are dropped.
+- **R-F19 / R-F22** — slicing `description` dropped; `slicing: {}` added; type slicing on
+  `value[x]` not restored; `patternUri` invented on extension slice rows.
+
+Documentation fields, default translate (dropped by design):
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| doc lost: id | 7234 | 715 | 581 | 448 | 134 | 190 | 9302 |
+| doc lost: definition | 5586 | 55 | 90 | 121 | 8 | 38 | 5898 |
+| doc lost: mapping | 2858 | 119 | 120 | 0 | 0 | 0 | 3097 |
+| doc lost: comment | 2102 | 43 | 78 | 6 | 25 | 14 | 2268 |
+| doc lost: requirements | 1332 | 8 | 8 | 0 | 14 | 6 | 1368 |
+| doc lost: extension | 199 | 35 | 433 | 0 | 0 | 0 | 667 |
+| doc lost: alias | 339 | 8 | 8 | 0 | 0 | 0 | 355 |
+| doc lost: condition | 159 | 44 | 37 | 0 | 2 | 22 | 264 |
+| doc lost: example | 35 | 16 | 0 | 0 | 0 | 0 | 51 |
+
+Still differing with `preserveSource` (rows matched by id):
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| doc lost: id | 1052 | 73 | 63 | 79 | 20 | 9 | 1296 |
+| doc lost: definition | 625 | 14 | 56 | 14 | 5 | 3 | 717 |
+| doc lost: mapping | 281 | 18 | 18 | 0 | 0 | 0 | 317 |
+| doc lost: comment | 235 | 5 | 49 | 0 | 0 | 0 | 289 |
+| doc lost: extension | 43 | 0 | 0 | 0 | 0 | 0 | 43 |
+| doc lost: alias | 31 | 5 | 5 | 0 | 0 | 0 | 41 |
+| doc lost: requirements | 0 | 0 | 0 | 0 | 7 | 0 | 7 |
+| doc lost: condition | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
+
+### 2.4 Schema fixpoint: SD -> FS -> SD -> FS
+
+`translate(toStructureDefinition(translate(sd)))` equals `translate(sd)` (ignoring
+`index`) for 528 of 852 SDs. For the others, the FHIRSchema keys that differ (number of
+SDs; one SD can appear in several lines):
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| choiceOf disappears | 91 | 21 | 18 | 2 | 1 | 0 | 133 |
+| refers disappears | 83 | 1 | 0 | 4 | 1 | 2 | 91 |
+| min appears | 47 | 9 | 5 | 18 | 2 | 4 | 85 |
+| array appears | 41 | 9 | 7 | 18 | 1 | 4 | 80 |
+| short disappears | 45 | 8 | 4 | 3 | 0 | 0 | 60 |
+| required disappears | 27 | 2 | 1 | 4 | 5 | 2 | 41 |
+| max appears | 2 | 13 | 12 | 3 | 3 | 5 | 38 |
+| extensions disappears | 36 | 0 | 0 | 1 | 0 | 0 | 37 |
+| excluded disappears | 36 | 0 | 0 | 1 | 0 | 0 | 37 |
+| url disappears | 11 | 8 | 4 | 3 | 0 | 2 | 28 |
+| type appears | 0 | 4 | 3 | 18 | 1 | 1 | 27 |
+| min disappears | 11 | 7 | 2 | 3 | 0 | 2 | 25 |
+| mustSupport disappears | 1 | 8 | 4 | 10 | 0 | 0 | 23 |
+| max disappears | 5 | 6 | 4 | 0 | 0 | 2 | 17 |
+| elements: entry disappears | 4 | 2 | 1 | 5 | 4 | 0 | 16 |
+| elements disappears | 1 | 4 | 3 | 4 | 2 | 2 | 16 |
+| description disappears | 2 | 1 | 1 | 6 | 0 | 1 | 11 |
+| required changes | 0 | 4 | 3 | 1 | 1 | 0 | 9 |
+| isModifier disappears | 8 | 0 | 0 | 0 | 0 | 0 | 8 |
+| pattern appears | 0 | 4 | 3 | 0 | 0 | 0 | 7 |
+| min changes | 0 | 4 | 3 | 0 | 0 | 0 | 7 |
+| elements appears | 0 | 2 | 2 | 0 | 0 | 1 | 5 |
+| elements: entry appears | 0 | 2 | 1 | 0 | 1 | 0 | 4 |
+| required appears | 0 | 1 | 1 | 0 | 0 | 1 | 3 |
+| pattern disappears | 1 | 0 | 0 | 1 | 0 | 0 | 2 |
+| slicing disappears | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| type disappears | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| binding appears | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| short changes | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
+
+`test/golden/roundtrip.test.ts` asserts this property on 4 inputs (string, boolean,
+unsignedInt, address).
+
+### 2.5 Other checks on translate() output
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| source differential rows | 7420 | 733 | 593 | 501 | 148 | 193 | 9588 |
+| … whose shipped id equals the id derived from row order | 7420 | 733 | 593 | 501 | 148 | 193 | 9588 |
+| source rows with fixed[x] | 546 | 58 | 46 | 17 | 10 | 22 | 699 |
+| … fixed[x] restored with the same key and value | 542 | 58 | 46 | 17 | 10 | 22 | 695 |
+| reverse adds max="1" to a row without max: inherited max is 1 (same meaning) | 447 | 52 | 42 | 24 | 30 | 43 | 638 |
+| … leaked _required flags | 115 | 25 | 18 | 5 | 7 | 12 | 182 |
+| source rows with pattern[x] | 5 | 49 | 40 | 28 | 15 | 20 | 157 |
+| … pattern[x] restored with the same key and value | 5 | 49 | 40 | 27 | 14 | 20 | 155 |
+| roundtrip output rows with an empty slicing {} (no discriminator, no rules) | 51 | 9 | 5 | 16 | 1 | 4 | 86 |
+| schemas that leak the internal _required flag | 40 | 15 | 13 | 4 | 3 | 4 | 79 |
+| reverse adds max="1" to a row without max: inherited max is * or >1 (ARRAY NARROWED) | 0 | 17 | 16 | 3 | 5 | 8 | 49 |
+| schemas whose translate() output changes when sd.snapshot is removed | 21 | 0 | 0 | 0 | 0 | 0 | 21 |
+| reverse adds max="1" to a row without max: inherited max unknown (no shipped row) | 6 | 6 | 7 | 0 | 0 | 0 | 19 |
+| differential rows with min >= 2 (not slices) | 2 | 4 | 2 | 0 | 2 | 3 | 13 |
+| … of them NOT in parent.required[] | 2 | 4 | 2 | 0 | 2 | 3 | 13 |
+| … fixed[x] NOT restored | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+| … pattern[x] NOT restored | 0 | 0 | 0 | 1 | 1 | 0 | 2 |
+
+Read as:
+
+- **`min >= 2` is never `required`.** All 13 differential rows with `min >= 2` produce
+  `array: true, min: N` and no entry in the parent's `required[]`
+  (`us-core-blood-pressure Observation.component min=2`,
+  `cdex-parameters-submit-attachment Parameters.parameter min=5`).
+- **`_required` leaks into the output.** 79 schemas contain the internal `_required`
+  flag (182 occurrences): 123 on slice schemas, 59 on `extensions` map entries.
+- **`translate` reads the input snapshot on 21 R4 SDs.** Removing `sd.snapshot` changes
+  the output: the binding of typed choice variants is looked up in `snapshot.element`
+  (50 schema nodes, all `binding`; e.g. `ActivityDefinition.subjectCodeableConcept`).
+  This contradicts the "differential only" rule in CLAUDE.md and DESIGN §3.1. In the
+  other five packages the output does not depend on the snapshot.
+- **`fixed[x]` / `pattern[x]` keep their kind.** 695 of 699 `fixed[x]` and 155 of 157
+  `pattern[x]` rows come back under the same key with the same value. (The statements in
+  `docs/reverse-converter-corner-cases.md` item 7 and in the DESIGN §3.4 table that both
+  collapse into `pattern` do not match this commit.) The 6 failures: 4 `url` rows under nested extension slices of `codesystem-history`
+  and 1 row under a `value[x]:valueIdentifier` type slice (the row itself is lost), and
+  1 `patternQuantity` on a `value[x]` row inside an extension slice (row present, pattern
+  gone).
+
+## 3. Snapshot: generateSnapshot against the shipped snapshot
+
+### 3.1 Totals
+
+| metric | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| SDs with a shipped snapshot | 653 | 67 | 59 | 53 | 14 | 8 | 854 |
+| snapshots generated | 649 | 67 | 59 | 53 | 14 | 8 | 850 |
+| generateSnapshot threw | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
+| rows in the shipped snapshots (generated SDs only) | 12927 | 3283 | 2906 | 2757 | 562 | 685 | 23120 |
+| rows generated | 12620 | 3152 | 2806 | 2119 | 472 | 521 | 21690 |
+| SDs with the same set of `path|sliceName` keys | 624 | 67 | 59 | 51 | 12 | 6 | 819 |
+| SDs with the same number of rows per `path|sliceName` | 589 | 57 | 51 | 46 | 6 | 5 | 754 |
+| shipped rows with no generated row (by count per key) | 314 | 131 | 100 | 638 | 103 | 168 | 1454 |
+| generated rows with no shipped row (by count per key) | 7 | 0 | 0 | 0 | 13 | 4 | 24 |
+| SDs with the same set of slice-aware ids | 577 | 43 | 38 | 40 | 6 | 3 | 707 |
+| shipped ids missing from the generated list | 557 | 307 | 260 | 675 | 118 | 196 | 2113 |
+| generated ids not in the shipped snapshot | 250 | 176 | 160 | 37 | 28 | 32 | 683 |
+| SDs with the same ids in the same order | 70 | 7 | 7 | 1 | 3 | 0 | 88 |
+| rows matched by id | 12370 | 2976 | 2646 | 2082 | 444 | 489 | 21007 |
+| matched rows with at least one semantic field difference | 11583 | 2781 | 2472 | 1957 | 406 | 442 | 19641 |
+| semantic field differences on matched rows | 26461 | 6465 | 5612 | 4633 | 852 | 890 | 44913 |
+| SDs with the same ids and no semantic field difference | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| bookkeeping + documentation field differences on matched rows | 70812 | 18867 | 17367 | 13603 | 2570 | 2707 | 125926 |
+| generated rows without `min` or `max` | 4813 | 1106 | 991 | 816 | 143 | 153 | 8022 |
+| shipped rows whose `id` equals the id derived from row order (method check) | 12927 | 3283 | 2906 | 2757 | 562 | 685 | 23120 |
+| SDs whose output changes when every shipped `snapshot` is removed from the input and the chain (default mode only) | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- The 4 failures are R4 logical models without a differential (`Definition`, `Event`,
+  `FiveWs`, `Request`): `generateSnapshot` throws "has no differential.element".
+- By the `path|sliceName` key set 819 of 850 snapshots match (US Core: 67/67 and 59/59,
+  as the existing scripts report). That key does not see slices: by number of rows per
+  key 754 match, by slice-aware id 707, and with the same order 88.
+- No profile has all semantic fields equal on its matched rows.
+- Self-containment holds: for 0 of 850 profiles does the output change when every
+  shipped `snapshot` is removed from the input SD and from every SD the resolver returns.
+
+With `preserveSource` only these lines change:
+
+| metric | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| semantic field differences on matched rows | 26296 | 6353 | 5589 | 4619 | 830 | 867 | 44554 |
+| bookkeeping + documentation field differences on matched rows | 6596 | 2009 | 1801 | 1643 | 279 | 286 | 12614 |
+
+### 3.2 Rows missing or extra, by cause
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| S-E1 rows under a slice not materialized (`component:systolic.code`) | 490 | 276 | 234 | 621 | 84 | 172 | 1877 |
+| S-E2 rows emitted after a slice get attributed to it (order) | 252 | 207 | 186 | 76 | 44 | 45 | 810 |
+| S-E3 datatype children not expanded | 54 | 0 | 0 | 15 | 0 | 7 | 76 |
+| S-E4 children expanded that the official snapshot does not expand | 7 | 0 | 0 | 0 | 13 | 4 | 24 |
+| S-E5 slice row / whole subtree missing | 4 | 0 | 0 | 0 | 5 | 0 | 9 |
+
+- **S-E1** — children of a slice are not produced per slice. The shipped
+  `us-core-blood-pressure` snapshot has 94 rows, the generated one 71: `component:systolic`
+  and `component:diastolic` are single rows, their `code`, `value[x]`, … children exist
+  once under `Observation.component`. This is the largest category (1877 ids). The
+  order-independent count of shipped rows with no generated row, over all causes, is 1454
+  (§3.1).
+- **S-E2** — the same gap seen through row order: the one shared set of children is
+  emitted right after the first or last slice row and therefore reads as belonging to it
+  (extra id), while the unsliced id (`Observation.component.code`) is missing.
+- **S-E3** — datatype children not expanded: `string.value` and other primitive `.value`
+  rows; children of a slice of a datatype (`coding:SBPCode.version`).
+- **S-E4** — rows the shipped snapshot does not have (`hrex`, `catalog`).
+- **S-E5** — nested extension slices (`extension:revision.extension:date`) and one
+  logical model (`HRexWellknownDefinition`, 5 rows).
+
+Order is **not classified** beyond the count (88 of 850 in shipped order). One observed
+cause: expanded datatype children are appended at the end of the list instead of under
+their parent (in `us-core-blood-pressure`, `Observation.category` is generated row 14 and
+its child `Observation.category.id` is row 55 of 71).
+
+### 3.3 Semantic field differences on rows matched by id, by cause
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| S-F1 inherited constraints absent (`ele-1`, `ext-1`, `dom-*`) | 10344 | 2683 | 2387 | 1881 | 386 | 422 | 18103 |
+| S-F2 constraint `xpath` / `source` dropped | 154 | 13 | 12 | 6 | 2 | 2 | 189 |
+| S-F3 row has no cardinality (`0..1` scalar left sparse) | 4764 | 1083 | 970 | 777 | 131 | 135 | 7860 |
+| S-F4 other cardinality difference | 227 | 30 | 25 | 57 | 18 | 22 | 379 |
+| S-F5 `binding.description` / binding extensions dropped | 1560 | 539 | 468 | 396 | 49 | 31 | 3043 |
+| S-F6 binding absent | 192 | 100 | 91 | 46 | 9 | 13 | 451 |
+| S-F7 FHIRPath `System.*` type code replaced by the FHIR type | 1043 | 80 | 69 | 67 | 14 | 9 | 1282 |
+| S-F8 `type.targetProfile` order / `type.profile` / type extensions | 592 | 338 | 272 | 242 | 13 | 19 | 1476 |
+| S-F9 `type` absent | 370 | 7 | 6 | 12 | 1 | 3 | 399 |
+| S-F10 `slicing` added on `extension` rows the official leaves unsliced | 567 | 111 | 100 | 77 | 21 | 16 | 892 |
+| S-F11 `slicing` absent or its `discriminator` / `rules` / `description` dropped | 464 | 45 | 38 | 41 | 7 | 8 | 603 |
+| S-F12 `short` absent or different | 1314 | 249 | 113 | 167 | 50 | 66 | 1959 |
+| S-F13 `mustSupport` absent | 48 | 45 | 43 | 32 | 7 | 3 | 178 |
+| S-F14 `contentReference` written as `#X.y` instead of the absolute form | 1 | 29 | 25 | 26 | 4 | 4 | 89 |
+| S-F15 `representation` / `orderMeaning` / `maxLength` / `meaningWhenMissing` dropped | 36 | 10 | 9 | 13 | 6 | 1 | 75 |
+| S-F16 `pattern[x]` / `fixed[x]` differs | 0 | 12 | 9 | 7 | 0 | 0 | 28 |
+| other (9 labels) | 2 | 8 | 5 | 9 | 3 | 1 | 28 |
+|   · semantic / isModifierReason lost / element row | 0 | 3 | 3 | 4 | 0 | 0 | 10 |
+|   · semantic / mustSupport added / element row: (absent) -> true | 0 | 3 | 2 | 2 | 2 | 0 | 9 |
+|   · semantic / isModifierReason lost / root row | 2 | 0 | 0 | 0 | 0 | 0 | 2 |
+|   · semantic / orderMeaning added / element row | 0 | 0 | 0 | 2 | 0 | 0 | 2 |
+|   · semantic / code added / element row | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
+|   · semantic / code added / slice row | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
+|   · semantic / isModifierReason added / value[x] row | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+|   · semantic / mustSupport added / value[x] row: (absent) -> true | 0 | 0 | 0 | 0 | 1 | 0 | 1 |
+|   · semantic / binding added / slice row: added | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
+
+- **S-F1** — the shipped snapshot repeats the constraints of an element's type on every
+  row (`ele-1` from Element, `ext-1` from Extension) and the inherited resource
+  invariants on the root (`dom-2` … `dom-6`). Generated rows carry only constraints
+  declared for that path in the chain. Keys that are missing:
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ele-1 | 9852 | 2629 | 2340 | 1834 | 377 | 417 | 17449 |
+| ext-1 | 2129 | 411 | 361 | 310 | 71 | 85 | 3367 |
+| ele-1 (root row) | 412 | 13 | 10 | 14 | 3 | 1 | 453 |
+| dom-2 (root row) | 81 | 41 | 37 | 33 | 6 | 4 | 202 |
+| dom-3 (root row) | 81 | 41 | 37 | 33 | 6 | 4 | 202 |
+| dom-4 (root row) | 81 | 41 | 37 | 33 | 6 | 4 | 202 |
+| dom-5 (root row) | 81 | 41 | 37 | 33 | 6 | 4 | 202 |
+| dom-6 (root row) | 81 | 41 | 37 | 33 | 6 | 4 | 202 |
+| obs-6 (root row) | 11 | 18 | 17 | 9 | 0 | 0 | 55 |
+| obs-7 (root row) | 11 | 18 | 17 | 9 | 0 | 0 | 55 |
+| inv-1 | 0 | 0 | 0 | 0 | 6 | 9 | 15 |
+| vs-3 | 2 | 4 | 4 | 0 | 0 | 0 | 10 |
+| bdl-5 | 0 | 0 | 0 | 9 | 0 | 0 | 9 |
+| bdl-8 | 0 | 0 | 0 | 9 | 0 | 0 | 9 |
+| … 26 more labels | | |
+
+- **S-F3** — 8022 of 21690 generated rows have no `min`/`max`: an optional scalar stays
+  sparse through translate -> merge -> reverse.
+- **S-F4** — the other cardinality differences (379), among them the root row of
+  extension definitions (shipped `0..*`, generated `0..1`: 161) and `0..0` in the shipped
+  snapshot vs `0..*` generated (26: `Group.characteristic` in `actualgroup`).
+- **S-F5 / S-F6** — as R-F9 – R-F11.
+- **S-F7** — `Element.id`, `Extension.url` and primitive `.value` use
+  `http://hl7.org/fhirpath/System.String` plus a `structuredefinition-fhir-type`
+  extension in R4; the generator writes the FHIR type code.
+- **S-F10 / S-F11** — the generator writes `slicing` where the shipped snapshot has none
+  on 892 rows, all of them `extension` rows (`Account.coverage.extension`). The opposite
+  (603): `slicing` only in the shipped snapshot on 493 rows — 387 `extension` rows of
+  extension definitions, 48 other `extension` rows, 1 `modifierExtension`, 57 other
+  elements — and present on both sides with different content on the rest.
+- **S-F14** — `Observation.component.referenceRange`: shipped
+  `http://hl7.org/fhir/StructureDefinition/Observation#Observation.referenceRange`,
+  generated `#Observation.referenceRange`.
+
+Bookkeeping and documentation, default mode (not produced by design):
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `base` absent | 12370 | 2976 | 2646 | 2082 | 444 | 489 | 21007 |
+| `isModifier` absent | 11208 | 2678 | 2374 | 1884 | 393 | 450 | 18987 |
+| `isSummary` absent | 7586 | 1759 | 1575 | 1195 | 246 | 276 | 12637 |
+| documentation fields absent (`id`, `definition`, `comment`, `mapping`, …) | 39648 | 11454 | 10772 | 8440 | 1486 | 1492 | 73292 |
+| other (2 labels) | 0 | 0 | 0 | 2 | 1 | 0 | 3 |
+|   · snapshot bookkeeping / isSummary changed / element row: false -> true | 0 | 0 | 0 | 1 | 1 | 0 | 2 |
+|   · snapshot bookkeeping / isModifier changed / value[x] row: false -> true | 0 | 0 | 0 | 1 | 0 | 0 | 1 |
+
+The same with `preserveSource` (what the opt-in mode still gets wrong):
+
+| category | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 | total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `base` absent or different | 3 | 1 | 1 | 0 | 0 | 4 | 9 |
+| `isModifier` absent or different | 649 | 70 | 62 | 58 | 13 | 8 | 860 |
+| `isSummary` absent or different | 244 | 76 | 64 | 78 | 11 | 19 | 492 |
+| `id` differs (slice-aware id not synthesized for rows under a slice) | 2108 | 525 | 482 | 332 | 85 | 51 | 3583 |
+| `definition` / `comment` / `requirements` / `alias` | 2511 | 912 | 801 | 838 | 113 | 145 | 5320 |
+| `mapping` | 506 | 239 | 222 | 213 | 26 | 37 | 1243 |
+| `extension` / `condition` / `example` | 575 | 186 | 169 | 124 | 31 | 22 | 1107 |
+
+## 4. What generateSnapshot does that is not a merge of schemas
+
+The pipeline is `chain -> translate each -> fold with mergeFHIRSchema -> toStructureDefinition
+-> five post-steps`. `scripts/measure-snapshot-steps.ts` runs an instrumented copy of
+`snapshot.ts` (identical output on all 850 generated profiles) with each step switchable.
+
+| | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| profiles with a shipped snapshot | 653 | 67 | 59 | 53 | 14 | 8 |
+| instrumented copy identical to generateSnapshot | 649 | 67 | 59 | 53 | 14 | 8 |
+| chain extended by structuredefinition-implements | 0 | 0 | 0 | 0 | 0 | 0 |
+
+### 4.1 Steps, why they exist, how often they fire
+
+| # | step | why it is there | fires |
+| --- | --- | --- | --- |
+| 1 | chain: `baseDefinition` + `structuredefinition-implements` | profiles that implement another profile get its constraints | implements: 0 of 850 generated profiles |
+| 2 | `translate(..., { explicitMaxCardinality: true })` | keep `max: 1` on a non-array row so that a base `array: true` + derived `..1` gives `0..1` | changes output on 25 profiles |
+| 3 | `mergeFHIRSchema(..., { unionArrays: true })` | `required` / `excluded` of the base must survive a derived layer | changes output on 546 profiles (field level only; key and id sets do not move) |
+| 4 | reverse with `emitChoiceVariants: 'strict'` | the merged schema lists every type of every `value[x]`; without it each becomes a row | changes output on 688 profiles (26174 typed variants not emitted) |
+| 5 | reverse special cases for a merged schema | see §4.4 | see §4.4 |
+| 6 | `fillChoiceVariantTypes` | a typed variant row without `type` cannot be expanded | 3 profiles |
+| 7 | `expandInheritedTypeElements` | a snapshot lists the children of a datatype / contentReference once a profile constrains one of them; FHIRSchema keeps types by reference | 365 profiles, +3930 rows |
+| 8 | `normalizeChoicePathsToXStyle` | snapshots write `value[x]:valueQuantity`, the reverse writes `valueQuantity` | 38 profiles |
+| 9 | `rehydrateChoiceSliceMarkers` | re-add `value[x]:valueX` rows the reverse dropped; reads the chain **differentials**, not the merged schema | 19 profiles, +30 rows |
+| 10 | `dedupeElements` | steps 4 and 8 can produce two rows with one `path|sliceName` | 83 profiles, −425 rows |
+| 11 | `synthesizeSnapshotFields` + `buildBaseMap` (`preserveSource` only) | `id`, `base`, `isModifier`/`isSummary` defaults; `base` is read from the chain differentials | every row when the option is on; effect in §3.3 last two tables |
+
+Rows per package for steps 6 – 10 (profiles; rows added / removed / modified):
+
+| step | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fillChoiceVariantTypes | 1 (+0 −0 ~1) | 1 (+0 −0 ~2) | 1 (+0 −0 ~2) | 0 (+0 −0 ~0) | 0 (+0 −0 ~0) | 0 (+0 −0 ~0) |
+| expand | 201 (+2018 −0 ~11) | 57 (+678 −0 ~46) | 51 (+596 −0 ~37) | 39 (+320 −0 ~26) | 9 (+128 −0 ~17) | 8 (+190 −0 ~35) |
+|   · rowsFromDatatype | 2018 | 678 | 596 | 320 | 128 | 186 |
+|   · rowsFromContentReference | 0 | 0 | 0 | 0 | 0 | 4 |
+|   · typeFilledOnExistingRow | 11 | 46 | 37 | 26 | 17 | 35 |
+| normalizeChoicePaths | 10 (+86 −86 ~0) | 14 (+128 −128 ~0) | 13 (+115 −115 ~0) | 0 (+0 −0 ~0) | 1 (+9 −9 ~0) | 0 (+0 −0 ~0) |
+| rehydrateChoiceSliceMarkers | 6 (+8 −0 ~0) | 5 (+9 −0 ~0) | 5 (+8 −0 ~0) | 2 (+3 −0 ~0) | 1 (+2 −0 ~0) | 0 (+0 −0 ~0) |
+| dedupe | 50 (+0 −168 ~31) | 10 (+0 −48 ~12) | 8 (+0 −36 ~10) | 6 (+0 −75 ~9) | 6 (+0 −39 ~17) | 3 (+0 −59 ~12) |
+|   · foldedRowsSameSliceContext | 48 | 2 | 2 | 0 | 13 | 1 |
+|   · foldedRowsOtherSliceContext | 120 | 46 | 34 | 75 | 26 | 58 |
+
+`dedupe` detail: of the 425 rows it folds away, 359 sat in a slice context different
+from the row that is kept — it merges `component:diastolic.code` into
+`component:systolic.code` because both have the key `Observation.component.code|`.
+
+### 4.2 What happens without each step
+
+Cells: profiles with the same key set / same id set / missing ids / extra ids; after the
+semicolon, profiles whose output differs from the full pipeline.
+
+| variant | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| full pipeline | 624 / 577 / 557 / 250; 0 | 67 / 43 / 307 / 176; 0 | 59 / 38 / 260 / 160; 0 | 51 / 40 / 675 / 37; 0 | 12 / 6 / 118 / 28; 0 | 6 / 3 / 196 / 32; 0 |
+| merge + reverse only (no steps after) | 427 / 426 / 2277 / 112; 203 | 10 / 10 / 868 / 98; 57 | 8 / 8 / 755 / 87; 51 | 13 / 13 / 894 / 8; 39 | 4 / 4 / 214 / 33; 9 | 0 / 0 / 309 / 14; 8 |
+| without explicitMax | 624 / 577 / 557 / 250; 9 | 67 / 43 / 307 / 176; 4 | 59 / 38 / 260 / 160; 4 | 49 / 40 / 678 / 28; 5 | 12 / 6 / 118 / 28; 2 | 6 / 3 / 196 / 32; 1 |
+| without unionArrays | 624 / 577 / 557 / 250; 402 | 67 / 43 / 307 / 176; 48 | 59 / 38 / 260 / 160; 41 | 51 / 40 / 675 / 37; 46 | 12 / 6 / 118 / 28; 4 | 6 / 3 / 196 / 32; 5 |
+| without strictChoiceVariants | 106 / 106 / 557 / 21696; 523 | 10 / 8 / 307 / 1546; 57 | 9 / 7 / 260 / 1288; 50 | 4 / 1 / 675 / 1413; 49 | 7 / 4 / 118 / 88; 5 | 3 / 3 / 196 / 97; 4 |
+| without fillChoiceVariantTypes | 624 / 577 / 557 / 250; 1 | 66 / 43 / 307 / 173; 1 | 58 / 38 / 260 / 157; 1 | 51 / 40 / 675 / 37; 0 | 12 / 6 / 118 / 28; 0 | 6 / 3 / 196 / 32; 0 |
+| without expand | 428 / 428 / 2332 / 7; 201 | 10 / 10 / 813 / 4; 57 | 8 / 8 / 700 / 4; 51 | 13 / 13 / 958 / 0; 39 | 4 / 4 / 228 / 10; 9 | 0 / 0 / 355 / 1; 8 |
+| without normalizeChoicePaths | 615 / 577 / 597 / 301; 10 | 53 / 43 / 363 / 247; 14 | 46 / 38 / 312 / 226; 13 | 51 / 40 / 675 / 37; 0 | 11 / 6 / 118 / 29; 1 | 6 / 3 / 196 / 32; 0 |
+| without rehydrateChoiceSliceMarkers | 619 / 572 / 565 / 250; 6 | 62 / 39 / 316 / 176; 5 | 54 / 34 / 268 / 160; 5 | 50 / 40 / 678 / 37; 2 | 11 / 6 / 119 / 27; 1 | 6 / 3 / 196 / 32; 0 |
+| without dedupe | 624 / 568 / 439 / 300; 50 | 67 / 43 / 271 / 188; 10 | 59 / 38 / 234 / 170; 8 | 51 / 40 / 608 / 45; 6 | 12 / 6 / 103 / 52; 6 | 6 / 3 / 150 / 45; 3 |
+
+- Merge + reverse alone reaches the shipped key set on 462 of 850 profiles (id set: 461).
+- `expand` carries most of the distance (without it: 463 key-set matches).
+- `explicitMax` and `unionArrays` do not move the key or id sets on r4.core and us.core
+  (they change fields; `explicitMax` moves the key set of 2 mCODE profiles).
+  `fillChoiceVariantTypes` matters for one profile in each US Core version.
+- Without `dedupe` the missing-id count goes **down** (2113 -> 1805) and extra ids go up
+  (683 -> 800): part of S-E1 is `dedupe` deleting per-slice rows.
+
+### 4.3 What the merge itself drops
+
+Measured by walking base and overlay in parallel at every fold step
+(profiles / occurrences):
+
+| case | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| constraint map replaced: inherited constraint keys dropped | 492 / 845 | 54 / 269 | 47 / 242 | 47 / 237 | 9 / 34 | 5 / 23 |
+| slice re-declared: base slice schema keys dropped | 0 / 0 | 1 / 2 | 1 / 1 | 7 / 78 | 0 / 0 | 1 / 10 |
+| slice re-declared: base slice child elements dropped | 0 / 0 | 0 / 0 | 0 / 0 | 2 / 39 | 0 / 0 | 0 / 0 |
+| slicing re-declared without discriminator: base discriminator dropped | 0 / 0 | 1 / 1 | 1 / 1 | 6 / 9 | 1 / 1 | 0 / 0 |
+| slicing re-declared without rules: base rules dropped | 0 / 0 | 1 / 1 | 1 / 1 | 6 / 9 | 1 / 1 | 0 / 0 |
+| binding replaced by a weaker or valueSet-less overlay binding | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| pattern/fixed replaced by the overlay value | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+`constraint` is replaced as a whole map, so `Consent` loses `dom-2` … `dom-6` when its own
+root constraints are merged over DomainResource's. A slice re-declared in a derived
+profile replaces the base slice's `schema` (mCODE: 78 schema keys, 39 child elements).
+
+### 4.4 Special cases inside toStructureDefinition that a merged schema triggers
+
+| case | r4.core@4.0.1 | us.core@8.0.0-ballot | us.core@6.1.0 | us.mcode@4.0.0 | us.davinci-hrex@1.1.0 | us.davinci-cdex@2.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| extension slot with slices: base row forced to 0..* Extension | 47 / 47 | 12 / 15 | 7 / 10 | 21 / 25 | 1 / 1 | 3 / 6 |
+| excluded extension slot: inherited row skipped, 0..0 row appended | 357 / 357 | 3 / 3 | 1 / 1 | 12 / 12 | 1 / 1 | 0 / 0 |
+| slice row: type copied from the sliced element | 3 / 4 | 15 / 22 | 13 / 19 | 28 / 80 | 6 / 17 | 4 / 27 |
+| slice row: cardinality defaulted to the sliced array range | 16 / 23 | 18 / 26 | 15 / 20 | 33 / 69 | 4 / 8 | 4 / 6 |
+| slice row: patternUri rebuilt from match.url | 0 / 0 | 4 / 11 | 3 / 8 | 0 / 0 | 0 / 0 | 0 / 0 |
+| value[x] prohibited (max=0): typed variants not emitted | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| value[x]: typed variant without children not emitted (strict) | 523 / 21564 | 57 / 1435 | 50 / 1177 | 50 / 1438 | 8 / 264 | 5 / 296 |
+| value[x]: typed variant with children emitted | 9 / 9 | 11 / 11 | 11 / 11 | 0 / 0 | 1 / 1 | 0 / 0 |
+
+## 5. Summary of the baseline
+
+| | measured |
+| --- | --- |
+| SDs that roundtrip to an identical differential | 0 of 852 |
+| SDs with the same rows after the roundtrip | 514 of 852 (same order: 213) |
+| source rows found again | 9302 of 9588 |
+| SD -> FS -> SD -> FS fixpoint | 528 of 852 |
+| snapshots generated | 850 of 854 |
+| snapshots with the shipped `path|sliceName` key set | 819 of 850 |
+| snapshots with the shipped slice-aware id set | 707 of 850 (same order: 88) |
+| snapshots with equal semantic fields | 0 of 850 |
+| snapshot reachable by merge + reverse alone (key set) | 462 of 850 |
+
+Most frequent causes, in order: per-slice children are not materialized (S-E1/S-E2,
+2687 ids); typed choice variants emitted as extra rows (R-E1, 1457); type-level
+constraints not repeated on rows (S-F1, 18103 fields); optional scalars without
+cardinality (R-F1 2520, S-F3 7860); binding `description` (R-F9 1052, S-F5 3043);
+prohibited rows lost (R-E2, 149); `1..` written back as `1..1` (R-F2, 708 rows; the
+separate check in §2.5 finds 49 rows where an added `max: 1` narrows an inherited array).
