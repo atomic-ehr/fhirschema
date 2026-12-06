@@ -119,3 +119,44 @@ describe('merge: constraint maps are merged by key', () => {
     expect(Object.keys(base.constraint)).toEqual(['dom-2']);
   });
 });
+
+// A derived profile that re-declares slicing usually restates only what it adds (new
+// slices). The inherited discriminator / rules / ordered stay unless it sets them.
+describe('merge: a re-declared slicing block inherits what it does not restate', () => {
+  const baseSlicing = {
+    discriminator: [{ type: 'pattern', path: 'code' }],
+    rules: 'open',
+    ordered: false,
+    slices: { a: { match: { code: 'a' }, min: 1 } },
+  };
+
+  it('keeps discriminator, rules and ordered when the overlay only adds a slice', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { elements: { component: { array: true, slicing: baseSlicing } } } as any;
+    const overlay = {
+      elements: { component: { slicing: { slices: { b: { match: { code: 'b' } } } } } },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const slicing = (mergeFHIRSchema(base, overlay) as any).elements.component.slicing;
+    expect(slicing.discriminator).toEqual([{ type: 'pattern', path: 'code' }]);
+    expect(slicing.rules).toBe('open');
+    expect(slicing.ordered).toBe(false);
+    expect(Object.keys(slicing.slices)).toEqual(['a', 'b']);
+  });
+
+  it('the overlay wins for the fields it does restate', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const base = { elements: { component: { array: true, slicing: baseSlicing } } } as any;
+    const overlay = {
+      elements: { component: { slicing: { rules: 'closed', slices: {} } } },
+      // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    } as any;
+
+    // biome-ignore lint/suspicious/noExplicitAny: test fixture
+    const slicing = (mergeFHIRSchema(base, overlay) as any).elements.component.slicing;
+    expect(slicing.rules).toBe('closed');
+    expect(slicing.discriminator).toEqual([{ type: 'pattern', path: 'code' }]);
+  });
+});

@@ -52,7 +52,9 @@ export const mergeFHIRSchema = (
     overlay,
     elements && { elements: elements },
     constraint && { constraint: constraint },
-    overlay.slicing && { slicing: { ...overlay.slicing, slices: slices } },
+    // A re-declared slicing block restates only what changes (often just new slices):
+    // the inherited discriminator / rules / ordered stay unless the overlay sets them.
+    overlay.slicing && { slicing: { ...base.slicing, ...overlay.slicing, slices: slices } },
   );
 
   // The preserveSource `fhir` sidecar is documentation: shallow-merge it key-wise so a
