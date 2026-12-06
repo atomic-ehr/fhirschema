@@ -159,6 +159,62 @@ describe('snapshotSchema: handmade chains', () => {
     } as unknown as FHIRSchemaElement['slicing']);
   });
 
+  it('constraint: invariants of every layer are kept, the derived layer wins per key', () => {
+    const inv = (human: string) => ({ expression: 'true', human, severity: 'error' });
+    const root = schema('Thing', {
+      constraint: { 'dom-2': inv('root'), 'dom-3': inv('root') },
+      elements: { code: { type: 'code', constraint: { 'ele-1': inv('root') } } } as Elements,
+    });
+    const mid = schema('Mid', { base: BASE, constraint: { 'mid-1': inv('mid') } });
+    const leaf = schema('Leaf', {
+      base: MID,
+      constraint: { 'dom-3': inv('leaf') },
+      elements: { code: { constraint: { 'leaf-1': inv('leaf') } } } as Elements,
+    });
+    const merged = snapshotSchema(leaf, context(root, mid));
+    expect(Object.keys(merged.constraint ?? {})).toEqual(['dom-2', 'dom-3', 'mid-1']);
+    expect(merged.constraint?.['dom-3'].human).toBe('leaf');
+    expect(Object.keys(merged.elements?.code.constraint ?? {})).toEqual(['ele-1', 'leaf-1']);
+  });
+
+  // A derived row for an inherited slice name constrains that slice. translate() gives
+  // such a layer no discriminator and an empty match; with `sliceIsConstraining` the flag
+  // rides on the slice schema. The merge does not look at the flag: a slice re-declared
+  // under an inherited name is merged the same way with or without it.
+  for (const flag of [true, undefined]) {
+    const label = flag ? 'with sliceIsConstraining' : 'without sliceIsConstraining';
+    it(`slicing: a re-declared slice tightens the inherited one (${label})`, () => {
+      const mid = schema('Mid', {
+        base: BASE,
+        elements: {
+          note: {
+            slicing: {
+              discriminator: [{ type: 'value', path: '$this' }],
+              rules: 'open',
+              slices: { a: { match: 'a', min: 0, schema: { mustSupport: true } } },
+            },
+          },
+        } as unknown as Elements,
+      });
+      const own = flag ? { sliceIsConstraining: true } : { short: 'no more a' };
+      const leaf = schema('Leaf', {
+        base: MID,
+        elements: {
+          note: { slicing: { slices: { a: { match: {}, max: 0, schema: own } } } },
+        } as unknown as Elements,
+      });
+      const slicing = snapshotSchema(leaf, context(thing, mid)).elements?.note.slicing;
+      // Inherited: discriminator, rules, the slice's match and min. Tightened: max.
+      expect(slicing?.discriminator).toEqual([{ type: 'value', path: '$this' }]);
+      expect(slicing?.rules).toBe('open');
+      expect(slicing?.slices?.a).toMatchObject({ match: 'a', min: 0, max: 0 });
+      // Known limit (docs/converter-status.md, open questions): the slice `schema` is the
+      // derived layer's own — the inherited slice schema (`mustSupport` here) is replaced,
+      // not merged.
+      expect(slicing?.slices?.a.schema).toEqual(own as FHIRSchemaElement);
+    });
+  }
+
   it('a schema without base is returned as it is', () => {
     expect(snapshotSchema(thing, context())).toEqual(thing);
   });
