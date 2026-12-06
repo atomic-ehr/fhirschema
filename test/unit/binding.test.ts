@@ -5,8 +5,9 @@ import { mergeFHIRSchema, toStructureDefinition, translate } from '../../src/ind
 // The whole ElementDefinition.binding is in the schema, in both modes, in the R6 shape:
 // native fields as they are, `bindingName` / `isCommonBinding` as fields, every further
 // value set as an entry of `additional`, any other extension under `extension`.
-// Inheritance is as in published snapshots: a binding a profile states replaces the
-// binding of its base; only a missing value set is taken from the base.
+// Inheritance: a binding a profile states replaces the name and the description of its
+// base (as in published snapshots); a missing value set is taken from the base; the
+// additional bindings of the base continue to apply.
 
 const E = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-';
 const ADDITIONAL = 'http://hl7.org/fhir/tools/StructureDefinition/additional-binding';
@@ -279,25 +280,98 @@ describe('binding: SD -> schema -> SD gives the binding back', () => {
   });
 });
 
-describe('binding: inheritance is as in published snapshots', () => {
+describe('binding: inheritance', () => {
   const base = { binding: bindingOf(sd(full)) };
+  const merge = (baseBinding: unknown, profileBinding: unknown) =>
+    mergeFHIRSchema(
+      { elements: { code: { binding: baseBinding } } } as never,
+      { elements: { code: { binding: profileBinding } } } as never,
+    )?.elements?.code?.binding;
+  const maximum = { purpose: 'maximum', valueSet: 'http://test/vs/all-languages' };
 
-  it('a binding the profile states replaces the binding of the base', () => {
+  it('a binding the profile states replaces the name and the description of the base', () => {
     const profile = { binding: { strength: 'extensible', valueSet: 'http://test/vs/simple' } };
     const merged = mergeFHIRSchema({ elements: { code: base } }, { elements: { code: profile } });
     expect(merged?.elements?.code?.binding).toEqual({
       strength: 'extensible',
       valueSet: 'http://test/vs/simple',
+      additional: [maximum],
     });
   });
 
-  it('only a missing value set is taken from the base', () => {
+  it('a missing value set is taken from the base', () => {
     const profile = { binding: { strength: 'required' } };
     const merged = mergeFHIRSchema({ elements: { code: base } }, { elements: { code: profile } });
     expect(merged?.elements?.code?.binding).toEqual({
       strength: 'required',
       valueSet: 'http://test/vs/languages',
+      additional: [maximum],
     });
+  });
+
+  // Additional bindings continue to apply: a profile cannot withdraw one.
+  const inherited = [
+    { key: 'k1', purpose: 'current', valueSet: 'http://test/vs/current' },
+    { purpose: 'starter', valueSet: 'http://test/vs/starter' },
+  ];
+  const baseBinding = {
+    strength: 'preferred',
+    valueSet: 'http://test/vs/a',
+    additional: inherited,
+  };
+  const restated = { strength: 'required', valueSet: 'http://test/vs/b' };
+
+  it('a profile that states none keeps the additional bindings of the base', () => {
+    expect(merge(baseBinding, restated)).toEqual({ ...restated, additional: inherited });
+  });
+
+  it('an entry with the key of an inherited one overrides it, in its place', () => {
+    const override = { key: 'k1', purpose: 'current', valueSet: 'http://test/vs/narrower' };
+    expect(merge(baseBinding, { ...restated, additional: [override] })?.additional).toEqual([
+      override,
+      inherited[1],
+    ]);
+  });
+
+  it('an entry with another key, or with no key, is added', () => {
+    const other = { key: 'k2', purpose: 'current', valueSet: 'http://test/vs/current' };
+    const keyless = { purpose: 'ui', valueSet: 'http://test/vs/ui' };
+    expect(merge(baseBinding, { ...restated, additional: [other, keyless] })?.additional).toEqual([
+      ...inherited,
+      other,
+      keyless,
+    ]);
+  });
+
+  it('a keyless entry restated with the same purpose and value set is not listed twice', () => {
+    const again = { purpose: 'starter', valueSet: 'http://test/vs/starter', documentation: 'D.' };
+    expect(merge(baseBinding, { ...restated, additional: [again] })?.additional).toEqual([
+      inherited[0],
+      again,
+    ]);
+  });
+
+  it('a keyless entry with the same purpose and another value set is added', () => {
+    const second = { purpose: 'starter', valueSet: 'http://test/vs/starter-2' };
+    expect(merge(baseBinding, { ...restated, additional: [second] })?.additional).toEqual([
+      ...inherited,
+      second,
+    ]);
+  });
+
+  it('a keyless entry does not override a keyed one that says the same', () => {
+    const keyless = { purpose: 'current', valueSet: 'http://test/vs/current' };
+    expect(merge(baseBinding, { ...restated, additional: [keyless] })?.additional).toEqual([
+      ...inherited,
+      keyless,
+    ]);
+  });
+
+  it('a base without additional bindings: the profile has its own', () => {
+    const own = [{ purpose: 'ui', valueSet: 'http://test/vs/ui' }];
+    const plain = { strength: 'preferred', valueSet: 'http://test/vs/a' };
+    expect(merge(plain, { ...restated, additional: own })?.additional).toEqual(own);
+    expect(merge(plain, restated)).toEqual(restated);
   });
 });
 

@@ -88,6 +88,36 @@ function inheritableFromSlicedElement(element: FHIRSchemaNode): FHIRSchemaNode {
   return rest as FHIRSchemaNode;
 }
 
+type Binding = NonNullable<FHIRSchemaElement['binding']>;
+type AdditionalBinding = NonNullable<Binding['additional']>[number];
+
+// Additional bindings are inherited: a derived layer cannot withdraw one. It can
+// - override one, by stating an entry with the same `key` (R6 `binding.additional.key`:
+//   "allows additional bindings to be matched across profiles");
+// - restate one that has no key — same purpose and value set — which replaces it, so
+//   that the entry is not listed twice;
+// - add one: every other entry is appended, and all of them apply.
+function mergeAdditionalBindings(
+  base: AdditionalBinding[] | undefined,
+  overlay: AdditionalBinding[] | undefined,
+): AdditionalBinding[] | undefined {
+  if (!base || base.length === 0) return overlay;
+  if (!overlay || overlay.length === 0) return base;
+  const out = [...base];
+  for (const entry of overlay) {
+    const at = out.findIndex((inherited) =>
+      entry.key !== undefined
+        ? inherited.key === entry.key
+        : inherited.key === undefined &&
+          inherited.purpose === entry.purpose &&
+          inherited.valueSet === entry.valueSet,
+    );
+    if (at >= 0) out[at] = entry;
+    else out.push(entry);
+  }
+  return out;
+}
+
 // Overlay-merge two FHIRSchema nodes: a `base` and an `overlay` that constrains it.
 // This is the "smart merge" at the heart of snapshot generation — folding a
 // base→leaf profile chain into one effective schema. Overlay scalar fields win;
@@ -177,15 +207,19 @@ const mergeNode = (
     (result as Record<string, unknown>).fhir = { ...baseFhir, ...overlayFhir };
   }
 
-  // A binding that restates only the strength keeps the value set it inherits. The
-  // binding name is not inherited (as in published snapshots).
-  const baseBinding = (base as { binding?: { valueSet?: string } }).binding;
-  const overlayBinding = (overlay as { binding?: { valueSet?: string } }).binding;
-  if (overlayBinding && !overlayBinding.valueSet && baseBinding?.valueSet) {
-    (result as Record<string, unknown>).binding = {
-      ...overlayBinding,
-      valueSet: baseBinding.valueSet,
-    };
+  // A binding the overlay states replaces the inherited one, except for two things:
+  // - a binding that restates only the strength keeps the value set it inherits;
+  // - the additional bindings of the base continue to apply (mergeAdditionalBindings).
+  // The name, the description and `isCommonBinding` are not inherited (as in published
+  // snapshots).
+  const baseBinding = (base as { binding?: Binding }).binding;
+  const overlayBinding = (overlay as { binding?: Binding }).binding;
+  if (overlayBinding && baseBinding) {
+    const binding: Binding = { ...overlayBinding };
+    if (!overlayBinding.valueSet && baseBinding.valueSet) binding.valueSet = baseBinding.valueSet;
+    const additional = mergeAdditionalBindings(baseBinding.additional, overlayBinding.additional);
+    if (additional) binding.additional = additional;
+    (result as Record<string, unknown>).binding = binding;
   }
 
   // The profiles belong to the type. A layer that restates the type states them too:

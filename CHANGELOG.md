@@ -150,6 +150,11 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: converter
 
+- `mergeFHIRSchema` inherits the additional bindings of the base: a profile that restates
+  a binding keeps them, overrides one by stating an entry with the same `key`, and adds
+  the others. Before, the profile's binding replaced them. In the six packages this
+  changes three generated snapshot rows (`Patient.communication.language` of US Core 6.1 /
+  8.0 and mCODE keep the base's `maxValueSet`), which the published snapshots do not have.
 - `toStructureDefinition(schema, { fhirVersion })` — which FHIR version to write. Today it
   decides one thing: additional bindings are the native `binding.additional` from R5 on
   and extensions before (`maxValueSet`, `minValueSet`, tools `additional-binding`).

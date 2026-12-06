@@ -1614,11 +1614,27 @@ Package baselines: unchanged.
   one there. … Beyond that, all bindings continue to apply", and an inherited one cannot
   be removed (Lloyd McKenzie, #IG creation, 2026-03-12).
 
-The last point is **not implemented**: the merge still replaces a binding whole (§16), so a
-profile that restates a binding drops the additional bindings of its base. Merging
-`additional` by key would follow the statement above; there is nothing to measure it on —
-no profile in the cached packages restates a binding whose base has `additional`.
+The last point is implemented in the merge (`mergeAdditionalBindings`, decided with the
+user: follow the meaning, not the published snapshot). A binding a profile states still
+replaces the name, the description and `isCommonBinding` of its base (§16), but the
+`additional` entries of the base continue to apply:
 
-Tests: `test/unit/binding.test.ts` (25). Checked by mutation: undoing each of eleven
-parts of the change fails a test.
+- an entry with the `key` of an inherited one overrides it, in its place;
+- a keyless entry with the purpose and the value set of an inherited keyless one replaces
+  it (so restating is not listing twice);
+- any other entry is added. Nothing is withdrawn.
+
+Since R4 `maxValueSet` is an `additional` entry now, this reaches R4 profiles too. In the
+six packages three generated snapshot rows change, all the same element:
+`Patient.communication.language` of US Core 6.1.0, US Core 8.0.0-ballot and mCODE. The
+base has `preferred languages` + max `all-languages`; the profile states `extensible
+simple-language`; the generated row now keeps `maxValueSet: all-languages`, the published
+one does not. This is a **deliberate difference** from the published snapshots (package
+baseline, snapshot field distance 26740 → 26743). No other row of the six packages
+changes, in either mode. The R5 / R6 key rule itself has nothing to be measured on: no
+profile in the cached packages restates a binding whose base has a keyed `additional`.
+The validator does not read `additional` yet.
+
+Tests: `test/unit/binding.test.ts` (32). Checked by mutation: undoing each of eleven
+parts of the shape change and each of seven parts of the inheritance rule fails a test.
 
