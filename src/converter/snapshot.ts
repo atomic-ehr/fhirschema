@@ -1,7 +1,7 @@
 import { mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
 import { translate } from './index.js';
-import type { FHIRSchema, StructureDefinition, StructureDefinitionElement } from './types.js';
+import type { StructureDefinition, StructureDefinitionElement } from './types.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
