@@ -192,7 +192,9 @@
           "short": "Organization that is associated with the contact",
           "type": "Reference",
           "refers": [
-            "http://hl7.org/fhir/StructureDefinition/Organization"
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Organization"
+            }
           ],
           "index": 23
         },
@@ -241,9 +243,15 @@
       "short": "Patient's nominated primary care provider",
       "type": "Reference",
       "refers": [
-        "http://hl7.org/fhir/StructureDefinition/Organization",
-        "http://hl7.org/fhir/StructureDefinition/Practitioner",
-        "http://hl7.org/fhir/StructureDefinition/PractitionerRole"
+        {
+          "profile": "http://hl7.org/fhir/StructureDefinition/Organization"
+        },
+        {
+          "profile": "http://hl7.org/fhir/StructureDefinition/Practitioner"
+        },
+        {
+          "profile": "http://hl7.org/fhir/StructureDefinition/PractitionerRole"
+        }
       ],
       "array": true,
       "index": 28
@@ -253,7 +261,9 @@
       "type": "Reference",
       "isSummary": true,
       "refers": [
-        "http://hl7.org/fhir/StructureDefinition/Organization"
+        {
+          "profile": "http://hl7.org/fhir/StructureDefinition/Organization"
+        }
       ],
       "index": 29
     },
@@ -271,8 +281,12 @@
           "type": "Reference",
           "isSummary": true,
           "refers": [
-            "http://hl7.org/fhir/StructureDefinition/Patient",
-            "http://hl7.org/fhir/StructureDefinition/RelatedPerson"
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
+            },
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/RelatedPerson"
+            }
           ],
           "index": 31
         },

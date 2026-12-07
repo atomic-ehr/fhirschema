@@ -124,8 +124,8 @@
     "definitions": 67,
     "lostRows": 4,
     "extraRows": 13,
-    "fieldDistance": 270,
-    "detailDistance": 291,
+    "fieldDistance": 183,
+    "detailDistance": 185,
     "rowsDiffer": [
       "us-core-adi-documentreference",
       "us-core-condition-encounter-diagnosis",
@@ -164,8 +164,8 @@
     "definitions": 59,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDistance": 163,
-    "detailDistance": 175,
+    "fieldDistance": 118,
+    "detailDistance": 117,
     "rowsDiffer": [
       "us-core-condition-encounter-diagnosis",
       "us-core-condition-problems-health-concerns",
@@ -193,8 +193,8 @@
     "definitions": 53,
     "lostRows": 42,
     "extraRows": 14,
-    "fieldDistance": 266,
-    "detailDistance": 293,
+    "fieldDistance": 249,
+    "detailDistance": 274,
     "rowsDiffer": [
       "mcode-ALL-risk-assessment",
       "mcode-cancer-patient",
@@ -280,8 +280,8 @@
     "definitions": 8,
     "lostRows": 0,
     "extraRows": 6,
-    "fieldDistance": 57,
-    "detailDistance": 53,
+    "fieldDistance": 56,
+    "detailDistance": 52,
     "rowsDiffer": [
       "cdex-sdc-questionnaireresponse",
       "cdex-task-attachment-request",

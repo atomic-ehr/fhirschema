@@ -59,7 +59,9 @@
       "short": "Instantiates protocol or definition",
       "type": "canonical",
       "refers": [
-        "http://hl7.org/fhir/StructureDefinition/Questionnaire"
+        {
+          "profile": "http://hl7.org/fhir/StructureDefinition/Questionnaire"
+        }
       ],
       "array": true,
       "index": 5
@@ -413,7 +415,9 @@
               "type": "Reference",
               "choiceOf": "answer",
               "refers": [
-                "http://hl7.org/fhir/StructureDefinition/Resource"
+                {
+                  "profile": "http://hl7.org/fhir/StructureDefinition/Resource"
+                }
               ],
               "index": 42
             }
@@ -461,7 +465,9 @@
           "short": "Valueset containing permitted answers",
           "type": "canonical",
           "refers": [
-            "http://hl7.org/fhir/StructureDefinition/ValueSet"
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/ValueSet"
+            }
           ],
           "index": 48
         },
@@ -530,7 +536,9 @@
               "type": "Reference",
               "choiceOf": "value",
               "refers": [
-                "http://hl7.org/fhir/StructureDefinition/Resource"
+                {
+                  "profile": "http://hl7.org/fhir/StructureDefinition/Resource"
+                }
               ],
               "index": 57
             },
@@ -664,7 +672,9 @@
               "type": "Reference",
               "choiceOf": "value",
               "refers": [
-                "http://hl7.org/fhir/StructureDefinition/Resource"
+                {
+                  "profile": "http://hl7.org/fhir/StructureDefinition/Resource"
+                }
               ],
               "index": 73
             }

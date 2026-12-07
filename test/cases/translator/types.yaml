@@ -46,8 +46,53 @@ tests:
         a:
           type: Reference
           refers:
-            - http://hl7.org/fhir/StructureDefinition/Patient
-            - http://hl7.org/fhir/StructureDefinition/Practitioner
+            - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
+            - { profile: http://hl7.org/fhir/StructureDefinition/Practitioner }
+
+  - desc: a target marked with type-must-support → mustSupport of that target (true, false, not stated)
+    sd:
+      differential:
+        element:
+          - path: T.a
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+                  - http://hl7.org/fhir/StructureDefinition/Group
+                  - http://hl7.org/fhir/StructureDefinition/Device
+                _targetProfile:
+                  - extension:
+                      - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support
+                        valueBoolean: true
+                  - extension:
+                      - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support
+                        valueBoolean: false
+                  - null
+    expected:
+      elements:
+        a:
+          type: Reference
+          refers:
+            - { profile: http://hl7.org/fhir/StructureDefinition/Patient, mustSupport: true }
+            - { profile: http://hl7.org/fhir/StructureDefinition/Group, mustSupport: false }
+            - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+
+  - desc: a type of a choice marked with type-must-support → typeMustSupport of that variant
+    sd:
+      differential:
+        element:
+          - path: T.v[x]
+            type:
+              - code: string
+              - code: Quantity
+                extension:
+                  - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support
+                    valueBoolean: true
+    expected:
+      elements:
+        v: { choices: [vString, vQuantity] }
+        vString: { type: string, choiceOf: v }
+        vQuantity: { type: Quantity, choiceOf: v, typeMustSupport: true }
 
   - desc: Reference without targetProfile → no refers
     sd:

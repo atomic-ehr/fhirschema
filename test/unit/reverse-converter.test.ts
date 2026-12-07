@@ -73,7 +73,7 @@ describe('FHIRSchema -> StructureDefinition Converter', () => {
         },
         managingOrganization: {
           type: 'Reference',
-          refers: ['http://hl7.org/fhir/StructureDefinition/Organization'],
+          refers: [{ profile: 'http://hl7.org/fhir/StructureDefinition/Organization' }],
         },
       },
     };
@@ -181,7 +181,7 @@ describe('FHIRSchema -> StructureDefinition Converter', () => {
         },
         subject: {
           type: 'Reference',
-          refers: ['http://hl7.org/fhir/StructureDefinition/Patient'],
+          refers: [{ profile: 'http://hl7.org/fhir/StructureDefinition/Patient' }],
         },
         valueString: {
           type: 'string',
@@ -250,5 +250,4 @@ describe('FHIRSchema -> StructureDefinition Converter', () => {
     const valueX = sd.differential?.element.find((e) => e.path === 'Extension.value[x]');
     expect(valueX?.max).toBe('0');
   });
-
 });

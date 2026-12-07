@@ -57,7 +57,7 @@ const schemas: Record<string, FHIRSchema> = {
       low: { type: 'integer' },
       when: { type: 'date' },
       note: { type: 'string', maxLength: 5 },
-      owner: { type: 'Reference', refers: [THING] },
+      owner: { type: 'Reference', refers: [{ profile: THING }] },
       title: { type: 'Label' },
       names: { type: 'Label', array: true },
       // Nested backbone: the binding sits two levels down.

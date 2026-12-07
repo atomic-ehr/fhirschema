@@ -15,7 +15,10 @@ const schemas: Record<string, FHIRSchema> = {
       low: { type: 'integer' },
       high: { type: 'integer' },
       code: { type: 'code', binding: { strength: 'required', valueSet: 'urn:vs:letters' } },
-      owner: { type: 'Reference', refers: ['http://example.org/StructureDefinition/Thing'] },
+      owner: {
+        type: 'Reference',
+        refers: [{ profile: 'http://example.org/StructureDefinition/Thing' }],
+      },
       part: { type: 'Thing', array: true },
     },
     constraint: {

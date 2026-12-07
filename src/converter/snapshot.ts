@@ -632,8 +632,15 @@ function rehydrateChoiceSliceMarkers(
   ): void => {
     const key = `${path}|${sliceName}`;
     if (seen.has(key)) return;
-    // A typed variant row (`valueCoding`) implies its type by its name.
-    const type = src.type ?? (typeCode ? [{ code: typeCode }] : undefined);
+    // A typed variant row (`valueCoding`) implies its type by its name: the row takes
+    // the entry of that type from the `value[x]` row, as it is stated there (with its
+    // target profiles and its type-must-support mark).
+    const declared = typeCode
+      ? generatedElements
+          .find((el) => el.path === path && !el.sliceName)
+          ?.type?.find((entry) => entry.code === typeCode)
+      : undefined;
+    const type = src.type ?? (typeCode ? [declared ?? { code: typeCode }] : undefined);
     target.push({
       path,
       sliceName,

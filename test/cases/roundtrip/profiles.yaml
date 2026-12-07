@@ -195,7 +195,56 @@ tests:
     schema:
       elements:
         generalPractitioner:
-          refers: [http://hl7.org/fhir/StructureDefinition/Practitioner]
+          refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Practitioner }]
+
+  - desc: targets of a reference marked as must-support — the marks come back in _targetProfile
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.generalPractitioner
+            mustSupport: true
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Practitioner
+                  - http://hl7.org/fhir/StructureDefinition/Organization
+                  - http://hl7.org/fhir/StructureDefinition/PractitionerRole
+                _targetProfile:
+                  - extension:
+                      - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support
+                        valueBoolean: true
+                  - extension:
+                      - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support
+                        valueBoolean: false
+                  - null
+    schema:
+      elements:
+        generalPractitioner:
+          mustSupport: true
+          refers:
+            - { profile: http://hl7.org/fhir/StructureDefinition/Practitioner, mustSupport: true }
+            - { profile: http://hl7.org/fhir/StructureDefinition/Organization, mustSupport: false }
+            - { profile: http://hl7.org/fhir/StructureDefinition/PractitionerRole }
+
+  - desc: one type of a choice marked as must-support — the mark comes back on the value[x] row
+    sd:
+      differential:
+        element:
+          - { path: Patient, min: 0, max: '*' }
+          - path: Patient.deceased[x]
+            mustSupport: true
+            type:
+              - code: boolean
+              - code: dateTime
+                extension:
+                  - url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support
+                    valueBoolean: true
+    schema:
+      elements:
+        deceased: { mustSupport: true, choices: [deceasedBoolean, deceasedDateTime] }
+        deceasedBoolean: { type: boolean, mustSupport: true }
+        deceasedDateTime: { type: dateTime, mustSupport: true, typeMustSupport: true }
 
   - desc: narrowing a choice to one type
     sd:

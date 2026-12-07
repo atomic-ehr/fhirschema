@@ -67,7 +67,8 @@ Code:
 
 `buildType` maps:
 - standard `type`
-- `Reference + refers -> targetProfile`
+- `Reference + refers -> targetProfile` (and `_targetProfile` for the targets with a `mustSupport`)
+- `typeMustSupport -> the type-must-support extension of the type entry`
 - extension URL semantics
 
 Code:

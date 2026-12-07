@@ -419,9 +419,9 @@ describe('Converter Algorithm Tests', () => {
         type: 'Reference',
         // in the order of the source, not sorted
         refers: [
-          'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient',
-          'http://hl7.org/fhir/StructureDefinition/Practitioner',
-          'http://hl7.org/fhir/StructureDefinition/RelatedPerson',
+          { profile: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient' },
+          { profile: 'http://hl7.org/fhir/StructureDefinition/Practitioner' },
+          { profile: 'http://hl7.org/fhir/StructureDefinition/RelatedPerson' },
         ],
       });
     });
@@ -497,7 +497,12 @@ describe('Converter Algorithm Tests', () => {
       expect(result.elements?.context).toBeDefined();
       expect(result.elements?.context.elements?.related).toMatchObject({
         type: 'Reference',
-        refers: ['http://hl7.org/fhir/uv/genomics-reporting/StructureDefinition/genomics-report'],
+        refers: [
+          {
+            profile:
+              'http://hl7.org/fhir/uv/genomics-reporting/StructureDefinition/genomics-report',
+          },
+        ],
       });
     });
   });

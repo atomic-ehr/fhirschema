@@ -87,8 +87,8 @@ tests:
         subject:
           type: Reference
           refers:
-            - http://hl7.org/fhir/StructureDefinition/Patient
-            - http://hl7.org/fhir/StructureDefinition/Group
+            - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
+            - { profile: http://hl7.org/fhir/StructureDefinition/Group }
 
   - desc: a choice element — one row in, the same one row out
     sd:
@@ -310,7 +310,7 @@ tests:
         who:
           type: Reference
           profiles: [http://test/RestReference]
-          refers: [http://hl7.org/fhir/StructureDefinition/Patient]
+          refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
 
   - desc: several profiles on one type are all kept
     sd:

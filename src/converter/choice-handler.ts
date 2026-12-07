@@ -1,4 +1,16 @@
+import { typeMustSupportExtension, typeMustSupportOf } from './type-must-support.js';
 import type { StructureDefinitionElement } from './types.js';
+
+type TypeEntry = NonNullable<StructureDefinitionElement['type']>[number];
+
+// A type slice (`value[x]:valueQuantity`) names its type again, usually without the
+// type-must-support mark the `value[x]` row put on that type. The variant keeps it.
+function withDeclaredMark(entry: TypeEntry, declared: TypeEntry[] | undefined): TypeEntry {
+  if (typeMustSupportOf(entry) !== undefined) return entry;
+  const mark = typeMustSupportOf(declared?.find((t) => t.code === entry.code));
+  if (mark === undefined) return entry;
+  return { ...entry, extension: [...(entry.extension ?? []), typeMustSupportExtension(mark)] };
+}
 
 export function isChoiceElement(element: StructureDefinitionElement): boolean {
   if (element.path.endsWith('[x]')) {
@@ -118,7 +130,12 @@ export function collapseChoiceTypeSlicing(
         variantPath = basePath + typeName;
         slicedVariants.add(fieldName + typeName);
         const { sliceName, ...sliceRest } = el;
-        collapsed.push({ ...sliceRest, path: variantPath, choiceOf: fieldName });
+        collapsed.push({
+          ...sliceRest,
+          type: [withDeclaredMark(el.type[0], type)],
+          path: variantPath,
+          choiceOf: fieldName,
+        });
       } else if (el.path.startsWith(`${rootPath}.`) && variantPath) {
         collapsed.push({ ...el, path: variantPath + el.path.slice(rootPath.length) });
       } else {

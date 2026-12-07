@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 16. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 17. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -12,7 +12,8 @@ Every "before → after" below was observed by running the same script against a
 of `d2cbc78` and of `871ef78`. Reference docs:
 [validator-config](docs/validator-config.md),
 [validator-schema-paths](docs/validator-schema-paths.md),
-[snapshoting](docs/snapshoting.md), [converter-status](docs/converter-status.md).
+[snapshoting](docs/snapshoting.md), [converter-status](docs/converter-status.md),
+[system-types](docs/system-types.md), [type-entries](docs/type-entries.md).
 
 ### Breaking: validator
 
@@ -22,7 +23,11 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 16)
+A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `validate()`
+throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
+when it meets one: regenerate the schemas, or map each string to `{ profile }`.
+
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 17)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -49,6 +54,7 @@ the package.
 | 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
+| 17 | `refers`; the `type-must-support` extension | `refers: ['…/Patient', '…/Group']`; the marks on a target and on a type of a `value[x]` were lost | `refers: [{ profile: '…/Patient', mustSupport: true }, { profile: '…/Group' }]`; `typeMustSupport: true \| false` on the variant of a marked type ([type-entries](docs/type-entries.md)) |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
 with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4

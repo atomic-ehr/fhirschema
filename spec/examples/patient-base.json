@@ -136,7 +136,7 @@
         },
         "organization": {
           "type": "Reference",
-          "refers": ["http://hl7.org/fhir/StructureDefinition/Organization"],
+          "refers": [{ "profile": "http://hl7.org/fhir/StructureDefinition/Organization" }],
           "short": "Organization that is associated with the contact"
         },
         "period": {
@@ -173,12 +173,12 @@
     "generalPractitioner": {
       "type": "Reference",
       "array": true,
-      "refers": ["http://hl7.org/fhir/StructureDefinition/Organization", "http://hl7.org/fhir/StructureDefinition/Practitioner", "http://hl7.org/fhir/StructureDefinition/PractitionerRole"],
+      "refers": [{ "profile": "http://hl7.org/fhir/StructureDefinition/Organization" }, { "profile": "http://hl7.org/fhir/StructureDefinition/Practitioner" }, { "profile": "http://hl7.org/fhir/StructureDefinition/PractitionerRole" }],
       "short": "Patient's nominated primary care provider"
     },
     "managingOrganization": {
       "type": "Reference",
-      "refers": ["http://hl7.org/fhir/StructureDefinition/Organization"],
+      "refers": [{ "profile": "http://hl7.org/fhir/StructureDefinition/Organization" }],
       "short": "Organization that is the custodian of the patient record",
       "isSummary": true
     },
@@ -190,7 +190,7 @@
       "elements": {
         "other": {
           "type": "Reference",
-          "refers": ["http://hl7.org/fhir/StructureDefinition/Patient", "http://hl7.org/fhir/StructureDefinition/RelatedPerson"],
+          "refers": [{ "profile": "http://hl7.org/fhir/StructureDefinition/Patient" }, { "profile": "http://hl7.org/fhir/StructureDefinition/RelatedPerson" }],
           "short": "The other patient or related person resource that the link refers to",
           "isSummary": true
         },

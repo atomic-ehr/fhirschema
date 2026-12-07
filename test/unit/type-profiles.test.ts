@@ -68,7 +68,7 @@ describe('translate: a profile of the type', () => {
     expect(schema.elements?.who).toMatchObject({
       type: 'Reference',
       profiles: ['http://test/Rest'],
-      refers: [`${H}Patient`],
+      refers: [{ profile: `${H}Patient` }],
     });
   });
 

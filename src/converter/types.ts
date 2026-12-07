@@ -280,10 +280,9 @@ export interface StructureDefinitionElement {
     code: string;
     profile?: string[];
     targetProfile?: string[];
-    extension?: Array<{
-      url: string;
-      valueUrl?: string;
-    }>;
+    // Extensions of the items of `targetProfile`, by position (`null` — none).
+    _targetProfile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
+    extension?: StructureDefinitionExtension[];
   }>;
   constraint?: Array<{
     key: string;
@@ -422,6 +421,15 @@ export type FhirSchemaSlicing = {
   slices?: { [key in string]: FHIRSchemaElement };
 };
 
+// One target of a reference (docs/type-entries.md).
+export type FHIRSchemaReferenceTarget = {
+  // The canonical of the resource definition or of the profile the target conforms to.
+  profile: string;
+  // The `type-must-support` mark of this target: `true` — an implementation must support
+  // it, `false` — stated as not required. Absent — the definition does not say.
+  mustSupport?: boolean;
+};
+
 export type FHIRSchemaElement = {
   // A FHIR type (`string`, `HumanName`), or a FHIRPath system type (`System.String`) —
   // a bare value with no `id` and no `extension` of its own (docs/system-types.md).
@@ -440,7 +448,14 @@ export type FHIRSchemaElement = {
   array?: boolean;
   min?: number;
   max?: number;
-  refers?: string[];
+  // The `type-must-support` mark of the element's type entry. On a variant of a choice:
+  // `true` — an implementation must support this type of the `value[x]`, `false` — stated
+  // as not required. Absent — the definition does not say. Not `mustSupport`: that one is
+  // about the element, and a variant has it from its own row (docs/type-entries.md).
+  typeMustSupport?: boolean;
+  // What a Reference / canonical / CodeableReference may point at
+  // (ElementDefinition.type.targetProfile), in the order of the source.
+  refers?: FHIRSchemaReferenceTarget[];
   short?: string;
   // Mode `all`: the element's documentation. (`short` is kept in both modes.)
   definition?: string;

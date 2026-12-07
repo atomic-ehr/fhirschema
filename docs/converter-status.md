@@ -18,7 +18,8 @@ here is estimated. Sections marked **not measured** say so.
   version 12; it also says what `SD → schema → SD` still loses), §17 (one binding shape
   for every FHIR version, `fhirVersion` on the way back — version 13), §18 (the root
   row — version 14), §19 (system types — version 15), §20 (the order of
-  reference targets — version 16), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
+  reference targets — version 16), §21 (reference targets as objects, the marks of a type
+  entry — version 17), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1828,6 +1829,33 @@ Now the order of the source is kept; repeats are still removed.
 | snapshot: rows whose type entry equals the shipped one | — | 659 more |
 | snapshot: field distance | 25209 | 24532 |
 
-Nothing got worse. What is left in a type entry (the `type-must-support` extension on a
-type and on a target, `hierarchy`, `aggregation`, `_profile`) is not carried yet.
+Nothing got worse. What was left in a type entry then: the `type-must-support` extension
+on a type and on a target (§21), `hierarchy`, `aggregation`, `_profile`.
+
+## 21. Change: reference targets are objects; `type-must-support` (`CONVERTER_VERSION = 17`)
+
+`refers` was a list of canonicals. The `type-must-support` extension — on one target of a
+reference (in `_targetProfile`) and on one type of a `value[x]` — had no place in a
+schema and was lost: 152 of the 183 type entries that did not come back.
+
+Now ([type-entries.md](type-entries.md)):
+
+- `refers: [{ profile, mustSupport? }]` — the mark of a target is on the target;
+- `typeMustSupport` on the variant element of a marked type.
+
+Both have three states (`true`, `false`, absent), as in the source. The validator checks
+nothing new; it throws on a `refers` that holds strings.
+
+| measure, six packages | before | now |
+| --- | ---: | ---: |
+| roundtrip: rows whose type entry does not come back (of 6391) | 183 | 33 |
+| roundtrip: field distance | 1585 | 1435 |
+| snapshot: rows whose type entry differs from the shipped one (of 19019) | 585 | 345 |
+| snapshot: rows the packages ship with a mark, type entry equal to the shipped one (of 315) | 0 | 288 |
+| snapshot: field distance | 24532 | 24257 |
+
+13 snapshot rows that were equal are not any more: rows of a single type of a choice in
+US Core 6.1.0, shipped without the mark of that type; US Core 8.0.0-ballot ships the same
+rows with it.
+Not carried yet: `hierarchy`, `aggregation`, `profile-element`.
 

@@ -18,8 +18,8 @@ tests:
           subject:
             type: Reference
             refers:
-              - http://hl7.org/fhir/StructureDefinition/Patient
-              - http://hl7.org/fhir/StructureDefinition/Group
+              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
+              - { profile: http://hl7.org/fhir/StructureDefinition/Group }
     registry:
       - url: Reference
         name: Reference
@@ -40,7 +40,7 @@ tests:
           subject:
             type: Reference
             refers:
-              - http://hl7.org/fhir/StructureDefinition/Patient
+              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
     registry:
       - url: Reference
         name: Reference
@@ -60,7 +60,7 @@ tests:
           subject:
             type: Reference
             refers:
-              - http://hl7.org/fhir/StructureDefinition/Patient
+              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
     registry:
       - url: Reference
         name: Reference
@@ -78,7 +78,7 @@ tests:
       - elements:
           subject:
             type: Reference
-            refers: [http://hl7.org/fhir/StructureDefinition/Patient]
+            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
     registry:
       - url: Reference
         name: Reference
@@ -96,7 +96,7 @@ tests:
       - elements:
           subject:
             type: Reference
-            refers: [http://hl7.org/fhir/StructureDefinition/Patient]
+            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
     registry:
       - url: Reference
         name: Reference
@@ -114,7 +114,7 @@ tests:
       - elements:
           subject:
             type: Reference
-            refers: [http://hl7.org/fhir/StructureDefinition/Patient]
+            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
     registry:
       - url: Reference
         name: Reference
@@ -205,7 +205,7 @@ tests:
         elements:
           subject:
             type: Reference
-            refers: [http://example.org/StructureDefinition/patient-target]
+            refers: [{ profile: http://example.org/StructureDefinition/patient-target }]
     _applyProfileUrl: http://example.org/StructureDefinition/documentreference-target
     data:
       resourceType: DocumentReference
@@ -246,7 +246,7 @@ tests:
           about:
             type: Reference
             array: true
-            refers: [http://example.org/StructureDefinition/resource-target]
+            refers: [{ profile: http://example.org/StructureDefinition/resource-target }]
     _applyProfileUrl: http://example.org/StructureDefinition/communication-target
     data:
       resourceType: Communication

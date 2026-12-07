@@ -360,7 +360,7 @@ type Node = {
   required?: string[];
   excluded?: string[];
   choices?: string[];
-  refers?: string[];
+  refers?: unknown[];
   binding?: { valueSet?: string; strength?: string };
   constraint?: Record<string, unknown>;
   slicing?: { slices?: Record<string, { schema?: Node }> };

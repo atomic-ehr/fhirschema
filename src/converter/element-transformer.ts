@@ -5,8 +5,10 @@ import {
   REGEX_EXTENSION,
   systemTypeOfCode,
 } from './system-types.js';
+import { typeMustSupportOf } from './type-must-support.js';
 import type {
   FHIRSchemaElement,
+  FHIRSchemaReferenceTarget,
   StructureDefinition,
   StructureDefinitionElement,
   StructureDefinitionExtension,
@@ -22,6 +24,7 @@ interface ProcessingElement extends Record<string, unknown> {
         code: string;
         profile?: string[];
         targetProfile?: string[];
+        _targetProfile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
         extension?: StructureDefinitionExtension[];
       }>;
   binding?: StructureDefinitionElement['binding'] | FHIRSchemaElement['binding'];
@@ -32,7 +35,7 @@ interface ProcessingElement extends Record<string, unknown> {
   contentReference?: string;
   choiceOf?: string;
   choices?: string[];
-  refers?: string[];
+  refers?: FHIRSchemaReferenceTarget[];
   profiles?: string[];
   url?: string;
   array?: boolean;
@@ -101,22 +104,31 @@ function processPatterns(element: ProcessingElement): ProcessingElement {
 }
 
 function buildReferenceTargets(
-  types: Array<{ targetProfile?: string | string[] }>,
-): string[] | undefined {
-  const refers: string[] = [];
+  types: Array<{
+    targetProfile?: string | string[];
+    _targetProfile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
+  }>,
+): FHIRSchemaReferenceTarget[] | undefined {
+  // The order of the source is kept: it means nothing to a validator (a target is in the
+  // list or not), but it is what the definition says and what is written back. A target
+  // named twice is one target.
+  const refers = new Map<string, FHIRSchemaReferenceTarget>();
 
   for (const type of types) {
-    if (type.targetProfile) {
-      const profiles = Array.isArray(type.targetProfile)
-        ? type.targetProfile
-        : [type.targetProfile];
-      refers.push(...profiles);
-    }
+    if (!type.targetProfile) continue;
+    const profiles = Array.isArray(type.targetProfile) ? type.targetProfile : [type.targetProfile];
+    profiles.forEach((profile, at) => {
+      // The mark of a target lies in the parallel `_targetProfile`, at the same position.
+      const mustSupport = typeMustSupportOf(type._targetProfile?.[at]);
+      const known = refers.get(profile);
+      if (!known)
+        refers.set(profile, { profile, ...(mustSupport !== undefined && { mustSupport }) });
+      else if (known.mustSupport === undefined && mustSupport !== undefined)
+        known.mustSupport = mustSupport;
+    });
   }
 
-  // The order of the source is kept: it means nothing to a validator (a target is in the
-  // list or not), but it is what the definition says and what is written back.
-  return refers.length > 0 ? [...new Set(refers)] : undefined;
+  return refers.size > 0 ? [...refers.values()] : undefined;
 }
 
 // Types whose `targetProfile` constrains what the value points at. Reference is the
@@ -448,6 +460,8 @@ export function transformElement(
       : undefined;
 
   const sidecar = options?.mode === 'all' ? collectSidecar(element) : undefined;
+  // Read before preprocessElement rebuilds the type entry of a Reference.
+  const typeMustSupport = typeMustSupportOf(element.type?.[0]);
 
   let transformed: ProcessingElement = preprocessElement(element) as ProcessingElement;
   transformed = stripElementMetadata(transformed as StructureDefinitionElement);
@@ -476,6 +490,7 @@ export function transformElement(
     isPrimitiveValue ? structureDefinition.type : undefined,
   );
   transformed = processPatterns(transformed);
+  if (typeMustSupport !== undefined) transformed.typeMustSupport = typeMustSupport;
 
   if (defaultType && transformed.defaultType === undefined) {
     transformed.defaultType = defaultType;

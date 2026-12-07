@@ -2163,7 +2163,7 @@ function isFHIRPathTruthy(result: unknown[]): boolean {
 
 /**
  * Syntactic check of `Reference.reference` against the parent element's
- * `refers: [canonical, ...]` constraint. Emits `fs1001` if the resource type
+ * `refers: [{ profile: canonical }, ...]` constraint. Emits `fs1001` if the resource type
  * parsed from the string is not in the allowed list. Skips fragment (`#x`)
  * and URN references — their target type is opaque without resolution.
  *
@@ -2229,7 +2229,15 @@ async function checkReferenceTarget(
 function collectRefers(schemaSet: SchemaNode[]): string[] | undefined {
   const out = new Set<string>();
   for (const o of schemaSet) {
-    for (const r of o.el.refers ?? []) out.add(r);
+    for (const target of o.el.refers ?? []) {
+      // Schemas of CONVERTER_VERSION 16 and older hold plain strings here.
+      if (typeof target?.profile !== 'string') {
+        throw new Error(
+          'fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema',
+        );
+      }
+      out.add(target.profile);
+    }
   }
   return out.size ? [...out] : undefined;
 }

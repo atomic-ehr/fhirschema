@@ -39,8 +39,8 @@ describe('canonical/CodeableReference targetProfile round-trips via refers', () 
   it('forward captures canonical targetProfile into refers', () => {
     const fs = translate(profile);
     expect((fs.elements?.instantiatesCanonical as Record<string, unknown>)?.refers).toEqual([
-      'http://hl7.org/fhir/StructureDefinition/PlanDefinition',
-      'http://hl7.org/fhir/StructureDefinition/Questionnaire',
+      { profile: 'http://hl7.org/fhir/StructureDefinition/PlanDefinition' },
+      { profile: 'http://hl7.org/fhir/StructureDefinition/Questionnaire' },
     ]);
   });
 

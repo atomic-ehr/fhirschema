@@ -7,6 +7,7 @@ import {
   REGEX_EXTENSION,
   SYSTEM_TYPE_NAMESPACE,
 } from './system-types.js';
+import { typeMustSupportExtension } from './type-must-support.js';
 import type {
   FHIRSchema,
   FHIRSchemaElement,
@@ -281,7 +282,26 @@ function extensionSlotMin(source: FHIRSchemaElement, required: boolean): number 
 }
 
 // `ownerType`: the primitive type whose `value` row this is (system-types.ts).
+// `marked: false` — without the type-must-support mark: for a row that repeats a type
+// entry stated (with its mark) on another row.
 function buildType(
+  source: FHIRSchemaElement,
+  ownerType?: string,
+  marked = true,
+): StructureDefinitionElement['type'] {
+  const entries = typeEntriesOf(source, ownerType);
+  if (!entries || !marked || source.typeMustSupport === undefined) return entries;
+  const [{ extension, ...rest }, ...others] = entries;
+  return [
+    {
+      extension: [...(extension ?? []), typeMustSupportExtension(source.typeMustSupport)],
+      ...rest,
+    },
+    ...others,
+  ];
+}
+
+function typeEntriesOf(
   source: FHIRSchemaElement,
   ownerType?: string,
 ): StructureDefinitionElement['type'] {
@@ -316,9 +336,7 @@ function buildType(
     if (source.profiles && source.profiles.length > 0) {
       referenceType.profile = source.profiles;
     }
-    if (source.refers && source.refers.length > 0) {
-      referenceType.targetProfile = source.refers;
-    }
+    writeTargets(referenceType, source.refers);
     return [referenceType];
   }
 
@@ -333,10 +351,24 @@ function buildType(
   if (source.profiles && source.profiles.length > 0) {
     typeEntry.profile = source.profiles;
   }
-  if (source.refers && source.refers.length > 0) {
-    typeEntry.targetProfile = source.refers;
-  }
+  writeTargets(typeEntry, source.refers);
   return [typeEntry];
+}
+
+type TypeEntry = NonNullable<StructureDefinitionElement['type']>[number];
+
+// `refers` -> `targetProfile`, and the marks of the targets -> the parallel
+// `_targetProfile` (written only when a target is marked; `null` where one is not).
+function writeTargets(entry: TypeEntry, refers: FHIRSchemaElement['refers']): void {
+  if (!refers || refers.length === 0) return;
+  entry.targetProfile = refers.map((target) => target.profile);
+  if (refers.some((target) => target.mustSupport !== undefined)) {
+    entry._targetProfile = refers.map((target) =>
+      target.mustSupport === undefined
+        ? null
+        : { extension: [typeMustSupportExtension(target.mustSupport)] },
+    );
+  }
 }
 
 function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
@@ -552,6 +584,7 @@ function buildBaseElement(
     'min',
     'max',
     'refers',
+    'typeMustSupport',
     'short',
     'binding',
     'pattern',
@@ -676,8 +709,8 @@ function addElementTree(
         options.fhirVersion,
       );
       if (declaredChoices.length > 0) {
-        // The type entry of a variant carries its target profiles (`refers`): take it
-        // from the variant element when there is one.
+        // The type entry of a variant carries its target profiles (`refers`) and its
+        // type-must-support mark: take it from the variant element when there is one.
         choiceElement.type = declaredChoices.map((choiceName) => {
           const variant = elementMap[choiceName];
           return (
@@ -743,7 +776,14 @@ function addElementTree(
           false,
           options.fhirVersion,
         );
-        variantElement.type = buildType(choiceVariant) || variantElement.type;
+        // In a differential the mark of a listed variant is stated once, on the `value[x]`
+        // row (above). A complete description (a snapshot) repeats the type entry in full
+        // on the type-slice row, as US Core 8 ships it (docs/type-entries.md).
+        variantElement.type = buildType(
+          choiceVariant,
+          undefined,
+          Boolean(options.completeCardinality) || !declaredChoices.includes(choiceName),
+        );
         const shouldEmitVariant =
           emitMode === 'strict'
             ? Boolean(choiceVariant.elements && Object.keys(choiceVariant.elements).length > 0)
