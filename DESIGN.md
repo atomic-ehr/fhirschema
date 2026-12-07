@@ -868,9 +868,14 @@ tried as written, then without the version. A target of type `Resource` or
 | allowed by none of the resolved targets, and a target does not resolve | `fs1006`, rule `reference-target`; `expected` lists the canonicals that were not found |
 
 `fs1006` says the list could not be judged: the answer depends on a schema that
-is not loaded. It is an error — load the package the profile refers to, or
-switch it off: `skip: [{ rule: 'reference-target' }]` (then the list is not
-judged and is counted in `notChecked`), or lower it with `severity`.
+is not loaded. That is a broken setup, not a matter of taste, so it is an error
+— load the package the profile refers to. It is a fault of the registry, not of
+one reference: it is reported **once per target and validation**, at the first
+reference the missing schema left unjudged (resources inside the resource
+included), and `expected` names the targets not reported before. It can be
+switched off — `skip: [{ rule: 'reference-target' }]`, then the list is not
+judged and is counted in `notChecked` — or lowered with `severity`. In an
+OperationOutcome its issue type is `not-found`, like `fs701`.
 
 Not checked: a fragment (`#id`) and a `urn:` — the type is not in the text;
 `Reference.type` and `Reference.identifier`; whether the referenced resource
@@ -1465,7 +1470,7 @@ Notes:
 - **`slicing.rules` default**: FHIR R4 makes `slicing.rules` 1..1. When
   the IR omits it, our walker treats the absent rule as `open`.
 
-### fs10xx — References (deferred)
+### fs10xx — References
 
 | Code   | Name                   | Severity | Description                                                       |
 |--------|------------------------|----------|-------------------------------------------------------------------|
@@ -1474,7 +1479,7 @@ Notes:
 | fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URL or `urn:` reference |
 | fs1004 | bundle-ref-ambiguous   | warning  | Relative reference matches multiple Bundle entries by type+id     |
 | fs1005 | bundle-ref-fullurl-mismatch | —   | An entry matches the reference by type+id but its `fullUrl` does not. **Declared, not emitted yet** |
-| fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Rule `reference-target` (§5.10) |
+| fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Once per target and validation. Rule `reference-target` (§5.10) |
 
 ### fs12xx — Bundle integrity
 
@@ -1794,7 +1799,7 @@ expected outcome:
 | Graham fhir-test-cases (HL7 R5 curated) | done | 5 hand-picked cases (patient-good, group-choice-good, group-minimal, list-empty2, group-choice-bad1) |
 | Inner-resource walk (Bundle.entry, Patient.contained) | done | aidbox `validation-c/Bundle` + `contained` (simplified) |
 | Strict mode (`options.strict: true`) | done | aidbox `unknown-schemas-test/profile` (both strict + non-strict) |
-| Reference target sync check (fs1001) | done | hand-crafted (Graham references module uses external `java/*` files) |
+| Reference target check (fs1001, fs1006): a rule per list of targets, the type of a target from its schema | done | hand-crafted: `test/cases/validator/references.yaml` (17), `test/unit/reference-targets.test.ts` (20). Graham references module uses external `java/*` files |
 | Resource `id` strict validation | done | Graham `patient-id-bad-*`, `resource-invalid-id-*` (no code changes needed) |
 | Excluded keys (`max: 0` → `excluded[]`, fs207) | done | hand-crafted; translator hoists `max="0"` to parent's `excluded[]` |
 | Ordered slicing (fs903) | done | hand-crafted; aidbox `slicing-validation/ordered slicing` needs profile fixtures |

@@ -73,6 +73,13 @@ const schemas: FHIRSchema[] = [
       partial: { type: 'Reference', refers: targets(`${H}Group`, 'http://test/not-loaded') },
       // … and it comes first in the list
       partialFirst: { type: 'Reference', refers: targets('http://test/not-loaded', `${H}Group`) },
+      // resources inside the resource (as in a Bundle entry)
+      inner: { type: 'Resource', array: true },
+      many: {
+        type: 'Reference',
+        array: true,
+        refers: targets(`${H}Group`, 'http://test/not-loaded'),
+      },
       // no target is in the registry
       unknown: {
         type: 'Reference',
@@ -343,6 +350,51 @@ describe('fs1006: the schema of a target is not found', () => {
     expect((await check('subject', 'Medication/1', { settings: offTarget })).issues).toHaveLength(
       1,
     );
+  });
+
+  it('is reported once per target and validation, at the first reference it left unjudged', async () => {
+    const run = async (data: Record<string, unknown>, settings?: ValidateSettings) => {
+      const result = await validate({ resolve, settings }, [], { resourceType: 'Thing', ...data });
+      return {
+        issues: result.issues.map(
+          (i) => `${i.code} ${i.path.join('.')} ${JSON.stringify(i.expected)}`,
+        ),
+        notChecked: result.notChecked,
+      };
+    };
+    const ref = { reference: 'Patient/1' };
+    // two elements whose lists name the same missing target
+    expect((await run({ partial: ref, partialFirst: ref })).issues).toEqual([
+      'fs1006 partial.reference ["http://test/not-loaded"]',
+    ]);
+    // a second target that is missing is one more report, with that target alone
+    expect((await run({ partial: ref, unknown: ref })).issues).toEqual([
+      'fs1006 partial.reference ["http://test/not-loaded"]',
+      'fs1006 unknown.reference ["http://test/missing"]',
+    ]);
+    // every item of an array
+    expect((await run({ many: [ref, ref, { reference: 'Group/1' }, ref] })).issues).toEqual([
+      'fs1006 many.0.reference ["http://test/not-loaded"]',
+    ]);
+    // resources inside the resource are the same validation
+    const inner = { resourceType: 'Thing', partial: ref };
+    expect((await run({ partial: ref, inner: [inner, inner] })).issues).toEqual([
+      'fs1006 partial.reference ["http://test/not-loaded"]',
+    ]);
+    expect((await run({ inner: [inner, inner] })).issues).toEqual([
+      'fs1006 inner.0.partial.reference ["http://test/not-loaded"]',
+    ]);
+    // the next validation starts anew
+    expect((await run({ partialFirst: ref })).issues).toHaveLength(1);
+    // a skipped rule does not use up the report: the other element still says it
+    const skipped = await run(
+      { partial: ref, partialFirst: ref },
+      { skip: [{ rule: 'reference-target', schema: THING, path: 'partial' }] },
+    );
+    expect(skipped.issues).toEqual(['fs1006 partialFirst.reference ["http://test/not-loaded"]']);
+    expect(skipped.notChecked).toEqual([
+      { rule: 'reference-target', schema: THING, path: 'partial', count: 1 },
+    ]);
   });
 
   it('the resolver is still asked', async () => {

@@ -5,7 +5,12 @@ import type { ValidationIssue } from '../../src/validator/index';
 describe('toOperationOutcome', () => {
   it('maps an issue: severity, fs-family issue-type, fsNNN in details, FHIRPath expression', () => {
     const issues: ValidationIssue[] = [
-      { code: 'fs110', severity: 'error', path: ['Patient', 'identifier', 0, 'value'], message: 'bad id' },
+      {
+        code: 'fs110',
+        severity: 'error',
+        path: ['Patient', 'identifier', 0, 'value'],
+        message: 'bad id',
+      },
     ];
     const oo = toOperationOutcome(issues);
     expect(oo.resourceType).toBe('OperationOutcome');
@@ -27,6 +32,7 @@ describe('toOperationOutcome', () => {
       ['fs601', 'invariant'], // constraint
       ['fs701', 'not-found'], // profile ref
       ['fs1002', 'invalid'], // references
+      ['fs1006', 'not-found'], // … but a reference target whose schema is not found
       ['fs1201', 'business-rule'], // bundle integrity
     ];
     for (const [code, expected] of cases) {

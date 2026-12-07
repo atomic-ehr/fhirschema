@@ -218,6 +218,10 @@ interface Ctx {
   // call. That is a property of the engine and the expression, not of a node,
   // so it is reported once per validation — shared with inner-resource walks.
   notEvaluated: Set<string>;
+  // Reference targets whose schema was not found, already reported (fs1006) in this
+  // call. A missing schema is a fault of the registry, not of one reference: it is
+  // reported once per target, at the first reference it left unjudged.
+  targetsNotResolved: Set<string>;
   // Rules the configuration skipped in this call. Like `notEvaluated`, shared
   // with inner-resource walks.
   notChecked: Map<string, NotChecked>;
@@ -443,6 +447,7 @@ export async function validate(
     opts: options ?? {},
     fhirpath: await fhirpathFor(ctx, options),
     notEvaluated: new Set(),
+    targetsNotResolved: new Set(),
     notChecked: new Map(),
     issues: [],
     resource: data,
@@ -2245,11 +2250,18 @@ function checkTargetList(
   // The type is none of the known ones. With a target whose schema is not found the
   // list cannot be judged: that is said (fs1006), not guessed.
   if (unresolved.length > 0) {
+    // Once per target and validation. A skipped rule reports nothing, so it must not
+    // use up the one report either.
+    const rule = addressOf('reference-target', o);
+    if (ruleOff(ctx, rule)) return;
+    const unreported = unresolved.filter((target) => !ctx.targetsNotResolved.has(target));
+    if (unreported.length === 0) return;
+    for (const target of unreported) ctx.targetsNotResolved.add(target);
     addIssue(ctx, {
       code: FS.REFERENCE_TARGET_NOT_RESOLVED,
       path,
-      rule: addressOf('reference-target', o),
-      expected: unresolved,
+      rule,
+      expected: unreported,
       got: targetType,
     });
     return;

@@ -32,7 +32,14 @@ const ISSUE_TYPE_BY_FAMILY: Record<number, string> = {
   12: 'business-rule', // fs12xx Bundle integrity
 };
 
+// Codes whose issue-type is not the one of their family.
+const ISSUE_TYPE_BY_CODE: Record<string, string> = {
+  fs1006: 'not-found', // the schema of a reference target is not found — like fs701
+};
+
 function issueTypeFor(code: string): string {
+  const own = ISSUE_TYPE_BY_CODE[code];
+  if (own) return own;
   const n = Number(code.replace(/^fs/, ''));
   if (!Number.isFinite(n)) return 'invalid';
   return ISSUE_TYPE_BY_FAMILY[Math.floor(n / 100)] ?? 'invalid';

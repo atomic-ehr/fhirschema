@@ -123,8 +123,9 @@ Version 11 and the validator change that came with it remove the last of this ki
 ### Added: validator
 
 - `fs1006`, rule `reference-target`: the schema of a reference target is not found and
-  the type of the reference matches no target that is known. `RULE_TYPES` has 21 rule
-  types. DESIGN.md §5.10.
+  the type of the reference matches no target that is known. An error, reported once per
+  target and validation; `toOperationOutcome` renders it as `not-found`. `RULE_TYPES` has
+  21 rule types. DESIGN.md §5.10.
 
 - `fs403`, rule `system-value`: `_id` / `_url` on a value of a FHIRPath system type.
   Warning, and **skipped by default** (`DEFAULT_CONFIG.skip` has a second entry now) —
