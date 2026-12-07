@@ -23,7 +23,7 @@
         "xmlAttr"
       ],
       "short": "Unique id for inter-element referencing",
-      "type": "string",
+      "type": "System.String",
       "index": 0
     },
     "extension": {

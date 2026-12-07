@@ -10,5 +10,14 @@
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
   "short": "Primitive Type string",
   "repeats": true,
-  "mandatory": false
+  "mandatory": false,
+  "value": {
+    "representation": [
+      "xmlAttr"
+    ],
+    "short": "Primitive value for string",
+    "type": "System.String",
+    "maxLength": 1048576,
+    "regex": "[ \\r\\n\\t\\S]+"
+  }
 }

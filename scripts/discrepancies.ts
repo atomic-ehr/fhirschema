@@ -36,6 +36,7 @@ const STATUS: Array<[key: string, status: Status, note: string]> = [
   ['all: doc lost: ', 'open', 'mode `all` is meant to carry it'],
   ['S-F1', 'by design', 'the validator checks ele-1 / ext-1 in code; not repeated per row'],
   ['S-F5', 'open', 'what is left is mostly an `isCommonBinding` the shipped row does not have; §16'],
+  ['S-F7', 'decided', 'what is left differs in the packages themselves; system-types.md'],
   ['S-F10', 'notation', 'the same slot, written with its slicing block'],
   ['S-F14', 'notation', 'the same reference, local form'],
   ['S-F2', 'open', 'same cause as R-F18'],

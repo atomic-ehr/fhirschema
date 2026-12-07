@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 14. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 15. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -22,7 +22,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 14)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 15)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -46,6 +46,8 @@ the package.
 | 13 | further value sets of a binding in R4 / R4B (`maxValueSet`, `minValueSet`, tools `additional-binding`) | (12: fields `maxValueSet`, `minValueSet`; the tools extension under `extension`) | entries of `additional`, the R6 shape: `{ purpose: 'maximum', valueSet }`, `{ purpose: 'minimum', valueSet }`, `{ key, purpose, valueSet, documentation, … }` |
 | 12 | the root row (`Patient`) | only its invariants reached the schema | its `short` is at the top of the schema (and `definition`, `comment` in mode `all`) |
 | 14 | the root row (`Extension 0..*`, `isModifier`, a binding on `Age`) | dropped, except invariants and `short` | at the top of the schema: `repeats` (root max: `false` for `..1`, `true` for `..*`), `mandatory` (root min ≥ 1), `isModifier`, `isModifierReason`, `mustSupport`, `binding` — each only when the row states it |
+| 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
+| 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
 with `us-core-careteam` 5.0.1 two `participant.role` are now `fs302` (version 4); with R4
@@ -109,6 +111,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   interface. A concrete resource no longer receives the interface's elements.
 
 ### Added: validator
+
+- `fs403`, rule `system-value`: `_id` / `_url` on a value of a FHIRPath system type.
+  Warning, and **skipped by default** (`DEFAULT_CONFIG.skip` has a second entry now) —
+  implementations accept extensions on `Resource.id`. `RULE_TYPES` has 20 rule types.
+  A value of a system type is checked as its FHIR type, as before. docs/system-types.md.
 
 - `ctx.settings.skip` — rules that are not run; `ctx.settings.severity` — rules reported
   at another level. Both are lists of rule addresses:

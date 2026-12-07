@@ -20,6 +20,7 @@ export const RULE_TYPES = [
   'required',
   'cardinality',
   'primitive-extension',
+  'system-value',
   'binding',
   'constraint',
   'profile',
@@ -77,9 +78,13 @@ export interface ValidatorConfig {
  * `ele-1` and `ext-1` restate JSON-shape requirements the walk enforces in
  * code, and FHIR inherits them into every element, so evaluating them costs a
  * FHIRPath call per node.
+ *
+ * `system-value` (fs403: `_id` / `_url` on a value of a FHIRPath system type) follows
+ * from the type but is not what implementations do: extensions on `Resource.id` are
+ * widely accepted (docs/system-types.md). Off unless asked for.
  */
 export const DEFAULT_CONFIG: { skip: RuleSelector[]; severity: SeverityOverride[] } = {
-  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }],
+  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }, { rule: 'system-value' }],
   severity: [],
 };
 
@@ -114,6 +119,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.TOO_FEW]: 'cardinality',
   [FS.INVALID_PRIMITIVE_EXTENSION]: 'primitive-extension',
   [FS.MISALIGNED_ARRAYS]: 'primitive-extension',
+  [FS.EXTENSION_ON_SYSTEM_VALUE]: 'system-value',
   [FS.INVALID_CODE_FOR_BINDING]: 'binding',
   [FS.CODE_NOT_IN_PREFERRED]: 'binding',
   [FS.CODE_NOT_IN_EXTENSIBLE]: 'binding',
@@ -180,6 +186,7 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   required: ['schema', 'path'],
   cardinality: ['schema', 'path'],
   'primitive-extension': ['schema', 'path'],
+  'system-value': ['schema', 'path'],
   binding: ['schema', 'path'],
   constraint: ['schema', 'path', 'key'],
   profile: ['key'],

@@ -11,6 +11,7 @@ import { enrichPath, parsePath } from './path-parser.js';
 import type {
   ConversionContext,
   FHIRSchema,
+  FHIRSchemaElement,
   PathComponent,
   StructureDefinition,
   StructureDefinitionElement,
@@ -277,7 +278,7 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 14;
+export const CONVERTER_VERSION = 15;
 
 export function translate(
   structureDefinition: StructureDefinition,
@@ -287,6 +288,19 @@ export function translate(
   if (structureDefinition.kind === 'primitive-type') {
     const header = buildSchemaHeader(structureDefinition, context);
     addRootRowFields(header, _getRootElement(structureDefinition), context);
+    // The one row of a primitive type: its `value`. It is not an element of the schema
+    // (a primitive has no children to walk, DESIGN.md §3.5) but it is kept, under
+    // `value`: the system type, the regex, the limits.
+    const valueRow = (structureDefinition.differential?.element ?? []).find(
+      (element) => element.path === `${structureDefinition.type}.value`,
+    );
+    if (valueRow) {
+      const { _required, ...value } = transformElement(valueRow, structureDefinition, {
+        explicitMaxCardinality: context?.explicitMaxCardinality,
+        mode: context?.mode,
+      }) as FHIRSchemaElement & { _required?: boolean };
+      (header as Record<string, unknown>).value = _required ? { ...value, min: 1 } : value;
+    }
     const normalized = normalizeSchema(header);
     return normalized as FHIRSchema;
   }

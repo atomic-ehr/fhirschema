@@ -181,6 +181,7 @@ Every issue code belongs to exactly one type.
 | `required` | fs301 | required element | schema, path |
 | `cardinality` | fs302, fs303 | array `min` / `max` | schema, path |
 | `primitive-extension` | fs401, fs402 | `_field` shape | schema, path |
+| `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
 | `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical) |
@@ -194,13 +195,15 @@ Every issue code belongs to exactly one type.
 
 ```ts
 DEFAULT_CONFIG = {
-  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }],
+  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }, { rule: 'system-value' }],
   severity: [],
 }
 ```
 
 `ele-1` and `ext-1` restate JSON-shape rules the walk enforces in code, and FHIR
 inherits them into every element, so each would cost a FHIRPath call per node.
+`system-value` (`fs403`: `_id` / `_url`) follows from the type but is not what
+implementations do — [system-types.md](system-types.md).
 
 - With no settings, the default configuration is in effect.
 - **A caller's list replaces the default list — it is not added to it.**

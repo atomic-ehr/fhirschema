@@ -10,5 +10,13 @@
   "base": "http://hl7.org/fhir/StructureDefinition/integer",
   "short": "Primitive Type unsignedInt",
   "repeats": true,
-  "mandatory": false
+  "mandatory": false,
+  "value": {
+    "representation": [
+      "xmlAttr"
+    ],
+    "short": "Primitive value for unsignedInt",
+    "type": "System.String",
+    "regex": "[0]|([1-9][0-9]*)"
+  }
 }

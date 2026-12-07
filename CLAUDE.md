@@ -20,6 +20,8 @@ running on Bun.
   * `docs/validator-schema-paths.md` — `issue.schemaPaths`.
   * `docs/snapshoting.md` — `snapshotSchema`, the merge rules, the
     `generateSnapshot` pipeline.
+  * `docs/system-types.md` — FHIRPath system types (`System.String`): how a schema
+    keeps them (`type` + `fhirType`), what the validator does, the research.
   * `docs/discrepancies.md` — the table of what still differs, by cause, with the
     counts of the previous run. Do not edit it: after a change to the converter run
     `bun run discrepancies` and commit the two files it writes (`.md`, `.json`). The

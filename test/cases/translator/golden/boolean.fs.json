@@ -10,5 +10,13 @@
   "base": "http://hl7.org/fhir/StructureDefinition/Element",
   "short": "Primitive Type boolean",
   "repeats": true,
-  "mandatory": false
+  "mandatory": false,
+  "value": {
+    "representation": [
+      "xmlAttr"
+    ],
+    "short": "Primitive value for boolean",
+    "type": "System.Boolean",
+    "regex": "true|false"
+  }
 }

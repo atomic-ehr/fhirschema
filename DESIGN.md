@@ -185,6 +185,7 @@ function translate(sd):
 | ElementDefinition | FHIRSchemaElement | Notes |
 |-------------------|--------------------|-------|
 | `type[0].code` | `type` | first-type fast path; multi-type → choice expansion (§3.6) |
+| `type[0].code` = `http://hl7.org/fhirpath/System.X` | `type: 'System.X'`, `fhirType?`, `regex?` | a FHIRPath system type — a bare value with no `id` / `extension` — stays the type. `fhirType` is the FHIR type from the `structuredefinition-fhir-type` extension, written only when it is not the obvious one (`Extension.url`: `uri`); `null` when the source has no such extension. The validator checks the value as that FHIR type. [docs/system-types.md](docs/system-types.md) |
 | `type[0].profile` (type other than Extension) | `profiles: [canonical, ...]` | profiles of the type the value must conform to; `type` keeps naming the FHIR type. On a `value[x]` row each profile goes to the variant of its own type. An Extension's profile is its definition and is kept as `url` (§3.8) |
 | `min > 0` | parent's `required[]` adds name | required is hoisted to parent (JSON-schema style); any min, not only 1 — an array with `min: 2` is both `required` and `min: 2` |
 | `max === '*'` or `max > 1` | `array: true` | scalar otherwise |
@@ -202,8 +203,12 @@ function translate(sd):
 ### 3.5 Primitives
 
 `StructureDefinition`s with `kind: "primitive-type"` are translated to a
-**header-only** schema (no elements, no body). FHIR primitive semantics are
-**hard-coded** in the validator (§5). Rationale from the design conversations:
+**header-only** schema (no elements, no body). The one row of the definition,
+`<type>.value`, is kept under `value` at the top of the schema — its system type,
+its regex, its limits — so that the definition can be written back; the
+validator does not read it ([docs/system-types.md](docs/system-types.md)).
+FHIR primitive semantics are **hard-coded** in the validator (§5). Rationale
+from the design conversations:
 
 - The set of FHIR primitives is closed (the spec controls it).
 - Their lexical rules are simple and faster as hand-written checks than as
@@ -687,7 +692,7 @@ Which rules run is configuration, not code. Full reference:
 [docs/validator-config.md](docs/validator-config.md). Implementation:
 [src/validator/config.ts](src/validator/config.ts).
 
-The model: every check is a **rule** with a type (one of 19 — `binding`,
+The model: every check is a **rule** with a type (one of 20 — `binding`,
 `constraint`, `required`, …; each `fs…` code belongs to exactly one) and an
 **address** — the schema the rule is written in, the place inside it, and for
 some types a key.
@@ -728,9 +733,11 @@ Decisions:
   can be copied from a result into `skip`.
 - **Skipping saves the work** where the work is expensive: FHIRPath, the
   terminology call, the reference resolver and the Bundle pass are not run.
-- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1'] }]`.
-  Both restate JSON-shape rules the walk enforces in code (§6.1), and FHIR
-  inherits them into every element.
+- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1'] },
+  { rule: 'system-value' }]`. `ele-1` and `ext-1` restate JSON-shape rules the
+  walk enforces in code (§6.1), and FHIR inherits them into every element.
+  `system-value` (`fs403`) is off because implementations accept what it
+  reports ([docs/system-types.md](docs/system-types.md)).
 
 To support this each SchemaNode knows its address: `declared` (schema url) and
 `at` (path inside it), extended on every step down — child key, slice
@@ -1346,6 +1353,7 @@ Literal validation (JSON type correct, value invalid):
 |-------|-----------------------------|-------------|
 | fs401 | invalid-primitive-extension | `_field` on a non-primitive element |
 | fs402 | misaligned-arrays           | `_field[]` length != `field[]` length. **Reserved: not emitted yet** — arrays of different length validate without an issue |
+| fs403 | extension-on-system-value   | `_field` on a value of a FHIRPath system type (`_id`, `_url`): such a value has no `id` and no `extension`. Warning; rule `system-value`, **skipped by default** ([docs/system-types.md](docs/system-types.md)) |
 
 ### fs5xx — Terminology
 
@@ -1581,10 +1589,11 @@ priority order:
   not `"id"`. The translator correctly extracts what the SD encodes, so
   R4 ids validate as plain strings (no `fs110` on underscore, length>64,
   slash, etc.). The R4 spec **text** mandates id-pattern conformance, but
-  this isn't reflected in the SD; R5 normalized this to `type: "id"`.
+  this isn't reflected in the SD; R4B and later state `id` (in the schema:
+  `type: 'System.String', fhirType: 'id'` — docs/system-types.md).
   To match Java reference-validator behaviour on R4 ids, the translator
   would need a version-aware shim: when `fhirVersion` is 4.x AND the
-  element path is `Resource.id`, override the type to `id`. Affected:
+  element path is `Resource.id`, set `fhirType` to `id`. Affected:
   upstream `resource-invalid-id-3` (R4-only), `patient-id-bad-*` R4
   variants — currently `skip: true`.
 

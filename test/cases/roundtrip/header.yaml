@@ -144,7 +144,6 @@ tests:
       class: primitive-type
 
   - desc: a primitive type definition with its value row
-    knownGap: the .value row of a primitive type is lost
     sd:
       url: http://hl7.org/fhir/StructureDefinition/string
       name: string

@@ -1,5 +1,12 @@
 import { bindingToFhir } from './binding.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
+import {
+  FHIR_TYPE_EXTENSION,
+  fhirTypeOfSystemValue,
+  isSystemType,
+  REGEX_EXTENSION,
+  SYSTEM_TYPE_NAMESPACE,
+} from './system-types.js';
 import type {
   FHIRSchema,
   FHIRSchemaElement,
@@ -273,9 +280,33 @@ function extensionSlotMin(source: FHIRSchemaElement, required: boolean): number 
   return required && source.url === undefined && min >= 2 ? min : 0;
 }
 
-function buildType(source: FHIRSchemaElement): StructureDefinitionElement['type'] {
+// `ownerType`: the primitive type whose `value` row this is (system-types.ts).
+function buildType(
+  source: FHIRSchemaElement,
+  ownerType?: string,
+): StructureDefinitionElement['type'] {
   if (!source.type) {
     return undefined;
+  }
+
+  // A system type is written as FHIR writes it: the FHIRPath url as the code, the FHIR
+  // type (stated, or the obvious one) and the regex as extensions. `fhirType: null` —
+  // the source had no fhir-type extension, none is written.
+  if (isSystemType(source.type)) {
+    const extension: Array<{ url: string; valueUrl?: string; valueString?: string }> = [];
+    const fhirType =
+      source.fhirType === null
+        ? undefined
+        : fhirTypeOfSystemValue(source.type, source.fhirType, ownerType);
+    if (fhirType !== undefined) extension.push({ url: FHIR_TYPE_EXTENSION, valueUrl: fhirType });
+    if (source.regex !== undefined)
+      extension.push({ url: REGEX_EXTENSION, valueString: source.regex });
+    return [
+      {
+        ...(extension.length > 0 && { extension }),
+        code: `${SYSTEM_TYPE_NAMESPACE}${source.type}`,
+      },
+    ] as StructureDefinitionElement['type'];
   }
 
   if (source.type === 'Reference') {
@@ -514,6 +545,8 @@ function buildBaseElement(
   const structuralKeys = new Set([
     'fhir',
     'type',
+    'fhirType',
+    'regex',
     'profiles',
     'array',
     'min',
@@ -920,6 +953,23 @@ export function toStructureDefinition(
   }
   // Top-level prohibitions (max=0 hoisted to schema.excluded[]).
   appendExcludedRows(differential, schema.type, schema.excluded, 'trailing', schema.elements);
+
+  // A primitive type has one row of its own besides the root: its `value`. It comes
+  // last, after what the type inherits (`id`, `extension`).
+  if (schema.value) {
+    const valueRow = buildBaseElement(
+      `${schema.type}.value`,
+      schema.value,
+      (schema.value.min ?? 0) > 0,
+      schema.type,
+      schema.url,
+      true,
+      fhirVersion,
+    );
+    const type = buildType(schema.value, schema.type);
+    if (type) valueRow.type = type;
+    differential.push(valueRow);
+  }
 
   // A prohibited row of a profile states `max = 0`; the schema holds nothing about its
   // min (excluded[] is just the name), so none is written. Complete schemas get 0..0.

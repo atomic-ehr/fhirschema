@@ -423,7 +423,16 @@ export type FhirSchemaSlicing = {
 };
 
 export type FHIRSchemaElement = {
+  // A FHIR type (`string`, `HumanName`), or a FHIRPath system type (`System.String`) —
+  // a bare value with no `id` and no `extension` of its own (docs/system-types.md).
   type?: string;
+  // Next to a system type: the FHIR type the value conforms to, when it is not the
+  // obvious one (`Extension.url`: `System.String` + `uri`). Absent — the default
+  // (`System.String` -> `string`; in a primitive's `value` — the primitive itself).
+  // `null` — the source states a system type and no FHIR type at all.
+  fhirType?: string | null;
+  // The `regex` extension of the type entry (the `value` of a primitive type).
+  regex?: string;
   // Profiles of the type the value must conform to (ElementDefinition.type.profile):
   // `type: 'Quantity', profiles: ['…/SimpleQuantity']`. Several mean "at least one of
   // them". An extension keeps its definition in `url`, not here.
@@ -528,6 +537,8 @@ export interface FHIRSchema {
   // Mode `all`: StructureDefinition metadata with no field of its own (title, date,
   // publisher, context, …).
   fhir?: Record<string, unknown>;
+  // A primitive type: its `value` row — a system type, with its regex and limits.
+  value?: FHIRSchemaElement;
   // What the root row (`Patient`, `Extension`) says about the type itself.
   // `short` in both modes, `definition` and `comment` in mode `all`.
   short?: string;

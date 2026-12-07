@@ -17,7 +17,7 @@ here is estimated. Sections marked **not measured** say so.
   base, in the snapshot generator), §16 (modes `minimal` / `all`, the whole binding —
   version 12; it also says what `SD → schema → SD` still loses), §17 (one binding shape
   for every FHIR version, `fhirVersion` on the way back — version 13), §18 (the root
-  row — version 14), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
+  row — version 14), §19 (system types — version 15), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1772,4 +1772,37 @@ The validator does not act on any of this yet:
 Tests: `test/unit/root-row.test.ts` (21); three roundtrip cases are no longer known gaps
 (a repeatable extension, a root row with no cardinality, a differential with no root
 row). Checked by mutation: undoing each of fourteen parts of the change fails a test.
+
+## 19. Change: system types (`CONVERTER_VERSION = 15`)
+
+The whole of it — what a system type is, the schema shape, the validator rule, the
+research with links — is in [system-types.md](system-types.md). Here: the numbers.
+
+`translate()` replaced a FHIRPath system type by the FHIR type of its fhir-type extension
+(`Extension.url`: `type: 'uri'`), and dropped the `value` row of a primitive type. Now the
+system type is the type, the FHIR type is `fhirType` when it is not the obvious one, and
+the `value` row of a primitive is kept under `value`.
+
+| measure, six packages | before | now |
+| --- | ---: | ---: |
+| base definitions: type entries with a system type that come back as written (R4 / R5 / R6) | 0 of 23 / 24 / 24 | 23 / 24 / 24 |
+| roundtrip: source rows lost | 106 | 86 |
+| roundtrip: definitions whose rows differ | 118 | 99 |
+| roundtrip: field distance | 1939 | 1813 |
+| snapshot: shipped rows we do not generate | 164 | 144 |
+| snapshot: definitions whose rows differ | 28 | 8 |
+| snapshot: field distance | 26444 | 25209 |
+| snapshot: rows with a system type whose type entry equals the shipped one | 0 of 2329 | 2159 |
+
+The 20 rows are the `value` rows of the 20 primitive types of R4. The 170 system-type rows
+that still differ are differences of the packages themselves (system-types.md, "What still
+differs").
+
+Validator: nothing changed for data that was valid or invalid before — a value of a
+system type is checked as its FHIR type, which is what the schema used to state directly.
+New: `fs403` (rule `system-value`), off by default. The FHIRPath engine gives the same
+results on 15 expressions over `id` and `extension.url`.
+
+Tests: `test/unit/system-types.test.ts` (22). Checked by mutation: undoing each of sixteen
+parts of the change fails a test.
 

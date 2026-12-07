@@ -1,4 +1,10 @@
 import { bindingToSchema } from './binding.js';
+import {
+  defaultFhirType,
+  FHIR_TYPE_EXTENSION,
+  REGEX_EXTENSION,
+  systemTypeOfCode,
+} from './system-types.js';
 import type {
   FHIRSchemaElement,
   StructureDefinition,
@@ -7,7 +13,6 @@ import type {
 } from './types.js';
 
 const DEFAULT_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-defaulttype';
-const FHIR_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type';
 
 // Helper types for internal processing
 interface ProcessingElement extends Record<string, unknown> {
@@ -198,7 +203,8 @@ function buildElementConstraints(element: ProcessingElement): ProcessingElement 
   return { ...element, constraint: constraints };
 }
 
-function buildElementType(element: ProcessingElement): ProcessingElement {
+// `ownerType`: the primitive type whose `value` row this is (system-types.ts).
+function buildElementType(element: ProcessingElement, ownerType?: string): ProcessingElement {
   if (!element.type || (Array.isArray(element.type) && element.type.length === 0)) {
     return element;
   }
@@ -207,14 +213,19 @@ function buildElementType(element: ProcessingElement): ProcessingElement {
   if (Array.isArray(element.type)) {
     const firstType = element.type[0];
 
-    // Check for type in extension
-    const typeFromExt = firstType.extension?.[0];
-    if (
-      typeFromExt?.url === FHIR_TYPE_EXT &&
-      typeFromExt.valueUrl &&
-      typeof typeFromExt.valueUrl === 'string'
-    ) {
-      return { ...element, type: typeFromExt.valueUrl };
+    // A FHIRPath system type stays the type: the value is bare, with no `id` and no
+    // `extension`. The FHIR type from the fhir-type extension is kept next to it, and
+    // only when it is not the obvious one — `null` when the source has no extension.
+    const systemType = systemTypeOfCode(firstType.code);
+    if (systemType) {
+      const stated = getExtension(firstType.extension, FHIR_TYPE_EXTENSION);
+      const fhirType = stated?.valueUrl ?? stated?.valueUri ?? stated?.valueString;
+      const regex = getExtension(firstType.extension, REGEX_EXTENSION)?.valueString;
+      const result: ProcessingElement = { ...element, type: systemType };
+      if (typeof fhirType !== 'string') result.fhirType = null;
+      else if (fhirType !== defaultFhirType(systemType, ownerType)) result.fhirType = fhirType;
+      if (typeof regex === 'string') result.regex = regex;
+      return result;
     }
 
     // Normal type. (defaultType for logical models is captured in transformElement
@@ -455,7 +466,13 @@ export function transformElement(
     (options?.explicitMaxCardinality || structureDefinition.derivation === 'constraint') &&
     !element.sliceName;
   transformed = buildElementCardinality(transformed, explicitMax, Boolean(element.sliceName));
-  transformed = buildElementType(transformed);
+  const isPrimitiveValue =
+    structureDefinition.kind === 'primitive-type' &&
+    element.path === `${structureDefinition.type}.value`;
+  transformed = buildElementType(
+    transformed,
+    isPrimitiveValue ? structureDefinition.type : undefined,
+  );
   transformed = processPatterns(transformed);
 
   if (defaultType && transformed.defaultType === undefined) {

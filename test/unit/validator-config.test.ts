@@ -320,14 +320,14 @@ describe('issue.rule — the address of the broken rule', () => {
     ]);
   });
 
-  it('every issue code belongs to exactly one of the 19 rule types', () => {
+  it('every issue code belongs to exactly one of the 20 rule types', () => {
     const perType = new Map<string, number>();
     for (const code of Object.values(FS)) {
       const type = ruleOfCode(code);
       expect(RULE_TYPES).toContain(type);
       perType.set(type, (perType.get(type) ?? 0) + 1);
     }
-    expect(RULE_TYPES).toHaveLength(19);
+    expect(RULE_TYPES).toHaveLength(20);
     expect([...perType.keys()].sort()).toEqual([...RULE_TYPES].sort());
     expect(perType.get('type')).toBe(6);
     expect(perType.get('format')).toBe(20);
@@ -349,7 +349,7 @@ describe('default configuration', () => {
 
   it('is exported, so a caller can see it and build on it', () => {
     expect(DEFAULT_CONFIG).toEqual({
-      skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }],
+      skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }, { rule: 'system-value' }],
       severity: [],
     });
   });

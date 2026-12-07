@@ -24,7 +24,8 @@
       "representation": [
         "xmlAttr"
       ],
-      "type": "uri",
+      "type": "System.String",
+      "fhirType": "uri",
       "index": 0
     },
     "value": {

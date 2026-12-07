@@ -52,6 +52,7 @@ export const FS = {
   // fs4xx — primitive extensions
   INVALID_PRIMITIVE_EXTENSION: 'fs401',
   MISALIGNED_ARRAYS: 'fs402',
+  EXTENSION_ON_SYSTEM_VALUE: 'fs403',
 
   // fs5xx — terminology bindings
   INVALID_CODE_FOR_BINDING: 'fs501',

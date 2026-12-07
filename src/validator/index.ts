@@ -1,4 +1,5 @@
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
+import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
 import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
 import {
   type CompiledConfig,
@@ -992,6 +993,20 @@ async function walkObject(
         });
         continue;
       }
+      // A value of a system type is bare: it has no `id` and no `extension`, so there
+      // is nothing a `_field` could hold. Skipped by default (DEFAULT_CONFIG) — real
+      // systems do put extensions on `Resource.id`; docs/system-types.md.
+      const bare = childSchemas.find((o) => isSystemType(o.el.type));
+      if (bare) {
+        addIssue(ctx, {
+          code: FS.EXTENSION_ON_SYSTEM_VALUE,
+          severity: 'warning',
+          path: [...path, key],
+          rule: addressOf('system-value', bare),
+          expected: 'no id or extension on a value of a system type',
+          got: bare.el.type,
+        });
+      }
       // Spec-strict rule: a primitive with `binding.strength=required`
       // cannot be extension-only. The shadow may carry id/extension but
       // a code MUST also be present. Per chat.fhir.org consensus (Grahame
@@ -1208,9 +1223,16 @@ async function validateShadowPayload(
 
 // ─── schema-set helpers ───────────────────────────────────────────────────────
 
+// The FHIR type of the value a node describes. A FHIRPath system type (`System.String`)
+// names a bare value — no `id`, no `extension`; what it holds is the FHIR type stated
+// next to it (`Extension.url`: `uri`), or the obvious one. docs/system-types.md.
+function fhirTypeOf(el: FHIRSchemaElement): string | undefined {
+  return isSystemType(el.type) ? fhirTypeOfSystemValue(el.type, el.fhirType) : el.type;
+}
+
 function pickType(schemaSet: SchemaNode[]): string | undefined {
   for (const o of schemaSet) {
-    if (o.el.type) return o.el.type;
+    if (o.el.type) return fhirTypeOf(o.el);
   }
   return undefined;
 }
@@ -1289,7 +1311,7 @@ function expandTypeSchemas(
 ): SchemaNode[] {
   const out: SchemaNode[] = [...schemaSet];
   for (const o of schemaSet) {
-    const type = o.el.type;
+    const type = fhirTypeOf(o.el);
     if (!type || isPrimitiveType(type) || PRIMITIVE_TYPES.has(type)) continue;
     // Resolve named complex type into its element-def.
     const sch = ctx.resolve(type);
@@ -2257,7 +2279,7 @@ async function checkBindings(
     if (b.strength === 'example') continue; // examples never validated
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue; // before the terminology call
-    const type = (o.el as { type?: string }).type ?? pickType(schemaSet);
+    const type = fhirTypeOf(o.el) ?? pickType(schemaSet);
     const raw = await engine.validateCode(b.valueSet, value, {
       type,
       strength: b.strength,
