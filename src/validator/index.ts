@@ -2162,10 +2162,11 @@ function isFHIRPathTruthy(result: unknown[]): boolean {
 // ─── references ──────────────────────────────────────────────────────────
 
 /**
- * Syntactic check of `Reference.reference` against the parent element's
- * `refers: [{ profile: canonical }, ...]` constraint. Emits `fs1001` if the resource type
- * parsed from the string is not in the allowed list. Skips fragment (`#x`)
- * and URN references — their target type is opaque without resolution.
+ * Syntactic check of `Reference.reference` against the `refers` of the element
+ * that holds it: `fs1001` when the resource type parsed from the string is not
+ * allowed by a list of targets, `fs1006` when that cannot be told because the
+ * schema of a target is not found. Skips fragment (`#x`) and URN references —
+ * their target type is opaque without resolution.
  *
  * Deferred follow-up (DESIGN §12): `fs1002` unresolved-reference would
  * require actually fetching the target. Out of scope for the pure validator.
@@ -2190,25 +2191,12 @@ async function checkReferenceTarget(
   if (active.length > 1) ruleNodes.set(rule, active);
   if (active.length === 0 && ruleOff(ctx, rule)) return;
 
-  // fs1001 — target type vs refers[]
-  const refers = collectRefers(active);
+  // fs1001 — the type of the referenced resource against every list of targets. A list
+  // is a rule of its own: a profile narrows the list of its base, and the reference
+  // must pass both. The lists are not united.
   const targetType = parseReferenceType(ref);
-  if (refers && targetType) {
-    const allowed = refers.map(canonicalTail);
-    // `Resource` and `DomainResource` are FHIR meta-types meaning
-    // "any resource". When the refers list contains either, accept any
-    // concrete resource type — Java behavior, see DESIGN §15.
-    if (allowed.includes('Resource') || allowed.includes('DomainResource')) {
-      // allow-any; no check
-    } else if (!allowed.includes(targetType)) {
-      addIssue(ctx, {
-        code: FS.INVALID_REFERENCE_TYPE,
-        path: [...path, 'reference'],
-        rule,
-        expected: allowed,
-        got: targetType,
-      });
-    }
+  if (targetType) {
+    for (const o of active) checkTargetList(ctx, o, targetType, [...path, 'reference']);
   }
 
   // fs1002 — resolver-side existence check. Fragment / URN skipped.
@@ -2226,20 +2214,59 @@ async function checkReferenceTarget(
   }
 }
 
-function collectRefers(schemaSet: SchemaNode[]): string[] | undefined {
-  const out = new Set<string>();
-  for (const o of schemaSet) {
-    for (const target of o.el.refers ?? []) {
-      // Schemas of CONVERTER_VERSION 16 and older hold plain strings here.
-      if (typeof target?.profile !== 'string') {
-        throw new Error(
-          'fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema',
-        );
-      }
-      out.add(target.profile);
+// One list of targets (`refers` of one schema node) against the type of the referenced
+// resource. A target is the canonical of a resource definition or of a profile: the
+// type it allows is the `type` of its schema (`…/us-core-patient` -> `Patient`).
+function checkTargetList(
+  ctx: Ctx,
+  o: SchemaNode,
+  targetType: string,
+  path: (string | number)[],
+): void {
+  const allowed = new Set<string>();
+  const unresolved: string[] = [];
+  for (const target of o.el.refers ?? []) {
+    // Schemas of CONVERTER_VERSION 16 and older hold plain strings here.
+    if (typeof target?.profile !== 'string') {
+      throw new Error(
+        'fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema',
+      );
     }
+    const type = targetSchema(ctx, target.profile)?.type;
+    if (!type) {
+      unresolved.push(target.profile);
+      continue;
+    }
+    // `Resource` and `DomainResource` mean "any resource" (Java behavior, DESIGN §15).
+    if (type === 'Resource' || type === 'DomainResource' || type === targetType) return;
+    allowed.add(type);
   }
-  return out.size ? [...out] : undefined;
+
+  // The type is none of the known ones. With a target whose schema is not found the
+  // list cannot be judged: that is said (fs1006), not guessed.
+  if (unresolved.length > 0) {
+    addIssue(ctx, {
+      code: FS.REFERENCE_TARGET_NOT_RESOLVED,
+      path,
+      rule: addressOf('reference-target', o),
+      expected: unresolved,
+      got: targetType,
+    });
+    return;
+  }
+  addIssue(ctx, {
+    code: FS.INVALID_REFERENCE_TYPE,
+    path,
+    rule: addressOf('reference', o),
+    expected: [...allowed],
+    got: targetType,
+  });
+}
+
+// A target may name a version of the profile (`…/us-core-practitioner|7.0.0`).
+function targetSchema(ctx: Ctx, canonical: string): FHIRSchema | undefined {
+  const bar = canonical.indexOf('|');
+  return ctx.resolve(canonical) ?? (bar > 0 ? ctx.resolve(canonical.slice(0, bar)) : undefined);
 }
 
 const REF_TYPE_RX = /(?:^|\/)([A-Z][A-Za-z]+)\/[^/]+(?:\/_history\/.+)?$/;
@@ -2248,10 +2275,6 @@ function parseReferenceType(ref: string): string | undefined {
   if (ref.startsWith('#')) return undefined;
   if (ref.startsWith('urn:')) return undefined;
   return REF_TYPE_RX.exec(ref)?.[1];
-}
-
-function canonicalTail(canonical: string): string {
-  return canonical.split('/').pop() ?? canonical;
 }
 
 // ─── pattern ─────────────────────────────────────────────────────────────

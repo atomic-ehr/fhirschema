@@ -27,6 +27,7 @@ export const RULE_TYPES = [
   'choice',
   'slicing',
   'reference',
+  'reference-target',
   'bundle',
   'extension',
 ] as const;
@@ -135,6 +136,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.UNMATCHED_NOT_AT_END]: 'slicing',
   [FS.INVALID_REFERENCE_TYPE]: 'reference',
   [FS.UNRESOLVED_REFERENCE]: 'reference',
+  [FS.REFERENCE_TARGET_NOT_RESOLVED]: 'reference-target',
   [FS.FULLURL_NOT_ABSOLUTE]: 'bundle',
   [FS.BUNDLE_REFERENCE_AMBIGUOUS]: 'bundle',
   [FS.BUNDLE_REFERENCE_FULLURL_MISMATCH]: 'bundle',
@@ -193,6 +195,7 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   choice: ['schema', 'path'],
   slicing: ['schema', 'path', 'key'],
   reference: ['schema', 'path'],
+  'reference-target': ['schema', 'path'],
   bundle: [],
   extension: ['key'],
 };
@@ -400,6 +403,7 @@ function hasRule(rule: RuleType, node: Node, key: string | undefined): boolean |
         ? node.slicing !== undefined
         : node.slicing?.slices?.[key] !== undefined;
     case 'reference':
+    case 'reference-target':
       return Array.isArray(node.refers) && node.refers.length > 0;
     case 'choice':
       return Array.isArray(node.choices);

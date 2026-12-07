@@ -470,6 +470,16 @@ describe('validator: a target is allowed whatever its mark', () => {
       elements: { reference: { type: 'string' } },
     } as FHIRSchema,
   };
+  // The definitions of the targets: the validator reads the resource type from them.
+  for (const type of ['Patient', 'Group', 'Device']) {
+    schemas[type] = {
+      url: `${H}${type}`,
+      name: type,
+      type,
+      kind: 'resource',
+      class: 'resource',
+    } as FHIRSchema;
+  }
   const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
   const context = { resolve: (ref: string) => schemas[ref] ?? byUrl.get(ref) };
   const issues = async (data: Record<string, unknown>, set = schemas) => {

@@ -22,6 +22,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | `ctx.settings` is checked | an unknown key, an unknown rule type, a schema that does not resolve were ignored | `validate()` throws `fhirschema validator config: …` | fix the entry; the message names it (`skip[0]: schema not found: …`) |
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |
+| the targets of a reference (`refers`), a base and a profile | the lists were united: a profile could not narrow its base (`Group/1` passed where the profile allows Patient and Device); a base that allows any resource switched the check off | every list is a rule of its own, the reference must pass each: `fs1001` for a type the profile removed; two `fs1001` for a type neither allows | fix the data, or `skip: [{ rule: 'reference', schema: '<profile>', path: '<element>' }]` |
+| a target that is a profile (`…/us-core-patient`) | compared by the last segment of its canonical (`us-core-patient`): `Patient/1` was `fs1001` when no base named `Patient` | allows the `type` of its schema (`Patient`) | — |
+| a target whose schema is not found | compared by the last segment of its canonical | `fs1006` (rule `reference-target`, error) when the type matches no target that is known | load the package the profile refers to, or `skip: [{ rule: 'reference-target' }]` |
 
 A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `validate()`
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
@@ -118,6 +121,10 @@ Version 11 and the validator change that came with it remove the last of this ki
   interface. A concrete resource no longer receives the interface's elements.
 
 ### Added: validator
+
+- `fs1006`, rule `reference-target`: the schema of a reference target is not found and
+  the type of the reference matches no target that is known. `RULE_TYPES` has 21 rule
+  types. DESIGN.md §5.10.
 
 - `fs403`, rule `system-value`: `_id` / `_url` on a value of a FHIRPath system type.
   Warning, and **skipped by default** (`DEFAULT_CONFIG.skip` has a second entry now) —

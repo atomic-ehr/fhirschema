@@ -658,6 +658,7 @@ When multiple overlays describe the same scope:
 | `max` (cardinality) | minimum | the strictest maximum wins |
 | `type` | first declared | type can be narrowed but not widened; we accept any declaration |
 | `pattern` | all must match | every overlay's pattern must hold |
+| `refers` | each is checked | every list of targets is a rule of its own: the reference must pass each, so a profile narrows the list of its base (§5.10) |
 | `binding` | each is checked | a binding a profile restates is a rule of its own: both value sets are asked, both report, each at the severity of its strength (`example` is never checked). A binding that states only a strength is completed first (§5.9) |
 
 If the union/intersection is *empty* (e.g. `min: 5` ∩ `max: 3`) the schema
@@ -831,6 +832,52 @@ laboratory Observation got `fs902` for a slice that could not be recognised.
 
 A slice that still has no `match` after this — the discriminator is of a type
 that gives none, or is nowhere in the chain — is handled as §10.1 says.
+
+### 5.10 The targets of a reference
+
+`refers` of an element lists what its Reference may point at. The validator
+reads the resource type from the text of `Reference.reference` (`Patient/1`,
+`http://x/fhir/Patient/1`, `Patient/1/_history/2`) and checks it against the
+targets. Two rules:
+
+**Every list is a rule of its own.** A base and a profile may both state a list
+for the same element; the reference must pass each. The lists are not united. A
+profile can only narrow its base, so this is the narrowed list — and each rule
+keeps its address (the schema and the element it is written in), so an issue
+says whose list was broken and `skip` switches one off without the other.
+
+```
+Observation:               subject.refers = Patient, Group, Device, Location
+devicemetricobservation:   subject.refers = Patient, Device
+
+Group/1       fs1001 — the rule of the profile
+Medication/1  fs1001 twice — the rule of the base and the rule of the profile
+```
+
+**A target allows the resource type of its schema.** A target is a canonical: of
+a resource definition (`…/Patient`) or of a profile (`…/us-core-patient`). The
+validator resolves it with `ctx.resolve` and takes `type` of the schema — both
+allow `Patient`. A canonical with a version (`…/us-core-practitioner|7.0.0`) is
+tried as written, then without the version. A target of type `Resource` or
+`DomainResource` (the definition itself, or a profile on it) allows any resource.
+
+| the type in the reference | result |
+| --- | --- |
+| allowed by a target of the list | nothing |
+| allowed by none, every target resolved | `fs1001`, rule `reference`; `expected` lists the allowed types |
+| allowed by none of the resolved targets, and a target does not resolve | `fs1006`, rule `reference-target`; `expected` lists the canonicals that were not found |
+
+`fs1006` says the list could not be judged: the answer depends on a schema that
+is not loaded. It is an error — load the package the profile refers to, or
+switch it off: `skip: [{ rule: 'reference-target' }]` (then the list is not
+judged and is counted in `notChecked`), or lower it with `severity`.
+
+Not checked: a fragment (`#id`) and a `urn:` — the type is not in the text;
+`Reference.type` and `Reference.identifier`; whether the referenced resource
+exists (the resolver, `fs1002`) or conforms to the profile of the target; the
+targets of a `canonical` and of a `CodeableReference`; an abstract target other
+than `Resource` / `DomainResource` (in the base definitions of R4 to R6 there is
+one: `CanonicalResource`, the target of a `canonical` in R6 `Task.focus`).
 
 ---
 
@@ -1422,11 +1469,12 @@ Notes:
 
 | Code   | Name                   | Severity | Description                                                       |
 |--------|------------------------|----------|-------------------------------------------------------------------|
-| fs1001 | invalid-reference-type | error    | Reference targets a disallowed resource type                      |
+| fs1001 | invalid-reference-type | error    | Reference targets a resource type a list of targets (`refers`) does not allow; one issue per list broken (§5.10) |
 | fs1002 | unresolved-reference   | warning  | Reference target could not be resolved                            |
 | fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URL or `urn:` reference |
 | fs1004 | bundle-ref-ambiguous   | warning  | Relative reference matches multiple Bundle entries by type+id     |
 | fs1005 | bundle-ref-fullurl-mismatch | —   | An entry matches the reference by type+id but its `fullUrl` does not. **Declared, not emitted yet** |
+| fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Rule `reference-target` (§5.10) |
 
 ### fs12xx — Bundle integrity
 
@@ -1557,9 +1605,6 @@ priority order:
   a separate issue list and stops at the first error. In 17 packages one element
   has several profiles on a type (SDC `Parameters.parameter:in.resource`).
 - **A profile of a primitive type is not applied** (§5.3).
-- **`refers` is united across overlays, not intersected.** A base that allows
-  `Patient | Group` and a profile that allows only `Patient` accept
-  `Group/1`.
 - **Permissive JSON shape (Java parity).** The HL7 Java reference
   validator is permissive by default on certain JSON-shape questions
   (e.g. accepts a scalar where a `0..*` element requires an array; turns

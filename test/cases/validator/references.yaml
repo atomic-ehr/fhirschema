@@ -1,8 +1,9 @@
 suite: Reference target sync check (fs1001)
-# A `Reference` element with `refers: [canonical, ...]` constrains its
+# A `Reference` element with `refers: [{ profile: canonical }, ...]` constrains its
 # target resource type. We do a syntactic check: parse the
 # `reference.reference` string, extract the resource type, compare against
-# `refers` (a canonical's tail is the type name).
+# the type each target allows (the `type` of the schema its canonical names).
+# Every list of targets is a rule of its own: a profile narrows its base.
 #
 # Out of scope (deferred per DESIGN §12): actually fetching the target and
 # verifying it exists / conforms. That would emit fs1002.
@@ -220,11 +221,6 @@ tests:
       - code: fs301
         path:
           - content
-    skip: true
-    _skipReason: >-
-      FINDING: a profile cannot narrow Reference targets. `refers` is collected as the UNION over all overlays, so the base DocumentReference.subject
-      list (Patient|Practitioner|Group|Device) keeps Device allowed and no fs1001 is emitted — only fs301 for content. Second problem on the same path:
-      a `refers` entry that is a profile URL is compared by its last path segment ("patient-target"), not by the type the profile constrains.
   - desc: >-
       rh/conformance_quick_wins_test::reference_target_profile_resource_allows_any_resource_type: target profile is a profile on Resource → any
       reference type is accepted
@@ -254,3 +250,101 @@ tests:
       about:
         - reference: Patient/example
     valid: true
+
+  # ─── a list of targets is a rule of its own ───────────────────────────
+  - desc: a profile narrows the targets of its base — a type the base allows and the profile does not is fs1001
+    schemas: []
+    registry:
+      - url: http://example.org/StructureDefinition/obs-narrow
+        name: obs-narrow
+        type: Observation
+        kind: resource
+        class: profile
+        derivation: constraint
+        base: http://hl7.org/fhir/StructureDefinition/Observation
+        elements:
+          subject:
+            type: Reference
+            refers:
+              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
+              - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+    _applyProfileUrl: http://example.org/StructureDefinition/obs-narrow
+    data:
+      resourceType: Observation
+      status: final
+      code: { text: x }
+      subject: { reference: Group/1 }
+    issues:
+      - { code: fs1001, path: [subject, reference] }
+
+  - desc: … the type both lists allow passes
+    schemas: []
+    registry:
+      - url: http://example.org/StructureDefinition/obs-narrow
+        name: obs-narrow
+        type: Observation
+        kind: resource
+        class: profile
+        derivation: constraint
+        base: http://hl7.org/fhir/StructureDefinition/Observation
+        elements:
+          subject:
+            type: Reference
+            refers:
+              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
+              - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+    _applyProfileUrl: http://example.org/StructureDefinition/obs-narrow
+    data:
+      resourceType: Observation
+      status: final
+      code: { text: x }
+      subject: { reference: Device/1 }
+    valid: true
+
+  - desc: … a type neither list allows breaks both rules — two issues
+    schemas: []
+    registry:
+      - url: http://example.org/StructureDefinition/obs-narrow
+        name: obs-narrow
+        type: Observation
+        kind: resource
+        class: profile
+        derivation: constraint
+        base: http://hl7.org/fhir/StructureDefinition/Observation
+        elements:
+          subject:
+            type: Reference
+            refers:
+              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
+              - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+    _applyProfileUrl: http://example.org/StructureDefinition/obs-narrow
+    data:
+      resourceType: Observation
+      status: final
+      code: { text: x }
+      subject: { reference: Medication/1 }
+    issues:
+      - { code: fs1001, path: [subject, reference] }
+      - { code: fs1001, path: [subject, reference] }
+
+  - desc: a target whose schema is not found, and the type matches no other target → fs1006, not fs1001
+    schemas:
+      - elements:
+          subject:
+            type: Reference
+            refers:
+              - { profile: http://hl7.org/fhir/StructureDefinition/Group }
+              - { profile: http://example.org/StructureDefinition/not-loaded }
+    registry:
+      - url: Reference
+        name: Reference
+        type: Reference
+        kind: complex-type
+        class: complex-type
+        elements:
+          reference: { type: string }
+    data:
+      subject: { reference: 'Patient/1' }
+    issues:
+      - { code: fs1006, path: [subject, reference] }
+

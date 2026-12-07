@@ -147,21 +147,19 @@ shipped row. Before, none of the rows the packages ship with a mark did. The 40 
 
 ## In the validator
 
-Nothing new is checked. A mark is a requirement for an implementation, not for the data:
+A mark is a requirement for an implementation, not for the data, and is not checked:
 
-- `fs1001` compares the target of a reference with `profile` of every entry of `refers`,
-  whatever its mark;
+- `fs1001` checks the type of a reference against every entry of `refers`, whatever its
+  mark;
 - a variant with `typeMustSupport: false` is as valid as any other.
+
+How the targets are checked — every list is a rule of its own, a target allows the
+resource type of its schema, `fs1006` when that schema is not found — is in DESIGN.md
+§5.10.
 
 A schema whose `refers` holds strings was made by an older converter: `validate()` throws
 `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one, instead of skipping the check.
-
-Known and unchanged (DESIGN.md §15, and a skipped case in
-`test/cases/validator/references.yaml`): a target that is a profile is compared by the last
-segment of its canonical (`us-core-patient`), so the type of the referenced resource is
-not checked against it; and `refers` is united across the base chain, so a profile cannot
-narrow the targets of its base.
 
 ## Not carried yet
 
@@ -264,6 +262,6 @@ Taken with the user while this was done:
   `src/converter/choice-handler.ts` (`withDeclaredMark`),
   `src/converter/to-structure-definition.ts` (`buildType`, `writeTargets`),
   `src/converter/snapshot.ts` (the type-slice row of a variant).
-- `src/validator/index.ts` — `collectRefers`.
+- `src/validator/index.ts` — `checkTargetList`.
 - `test/unit/type-entries.test.ts` (27 tests); `test/cases/translator/types.yaml` and
   `test/cases/roundtrip/profiles.yaml` (two cases each).

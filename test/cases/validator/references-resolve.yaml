@@ -72,6 +72,11 @@ tests:
         class: complex-type
         elements:
           reference: { type: string }
+      - url: http://hl7.org/fhir/StructureDefinition/Patient
+        name: Patient
+        type: Patient
+        kind: resource
+        class: resource
     data: { subject: { reference: 'Organization/missing' } }
     issues:
       # type Organization is disallowed (refers=Patient)

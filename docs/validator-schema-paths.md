@@ -129,7 +129,8 @@ The paths of the schema node(s) the broken rule is written on:
 | `choice` | every node whose `choices` rule the data breaks |
 | `cardinality` | the node with the tightest bound that was broken |
 | `slicing` | the node that declares the slice |
-| `reference` | every node that restricts the target (`refers`) |
+| `reference` | the node whose list of targets (`refers`) the reference breaks — one issue per list; `fs1002`: every node that restricts the target |
+| `reference-target` | the node whose list names the target that was not found |
 | `profile` (a type or base that does not resolve) | the node that names it |
 | `unknown-element`, `bundle`, `extension`, `profile` from `meta.profile` | none — no `schemaPaths` |
 

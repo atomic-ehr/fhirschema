@@ -103,7 +103,8 @@ What "not run" means for each type:
 |---|---|
 | `constraint` | the expression is not evaluated |
 | `binding` | the terminology service is not asked |
-| `reference` | the target type is not checked and the resolver is not asked |
+| `reference` | the target type is not checked against that schema's list of targets; with every list of the element skipped the resolver is not asked |
+| `reference-target` | a list with a target whose schema is not found is not judged: no `fs1006` |
 | `format` | the lexical form is not checked; the JSON type (`type`) still is |
 | `pattern`, `fixed` | the comparison is not made |
 | `cardinality` | that schema's `min` / `max` takes no part in the tightest bound |
@@ -156,7 +157,7 @@ only in `Patient.name`.
 Where the rule sits relative to the path depends on the type:
 
 - `binding`, `pattern`, `fixed`, `format`, `type`, `value-limit`, `cardinality`,
-  `reference`, `empty` — the path of the element that carries the rule.
+  `reference`, `reference-target`, `empty` — the path of the element that carries the rule.
 - `required`, `excluded` — the path of the **required / excluded element**
   (`identifier`), not of the parent that lists it.
 - `choice` — the path of the choice parent (`value`), not of a variant.
@@ -187,7 +188,8 @@ Every issue code belongs to exactly one type.
 | `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical) |
 | `choice` | fs801, fs802 | `value[x]` variants | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
-| `reference` | fs1001, fs1002 | reference target type, resolver | schema, path |
+| `reference` | fs1001, fs1002 | reference target type — one rule per list of targets (`refers`); resolver | schema, path |
+| `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged | schema, path |
 | `bundle` | fs1003–fs1005, fs1201, fs1202 | Bundle integrity, `fullUrl` | — |
 | `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |
 
