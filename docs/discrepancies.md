@@ -8,7 +8,7 @@ Six packages: `hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 `davinci-hrex` 1.1.0, `davinci-cdex` 2.1.0. How each number is counted, and the history of
 every cause: [converter-status.md](converter-status.md).
 
-Now: `2a6a663`. Was: `e99ab08`.
+Now: `a77d7fb`. Was: `2a6a663`.
 
 Status: **open** — to be fixed; **by design** — the format does not carry it on purpose;
 **decided** — a deliberate difference from the published result; **notation** — the same
@@ -20,18 +20,18 @@ thing written another way; **fixed** — gone since the previous run.
 | --- | ---: | ---: | ---: |
 | definitions with a differential | 852 | 852 |  |
 | source rows | 9588 | 9588 |  |
-| roundtrip: source rows lost | 106 | 86 | −20 |
+| roundtrip: source rows lost | 86 | 86 |  |
 | roundtrip: rows the source does not have | 106 | 106 |  |
-| roundtrip: definitions with the same rows and no difference in validator fields | 455 | 475 | +20 |
-| roundtrip: differences in validator fields | 1130 | 1127 | −3 |
+| roundtrip: definitions with the same rows and no difference in validator fields | 475 | 533 | +58 |
+| roundtrip: differences in validator fields | 1127 | 899 | −228 |
 | roundtrip: differences in documentation fields, mode `all` | 1806 | 1806 |  |
 | roundtrip: definitions identical in every field, mode `all` | 0 | 0 |  |
 | snapshot: shipped rows | 23120 | 23120 |  |
-| snapshot: shipped rows we do not generate | 70 | 50 | −20 |
+| snapshot: shipped rows we do not generate | 50 | 50 |  |
 | snapshot: generated rows the shipped one does not have | 45 | 45 |  |
-| snapshot: definitions with the same rows in the same order | 797 | 817 | +20 |
-| snapshot: differences in validator fields | 25152 | 24040 | −1112 |
-| snapshot: differences in other fields, mode `all` | 6805 | 6815 | +10 |
+| snapshot: definitions with the same rows in the same order | 817 | 817 |  |
+| snapshot: differences in validator fields | 24040 | 23363 | −677 |
+| snapshot: differences in other fields, mode `all` | 6815 | 6815 |  |
 
 ## SD → schema → SD: rows lost or added
 
@@ -45,19 +45,17 @@ thing written another way; **fixed** — gone since the previous run.
 | R-E2 | prohibited row (`max=0`) lost | 5 | 5 |  | open |  |
 | R-E9 | row with documentation only lost | 4 | 4 |  | by design | in mode `minimal`; mode `all` keeps the row |
 | R-E6 | row re-attached to another slice / emitted twice | 2 | 2 |  | open |  |
-| R-E5 | primitive-type `.value` row lost (by design, DESIGN §3.5) | 20 | 0 | −20 | fixed | |
 | | other, not grouped | | 25 | | open | see converter-status.md |
 
 ## SD → schema → SD: fields a validator acts on
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| R-F12 | `type.targetProfile` order changed (sorted) | 297 | 297 |  | open |  |
 | R-F18 | constraint `xpath` / `source` / `requirements` / extension dropped | 177 | 177 |  | open | the schema constraint has expression, human, severity only |
 | R-F5 | explicit `0..1` / `..1` / `0..` restated by a profile is dropped | 173 | 173 |  | open | a stated default cannot be told from an unstated one |
+| R-F15 | `type.extension` / `aggregation` / `_targetProfile` dropped | 90 | 158 | +68 | open |  |
 | R-F16 | `type` added by the reverse (inferred from pattern / sliced element) | 135 | 135 |  | open |  |
 | R-F7 | other cardinality change | 118 | 118 |  | open |  |
-| R-F15 | `type.extension` / `aggregation` / `_targetProfile` dropped | 93 | 90 | −3 | open |  |
 | R-F19 | slicing: `description` dropped, empty `slicing: {}` added, type slicing lost | 32 | 32 |  | open |  |
 | R-F17 | `type` lost | 19 | 19 |  | open |  |
 | R-F22 | `patternUri` added on an extension slice row (from `match.url`) | 19 | 19 |  | open |  |
@@ -65,9 +63,10 @@ thing written another way; **fixed** — gone since the previous run.
 | R-F21 | `mustSupport: true` lost | 10 | 10 |  | open |  |
 | R-F6 | required array loses `min` (`1..` / `2..` -> `0..*`) | 8 | 8 |  | open |  |
 | R-F20 | `mustSupport: false` / `isModifier: false` dropped | 4 | 4 |  | open |  |
+| R-F13 | `type.targetProfile` moved off the `value[x]` row | 2 | 3 | +1 | open |  |
 | R-F14 | `type.profile` dropped (non-Extension types) | 3 | 3 |  | open |  |
 | R-F23 | `short` lost on a non-root row | 3 | 3 |  | open |  |
-| R-F13 | `type.targetProfile` moved off the `value[x]` row | 2 | 2 |  | open |  |
+| R-F12 | `type.targetProfile` order changed (sorted) | 297 | 0 | −297 | fixed | |
 
 ## SD → schema → SD: documentation fields, mode `all`
 
@@ -86,8 +85,8 @@ thing written another way; **fixed** — gone since the previous run.
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-|  | id | 9482 | 9502 | +20 | by design | mode `minimal` carries no documentation but `short` |
-|  | definition | 5899 | 5919 | +20 | by design | mode `minimal` carries no documentation but `short` |
+|  | id | 9502 | 9502 |  | by design | mode `minimal` carries no documentation but `short` |
+|  | definition | 5919 | 5919 |  | by design | mode `minimal` carries no documentation but `short` |
 |  | mapping | 3097 | 3097 |  | by design | mode `minimal` carries no documentation but `short` |
 |  | comment | 2269 | 2269 |  | by design | mode `minimal` carries no documentation but `short` |
 |  | requirements | 1369 | 1369 |  | by design | mode `minimal` carries no documentation but `short` |
@@ -100,7 +99,7 @@ thing written another way; **fixed** — gone since the previous run.
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| S-E3 | datatype children not expanded | 52 | 32 | −20 | open |  |
+| S-E3 | datatype children not expanded | 32 | 32 |  | open |  |
 | S-E4 | children expanded that the official snapshot does not expand | 28 | 28 |  | open |  |
 | S-E2 | rows emitted after a slice get attributed to it (order) | 17 | 17 |  | open |  |
 | S-E1 | rows under a slice not materialized (`component:systolic.code`) | 9 | 9 |  | open |  |
@@ -111,12 +110,12 @@ thing written another way; **fixed** — gone since the previous run.
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | S-F1 | inherited constraints absent (`ele-1`, `ext-1`, `dom-*`) | 18967 | 18967 |  | by design | the validator checks ele-1 / ext-1 in code; not repeated per row |
-| S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 1052 | 1052 |  | open |  |
 | S-F10 | `slicing` added on `extension` rows the official leaves unsliced | 1036 | 1036 |  | notation | the same slot, written with its slicing block |
 | S-F2 | constraint `xpath` / `source` dropped | 842 | 842 |  | open | same cause as R-F18 |
 | S-F12 | `short` absent or different | 762 | 762 |  | open |  |
 | S-F11 | `slicing` absent or its `discriminator` / `rules` / `description` dropped | 693 | 693 |  | open |  |
-| S-F7 | FHIRPath `System.*` type code replaced by the FHIR type | 1288 | 176 | −1112 | decided | what is left differs in the packages themselves; system-types.md |
+| S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 1052 | 375 | −677 | open |  |
+| S-F7 | FHIRPath `System.*` type code replaced by the FHIR type | 176 | 176 |  | decided | what is left differs in the packages themselves; system-types.md |
 | S-F14 | `contentReference` written as `#X.y` instead of the absolute form | 170 | 170 |  | notation | the same reference, local form |
 | S-F5 | `binding.description` / binding extensions dropped | 162 | 162 |  | open | what is left is mostly an `isCommonBinding` the shipped row does not have; §16 |
 | S-F13 | `mustSupport` absent | 80 | 80 |  | open |  |
@@ -130,7 +129,7 @@ thing written another way; **fixed** — gone since the previous run.
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-|  | `definition` / `comment` / `requirements` / `alias` | 4118 | 4128 | +10 | open |  |
+|  | `definition` / `comment` / `requirements` / `alias` | 4128 | 4128 |  | open |  |
 |  | `mapping` | 1103 | 1103 |  | open |  |
 |  | `extension` / `condition` / `example` | 1066 | 1066 |  | open |  |
 |  | `isSummary` absent or different | 496 | 496 |  | open |  |
@@ -141,10 +140,10 @@ thing written another way; **fixed** — gone since the previous run.
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-|  | documentation fields absent (`id`, `definition`, `comment`, `mapping`, …) | 78064 | 78104 | +40 | by design | mode `minimal` |
-|  | `base` absent | 23050 | 23070 | +20 | by design | mode `minimal`; mode `all` writes it |
-|  | `isModifier` absent | 20748 | 20768 | +20 | by design | mode `minimal`; mode `all` writes it |
-|  | `isSummary` absent | 13207 | 13227 | +20 | by design | mode `minimal`; mode `all` writes it |
+|  | documentation fields absent (`id`, `definition`, `comment`, `mapping`, …) | 78104 | 78104 |  | by design | mode `minimal` |
+|  | `base` absent | 23070 | 23070 |  | by design | mode `minimal`; mode `all` writes it |
+|  | `isModifier` absent | 20768 | 20768 |  | by design | mode `minimal`; mode `all` writes it |
+|  | `isSummary` absent | 13227 | 13227 |  | by design | mode `minimal`; mode `all` writes it |
 | | other, not grouped | | 6 | | open | see converter-status.md |
 
 ## Decided, not counted as a cause
