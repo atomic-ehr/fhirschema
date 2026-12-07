@@ -80,12 +80,19 @@ export interface ValidatorConfig {
  * code, and FHIR inherits them into every element, so evaluating them costs a
  * FHIRPath call per node.
  *
+ * `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, a function the
+ * default FHIRPath engine does not have: evaluated, each would be an `fs602`
+ * warning on every resource that has a narrative. The XHTML is not checked.
+ *
  * `system-value` (fs403: `_id` / `_url` on a value of a FHIRPath system type) follows
  * from the type but is not what implementations do: extensions on `Resource.id` are
  * widely accepted (docs/system-types.md). Off unless asked for.
  */
 export const DEFAULT_CONFIG: { skip: RuleSelector[]; severity: SeverityOverride[] } = {
-  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }, { rule: 'system-value' }],
+  skip: [
+    { rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] },
+    { rule: 'system-value' },
+  ],
   severity: [],
 };
 

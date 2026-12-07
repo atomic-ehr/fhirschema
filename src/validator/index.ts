@@ -811,6 +811,13 @@ async function walk(
         expected: check.expected ?? type,
         got: jsTypeOf(value),
       });
+      return;
+    }
+    // Invariants written on the element itself (us-core-1 on `effectiveDateTime`),
+    // on a well-formed value. The type's own schema is not in the set — a primitive
+    // is checked in code — so only what the element states runs here.
+    if (ctx.fhirpath) {
+      await checkConstraints(ctx, resolvedSchemas, value, path, { type });
     }
     return;
   }
@@ -2091,7 +2098,8 @@ function forEachReference(
 async function checkConstraints(
   ctx: Ctx,
   schemaSet: SchemaNode[],
-  obj: Record<string, unknown>,
+  // An object, or the value of a primitive element.
+  obj: unknown,
   path: (string | number)[],
   node: FHIRPathNode | undefined,
 ): Promise<void> {
@@ -2115,7 +2123,7 @@ async function checkConstraints(
     for (const [key, c] of Object.entries(constraints)) {
       if (suppressed.has(key)) continue;
       if (!c?.expression) continue;
-      // `ele-1` / `ext-1` are skipped by DEFAULT_CONFIG (config.ts).
+      // `ele-1` / `ext-1` / `txt-1` / `txt-2` are skipped by DEFAULT_CONFIG (config.ts).
       const rule = addressOf('constraint', o, undefined, key);
       if (ruleOff(ctx, rule)) continue;
       let result: unknown[];

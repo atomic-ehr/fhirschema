@@ -349,7 +349,10 @@ describe('default configuration', () => {
 
   it('is exported, so a caller can see it and build on it', () => {
     expect(DEFAULT_CONFIG).toEqual({
-      skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }, { rule: 'system-value' }],
+      skip: [
+        { rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] },
+        { rule: 'system-value' },
+      ],
       severity: [],
     });
   });

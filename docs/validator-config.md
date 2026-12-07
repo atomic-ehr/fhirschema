@@ -197,19 +197,23 @@ Every issue code belongs to exactly one type.
 
 ```ts
 DEFAULT_CONFIG = {
-  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }, { rule: 'system-value' }],
+  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
   severity: [],
 }
 ```
 
 `ele-1` and `ext-1` restate JSON-shape rules the walk enforces in code, and FHIR
 inherits them into every element, so each would cost a FHIRPath call per node.
+`txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, which the default
+FHIRPath engine does not have: evaluated, each is an `fs602` warning on every
+resource with a narrative. The XHTML of a narrative is not checked.
 `system-value` (`fs403`: `_id` / `_url`) follows from the type but is not what
 implementations do — [system-types.md](system-types.md).
 
 - With no settings, the default configuration is in effect.
 - **A caller's list replaces the default list — it is not added to it.**
-  `skip: []` runs `ele-1` and `ext-1` on every node.
+  `skip: []` runs `ele-1` and `ext-1` on every node, and `txt-1` / `txt-2` on every
+  narrative.
 - To keep the defaults, spread them: `skip: [...DEFAULT_CONFIG.skip, …]`.
 - The two lists are independent: settings that give only `severity` keep the
   default `skip`.
@@ -349,7 +353,7 @@ Drop one required element of a profile:
 No terminology, no references, no Bundle pass:
 
 ```json
-{ "skip": [{ "rule": "constraint", "key": ["ele-1", "ext-1"] }, { "rule": "binding" }, { "rule": "reference" }, { "rule": "bundle" }] }
+{ "skip": [{ "rule": "constraint", "key": ["ele-1", "ext-1", "txt-1", "txt-2"] }, { "rule": "binding" }, { "rule": "reference" }, { "rule": "bundle" }] }
 ```
 
 Unknown elements as warnings; one invariant as a warning:
@@ -381,7 +385,7 @@ and 5 terminology calls into 5 issues and 2 calls (see the "real schemas" tests)
 ```json
 {
   "skip": [
-    { "rule": "constraint", "key": ["ele-1", "ext-1"] },
+    { "rule": "constraint", "key": ["ele-1", "ext-1", "txt-1", "txt-2"] },
     { "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/DomainResource", "key": "dom-6" },
     { "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient" },
     { "rule": "binding", "schema": "http://hl7.org/fhir/StructureDefinition/Patient", "path": "maritalStatus" },

@@ -98,8 +98,10 @@ if (!result.valid) {
 is your `ctx.resolve`, so nothing is downloaded. Pass `{ fhirpath: false }` to
 skip invariants, or `{ fhirpath: myEngine }` to use another engine: it is called
 as `evaluate(expression, value, variables, node)`, where `node` says what the
-value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`). The
-terminology and reference-resolver hooks may answer with a Promise.
+value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`). An
+invariant written on an element of a primitive type is evaluated on the value
+itself (`{ type: 'dateTime' }`). The terminology and reference-resolver hooks
+may answer with a Promise.
 
 Which rules run is configurable. Every issue carries the address of the rule it
 broke (`issue.rule`), and the same address goes into `ctx.settings.skip` to

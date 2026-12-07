@@ -558,6 +558,23 @@ interface ValidateOptions {
   tried anew on every call, so a result never depends on what was validated
   earlier.
 
+  An invariant written on an element of a primitive type (`eld-3` on
+  `ElementDefinition.max`, us-core-1 on `Observation.effectiveDateTime`) is
+  evaluated on the value: the input is the JSON value, the node is
+  `{ type: 'dateTime' }`, `%context` is the value. Each item of a repeating
+  element is evaluated on its own. A value that is not well-formed gets its
+  format issue (fs1xx) and no invariant; an element that has only `_field`
+  has no value to evaluate. The primitive type itself contributes no
+  invariants — a primitive is checked in code — so only what the element (or a
+  profile on it) states runs.
+
+  Known limit of the default engine: for a primitive input `$this is dateTime`
+  answers `false` and `$this as dateTime` is refused, whatever type the node
+  states. So us-core-1 (`$this is dateTime implies $this.toString().length() >=
+  10`) is evaluated but never fails, and `vs-1` (`($this as dateTime)…`) is an
+  `fs602` warning. Expressions that do not test the type (`matches()`,
+  `length()`, `toInteger()`, `$this = '*'`) work.
+
   Typed dates follow FHIRPath: two dates of different precision that overlap
   are not comparable and `<=` is empty — which an invariant reads as a
   violation. R4 `per-1` (`… or (start <= end)`) therefore reports `fs601` on
@@ -763,9 +780,11 @@ Decisions:
   can be copied from a result into `skip`.
 - **Skipping saves the work** where the work is expensive: FHIRPath, the
   terminology call, the reference resolver and the Bundle pass are not run.
-- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1'] },
-  { rule: 'system-value' }]`. `ele-1` and `ext-1` restate JSON-shape rules the
-  walk enforces in code (§6.1), and FHIR inherits them into every element.
+- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1',
+  'txt-1', 'txt-2'] }, { rule: 'system-value' }]`. `ele-1` and `ext-1` restate
+  JSON-shape rules the walk enforces in code (§6.1), and FHIR inherits them
+  into every element. `txt-1` and `txt-2` (on `Narrative.div`) call
+  `htmlChecks()`, which the default engine does not have.
   `system-value` (`fs403`) is off because implementations accept what it
   reports ([docs/system-types.md](docs/system-types.md)).
 

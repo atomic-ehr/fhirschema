@@ -592,7 +592,3 @@ tests:
           - 0
           - value
         expected: phone-1
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports constraint-error; we return valid. A `constraint` attached to a primitive element is never evaluated (checked also outside
-      slicing: `elements.value.constraint` on a plain string element is ignored) — invariants run only on object nodes.
