@@ -1,0 +1,8 @@
+# `@atomic-ehr/fhirpath` is taken from the submodule vendor/fhirpath (scripts/vendored-fhirpath.ts).
+preload = ["./scripts/vendored-fhirpath.ts"]
+
+[test]
+preload = ["./scripts/vendored-fhirpath.ts"]
+# Only this repository's tests: without it `bun test` also finds the engine's own
+# tests under vendor/fhirpath.
+root = "./test"

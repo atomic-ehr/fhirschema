@@ -85,6 +85,32 @@ describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
     expect(codes(r)).toEqual([]);
   });
 
+  // US Core us-core-13 is written this way: `practitioner or organization or …`. One item
+  // that is not a Boolean is true (FHIRPath, Singleton Evaluation of Collections). The npm
+  // release 0.1.6 of the engine answers empty here — a violation on correct data; the
+  // engine in vendor/fhirpath is fixed. This test fails if that engine is not the one in use.
+  it('one non-Boolean operand of `or` / `and` is true (the engine of vendor/fhirpath)', async () => {
+    const withInvariant = (expression: string): ValidateContext => ({
+      resolve: (ref) =>
+        ref === 'Thing' || ref === schemas.Thing?.url
+          ? ({
+              ...schemas.Thing,
+              constraint: { 'thing-3': { expression, human: 'has one', severity: 'error' } },
+            } as FHIRSchema)
+          : ctx.resolve(ref),
+    });
+    const owner = { reference: 'Thing/1' };
+    const one = withInvariant('owner or part');
+    expect(codes(await validate(one, [], { resourceType: 'Thing', owner }))).toEqual([]);
+    expect(codes(await validate(one, [], { resourceType: 'Thing' }))).toEqual([
+      'error fs601 thing-3',
+    ]);
+    const both = withInvariant('owner and code');
+    expect(codes(await validate(both, [], { resourceType: 'Thing', owner, code: 'a' }))).toEqual(
+      [],
+    );
+  });
+
   it('fhirpath: false turns invariants off', async () => {
     const r = await validate(
       ctx,

@@ -46,6 +46,12 @@ running on Bun.
 
 ## Coding
 
+* `@atomic-ehr/fhirpath` is the source in the submodule `vendor/fhirpath` (branch `v2` of
+  the engine) for `bun run` / `bun test` here — `bunfig.toml` preloads
+  `scripts/vendored-fhirpath.ts`. Do not edit files under `vendor/`: a fix of the engine
+  goes to its repository, then the submodule pointer is moved. The published package
+  still depends on the npm release in `package.json` (README, Development).
+
 * Runtime is Bun. Run files with `bun run <file.ts>`, tests with
   `bun test`, typecheck with `bunx tsc --noEmit`.
 * When you create or modify a TypeScript file, run `bunx tsc --noEmit` and

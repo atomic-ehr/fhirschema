@@ -233,6 +233,12 @@ got worse.
 
 ### Known issues
 
+- The default FHIRPath engine, `@atomic-ehr/fhirpath` 0.1.6, evaluates one non-Boolean
+  operand of `and` / `or` / `xor` / `implies` as empty, not as true: an invariant written
+  like US Core `us-core-13` (`practitioner or organization or …`) is reported as violated
+  (`fs601`) on correct data. Fixed on branch `v2` of the engine, not released. This
+  repository runs its own tests on that branch (the submodule `vendor/fhirpath`); the
+  published package depends on 0.1.6 and has the issue until the engine is released.
 - `Extension.extension 1..*` comes back from `toStructureDefinition()` as `0..*`
   (8 of the 9 rows in the six packages). Q2.
 - A slice with `min > 0` does not put its array into `required`, unless the row of the

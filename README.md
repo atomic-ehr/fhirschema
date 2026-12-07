@@ -134,6 +134,28 @@ references resolve at runtime via `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5
 Runtime is [Bun](https://bun.sh).
 
 ```bash
+git clone --recurse-submodules https://github.com/atomic-ehr/fhirschema
+# in an existing clone: git submodule update --init
+bun install
+```
+
+### The FHIRPath engine: `vendor/fhirpath`
+
+`vendor/fhirpath` is a git submodule: [atomic-ehr/fhirpath](https://github.com/atomic-ehr/fhirpath),
+branch `v2`. In this repository `bun run` and `bun test` take `@atomic-ehr/fhirpath` from
+its source there, not from `node_modules` — `bunfig.toml` preloads
+`scripts/vendored-fhirpath.ts`, which says how. The branch has fixes that are not
+released to npm yet; without the submodule the preload stops with a message.
+
+- To take a newer engine: `git submodule update --remote vendor/fhirpath`, run the tests,
+  commit the new pointer.
+- The **published package is not affected**: it depends on the npm release named in
+  `package.json` (`0.1.6`). Until the engine is released and that version is bumped, what
+  is fixed in the submodule is fixed for this repository's tests only — an installed
+  `@atomic-ehr/fhirschema` still has the old behaviour.
+- `bunx tsc` checks against the types of the npm release.
+
+```bash
 bun run test            # prepare fixtures (see below), then run all tests
 bun test                # run all tests on the fixtures already on disk
 bunx tsc --noEmit       # typecheck src/ (test/ and scripts/ are not typechecked)
