@@ -417,10 +417,11 @@ describe('Converter Algorithm Tests', () => {
 
       expect(result.elements?.member).toMatchObject({
         type: 'Reference',
+        // in the order of the source, not sorted
         refers: [
+          'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient',
           'http://hl7.org/fhir/StructureDefinition/Practitioner',
           'http://hl7.org/fhir/StructureDefinition/RelatedPerson',
-          'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient',
         ],
       });
     });

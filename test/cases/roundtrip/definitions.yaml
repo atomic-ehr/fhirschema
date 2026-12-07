@@ -61,24 +61,7 @@ tests:
             name: { type: string }
             address: { type: BackboneElement, elements: { city: { type: string } } }
 
-  - desc: a complex type, a reference with target profiles (they come back sorted), a canonical with a target profile
-    back:
-      - T: { min: 0, max: '*' }
-      - T.code: { min: 0, max: '1', type: [{ code: CodeableConcept }] }
-      - T.subject:
-          min: 0
-          max: '1'
-          type:
-            - code: Reference
-              targetProfile:
-                - http://hl7.org/fhir/StructureDefinition/Group
-                - http://hl7.org/fhir/StructureDefinition/Patient
-      - T.instantiates:
-          min: 0
-          max: '*'
-          type:
-            - code: canonical
-              targetProfile: [http://hl7.org/fhir/StructureDefinition/Questionnaire]
+  - desc: a complex type, a reference with target profiles (in the order they were written), a canonical with a target profile
     sd:
       differential:
         element:
@@ -104,8 +87,8 @@ tests:
         subject:
           type: Reference
           refers:
-            - http://hl7.org/fhir/StructureDefinition/Group
             - http://hl7.org/fhir/StructureDefinition/Patient
+            - http://hl7.org/fhir/StructureDefinition/Group
 
   - desc: a choice element — one row in, the same one row out
     sd:

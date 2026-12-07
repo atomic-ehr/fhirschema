@@ -192,7 +192,7 @@ function translate(sd):
 | `min > 0 && array` | `min: N` | array-cardinality |
 | `max !== '*' && array` | `max: N` | array-cardinality |
 | `max === '1'` on a profile row (`derivation: constraint`) | `max: 1` | the element may be an array in the base: a narrowing the validator must see. Base definitions stay sparse (no `max` on a scalar) |
-| `type[0].targetProfile` | `refers: [canonical, ...]` | Reference targets |
+| `type[0].targetProfile` | `refers: [canonical, ...]` | Reference targets, in the order of the source, repeats removed. The order means nothing to the validator (a target is in the list or not) |
 | `pattern[X]` | `pattern: { type: 'X', value }` | type prefix dropped |
 | `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
 | `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, additional?, extension? }` | the whole binding, in both modes, in the R6 shape whatever the FHIR version of the source: every further value set is an entry of `additional` — R4 `maxValueSet` is `{ purpose: 'maximum' }`, `minValueSet` is `{ purpose: 'minimum' }`, the tools `additional-binding` extension is an entry with the same fields. Any other extension stays under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9). In a merge the profile's binding replaces the base's, except that a missing value set and the `additional` entries of the base are inherited — an entry is overridden by one with the same `key`, never withdrawn |

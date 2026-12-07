@@ -114,7 +114,9 @@ function buildReferenceTargets(
     }
   }
 
-  return refers.length > 0 ? [...new Set(refers)].sort() : undefined;
+  // The order of the source is kept: it means nothing to a validator (a target is in the
+  // list or not), but it is what the definition says and what is written back.
+  return refers.length > 0 ? [...new Set(refers)] : undefined;
 }
 
 // Types whose `targetProfile` constrains what the value points at. Reference is the

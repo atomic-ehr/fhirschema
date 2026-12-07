@@ -17,7 +17,8 @@ here is estimated. Sections marked **not measured** say so.
   base, in the snapshot generator), §16 (modes `minimal` / `all`, the whole binding —
   version 12; it also says what `SD → schema → SD` still loses), §17 (one binding shape
   for every FHIR version, `fhirVersion` on the way back — version 13), §18 (the root
-  row — version 14), §19 (system types — version 15), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
+  row — version 14), §19 (system types — version 15), §20 (the order of
+  reference targets — version 16), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1805,4 +1806,28 @@ results on 15 expressions over `id` and `extension.url`.
 
 Tests: `test/unit/system-types.test.ts` (22). Checked by mutation: undoing each of sixteen
 parts of the change fails a test.
+
+## 20. Change: reference targets keep their order (`CONVERTER_VERSION = 16`)
+
+`translate()` sorted `refers` alphabetically. The sort is in the code since its first
+commit (`f992d52`) and comes from the Clojure original, where the targets were a set (the
+neighbouring `required` still says so in a comment: "Clojure uses sets which get sorted
+when converted"). It was not a design decision — DESIGN.md never mentioned it.
+
+The order means nothing to a validator: a target is in the list or it is not. But it is
+what the definition says, and it is not alphabetical: of 403 lists with two or more
+targets in the differentials of the six packages 103 are. `Account.subject` lists Patient,
+Device, Practitioner, PractitionerRole, Location, HealthcareService, Organization.
+
+Now the order of the source is kept; repeats are still removed.
+
+| measure, six packages | before | now |
+| --- | ---: | ---: |
+| roundtrip: `type.targetProfile` order changed (R-F12) | 297 | 0 |
+| roundtrip: field distance | 1813 | 1585 |
+| snapshot: rows whose type entry equals the shipped one | — | 659 more |
+| snapshot: field distance | 25209 | 24532 |
+
+Nothing got worse. What is left in a type entry (the `type-must-support` extension on a
+type and on a target, `hierarchy`, `aggregation`, `_profile`) is not carried yet.
 
