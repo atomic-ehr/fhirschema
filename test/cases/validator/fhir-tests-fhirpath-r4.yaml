@@ -81,11 +81,6 @@ tests:
       path:
         - period
       expected: per-1
-  skip: true
-  _skipReason: >-
-    FINDING: Java fails per-1 (start "2023-06-21" and end "2023-06-21T06:20:00Z" have different precision, so `start <= end` is empty, not true). The
-    default engine (@atomic-ehr/fhirpath, with the schema model) evaluates `start <= end` to true for this pair, the invariant passes and we return no
-    error.
 - desc: 'fhir-tests/contained-resource-bad-id: contained resource with a 65-char id that nobody references → fs110 + dom-3'
   schemas: []
   data:

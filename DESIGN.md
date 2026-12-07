@@ -539,6 +539,30 @@ interface ValidateOptions {
     the package is imported lazily.
   - **an evaluator** — any other engine; `evaluate` may return the result
     collection or a Promise of it.
+
+  The engine is told what the value is: the fourth argument of `evaluate` is a
+  `FHIRPathNode`, `{ type, path? }`. An element of a named type is that type
+  (`{ type: 'Period' }`), the root is its resource type. A nested element with
+  no type name of its own is addressed from the type its schema describes:
+  `Bundle.entry` is `{ type: 'Bundle', path: 'entry' }`. A profile describes the
+  type it constrains and a slice is the element it slices, so `path` names
+  elements only. Without the type a date is a string to the engine: `start <=
+  end` compares text and `lowBoundary()` answers empty.
+
+  The default engine turns the node into its own input type, one value at a
+  time whatever the element's cardinality. With a type the engine checks an
+  expression before it runs it, and that check refuses some published
+  invariants (`practitioner or location`, because `location` may repeat;
+  us-core-17, because `select()` may return several numbers). Such an
+  expression is evaluated again without the type, as it was before. This is
+  tried anew on every call, so a result never depends on what was validated
+  earlier.
+
+  Typed dates follow FHIRPath: two dates of different precision that overlap
+  are not comparable and `<=` is empty — which an invariant reads as a
+  violation. R4 `per-1` (`… or (start <= end)`) therefore reports `fs601` on
+  `start: "2023-06-21"`, `end: "2023-06-21T06:20:00Z"`, as the Java validator
+  does; R5 rewrote it with `lowBoundary()` / `highBoundary()` and passes.
   - **`false`** — invariants are not evaluated.
 
   An expression the engine cannot evaluate (unknown function, type error)
@@ -1814,6 +1838,7 @@ expected outcome:
 | openAtEnd slicing (fs904) | done | hand-crafted (5) |
 | modifierExtension MU rule (fs1102) | done | hand-crafted (3) |
 | Configurable rules (`settings.skip` / `settings.severity`, §5.7) | done | `test/unit/validator-config.test.ts` (71) |
+| The FHIRPath engine is told the type of the value (§5.1, `fhirpath`) | done | `test/unit/fhirpath-node-type.test.ts` (13) |
 | Schema paths in issues (§5.8) | done | `test/unit/validator-schema-paths.test.ts` (31) |
 
 When adding a new validator capability:

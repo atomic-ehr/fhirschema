@@ -96,7 +96,9 @@ if (!result.valid) {
 `validate` is **async**. FHIRPath invariants are evaluated by default with
 [`@atomic-ehr/fhirpath`](https://github.com/atomic-ehr/fhirpath); its type model
 is your `ctx.resolve`, so nothing is downloaded. Pass `{ fhirpath: false }` to
-skip invariants, or `{ fhirpath: myEngine }` to use another engine. The
+skip invariants, or `{ fhirpath: myEngine }` to use another engine: it is called
+as `evaluate(expression, value, variables, node)`, where `node` says what the
+value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`). The
 terminology and reference-resolver hooks may answer with a Promise.
 
 Which rules run is configurable. Every issue carries the address of the rule it

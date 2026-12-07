@@ -152,7 +152,19 @@ export interface FHIRPathEvaluator {
     expression: string,
     root: unknown,
     context?: Record<string, unknown>,
+    /** What `root` is. Without it an engine cannot tell a date from a string. */
+    node?: FHIRPathNode,
   ): unknown[] | Promise<unknown[]>;
+}
+
+/**
+ * The type of the value an invariant is evaluated on: a type name (`Period`,
+ * `Patient`) and, for a nested element that has no type name of its own, the
+ * path to it inside that type (`Bundle` + `entry.request`).
+ */
+export interface FHIRPathNode {
+  type: string;
+  path?: string;
 }
 
 export type IssueSeverity = 'error' | 'warning' | 'information';
@@ -867,7 +879,7 @@ async function walkObject(
 
   // FHIRPath constraints (fs601). Skipped with `fhirpath: false`.
   if (ctx.fhirpath) {
-    await checkConstraints(ctx, expanded, obj, path);
+    await checkConstraints(ctx, expanded, obj, path, fhirpathNodeOf(ctx, schemaSet));
   }
 
   // Empty composite check (only at non-root). Continue afterwards — a
@@ -2081,6 +2093,7 @@ async function checkConstraints(
   schemaSet: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
+  node: FHIRPathNode | undefined,
 ): Promise<void> {
   const engine = ctx.fhirpath;
   if (!engine) return;
@@ -2111,11 +2124,16 @@ async function checkConstraints(
         // %rootResource (outermost — e.g. Bundle for Bundle.entry), %context
         // (current node being validated). Constraints like dom-3 reference
         // %resource explicitly.
-        result = await engine.evaluate(c.expression, obj, {
-          resource: ctx.resource ?? obj,
-          rootResource: ctx.rootResource ?? ctx.resource ?? obj,
-          context: obj,
-        });
+        result = await engine.evaluate(
+          c.expression,
+          obj,
+          {
+            resource: ctx.resource ?? obj,
+            rootResource: ctx.rootResource ?? ctx.resource ?? obj,
+            context: obj,
+          },
+          node,
+        );
       } catch (e) {
         // The engine could not evaluate the expression. That says nothing about
         // the data, so it is not reported as a violation: surface it as a
@@ -2149,6 +2167,27 @@ async function checkConstraints(
       }
     }
   }
+}
+
+// What the value at this scope is, for the FHIRPath engine. An element of a named
+// type is that type; a nested element without one (`Bundle.entry`, a slice of
+// `Observation.component`) is addressed from the type its schema describes. A
+// profile describes the type it constrains, and a slice is the element it slices.
+function fhirpathNodeOf(ctx: Ctx, schemaSet: SchemaNode[]): FHIRPathNode | undefined {
+  const type = pickType(schemaSet);
+  if (type && type !== 'BackboneElement' && type !== 'Element') return { type };
+  for (const o of schemaSet) {
+    if (o.declared === undefined || o.at === undefined) continue;
+    const of = ctx.resolve(o.declared)?.type;
+    if (!of) continue;
+    const path = o.at
+      .split('.')
+      .map((segment) => segment.split(':')[0])
+      .filter(Boolean)
+      .join('.');
+    return path ? { type: of, path } : { type: of };
+  }
+  return undefined;
 }
 
 type ConstraintDef = {

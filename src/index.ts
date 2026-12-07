@@ -53,6 +53,7 @@ export type {
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
 export type {
   FHIRPathEvaluator,
+  FHIRPathNode,
   NotChecked,
   ReferenceResolver,
   RuleAddress,
