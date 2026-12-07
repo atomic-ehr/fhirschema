@@ -180,7 +180,7 @@ The 170 that differ, none of them ours to fix:
 | rows | what | why |
 | ---: | --- | --- |
 | 157 | `<Resource>.id` of profiles in US Core, mCODE, HRex, CDex: shipped fhir-type `id`, generated `string` | these are R4 profiles, and R4's `Resource.id` states `string`. The publisher built them against definitions that say `id` (as R4B does); we build from the R4 package we are given. All 157 profiles of these packages have it; all 43 profiles inside R4 core have `string`, as we do |
-| 12 | `<primitive>.value` of ten R4 primitives (`code`, `id`, `canonical`, `positiveInt`, …): shipped fhir-type `string`, generated the primitive's own name | the R4 package disagrees with itself: the differential of `code` states `code`, its snapshot `string`. We build from the differential. Fixed in R4B |
+| 12 | `<primitive>.value` of nine R4 primitives (`code`, `id`, `canonical`, `markdown`, `oid`, `positiveInt`, `unsignedInt`, `url`, `uuid`): shipped fhir-type `string`, generated the primitive's own name | the R4 package disagrees with itself: the differential of `code` states `code`, its snapshot `string`. We build from the differential. Fixed in R4B |
 | 1 | `xhtml.id`: shipped has no fhir-type extension, generated has `string` | inherited from `Element.id`, which has one |
 
 ## Research
