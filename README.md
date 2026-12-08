@@ -128,6 +128,10 @@ const registry = createRegistry({
 await validate({ resolve: registry.resolve }, [], resource);
 ```
 
+`settings.versions: ['url|version', …]` is the version manifest: it says which
+version a reference without one means, with any `resolve`;
+`versionsFromParameters(manifest)` reads it out of a FHIR `Parameters` resource.
+
 See [docs/canonical-versions.md](docs/canonical-versions.md).
 
 Which rules run is configurable. Every issue carries the address of the rule it
@@ -277,7 +281,7 @@ tasks/                ← task-tracking workflow
 | [CHANGELOG.md](CHANGELOG.md) | what changed, what breaks, what to do about it |
 | [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
 | [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
-| [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, package dependencies, latest; `createRegistry` |
+| [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest; `createRegistry` |
 | [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
 | [docs/system-types.md](docs/system-types.md) | `System.String` and its siblings: in FHIR, in a schema, in the validator; the research, with links |
 | [docs/type-entries.md](docs/type-entries.md) | the targets of a reference (`refers`) and the `type-must-support` marks: in FHIR, in a schema; the research, with links |

@@ -1100,7 +1100,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
         compileConfig(block, real);
       }
     }
-    expect({ entries, configs }).toEqual({ entries: 10, configs: 5 });
+    expect({ entries, configs }).toEqual({ entries: 10, configs: 6 });
   });
 
   it('nested and sliced addresses from real profiles are accepted; a path across a type is explained', () => {

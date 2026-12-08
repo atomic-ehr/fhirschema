@@ -13,6 +13,7 @@ Which rules the validator runs, and how loud each one is.
 - [What the result reports](#what-the-result-reports)
 - [Errors in the configuration](#errors-in-the-configuration)
 - [`metaProfiles`](#metaprofiles)
+- [`versions`](#versions)
 - [Recipes](#recipes)
 - [Limits](#limits)
 
@@ -277,6 +278,8 @@ Shape errors:
 | `{ "skip": [{ "rule": "binding", "element": "gender" }] }` | `skip[0] has an unknown field "element"` |
 | `{ "skip": [{ "rule": "bundle", "schema": "…/Bundle" }] }` | `skip[0]: rule "bundle" has no address, remove "schema"` |
 | `{ "severity": [{ "rule": "binding", "level": "off" }] }` | `severity[0].level must be one of error, warning, information` |
+| `{ "versions": ["…/us-core-patient"] }` | `versions[0] must be "url\|version", got "…/us-core-patient"` |
+| `{ "versions": ["…/p\|1.0.0", "…/p\|2.0.0"] }` | `versions pins …/p to both 1.0.0 and 2.0.0` |
 
 **An entry that names a `schema` is checked against that schema**: the schema
 must resolve, the path must exist, and a rule of that type must be written
@@ -305,6 +308,19 @@ Profiles the data claims in `meta.profile` are not applied. This is a choice of
 input schemas, not a rule, so it is a setting of its own and not part of `skip`.
 Each profile left out is listed in `notChecked` as
 `{ "rule": "profile", "key": "<canonical>" }`.
+
+## `versions`
+
+```json
+{ "versions": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient|6.1.0"] }
+```
+
+The version manifest: which version a reference **without** a version means. A
+reference that states its own version keeps it. A pinned version that is not
+loaded is `fs701`, as for a version written in the reference. This is a choice
+of schemas, not a rule, so it is a setting of its own. `versionsFromParameters`
+reads the list out of a FHIR `Parameters` manifest.
+See [canonical-versions.md](canonical-versions.md#the-manifest-settingsversions).
 
 ## Recipes
 

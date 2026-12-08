@@ -30,7 +30,7 @@ export type {
   SeverityOverride,
   ValidatorConfig,
 } from './config.js';
-export { DEFAULT_CONFIG, RULE_TYPES } from './config.js';
+export { DEFAULT_CONFIG, RULE_TYPES, versionsFromParameters } from './config.js';
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
@@ -468,7 +468,7 @@ export async function validate(
   // Build the per-call session from the system context + options.
   const config = compileConfig(ctx.settings, ctx.resolve);
   const session: Ctx = {
-    resolve: versionAware(ctx.resolve),
+    resolve: versionAware(ctx.resolve, config.versions),
     asWritten: ctx.resolve,
     settings: ctx.settings ?? {},
     config,
@@ -590,34 +590,68 @@ function splitCanonical(ref: string): { url: string; version?: string } {
 // What the registry has for a reference: asked for it as written first (a registry that
 // keeps several versions answers exactly), then for the url alone (a registry keyed by
 // url knows nothing of `url|version`).
-function lookup(resolve: Resolve, ref: SchemaRef, from?: FHIRSchema): FHIRSchema | undefined {
+function lookup(
+  resolve: Resolve,
+  ref: SchemaRef,
+  from?: FHIRSchema,
+  alias?: string,
+): FHIRSchema | undefined {
   const asWritten = resolve(ref, from);
   if (asWritten || typeof ref !== 'string') return asWritten;
   const { url } = splitCanonical(ref);
-  return url === ref ? undefined : resolve(url, from);
+  const byUrl = url === ref ? undefined : resolve(url, from);
+  return byUrl ?? (alias === undefined ? undefined : resolve(alias, from));
+}
+
+const CORE_DEFINITIONS = 'http://hl7.org/fhir/StructureDefinition/';
+
+// The reference with the version the manifest (`settings.versions`) gives it. A reference
+// that states a version keeps it. A type name (`Quantity`) is the name of
+// `http://hl7.org/fhir/StructureDefinition/Quantity` and is pinned through that url;
+// `alias` is the name, for a registry that knows the type by name only.
+function pinned(pins: Map<string, string>, ref: string): { ref: string; alias?: string } {
+  if (pins.size === 0) return { ref };
+  const { url, version } = splitCanonical(ref);
+  if (version !== undefined) return { ref };
+  const own = pins.get(url);
+  if (own !== undefined) return { ref: `${url}|${own}` };
+  if (!url.includes(':')) {
+    const core = pins.get(CORE_DEFINITIONS + url);
+    if (core !== undefined) return { ref: `${CORE_DEFINITIONS}${url}|${core}`, alias: url };
+  }
+  return { ref };
 }
 
 // A pinned version is the version of the schema, or the schema states none. A schema
 // of another version is not the one that was asked for, whoever answered with it: it
 // is never used in its place.
-function versionAware(resolve: Resolve): Resolve {
+function versionAware(resolve: Resolve, pins: Map<string, string>): Resolve {
   return (ref, from) => {
-    const found = lookup(resolve, ref, from);
-    if (!found || typeof ref !== 'string') return found;
-    const { version } = splitCanonical(ref);
+    if (typeof ref !== 'string') return resolve(ref, from);
+    const target = pinned(pins, ref);
+    const found = lookup(resolve, target.ref, from, target.alias);
+    if (!found) return found;
+    const { version } = splitCanonical(target.ref);
     return version === undefined || found.version === undefined || found.version === version
       ? found
       : undefined;
   };
 }
 
-// What to say about a schema that was not found: the reference, and — when the
-// registry has the url in another version — that version. `got` set means "the pinned
-// version is not loaded": an error wherever it happens, `strict` or not.
+// What to say about a schema that was not found: the reference (with the version the
+// manifest gave it), and — when the registry has the url in another version — that
+// version. `got` set means "the pinned version is not loaded": an error wherever it
+// happens, `strict` or not.
 function notFound(ctx: Ctx, ref: string, from?: FHIRSchema): { expected: string; got?: string } {
-  const { url, version } = splitCanonical(ref);
-  const other = version === undefined ? undefined : lookup(ctx.asWritten, ref, from)?.version;
-  return other === undefined ? { expected: ref } : { expected: ref, got: `${url}|${other}` };
+  const target = pinned(ctx.config.versions, ref);
+  const { url, version } = splitCanonical(target.ref);
+  const other =
+    version === undefined
+      ? undefined
+      : lookup(ctx.asWritten, target.ref, from, target.alias)?.version;
+  return other === undefined
+    ? { expected: target.ref }
+    : { expected: target.ref, got: `${url}|${other}` };
 }
 
 // ─── schema-set collection ────────────────────────────────────────────────────
@@ -1215,8 +1249,22 @@ function handleExtension(
   // definition is not looked up and only the base Extension shape is checked.
   const rule: RuleAddress = { rule: 'extension', key: obj.url };
   if (ruleOff(ctx, rule)) return expanded;
-  // `Extension.url` is a uri, not a canonical: a `|version` is not read out of it.
-  const extSchema = ctx.asWritten(obj.url);
+  // `Extension.url` is a uri, not a canonical: a `|version` is not read out of it. The
+  // manifest may still say which version of the definition it means.
+  const pin = ctx.config.versions.get(obj.url);
+  const extSchema = pin === undefined ? ctx.asWritten(obj.url) : ctx.resolve(`${obj.url}|${pin}`);
+  if (!extSchema && pin !== undefined) {
+    const what = notFound(ctx, `${obj.url}|${pin}`);
+    if (what.got !== undefined) {
+      addIssue(ctx, {
+        code: FS.PROFILE_NOT_FOUND,
+        path,
+        rule: { rule: 'profile', key: obj.url },
+        ...what,
+      });
+      return expanded;
+    }
+  }
   if (!extSchema) {
     // Opportunistic: definition not available → warn (not error) and leave the
     // content unvalidated. (Bare sub-extension names are excluded above.)
@@ -1412,7 +1460,7 @@ function expandTypeSchemas(
         path,
         schema: o.source,
         rule,
-        expected: type,
+        ...notFound(ctx, type, o.owner),
       });
       continue;
     }

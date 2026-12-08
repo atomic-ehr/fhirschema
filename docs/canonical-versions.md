@@ -8,6 +8,7 @@ a reference gets.
 
 - [The rule](#the-rule)
 - [What FHIR says](#what-fhir-says)
+- [The manifest: `settings.versions`](#the-manifest-settingsversions)
 - [A registry of packages: `createRegistry`](#a-registry-of-packages-createregistry)
 - [Where the package of a reference comes from](#where-the-package-of-a-reference-comes-from)
 - [The latest version](#the-latest-version)
@@ -20,12 +21,13 @@ a reference gets.
 | # | The reference | The version used |
 |---|---|---|
 | 1 | pins a version: `…/us-core-patient\|7.0.0` | that version. Not loaded — an error (`fs701`, `fs1006` for a reference target), never another version |
-| 2 | no version, the url is in the manifest (`settings.versions`) | the version the manifest names, then as in 1 — **not implemented yet** |
+| 2 | no version, the url is in the manifest (`settings.versions`) | the version the manifest names, then as in 1 |
 | 3 | no version, written in a schema of a package | the latest version found in that package and its dependencies, all the way down |
 | 4 | no version, nothing found by 3, or the package is not known | the latest version of everything that is loaded |
 
-Step 1 is the validator's (DESIGN.md §5.1) and works with any registry. Steps 3
-and 4 need to know packages, so they live in the registry: `createRegistry`.
+Steps 1 and 2 are the validator's (DESIGN.md §5.1) and work with any registry.
+Steps 3 and 4 need to know packages, so they live in the registry:
+`createRegistry`.
 
 ## What FHIR says
 
@@ -52,6 +54,55 @@ and [Choosing the right Canonical Reference](https://build.fhir.org/references.h
 [packages.html](https://build.fhir.org/packages.html): "A dependency on a core
 package is required, and this dependency defines the FHIR version used to
 resolve the contents of this dependency tree."
+
+## The manifest: `settings.versions`
+
+```ts
+const ctx = {
+  resolve,
+  settings: {
+    versions: [
+      'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient|6.1.0',
+      'http://hl7.org/fhir/StructureDefinition/Quantity|4.0.1',
+    ],
+  },
+};
+```
+
+A list of `url|version`, next to `skip` and `severity`. A reference to that url
+without a version then behaves as if it were written with the version: in
+`meta.profile`, `base`, `profiles`, a reference target, the `type` of an
+element, an extension url.
+
+| Case | Result |
+|---|---|
+| the reference states its own version | it keeps it: the manifest gives a default, it does not override |
+| the pinned version is loaded | that schema |
+| the url is loaded in another version only | the error of rule 1: `fs701`, `expected: 'url\|1.0.0'`, `got: 'url\|2.0.0'` |
+| the url is not loaded at all | as without a manifest (a manifest of an IG lists value sets and code systems too) |
+| a type name (`Quantity`) | pinned through `http://hl7.org/fhir/StructureDefinition/Quantity` |
+| one url pinned to two versions, an entry that is not `url\|version` | the configuration throws |
+
+The manifest works with any `resolve`: the validator adds the version before it
+asks the registry. It is asked before the packages of `createRegistry`.
+
+**From a FHIR manifest.** The IG publisher (`pin-manifest`) and CRMI keep such
+pins in a `Parameters` resource. `versionsFromParameters` reads it:
+
+```ts
+import { versionsFromParameters } from '@atomic-ehr/fhirschema';
+
+const settings = { versions: versionsFromParameters(manifest) };
+```
+
+| Parameter | Read |
+|---|---|
+| `default-canonical-version`, `default-valueset-version` | yes |
+| `system-version` (a code system) | no: the terminology engine's |
+| `force-*`, `check-*` | no (see [Not done](#not-done)) |
+
+The address of the rule stays the reference as written, so
+`skip: [{ rule: 'profile', key: '…/us-core-patient' }]` still selects it.
 
 ## A registry of packages: `createRegistry`
 
@@ -139,8 +190,9 @@ A schema with no version is before any version. `status` is not looked at.
 ## A registry of your own
 
 `ValidateContext.resolve` stays what it was: `(ref, from?) => schema`. A lookup
-by url that ignores `from` keeps working, and gets rule 1 from the validator. It
-does not get rules 3 and 4: it answers with whatever it holds for the url.
+by url that ignores `from` keeps working, and gets rules 1 and 2 from the
+validator. It does not get rules 3 and 4: it answers with whatever it holds for
+the url.
 
 ## Measured
 
@@ -168,8 +220,7 @@ reference target 11843 and 28; a profile of a type 790 and 0.
 
 | What | Why |
 |---|---|
-| The manifest (`settings.versions`, FHIR `Parameters`) | next step |
-| A version for `binding.valueSet` | changes what the terminology engine is asked; to be measured first |
+| A version for `binding.valueSet` from the manifest | changes what the terminology engine is asked; to be measured first. `versionsFromParameters` already reads `default-valueset-version` |
 | Version wildcards (`\|7.0.x`) | none in the 17 packages |
 | `status` ("approved for production use") | not in the schema |
 | The extension `version-resolution-method` (`package` / `manifest` / `latest`) | not in the 17 packages |

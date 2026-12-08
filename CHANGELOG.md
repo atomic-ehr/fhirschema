@@ -128,6 +128,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `settings.versions: ['url|version', …]` — the version manifest: a reference without a
+  version behaves as if it were written with the version named here (`meta.profile`,
+  `base`, `profiles`, a reference target, a type name, an extension url). A reference
+  with its own version keeps it; a pinned version that is not loaded is `fs701`; one url
+  pinned twice throws. `versionsFromParameters(parameters)` reads the list out of a FHIR
+  `Parameters` manifest (`default-canonical-version`, `default-valueset-version`).
+  docs/canonical-versions.md.
 - `createRegistry({ packages, root? })` — a schema registry that knows packages and
   their dependencies. A reference without a version gets the latest version found in the
   package of the schema it is written in and in its dependencies, then the latest of

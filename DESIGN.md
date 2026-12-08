@@ -560,9 +560,15 @@ An empty version (`url|`) pins nothing. Without a version the registry decides.
 The address of the rule keeps the reference as written, so one pinned
 reference can be switched off: `skip: [{ rule: 'profile', key: '…/p|1.0.0' }]`.
 
-`Extension.url` is a uri, not a canonical: it is looked up as written.
+`Extension.url` is a uri, not a canonical: a `|version` is not read out of it.
 
-**A reference without a version** is the registry's to answer. The validator
+**A reference without a version** first gets the version the manifest names —
+`settings.versions`, a list of `url|version` — and from there on is a pinned
+reference: the version not loaded is the same `fs701`. A type name is pinned
+through `http://hl7.org/fhir/StructureDefinition/<name>`; an extension url is
+pinned too.
+
+A url that is not in the manifest is the registry's to answer. The validator
 passes the schema the reference is written in as the second argument —
 `ctx.resolve(ref, from)` — for `base`, the `type` and `profiles` of an element,
 a reference target and `elementReference`; a reference written in data

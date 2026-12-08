@@ -69,6 +69,13 @@ export interface ValidatorConfig {
   skip?: RuleSelector[];
   /** Rules that run but report at another level. `skip` wins over `severity`. */
   severity?: SeverityOverride[];
+  /**
+   * The version manifest: `url|version` for references that state no version
+   * (`'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient|6.1.0'`). Such a
+   * reference then behaves as if it were written with that version. A reference that
+   * states its own version keeps it. docs/canonical-versions.md.
+   */
+  versions?: string[];
 }
 
 /**
@@ -178,6 +185,8 @@ interface SelectorTable {
 export interface CompiledConfig {
   skip: Map<RuleType, SelectorTable>;
   severity: Map<RuleType, SelectorTable>;
+  /** `settings.versions`: url → the version a reference without one means. */
+  versions: Map<string, string>;
 }
 
 export type Resolve = (ref: string) => FHIRSchema | undefined;
@@ -212,6 +221,7 @@ const SELECTOR_KEYS = new Set<string>(['rule', 'schema', 'path', 'key']);
 const SETTINGS_KEYS = new Set<string>([
   'skip',
   'severity',
+  'versions',
   'metaProfiles',
   'understoodModifierExtensions',
   'errorOnUnknownModifierExtension',
@@ -253,7 +263,7 @@ export function compileConfig(
   if (!settings) {
     let config = defaults.get(resolve);
     if (!config) {
-      config = build(undefined, undefined, resolve);
+      config = build(undefined, undefined, undefined, resolve);
       defaults.set(resolve, config);
     }
     return config;
@@ -268,7 +278,7 @@ export function compileConfig(
     for (const field of Object.keys(settings)) {
       if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
     }
-    config = build(settings.skip, settings.severity, resolve);
+    config = build(settings.skip, settings.severity, settings.versions, resolve);
     perSettings.set(settings, config);
   }
   return config;
@@ -277,12 +287,66 @@ export function compileConfig(
 function build(
   skip: RuleSelector[] | undefined,
   severity: SeverityOverride[] | undefined,
+  versions: unknown,
   resolve: Resolve,
 ): CompiledConfig {
-  const config: CompiledConfig = { skip: new Map(), severity: new Map() };
+  const config: CompiledConfig = {
+    skip: new Map(),
+    severity: new Map(),
+    versions: compileVersions(versions),
+  };
   addEntries(config, 'skip', skip ?? DEFAULT_CONFIG.skip, resolve);
   addEntries(config, 'severity', severity ?? DEFAULT_CONFIG.severity, resolve);
   return config;
+}
+
+// One version per url. Two different ones cannot both be meant: an error, not "the last
+// one wins".
+function compileVersions(versions: unknown): Map<string, string> {
+  const pins = new Map<string, string>();
+  if (versions === undefined) return pins;
+  if (!Array.isArray(versions)) bad('versions must be a list of "url|version"');
+  for (let i = 0; i < versions.length; i++) {
+    const entry = versions[i] as unknown;
+    const bar = typeof entry === 'string' ? entry.indexOf('|') : -1;
+    if (typeof entry !== 'string' || bar <= 0 || bar === entry.length - 1) {
+      bad(`versions[${i}] must be "url|version", got ${JSON.stringify(entry)}`);
+    }
+    const url = entry.slice(0, bar);
+    const version = entry.slice(bar + 1);
+    const seen = pins.get(url);
+    if (seen !== undefined && seen !== version) {
+      bad(`versions pins ${url} to both ${seen} and ${version}`);
+    }
+    pins.set(url, version);
+  }
+  return pins;
+}
+
+// The parameters of a FHIR version manifest that pin a canonical (IG guidance "Managing
+// Canonical Versions", CRMI "Artifact Manifest"). `system-version` pins a code system:
+// that is the terminology engine's.
+const MANIFEST_PARAMETERS = new Set(['default-canonical-version', 'default-valueset-version']);
+
+/**
+ * `settings.versions` out of a FHIR version manifest — a `Parameters` resource whose
+ * `default-canonical-version` / `default-valueset-version` parameters hold `url|version`
+ * (what the IG publisher writes with `pin-manifest`). Other parameters are left out.
+ */
+export function versionsFromParameters(parameters: unknown): string[] {
+  const resource = parameters as { resourceType?: unknown; parameter?: unknown } | null;
+  if (resource === null || typeof resource !== 'object' || resource.resourceType !== 'Parameters') {
+    bad('versionsFromParameters: a Parameters resource is expected');
+  }
+  const out: string[] = [];
+  for (const item of Array.isArray(resource.parameter) ? resource.parameter : []) {
+    if (item === null || typeof item !== 'object' || !MANIFEST_PARAMETERS.has(item.name)) continue;
+    const value = item.valueCanonical ?? item.valueUri ?? item.valueString;
+    if (typeof value !== 'string') continue;
+    const bar = value.indexOf('|');
+    if (bar > 0 && bar < value.length - 1) out.push(value);
+  }
+  return out;
 }
 
 function addEntries(
