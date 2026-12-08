@@ -57,7 +57,29 @@ export type ValidatorCase = {
   valid?: boolean;
   only?: boolean;
   skip?: boolean;
+  /** Why the case is skipped: the gap it stands for. */
+  _skipReason?: string;
+  /** Validate against the first profile of `_loadProfile` (test/validator.test.ts). */
+  _applyProfile?: boolean;
+  /**
+   * A second run of the same resource, against the first profile of `_loadProfile` —
+   * the `profile` half of a fhir-test-cases manifest entry. A test of its own.
+   */
+  _profileRun?: Pick<ValidatorCase, 'issues' | 'valid' | 'skip' | '_skipReason'>;
 };
+
+/**
+ * The tests a list of cases stands for: a case with `_profileRun` is two — the case
+ * itself, and the same resource validated against its first loaded profile.
+ */
+export function withProfileRuns(cases: ValidatorCase[]): ValidatorCase[] {
+  return cases.flatMap((t) => {
+    const profileRun = t._profileRun;
+    if (!profileRun) return [t];
+    const { valid: _v, issues: _i, skip: _s, _skipReason: _r, _profileRun: _p, ...rest } = t;
+    return [t, { ...rest, ...profileRun, desc: `${t.desc} — by profile`, _applyProfile: true }];
+  });
+}
 
 export type ValidatorSuite = {
   suite: string;
@@ -137,7 +159,7 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types.js';
 import { translate } from '../src/converter/index.js';
-import { XMLParser } from 'fast-xml-parser';
+import { fhirXmlToJson } from './support/fhir-xml';
 import { isFresh } from '../scripts/fixture-cache.js';
 
 const FIXTURES_ROOT = join(import.meta.dir, 'fixtures');
@@ -196,9 +218,7 @@ export function loadPackageFixtures(pkgId: string): FHIRSchema[] {
   try {
     entries = readdirSync(dir);
   } catch {
-    throw new Error(
-      `Fixtures for ${pkgId} not prepared. Run: bun run prepare-fixtures`,
-    );
+    throw new Error(`Fixtures for ${pkgId} not prepared. Run: bun run prepare-fixtures`);
   }
   // Fixtures are a cache of translate() output: refuse ones built with another
   // CONVERTER_VERSION instead of silently testing against old schemas.
@@ -227,11 +247,31 @@ const FHIR_TEST_CASES_ROOT = join(import.meta.dir, '..', '..', 'fhir-test-cases'
 export function fhirTestCasesAvailable(): boolean {
   return existsSync(FHIR_TEST_CASES_ROOT);
 }
-const _profileCache = new Map<string, FHIRSchema>();
+const _profileCache = new Map<string, FHIRSchema | null>();
 
-export function loadProfileSchema(relPath: string): FHIRSchema {
+// XML is read with the schemas of the core in hand (test/support/fhir-xml.ts): the core
+// the definition says it is written for, R4 unless it states 5.x.
+const _coreResolvers = new Map<string, (ref: string) => FHIRSchema | undefined>();
+function coreResolverFor(xml: string): (ref: string) => FHIRSchema | undefined {
+  const r5 = /<fhirVersion\s+value="5\./.test(xml) && packageFixturesAvailable('hl7.fhir.r5.core');
+  const pkg = r5 ? 'hl7.fhir.r5.core' : 'hl7.fhir.r4.core';
+  let resolve = _coreResolvers.get(pkg);
+  if (!resolve) {
+    const map = buildResolverMap(loadPackageFixtures(pkg));
+    resolve = (ref) => map.get(ref);
+    _coreResolvers.set(pkg, resolve);
+  }
+  return resolve;
+}
+
+/**
+ * The FHIRSchema of a StructureDefinition file of fhir-test-cases. A case also lists the
+ * value sets, code systems and implementation guides it needs: those are not schemas,
+ * and the answer for them is `undefined`.
+ */
+export function loadProfileSchema(relPath: string): FHIRSchema | undefined {
   const cached = _profileCache.get(relPath);
-  if (cached) return cached;
+  if (cached !== undefined) return cached ?? undefined;
   const full = join(FHIR_TEST_CASES_ROOT, relPath);
   let raw: string;
   try {
@@ -240,85 +280,15 @@ export function loadProfileSchema(relPath: string): FHIRSchema {
     throw new Error(`profile file not found: ${full}`);
   }
   const sd: StructureDefinition = relPath.endsWith('.xml')
-    ? (fhirXmlToJson(raw) as StructureDefinition)
+    ? (fhirXmlToJson(raw, coreResolverFor(raw)) as unknown as StructureDefinition)
     : (JSON.parse(raw) as StructureDefinition);
+  if (sd.resourceType !== 'StructureDefinition') {
+    _profileCache.set(relPath, null);
+    return undefined;
+  }
   const schema = translate(sd);
   _profileCache.set(relPath, schema);
   return schema;
-}
-
-// FHIR fields that are always arrays inside an ElementDefinition (or
-// other deep contexts) even when only one occurrence is present. We use
-// the jpath argument to gate — only force-array when we're under the
-// `differential.element[]` / `snapshot.element[]` path, plus a couple
-// of top-level always-array fields. FHIR JSON spec says single-instance
-// still needs the [] wrapper for these.
-const ELEMENT_ARRAY_FIELDS = new Set([
-  'type', 'constraint', 'discriminator', 'extension', 'modifierExtension',
-  'representation', 'code', 'mapping', 'alias', 'targetProfile', 'profile',
-]);
-const ALWAYS_ARRAY_FIELDS = new Set([
-  'element', 'identifier', 'contact', 'useContext', 'jurisdiction',
-]);
-const _xmlParser = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: '@',
-  parseAttributeValue: false,
-  parseTagValue: false,
-  isArray: (name, jpath) => {
-    if (ALWAYS_ARRAY_FIELDS.has(name)) return true;
-    if (ELEMENT_ARRAY_FIELDS.has(name) && /\.element(\.|$)/.test(String(jpath))) return true;
-    return false;
-  },
-});
-
-/**
- * Convert FHIR XML (single root element under `<StructureDefinition>` etc.)
- * to the FHIR JSON shape our translator consumes.
- *
- * Conventions:
- * - Every primitive is `<element value="X"/>` → `"element": "X"`
- * - Wrapper elements (`<element>...</element>`) → nested object
- * - Sibling repeats become arrays (fast-xml-parser already does this)
- * - `xmlns`, `?xml`, and other meta attrs are dropped
- */
-function fhirXmlToJson(xml: string): unknown {
-  const parsed = _xmlParser.parse(xml) as Record<string, unknown>;
-  // Drop the XML declaration; find the first non-meta root.
-  let root: Record<string, unknown> | undefined;
-  let rootName: string | undefined;
-  for (const [k, v] of Object.entries(parsed)) {
-    if (k.startsWith('?')) continue;
-    root = v as Record<string, unknown>;
-    rootName = k;
-    break;
-  }
-  if (!root || !rootName) throw new Error('no XML root element found');
-  const json = collapseFhirNode(root);
-  if (typeof json === 'object' && json !== null) {
-    (json as Record<string, unknown>).resourceType = rootName;
-  }
-  return json;
-}
-
-function collapseFhirNode(node: unknown): unknown {
-  if (node === null || node === undefined) return node;
-  if (Array.isArray(node)) return node.map(collapseFhirNode);
-  if (typeof node !== 'object') return node;
-  const obj = node as Record<string, unknown>;
-  const keys = Object.keys(obj);
-  // Primitive: `<el value="X"/>` parses to `{@value: "X"}` (possibly with
-  // other attrs we ignore). Collapse to the bare value.
-  if ('@value' in obj && keys.every((k) => k.startsWith('@'))) {
-    return obj['@value'];
-  }
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (k.startsWith('@')) continue; // drop other attributes (xmlns etc.)
-    if (k === '#text') continue;
-    out[k] = collapseFhirNode(v);
-  }
-  return out;
 }
 
 /**

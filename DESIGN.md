@@ -1905,6 +1905,37 @@ Update these when importing.
   us-core-patient extension, slicing variants). Reusable as fixtures for
   inheritance and slicing tests.
 
+### 16.1a Cases imported from fhir-test-cases
+
+A case named `fhir-tests/<name>` is the entry `<name>` of the manifest. Besides
+`data` and the expectation it may carry (runner: `test/validator.test.ts`):
+
+| Field | Meaning |
+|---|---|
+| `_loadProfile: [file, …]` | files of `../fhir-test-cases/validator` the entry needs. StructureDefinitions are translated and registered; value sets, code systems and implementation guides in the list are not schemas and are left out |
+| `_applyProfile: true` | validate against the **first** loaded profile — the `profile.source` of the entry. The rest of the list is what that profile refers to |
+| `_applyProfileUrl` | validate against this profile (one that comes from a package) |
+| `_profileRun: { valid \| issues \| skip, _skipReason }` | the entry's second run: the same resource against the first loaded profile. A test of its own, `<desc> — by profile`, skipped on its own |
+| `_usePackages` | fixture directories instead of the suite's |
+
+A manifest entry with `profile.source` is two runs with two outcomes: the
+resource alone (`java`), and the resource against the profile (`profile.java`).
+The case itself is the first; `_profileRun` is the second.
+
+**XML.** Fourteen of the loaded profiles are XML. XML does not say what JSON
+needs: whether an element repeats, whether `<min value="0"/>` is a number,
+where a contained resource starts. `test/support/fhir-xml.ts` reads it with the
+schemas of the core in hand — `ElementDefinition.type` is an array because the
+schema says so — and guesses nothing from element names. A primitive with an
+id or an extension becomes the pair `name` / `_name`. Checked against the JSON
+twin of sixteen resources of fhir-test-cases, and against six definitions
+published in both formats (`patient`, `observation`, `questionnaire`, `bp`,
+`elementdefinition`, an extension): no difference, and `translate()` gives the
+same schema.
+
+A case that runs states what it expects (`valid` or `issues`): one that states
+nothing fails.
+
 ### 16.2 Feature gate
 
 A case can be imported once the validator can actually produce the
@@ -1990,8 +2021,9 @@ silent noise, drifts out of sync with the live implementation, and creates
 the illusion of coverage. Let the import strategy above govern incremental
 growth.
 
-The goal "keep skipped cases zero" is not met: `test/cases/validator/` has 113
-cases with `skip: true`, each with a `_skipReason` that names the gap. A skipped
+The goal "keep skipped cases zero" is not met: `test/cases/validator/` has 98
+cases with `skip: true` and 20 skipped profile runs (`_profileRun`), each with
+a `_skipReason` that names the gap. 60 of the 98 state no expectation yet. A skipped
 case can go stale unnoticed; the converter suites use `knownGap` instead, which
 cannot (§16).
 

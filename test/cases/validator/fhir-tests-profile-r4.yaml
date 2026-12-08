@@ -26,6 +26,9 @@ tests:
     "ERROR: The code provided (http://unitsofmeasure.org#m) was not found in the value set ''Common UCUM Codes for Age'' (http://hl7.org/fhir/ValueSet/age-units|4.0.1),
     and a code from this value set is required: The provided code ''http://unitsofmeasure.org#m'' was not found in the value set ''http://hl7.org/fhir/ValueSet/age-units|4.0.1''"]
     (DESIGN §15)'
+  _profileRun:
+    skip: true
+    _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.value.ofType(Quantity): The code provided (http://unitsofmeasure.org#m) was not found in the value set ''Common UCUM Codes for Age'' (ht'
 - desc: fhir-tests/fixed-quantity-binding-observation-2
   schemas: []
   _loadProfile:
@@ -43,6 +46,9 @@ tests:
       system: http://unitsofmeasure.org
       value: 18
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.value.ofType(Quantity): The code provided (http://unitsofmeasure.org#m) was not found in the value set ''Common UCUM Codes for Age'' (ht'
 - desc: fhir-tests/medstmt-ips
   schemas: []
   _loadProfile:
@@ -81,6 +87,8 @@ tests:
           system: http://unitsofmeasure.org
           code: mg
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/mycommunication.invalid
   schemas: []
   _loadProfile:
@@ -97,7 +105,7 @@ tests:
     about:
     - reference: Patient/pat-good
   issues:
-  - { code: fs701, path: [partOf, 0] }
+  - { code: fs1001, path: [partOf, 0, reference] }
 - desc: fhir-tests/mycommunication.valid.example
   schemas: []
   _loadProfile:
@@ -112,6 +120,9 @@ tests:
     - reference: Patient/pat-good
     about:
     - reference: Patient/pat-good
+  valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/jv-patient-good
   schemas: []
   _loadProfile:
@@ -146,15 +157,14 @@ tests:
         value: '73456734567345673456'
       display: Charlottenlund Lægehus
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/jv-patient-bad
   schemas: []
   _loadProfile:
   - jv-patient-profile-res.xml
   - jv-patient-profile-dt.xml
   _applyProfile: true
-  skip: true
-  _skipReason: profile constrains identifier.value via a string-length / regex
-    pattern that our validator does not enforce on Identifier types yet (DESIGN §15)
   data:
     resourceType: Patient
     name:
@@ -198,6 +208,9 @@ tests:
     status: final
     valueString: test
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs801, path: [valueString] }
 - desc: fhir-tests/bb-obs-value-is-not-in-valueset
   schemas: []
   _loadProfile:
@@ -218,6 +231,9 @@ tests:
       code: cm
       value: 8
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.value.ofType(Quantity): The code provided (http://unitsofmeasure.org#cm) was not found in the value set ''Babylon Demographic Age Unit'''
 - desc: fhir-tests/bb-obs-value-is-not-quantity-or-string
   schemas: []
   _loadProfile:
@@ -231,6 +247,9 @@ tests:
     status: final
     valueString: test
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs801, path: [valueString] }
 - desc: fhir-tests/patient-ig-good
   schemas: []
   _loadProfile:
@@ -264,6 +283,8 @@ tests:
     id: pat-good
     active: true
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/patient-min-none1
   schemas: []
   _loadProfile:
@@ -273,6 +294,9 @@ tests:
     id: pat-good
     active: true
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs301, path: [identifier] }
 - desc: fhir-tests/patient-min-fixed
   schemas: []
   _loadProfile:
@@ -282,6 +306,8 @@ tests:
     id: pat-good
     active: true
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/patient-min-fixed1
   schemas: []
   _loadProfile:
@@ -291,6 +317,9 @@ tests:
     id: pat-good
     active: true
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs301, path: [identifier] }
 - desc: fhir-tests/patient-min-pattern
   schemas: []
   _loadProfile:
@@ -300,6 +329,8 @@ tests:
     id: pat-good
     active: true
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/patient-min-pattern1
   schemas: []
   _loadProfile:
@@ -309,6 +340,9 @@ tests:
     id: pat-good
     active: true
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs301, path: [identifier] }
 - desc: fhir-tests/parameters-profiled-resource-valid
   schemas: []
   _loadProfile:
@@ -358,6 +392,8 @@ tests:
         resourceType: Patient
         id: '1'
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/ad-practitioner-resource
   schemas: []
   _loadProfile:
@@ -383,6 +419,9 @@ tests:
       state: Vic
       postalCode: '3999'
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'we report nothing; not investigated (fixedContactPoint on a slice of Practitioner.telecom). Java: Practitioner.telecom[0].system: The element system is present in the instance but not allowed in the applicable fixed value specified in profi'
 - desc: fhir-tests/sdoh-type-slice
   schemas: []
   _loadProfile:
@@ -417,6 +456,9 @@ tests:
     we didn''t have money to get more [U.S. FSS]'' for http://loinc.org#88123-5. Valid display is one of 2 choices: ''Within the past 12 months
     the food we bought just didn''t last and we didn''t have money to get more'' (en-US) or ''Within the past 12 months the food we bought just
     didn''t last and we didn''t have money to get more'' (en-US) (for the language(s) ''en-US'')"] (DESIGN §15)'
+  _profileRun:
+    skip: true
+    _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.code.coding[0].display: Wrong Display Name ''Within the past 12 months the food we bought just didn''t last and we didn''t have money to '
 - desc: fhir-tests/type-subtype-slicing1
   schemas: []
   _loadProfile:
@@ -475,6 +517,8 @@ tests:
         system: http://loinc.org
     status: final
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/type-subtype-slicing2
   schemas: []
   _loadProfile:
@@ -525,6 +569,10 @@ tests:
         code: J/C
         system: http://unitsofmeasure.org
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs902, path: [referenceRange] }
+    - { code: fs902, path: [referenceRange] }
 - desc: fhir-tests/type-subtype-slicing3
   schemas: []
   _loadProfile:
@@ -587,6 +635,11 @@ tests:
         code: J/C
         system: http://unitsofmeasure.org
   valid: true
+  _profileRun:
+    issues:
+    - { code: fs902, path: [referenceRange] }
+    - { code: fs902, path: [referenceRange] }
+    - { code: fs902, path: [referenceRange] }
 - desc: fhir-tests/obs-value-min
   schemas: []
   _loadProfile:
@@ -603,6 +656,9 @@ tests:
       system: http://unitsofmeasure.org
       code: kg
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'minValue[x] on a Quantity is not checked. Java: Observation.value.ofType(Quantity): The value in the instance ({2}) is less than the specified minimum value ({3})'
 - desc: fhir-tests/obs-value-min-g
   schemas: []
   _loadProfile:
@@ -619,6 +675,9 @@ tests:
       system: http://unitsofmeasure.org
       code: g
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'minValue[x] on a Quantity is not checked (and takes UCUM conversion). Java: Observation.value.ofType(Quantity): The value in the instance (-1 g) is less than the specified minValue (0 kg) after UCUM conversion'
 - desc: fhir-tests/obs-value-max-g
   schemas: []
   _loadProfile:
@@ -635,6 +694,9 @@ tests:
       system: http://unitsofmeasure.org
       code: g
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'maxValue[x] on a Quantity is not checked (and takes UCUM conversion). Java: Observation.value.ofType(Quantity): The value in the instance (11000 g) is greater than the specified maxValue (0 kg) after UCUM conversion'
 - desc: fhir-tests/bundle-enrl
   schemas: []
   _loadProfile:
@@ -1255,6 +1317,9 @@ tests:
     effectiveDateTime: '2020-02-16'
     valueBoolean: true
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'we report fs1006 at subject.reference: the target profile us-core-patient is not loaded with the case. Java reports nothing. Java: no errors'
 - desc: fhir-tests/uuid-extension
   schemas: []
   _loadProfile:
@@ -1286,9 +1351,8 @@ tests:
       lotNumber: '84735612'
       expirationDate: '2025-07-26'
   skip: true
-  _skipReason: 'unmappable Java outs=[''ERROR: The extension https://example.com/StructureDefinition/is-extemp could not be found so is not allowed
-    here'', "ERROR: Unknown code ''56248011000036107'' in the CodeSystem ''http://snomed.info/sct'' version ''http://snomed.info/sct/900000000000207008/version/20250201''
-    (International Edition)"] (DESIGN §15)'
+  _skipReason: 'Java reports an error for an extension whose definition is not loaded (is-extemp); we report
+    a warning, fs1101. The second Java error is a SNOMED code: terminology.'
 - desc: fhir-tests/bundle-invariant
   schemas: []
   _loadProfile:
@@ -1411,6 +1475,9 @@ tests:
           - code: none
             system: http://terminology.hl7.org/CodeSystem/endpoint-payload-type
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'we report fs301 at meta.lastUpdated, Java two errors at Organization.endpoint[0]; not investigated. Java: Bundle.entry[0].resource/*Organization/examplelabs*/.endpoint[0]: Unable to resolve the profile reference ''http://hl7.org/fhir/smart-app-launch/Struct'
 - desc: fhir-tests/res-inv-example-bad
   schemas: []
   _loadProfile:
@@ -1579,6 +1646,9 @@ tests:
       - system: http://loinc.org
         code: 100066-0
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.code: None of the codings provided are in the value set ''Additional Bindings ValueSet1'' (http://hl7.org/fhir/test/St'
 - desc: fhir-tests/obs-percent
   schemas: []
   _loadProfile:
@@ -1640,6 +1710,8 @@ tests:
       reference: Patient/example
     effectiveDateTime: '2020-10-11'
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/params-recursion
   schemas: []
   _loadProfile:
@@ -1883,6 +1955,8 @@ tests:
         resourceType: PractitionerRole
         active: true
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/type-slicing-multipleb
   schemas: []
   _loadProfile:
@@ -1904,6 +1978,9 @@ tests:
         resourceType: PractitionerRole
         active: true
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'max of a Bundle.entry slice told apart by the type of the resource is not checked. Java: Bundle: Bundle.entry:myslicename2: max allowed = 1, but found 2 (from http://hl7.org/fhir/test/StructureDefinition/typ'
 - desc: fhir-tests/profile-slicing-multiple
   schemas: []
   _loadProfile:
@@ -1928,6 +2005,8 @@ tests:
         resourceType: PractitionerRole
         active: true
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/profile-slicing-multipleb
   schemas: []
   _loadProfile:
@@ -1952,6 +2031,9 @@ tests:
         resourceType: PractitionerRole
         active: true
   valid: true
+  _profileRun:
+    skip: true
+    _skipReason: 'max of a Bundle.entry slice told apart by the profile of the resource is not checked. Java: Bundle: Bundle.entry:myslicename2: max allowed = 1, but found 2 (from http://hl7.org/fhir/test/StructureDefinition/pro'
 - desc: fhir-tests/opdef-params
   schemas: []
   _loadProfile:
@@ -2309,6 +2391,8 @@ tests:
     birthDate: '2024-01-01'
   skip: true
   _skipReason: no java outcome (DESIGN §15)
+  _profileRun:
+    valid: true
 - desc: fhir-tests/pat-minvalue-date
   schemas: []
   _loadProfile:
@@ -2319,6 +2403,9 @@ tests:
     birthDate: '2024-01-01'
   skip: true
   _skipReason: no java outcome (DESIGN §15)
+  _profileRun:
+    skip: true
+    _skipReason: 'minValueDate is not checked. Java: Patient.birthDate: date/time value is less than permitted minimum value of 2025-01-01'
 - desc: fhir-tests/param-mintime
   schemas: []
   _loadProfile:
@@ -2360,6 +2447,8 @@ tests:
     id: test-minvalue-duration-pass
     birthDate: '1950-01-01'
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/toplevel-minvalueduration-fail
   schemas: []
   _loadProfile:
@@ -2381,6 +2470,8 @@ tests:
     id: test-maxvalue-duration-pass
     birthDate: '2020-01-01'
   valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/toplevel-maxvalueduration-fail
   schemas: []
   _loadProfile:

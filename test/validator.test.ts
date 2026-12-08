@@ -17,6 +17,24 @@
 //                                           # AND no extra issues are tolerated
 //       only: true                          # focus
 //       skip: true                          # skip
+//       _skipReason: ...                    # why: the gap it stands for
+//
+// Cases imported from fhir-test-cases (`fhir-tests/<name>` is the name in its
+// manifest) also use:
+//       _usePackages: [ ...fixture dirs... ]   # instead of the suite's packages
+//       _loadProfile: [ file, ... ]            # files of ../fhir-test-cases/validator;
+//                                              # StructureDefinitions are translated
+//                                              # and registered, XML or JSON
+//       _applyProfile: true                    # validate against the FIRST loaded
+//                                              # profile (the manifest's
+//                                              # `profile.source`)
+//       _applyProfileUrl: http://...           # validate against this profile
+//       _profileRun:                           # the manifest's second run of the
+//         valid: true | issues: [...]          # same resource, against the first
+//         skip: true, _skipReason: ...         # loaded profile: a test of its own,
+//                                              # "<desc> — by profile"
+//
+// A case that runs states what it expects: `valid` or `issues`.
 
 import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
@@ -70,6 +88,7 @@ const referenceResolverAdapter: ReferenceResolver = {
 import {
   buildResolverMap,
   fhirTestCasesAvailable,
+  withProfileRuns,
   loadPackageFixtures,
   loadProfileSchema,
   loadSuites,
@@ -153,13 +172,21 @@ for (const file of files) {
   const baseMap =
     pkgIds.length && suiteFixturesReady ? mergeMaps(pkgIds.map(getPackageMap)) : undefined;
 
+  const runs = withProfileRuns(tests);
+
   describe(label, () => {
-    for (const t of tests) {
+    for (const t of runs) {
       if (t.skip) {
         it.skip(t.desc, () => {});
         continue;
       }
       if (focused && !t.only) continue;
+      if (t.valid !== true && t.issues === undefined) {
+        it(t.desc, () => {
+          throw new Error('the case states no expectation: add `valid: true` or `issues`');
+        });
+        continue;
+      }
 
       // Skip (don't fail) cases whose package/profile fixtures aren't prepared
       // locally — they need `bun run prepare-fixtures` + a ~/fhir-test-cases
@@ -182,17 +209,17 @@ for (const file of files) {
         // SD from fhir-test-cases, translate on the fly, register in ctx.
         const profileLoaded: FHIRSchema[] = [];
         const lp = (t as { _loadProfile?: unknown })._loadProfile;
-        if (Array.isArray(lp)) {
-          for (const p of lp) {
-            if (typeof p === 'string') profileLoaded.push(loadProfileSchema(p));
-          }
-        } else if (typeof lp === 'string') {
-          profileLoaded.push(loadProfileSchema(lp));
+        for (const p of Array.isArray(lp) ? lp : [lp]) {
+          // A value set or a code system in the list is not a schema.
+          const schema = typeof p === 'string' ? loadProfileSchema(p) : undefined;
+          if (schema) profileLoaded.push(schema);
         }
-        // `_applyProfile: true` — inject loaded profile URLs into
-        // `data.meta.profile` so they apply to validation. Mirrors Java
-        // validator CLI's `-profile X` flag. Opt-in: most _loadProfile
-        // tests register a profile for ctx lookup, not for application.
+        // `_applyProfile: true` — validate against the loaded profile: its url goes
+        // into `data.meta.profile`. Mirrors Java validator CLI's `-profile X` flag,
+        // and the `profile.source` of a fhir-test-cases manifest entry. The profile
+        // is the FIRST one in `_loadProfile`; the rest are what it refers to
+        // (profiles of data types and of other resources, value sets). Opt-in:
+        // without it the profiles are only registered.
         //
         // `_applyProfileUrl: "http://..."` — inject a specific URL into
         // `data.meta.profile` (for cases where the profile is loaded via
@@ -201,9 +228,7 @@ for (const file of files) {
         const apply = (t as { _applyProfile?: unknown })._applyProfile === true;
         const applyUrl = (t as { _applyProfileUrl?: unknown })._applyProfileUrl;
         const urlsToApply: string[] = [];
-        if (apply) {
-          for (const s of profileLoaded) if (s.url) urlsToApply.push(s.url);
-        }
+        if (apply && profileLoaded[0]?.url) urlsToApply.push(profileLoaded[0].url);
         if (typeof applyUrl === 'string') urlsToApply.push(applyUrl);
         if (urlsToApply.length > 0 && mungedData !== null && typeof mungedData === 'object') {
           const d = mungedData as Record<string, unknown>;
@@ -211,7 +236,7 @@ for (const file of files) {
           const existing = Array.isArray(m.profile) ? (m.profile as unknown[]) : [];
           mungedData = {
             ...d,
-            meta: { ...m, profile: [...existing, ...urlsToApply] },
+            meta: { ...m, profile: [...new Set([...existing, ...urlsToApply])] },
           };
         }
         const registry = [

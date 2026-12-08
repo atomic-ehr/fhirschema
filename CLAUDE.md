@@ -87,7 +87,7 @@ under `test/fixtures/<pkg>[@version]/` (gitignored) by
   `CONVERTER_VERSION`, plain `bun test` **fails** with "Fixtures … are stale"
   instead of testing against old schemas — run `bun run prepare-fixtures`.
 * A case whose package/profile fixtures are **absent is skipped, not failed**
-  (so a clean checkout is green). With every fixture prepared 114 cases are
+  (so a clean checkout is green). With every fixture prepared 119 tests are
   skipped: the deliberate `skip: true` ones, each with a `_skipReason`. CI has
   no fixtures and skips about 470.
 * To run the **full** suite (only the deliberate `skip: true` remain):
