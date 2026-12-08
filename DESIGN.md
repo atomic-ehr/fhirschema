@@ -646,6 +646,9 @@ docs/canonical-versions.md.
   existence check. Returns `'resolved' | 'unresolved' | 'unknown'`.
   fs1002 (warning) on `unresolved`. Fragment (`#x`) and `urn:` refs are
   not passed to the resolver.
+- `now?: Date` — the moment the validation is made at; the default is the
+  clock. A limit a profile counts from now (§5.11) is counted from it. Give it
+  to get the same result on another day. Not a date — `validate()` throws.
 
 `ValidationResult`:
 
@@ -1002,7 +1005,7 @@ The third is not an error and not silence: the rule goes to
 | `Quantity`, the same `system` and `code` | the numbers | the value has a `comparator` (`< 5 mg` is not a point) |
 | `Quantity`, both UCUM | the value is converted to the unit of the limit (`@atomic-ehr/ucum`) | units of different kinds (`[in_i]` and `kg`), `mg/dL` and `mmol/L`, a code that is not UCUM |
 | `Quantity`, another system or no unit on one side | — | always |
-| `Duration` / `Quantity` on a date ("not more than 100 years ago") | — | always: the limit is counted from now |
+| `Duration` / `Quantity` on a date, dateTime or instant | the limit is a moment counted from now (`options.now`, else the clock): `minValueDuration 100 a` — not earlier than 100 years before now; `maxValueDuration 10 a` — not later than 10 years after now. `a` and `mo` are calendar steps (29 February + 1 year = 28 February), `wk` `d` `h` `min` `s` `ms` fixed lengths. The value is a stretch of time, as above | the limit is inside the stretch (`1926` against a limit in 1926); a part of a year or of a month (`1.5 a`); a unit that is not one of these eight, not UCUM, a negative value, a `comparator` |
 
 A converted value is a floating-point product (`37 Cel` is
 `98.59999999999997 [degF]`): closer to the limit than 1e-9 of their size is at
@@ -1014,8 +1017,13 @@ no limit error.
 Where the Java validator differs (read in its source, not run): a partial date
 is taken as the start of its period, so `2025` against `minValueDate
 2025-06-15` is an error there and "cannot be told" here; a Quantity that
-cannot be converted is a warning there; a limit counted from now is checked
-there.
+cannot be converted is a warning there. A limit counted from now takes the
+same units there (`BaseDateTimeType.applyUcumDelta`); a limit it cannot count is
+an error there and "cannot be told" here.
+
+`expected` of a limit counted from now is `{ limit, counted }`: the moment it
+came to and what it was counted from —
+`{ limit: '1926-01-15T12:00:00.000Z', counted: '100 a before 2026-01-15T12:00:00.000Z' }`.
 
 ---
 
@@ -1318,9 +1326,11 @@ Where `match` comes from, by discriminator:
 | discriminator | `match` |
 | --- | --- |
 | `value` / `pattern` at a path | the fixed / pattern value the slice states at that path. If it states none there, the value of the one **required** slice (min ≥ 1) of an element on the path: R4 `bp` slices `component` by `code.coding.code` and states the code under `coding:SBPCode` 1..1 — every item of the outer slice has that inner slice, so its value tells the outer one apart |
-| `type`, alone, on a slot that holds a resource (`Bundle.entry` by `resource`, `contained` by `$this`) | `{ resource: { resourceType: 'Patient' } }` — the resource type the slice's schema names. Only when no two slices name the same type. Computed by the validator (it needs `ctx.resolve` to know the type is a resource) |
+| `type`, alone, on a slot that holds a resource (`Bundle.entry` by `resource`, `contained` by `$this`) | no `match`: the item belongs to the slice when its `resourceType` is a type the slice's schema names. A slice may name several (`resource` of type Practitioner \| PractitionerRole). Only when no type is named by two slices. Done by the validator (it needs `ctx.resolve` to know the type is a resource) |
+| `profile`, alone, on a slot that holds a resource | no `match`: the item belongs to the slice when it is of the type and **conforms to a profile** the slice names — see below. A slice that names a type and no profile is recognised by the type. A profile that is not loaded leaves the slice unrecognised |
 | an extension slice | `{ url }` from the slice's schema, else the slice name |
-| `profile`, `exists`, a path through `resolve()` / `ofType()`, `type` next to another discriminator, none at all | none |
+| `value` / `pattern` at an element for which the slice states no value, only a **required binding** | none, whatever the other discriminators give: the item is in the slice when its code is in the value set, and that is not asked here. (fhir-test-cases `patient-au-5`: `identifier` sliced by `system` and `type`; an identifier with the Medicare `system` and a `type` of another code system got the rules of the Medicare slice.) |
+| `exists`, `profile` on anything but a resource, a path through `resolve()` / `ofType()`, `type` next to another discriminator, none at all | none |
 
 **A slice with no `match` cannot be recognised, and is not checked.** No item is
 ever counted for it, so its `min` / `max` are not enforced — "found 0" would
@@ -1329,6 +1339,16 @@ blame correct data — and the slice is listed in `result.notChecked` as
 among the slices of an element, an item that matched nothing may belong to it:
 closed slicing does not reject the item (`fs901` is not raised). The other
 slices of the element are checked as usual.
+
+**Conforms to a profile.** For a slice by `profile` the validator validates the
+resource against the profile on the side (`conformsTo`): nothing that
+validation finds is reported, and what it leaves unchecked is not listed. The
+resource conforms when it has no **error** — under the settings in effect, so a
+rule that is skipped or lowered to a warning does not keep a resource out of a
+slice. An item that conforms is then walked with the slice schema as usual, and
+that walk is what reports. An item that conforms to the profiles of two slices
+matches both: `fs901`. Cost: one more validation of the item per slice that
+names its type.
 
 ### 10.2 Extension slicing sugar
 
@@ -1821,16 +1841,20 @@ priority order:
   of the array states `min` itself: an absent array is not reported. Q1 there.
 - **Declared codes that are never emitted:** `fs702`, `fs1005` (§13).
 - **Slices the validator cannot recognise are not checked** (§10.1): a
-  discriminator of type `profile` or `exists`, one that goes through
-  `resolve()`, several slices of the same resource type, or no discriminator
-  anywhere in the chain. Their cardinality is skipped and listed in
-  `result.notChecked` — an honest gap instead of a false `fs902`. 52 of the 212
-  non-extension slices in the six measured packages. Recognising them needs the
-  operation "does this node conform to profile X" (same as the next item).
-- **"At least one of several profiles" of a type is not checked** (§5.3). It
-  needs an operation "does this node conform to profile X" that validates into
-  a separate issue list and stops at the first error. In 17 packages one element
-  has several profiles on a type (SDC `Parameters.parameter:in.resource`).
+  discriminator of type `exists`, of type `profile` on anything but a resource
+  slot, one that goes through `resolve()` (9 `profile` slicings in 17 packages,
+  all of this kind), several slices of the same resource type sliced by `type`,
+  a slice told apart by a required binding (33 slices in 17 packages; none of
+  them had a `match` before either), or no discriminator anywhere in the chain.
+  Their cardinality is skipped and listed in `result.notChecked` — an honest
+  gap instead of a false `fs902`. Recognising the `resolve()` ones needs the
+  target of the reference; the binding ones need the terminology engine asked
+  while slices are matched.
+- **"At least one of several profiles" of a type is not checked** (§5.3). The
+  operation it needs — "does this node conform to profile X", validating into a
+  separate issue list — exists for resource slices (`conformsTo`, §10.1) and is
+  not used here yet. In 17 packages one element has several profiles on a type
+  (SDC `Parameters.parameter:in.resource`).
 - **A profile of a primitive type is not applied** (§5.3).
 - **Permissive JSON shape (Java parity).** The HL7 Java reference
   validator is permissive by default on certain JSON-shape questions
@@ -1894,11 +1918,6 @@ priority order:
   refine `Identifier.value` with a string-length or regex pattern
   (e.g. minimum-length 20 digits in the `jv-patient` upstream test) do
   not currently produce a validation issue. Affected: `fhir-tests/jv-patient-bad`.
-
-- **A limit counted from now.** `minValueDuration` / `maxValueDuration` (or a
-  Quantity limit) on a date / dateTime element — "not more than 100 years
-  ago" — is not checked; the rule is listed in `notChecked` (§5.11). Affected:
-  `fhir-tests/toplevel-{min,max}valueduration-fail`.
 
 ### 15.1 Stricter-than-spec behaviour (documented)
 
@@ -2115,9 +2134,9 @@ silent noise, drifts out of sync with the live implementation, and creates
 the illusion of coverage. Let the import strategy above govern incremental
 growth.
 
-The goal "keep skipped cases zero" is not met: `test/cases/validator/` has 98
-cases with `skip: true` and 20 skipped profile runs (`_profileRun`), each with
-a `_skipReason` that names the gap. 60 of the 98 state no expectation yet. A skipped
+The goal "keep skipped cases zero" is not met: `test/cases/validator/` has 87
+cases with `skip: true` and 13 skipped profile runs (`_profileRun`), each with
+a `_skipReason` that names the gap. 55 of the 87 state no expectation yet. A skipped
 case can go stale unnoticed; the converter suites use `knownGap` instead, which
 cannot (§16).
 

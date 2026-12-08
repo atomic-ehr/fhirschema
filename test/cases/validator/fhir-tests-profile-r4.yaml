@@ -1979,8 +1979,10 @@ tests:
         active: true
   valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'max of a Bundle.entry slice told apart by the type of the resource is not checked. Java: Bundle: Bundle.entry:myslicename2: max allowed = 1, but found 2 (from http://hl7.org/fhir/test/StructureDefinition/typ'
+    issues:
+    - code: fs902
+      path:
+      - entry
 - desc: fhir-tests/profile-slicing-multiple
   schemas: []
   _loadProfile:
@@ -2032,8 +2034,10 @@ tests:
         active: true
   valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'max of a Bundle.entry slice told apart by the profile of the resource is not checked. Java: Bundle: Bundle.entry:myslicename2: max allowed = 1, but found 2 (from http://hl7.org/fhir/test/StructureDefinition/pro'
+    issues:
+    - code: fs902
+      path:
+      - entry
 - desc: fhir-tests/opdef-params
   schemas: []
   _loadProfile:
@@ -2458,14 +2462,16 @@ tests:
   schemas: []
   _loadProfile:
   - toplevel-minvalueduration-profile.json
-  _applyProfile: true
-  skip: true
-  _skipReason: a limit counted from now (minValueDuration / maxValueDuration on a date) is not
-    checked; the rule is listed in notChecked (DESIGN §5.11)
   data:
     resourceType: Patient
     id: test-minvalue-duration-fail
     birthDate: '1850-01-01'
+  valid: true
+  _profileRun:
+    issues:
+    - code: fs211
+      path:
+      - birthDate
 - desc: fhir-tests/toplevel-maxvalueduration-pass
   schemas: []
   _loadProfile:
@@ -2481,14 +2487,16 @@ tests:
   schemas: []
   _loadProfile:
   - toplevel-maxvalueduration-profile.json
-  _applyProfile: true
-  skip: true
-  _skipReason: a limit counted from now (minValueDuration / maxValueDuration on a date) is not
-    checked; the rule is listed in notChecked (DESIGN §5.11)
   data:
     resourceType: Patient
     id: test-maxvalue-duration-fail
     birthDate: '2100-01-01'
+  valid: true
+  _profileRun:
+    issues:
+    - code: fs212
+      path:
+      - birthDate
 - desc: fhir-tests/media-mime-type-tx
   schemas: []
   _loadProfile:

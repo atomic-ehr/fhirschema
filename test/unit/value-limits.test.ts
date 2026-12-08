@@ -164,7 +164,6 @@ describe('checkLimit: Quantity', () => {
       [q(0, 'kg'), { value: 5, system: 'http://example.org/units', code: 'kg' }], // not UCUM
       [q(0, 'kg'), q(-1)], // no unit in the data
       [q(0, 'kg'), q(-1, 'kg', { comparator: '<' })], // not a point
-      [q(100, 'a'), '1850-01-01'], // a limit counted from now
     ];
     for (const [limit, value] of cases) {
       expect(outcome('min', 'Quantity', limit, value)).toBe('unknown');
@@ -172,8 +171,103 @@ describe('checkLimit: Quantity', () => {
   });
 
   it('a limit of a type with no order is unknown', () => {
-    expect(outcome('min', 'Duration', q(100, 'a'), '1850-01-01')).toBe('unknown');
     expect(outcome('max', 'Money', { value: 5, currency: 'USD' }, { value: 6 })).toBe('unknown');
+  });
+});
+
+// `minValueDuration: 100 a` on a date: not earlier than 100 years before now.
+describe('checkLimit: a limit counted from now', () => {
+  const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
+  const at = (side: 'min' | 'max', limit: unknown, value: string, now = NOW, type = 'Duration') =>
+    checkLimit(side, type, limit, value, now);
+  const limitOf = (side: 'min' | 'max', limit: unknown, now = NOW) => {
+    const result = at(side, limit, side === 'min' ? '0001-01-01' : '9999-01-01', now);
+    return result.outcome === 'broken' ? (result.expected as { limit: string }).limit : result;
+  };
+
+  it('minimum: that long before now', () => {
+    // The limit is 1926-01-15T12:00Z.
+    expect(at('min', q(100, 'a'), '1850-01-01')).toEqual({
+      outcome: 'broken',
+      expected: {
+        limit: '1926-01-15T12:00:00.000Z',
+        counted: '100 a before 2026-01-15T12:00:00.000Z',
+      },
+      got: '1850-01-01',
+    });
+    expect(at('min', q(100, 'a'), '1950-01-01').outcome).toBe('ok');
+    expect(at('min', q(100, 'a'), '1926-01-15T11:59:59Z').outcome).toBe('broken');
+    expect(at('min', q(100, 'a'), '1926-01-15T12:00:00Z').outcome).toBe('ok');
+  });
+
+  it('maximum: that long after now', () => {
+    expect(at('max', q(10, 'a'), '2100-01-01')).toEqual({
+      outcome: 'broken',
+      expected: {
+        limit: '2036-01-15T12:00:00.000Z',
+        counted: '10 a after 2026-01-15T12:00:00.000Z',
+      },
+      got: '2100-01-01',
+    });
+    expect(at('max', q(10, 'a'), '2020-01-01').outcome).toBe('ok');
+    expect(at('max', q(10, 'a'), '2036-01-15T12:00:01Z').outcome).toBe('broken');
+  });
+
+  it('a Quantity limit on a date is the same thing', () => {
+    expect(at('min', q(100, 'a'), '1850-01-01', NOW, 'Quantity').outcome).toBe('broken');
+    expect(at('min', q(100, 'a'), '1950-01-01', NOW, 'Quantity').outcome).toBe('ok');
+  });
+
+  it('a date is a stretch of time: an error only when all of it is outside', () => {
+    expect(at('min', q(100, 'a'), '1925').outcome).toBe('broken');
+    expect(at('min', q(100, 'a'), '1926').outcome).toBe('unknown'); // the limit is inside
+    expect(at('min', q(100, 'a'), '1927').outcome).toBe('ok');
+    // A day has no time zone: sure only beyond the span of time zones.
+    expect(at('min', q(100, 'a'), '1926-01-13').outcome).toBe('broken');
+    expect(at('min', q(100, 'a'), '1926-01-15').outcome).toBe('unknown');
+    expect(at('min', q(100, 'a'), '1926-01-17').outcome).toBe('ok');
+  });
+
+  it('years and months are calendar steps', () => {
+    expect(limitOf('min', q(1, 'mo'))).toBe('2025-12-15T12:00:00.000Z');
+    expect(limitOf('max', q(13, 'mo'))).toBe('2027-02-15T12:00:00.000Z');
+    // The day that does not exist in the month it lands in is the last day of it.
+    expect(limitOf('min', q(1, 'mo'), Date.UTC(2026, 2, 31, 12))).toBe('2026-02-28T12:00:00.000Z');
+    expect(limitOf('max', q(1, 'a'), Date.UTC(2024, 1, 29, 12))).toBe('2025-02-28T12:00:00.000Z');
+    expect(limitOf('max', q(4, 'a'), Date.UTC(2024, 1, 29, 12))).toBe('2028-02-29T12:00:00.000Z');
+  });
+
+  it('the other units are fixed lengths', () => {
+    expect(limitOf('max', q(1, 'wk'))).toBe('2026-01-22T12:00:00.000Z');
+    expect(limitOf('max', q(1.5, 'd'))).toBe('2026-01-17T00:00:00.000Z');
+    expect(limitOf('min', q(36, 'h'))).toBe('2026-01-14T00:00:00.000Z');
+    expect(limitOf('min', q(90, 'min'))).toBe('2026-01-15T10:30:00.000Z');
+    expect(limitOf('max', q(30, 's'))).toBe('2026-01-15T12:00:30.000Z');
+    expect(limitOf('max', q(250, 'ms'))).toBe('2026-01-15T12:00:00.250Z');
+  });
+
+  it('what cannot be counted is unknown, never an error', () => {
+    const cases: unknown[] = [
+      q(1.5, 'a'), // a part of a year is not a calendar step
+      q(0.5, 'mo'),
+      q(0.5, 'ms'),
+      q(100, 'kg'), // not a length of time
+      q(100), // no unit
+      { value: 100, system: 'http://example.org/units', code: 'a' }, // not UCUM
+      q(-1, 'a'),
+      q(100, 'a', { comparator: '<' }),
+      q(1e9, 'a'), // further than a date can be
+      '100 a',
+      null,
+    ];
+    for (const limit of cases) expect(at('min', limit, '1850-01-01').outcome).toBe('unknown');
+    // A value that is not a date (a time has no "now" to be counted from).
+    expect(at('min', q(1, 'h'), '10:00:00').outcome).toBe('unknown');
+  });
+
+  it('without `now` it is the clock', () => {
+    expect(checkLimit('min', 'Duration', q(100, 'a'), '1850-01-01').outcome).toBe('broken');
+    expect(checkLimit('max', 'Duration', q(10, 'a'), '1850-01-01').outcome).toBe('ok');
   });
 });
 
@@ -201,14 +295,14 @@ const profile = (type: string, rows: Row[]): FHIRSchema => translate(profileSd(t
 const READY = packageFixturesAvailable('hl7.fhir.r4.core');
 describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   const r4 = READY ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const run = async (schema: FHIRSchema, data: Row, settings?: ValidateSettings) => {
+  const run = async (schema: FHIRSchema, data: Row, settings?: ValidateSettings, now?: Date) => {
     const all = new Map(r4);
     all.set(schema.url, schema);
     const result = await validate(
       { resolve: (ref) => all.get(ref), ...(settings ? { settings } : {}) },
       [],
       { resourceType: schema.type, meta: { profile: [schema.url] }, ...data },
-      { fhirpath: false },
+      { fhirpath: false, ...(now ? { now } : {}) },
     );
     return {
       issues: result.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`),
@@ -322,13 +416,47 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
     ]);
   });
 
-  it('a limit counted from now (minValueDuration on a date): not checked, and it says so', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDuration: q(100, 'a') }]);
+  it('a limit counted from now: counted from `options.now`, else from the clock', async () => {
+    const schema = profile('Patient', [
+      { path: 'birthDate', minValueDuration: q(100, 'a'), maxValueDuration: q(10, 'a') },
+    ]);
+    const now = new Date('2026-01-15T12:00:00Z');
+    const old = await run(schema, { birthDate: '1850-01-01' }, undefined, now);
+    expect(old.issues).toEqual(['fs211 error birthDate']);
+    expect(old.first?.expected).toEqual({
+      limit: '1926-01-15T12:00:00.000Z',
+      counted: '100 a before 2026-01-15T12:00:00.000Z',
+    });
+    expect(old.notChecked).toBeUndefined();
+    expect((await run(schema, { birthDate: '2100-01-01' }, undefined, now)).issues).toEqual([
+      'fs212 error birthDate',
+    ]);
+    expect((await run(schema, { birthDate: '1950-01-01' }, undefined, now)).issues).toEqual([]);
+    // The same data on another day.
+    const later = new Date('2060-01-15T12:00:00Z');
+    expect((await run(schema, { birthDate: '1950-01-01' }, undefined, later)).issues).toEqual([
+      'fs211 error birthDate',
+    ]);
+    // No `now`: the clock. 1850 is more than 100 years ago on any day this runs.
+    expect((await run(schema, { birthDate: '1850-01-01' })).issues).toEqual([
+      'fs211 error birthDate',
+    ]);
+  });
+
+  it('a limit that cannot be counted from now: no issue, listed in notChecked', async () => {
+    const schema = profile('Patient', [{ path: 'birthDate', minValueDuration: q(1.5, 'a') }]);
     const result = await run(schema, { birthDate: '1850-01-01' });
     expect(result.issues).toEqual([]);
     expect(result.notChecked).toEqual([
       { rule: 'value-limit', schema: schema.url, path: 'birthDate', count: 1 },
     ]);
+  });
+
+  it('`options.now` that is not a date throws', async () => {
+    const schema = profile('Patient', [{ path: 'birthDate', minValueDuration: q(100, 'a') }]);
+    await expect(run(schema, {}, undefined, new Date('nonsense'))).rejects.toThrow(
+      'fhirschema validator: options.now is not a date',
+    );
   });
 
   it('`skip` and `severity` address the limit as before', async () => {

@@ -102,6 +102,12 @@ export interface ValidateOptions {
    * Fragment (`#x`) and URN refs are not passed to the resolver.
    */
   referenceResolver?: ReferenceResolver;
+  /**
+   * The moment the validation is made at; the default is the clock. A limit a profile
+   * counts from now (`minValueDuration: 100 a` on a date — "not more than 100 years
+   * ago") is counted from it. Give it to get the same result on another day.
+   */
+  now?: Date;
 }
 
 export type ReferenceVerdict = 'resolved' | 'unresolved' | 'unknown';
@@ -256,6 +262,8 @@ interface Ctx {
   // resourceType of the resource currently being walked — drives the
   // per-resource corner-case dispatcher (e.g. Bundle).
   currentResourceType?: string;
+  // The moment of this validation: what a limit counted from now is counted from.
+  now: number;
 }
 
 // Single issue-emission point — also the natural hook for logging.
@@ -482,7 +490,10 @@ export async function validate(
     resource: data,
     rootResource: data,
     currentResourceType: resourceTypeOf(data),
+    now: (options?.now ?? new Date()).getTime(),
   };
+  if (!Number.isFinite(session.now))
+    throw new Error('fhirschema validator: options.now is not a date');
 
   await runValidation(session, schemas, data);
 
@@ -1918,6 +1929,12 @@ type SliceDef = {
    * replacing the whole def.
    */
   sliceIsConstraining?: boolean;
+  // Never stated in a schema: computed by `addResourceMatches` for a slice of a slot
+  // that holds a resource. The item belongs to the slice when one alternative holds.
+  resources?: ResourceAlternative[];
+  // Never stated in a schema: computed by `withComputedMatch`. Whether an item belongs
+  // to the slice depends on a value set (`toldApartByBinding`): `match` does not decide.
+  byBinding?: boolean;
 };
 type Slicing = {
   rules?: string;
@@ -1958,7 +1975,11 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
       } else if (existing && isEmptyMatch(def.match) && !isEmptyMatch(existing.match)) {
         // A re-declared slice that does not restate what it is recognised by keeps the
         // inherited match.
-        target[name] = { ...def, match: existing.match };
+        target[name] = {
+          ...def,
+          match: existing.match,
+          ...(existing.byBinding ? { byBinding: true } : {}),
+        };
       } else {
         target[name] = def;
       }
@@ -1973,7 +1994,7 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
     }
     if (s.ordered === true) merged.ordered = true;
   }
-  if (merged) addResourceTypeMatches(ctx, schemaSet, merged);
+  if (merged) addResourceMatches(ctx, schemaSet, merged);
   return merged;
 }
 
@@ -1994,23 +2015,52 @@ function withComputedMatch(
   name: string,
   def: SliceDef,
 ): SliceDef {
-  if (name === '@default' || !isEmptyMatch(def.match) || !def.schema) return def;
+  if (name === '@default' || !def.schema) return def;
   const discriminator = discriminatorOf(o) ?? inheritedPart(ctx, schemaSet, o, discriminatorOf);
   if (!discriminator) return def;
-  const match = buildSliceMatch(discriminator, def.schema as Record<string, unknown>);
-  return isEmptyMatch(match) ? def : { ...def, match };
+  let out = def;
+  if (isEmptyMatch(def.match)) {
+    const match = buildSliceMatch(discriminator, def.schema as Record<string, unknown>);
+    if (!isEmptyMatch(match)) out = { ...def, match };
+  }
+  return toldApartByBinding(discriminator, def.schema) ? { ...out, byBinding: true } : out;
 }
 
-// A discriminator of type `type` on a slot that holds a resource (`Bundle.entry` sliced by
-// `resource`, `contained` sliced by `$this`): the slice is the one whose schema names that
-// resource type, and an item shows its type in `resourceType`. So the discriminator turns
-// into an ordinary match, `{ resource: { resourceType: 'Patient' } }`.
+// One of the discriminators points at an element for which the slice states no fixed or
+// pattern value, only a required binding: the item belongs to the slice when its code is
+// in that value set. That is a question for a terminology server, so the values of the
+// other discriminators do not decide it — an item that has them may still be outside.
+function toldApartByBinding(discriminator: Discriminator, sliceSchema: FHIRSchemaElement): boolean {
+  for (const entry of discriminator) {
+    if (entry.type !== 'value' && entry.type !== 'pattern') continue;
+    const parts = entry.path
+      .split('.')
+      .map((part) => part.trim())
+      .filter((part) => part !== '' && part !== '$this');
+    if (parts.some((part) => part.includes('('))) continue;
+    if (!isEmptyMatch(buildSliceMatch([entry], sliceSchema as Record<string, unknown>))) continue;
+    let node: FHIRSchemaElement | undefined = sliceSchema;
+    for (const part of parts) node = node?.elements?.[part];
+    const binding = node === undefined ? undefined : bindingOf({ el: node } as SchemaNode);
+    if (binding?.strength === 'required' && binding.valueSet) return true;
+  }
+  return false;
+}
+
+// A slot that holds a resource (`Bundle.entry` sliced by `resource`, `contained` sliced by
+// `$this`), with a single discriminator of type `type` or `profile`: the slice is the one
+// whose schema names the resource type — or the profile — of the item. An item shows its
+// type in `resourceType`; whether it conforms to a profile takes a validation of its own
+// (`conformsTo`).
 //
-// Done only where the type alone tells the slices apart: the block has a single
-// discriminator, and no two slices name the same type. (hl7.fhir.uv.cgm slices
-// `Bundle.entry` by type AND by `resource.ofType(Observation).code`, with ten slices of
-// type Observation: matching those by type would put one item into all ten.)
-function addResourceTypeMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing): void {
+// A slice may name several types (`resource` of type Practitioner | PractitionerRole): the
+// item belongs to it when it is one of them.
+//
+// By `type`, done only where the type alone tells the slices apart: no two slices name the
+// same type. (hl7.fhir.uv.cgm slices `Bundle.entry` by type AND by
+// `resource.ofType(Observation).code`, with ten slices of type Observation: matching
+// those by type would put one item into all ten.)
+function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing): void {
   let discriminator: Discriminator | undefined;
   let owner: FHIRSchema | undefined;
   for (const o of schemaSet) {
@@ -2019,53 +2069,146 @@ function addResourceTypeMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slic
     discriminator = own;
     owner = o.owner;
   }
-  if (discriminator?.length !== 1 || discriminator[0]?.type !== 'type') return;
-  const parts = (discriminator[0].path ?? '')
+  const by = discriminator?.length === 1 ? discriminator[0]?.type : undefined;
+  if (by !== 'type' && by !== 'profile') return;
+  const at = (discriminator?.[0]?.path ?? '')
     .split('.')
     .map((part) => part.trim())
     .filter((part) => part !== '' && part !== '$this');
-  if (parts.some((part) => part.includes('('))) return; // resolve(), ofType(), …
+  if (at.some((part) => part.includes('('))) return; // resolve(), ofType(), …
 
   const slices = slicing.slices as Record<string, SliceDef>;
-  const typeOf = new Map<string, string>();
+  const found = new Map<string, ResourceAlternative[]>();
   for (const [name, def] of Object.entries(slices)) {
     if (name === '@default' || !isEmptyMatch(def.match)) continue;
-    let node: FHIRSchemaElement | undefined = def.schema;
-    for (const part of parts) node = node?.elements?.[part];
-    const schema = node?.type ? ctx.resolve(node.type, owner) : undefined;
-    if (schema?.kind !== 'resource' || schema.abstract === true) continue;
-    if (schema.derivation === 'constraint') continue;
-    typeOf.set(name, schema.type ?? (node?.type as string));
+    const alternatives = resourceAlternatives(ctx, def.schema, at, owner, by === 'profile');
+    if (alternatives) found.set(name, alternatives);
   }
-  const seen = new Map<string, number>();
-  for (const type of typeOf.values()) seen.set(type, (seen.get(type) ?? 0) + 1);
+  const named = new Map<string, number>();
+  for (const alternatives of found.values()) {
+    for (const { type } of alternatives) named.set(type ?? '', (named.get(type ?? '') ?? 0) + 1);
+  }
+  for (const [name, alternatives] of found) {
+    if (by === 'type' && alternatives.some(({ type }) => named.get(type ?? '') !== 1)) continue;
+    slices[name] = { ...(slices[name] as SliceDef), resources: alternatives };
+  }
+}
 
-  for (const [name, type] of typeOf) {
-    if (seen.get(type) !== 1) continue;
-    const match: Record<string, unknown> = {};
-    let cursor = match;
-    for (const part of parts) {
-      cursor[part] = {};
-      cursor = cursor[part] as Record<string, unknown>;
+// One way an item can belong to a slice of a resource slot: the resource at `at` is of
+// `type` (any type when absent) and, when `profiles` are named, conforms to one of them.
+type ResourceAlternative = { at: string[]; type?: string; profiles: FHIRSchema[] };
+
+// What a slice says about the resource at the discriminator path: one alternative per
+// type it names. Undefined when it names none, or names something that is not a resource
+// type or a profile that is not loaded — the slice is then not recognisable.
+function resourceAlternatives(
+  ctx: Ctx,
+  sliceSchema: FHIRSchemaElement | undefined,
+  at: string[],
+  owner: FHIRSchema | undefined,
+  byProfile: boolean,
+): ResourceAlternative[] | undefined {
+  let holder: FHIRSchemaElement | undefined = sliceSchema;
+  for (const part of at.slice(0, -1)) holder = holder?.elements?.[part];
+  const last = at[at.length - 1];
+  const node = last === undefined ? holder : holder?.elements?.[last];
+  if (!node) return undefined;
+  // An element with several types is kept as a choice: `resource` lists the variants,
+  // `resourcePractitioner` states the type.
+  const stated = Array.isArray(node.choices)
+    ? node.choices.map((variant) => holder?.elements?.[variant])
+    : [node];
+
+  const out: ResourceAlternative[] = [];
+  for (const el of stated) {
+    const schema = el?.type ? ctx.resolve(el.type, owner) : undefined;
+    if (schema?.kind !== 'resource' || schema.derivation === 'constraint') return undefined;
+    const profiles: FHIRSchema[] = [];
+    for (const canonical of byProfile ? (el?.profiles ?? []) : []) {
+      const profile = ctx.resolve(canonical, owner);
+      if (!profile) return undefined;
+      profiles.push(profile);
     }
-    cursor.resourceType = type;
-    slices[name] = { ...(slices[name] as SliceDef), match };
+    // An abstract type (`Resource`) tells nothing apart by itself.
+    if (schema.abstract === true && profiles.length === 0) return undefined;
+    const type = schema.abstract === true ? undefined : (schema.type ?? el?.type);
+    out.push({ at, ...(type ? { type } : {}), profiles });
   }
+  return out.length > 0 ? out : undefined;
+}
+
+async function isResourceOf(
+  ctx: Ctx,
+  item: unknown,
+  alternatives: ResourceAlternative[],
+): Promise<boolean> {
+  for (const { at, type, profiles } of alternatives) {
+    let value: unknown = item;
+    for (const part of at) value = (value as Record<string, unknown> | null | undefined)?.[part];
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+    const resource = value as Record<string, unknown>;
+    if (typeof resource.resourceType !== 'string') continue;
+    if (type !== undefined && resource.resourceType !== type) continue;
+    if (profiles.length === 0) return true;
+    for (const profile of profiles) {
+      if (await conformsTo(ctx, resource, profile)) return true;
+    }
+  }
+  return false;
+}
+
+// Does the resource conform to the profile? A validation of its own: nothing it finds
+// is reported, and what it leaves unchecked is not listed. The resource conforms when
+// that validation has no error — under the settings in effect, so a rule that is
+// skipped or lowered to a warning does not keep a resource out of a slice.
+async function conformsTo(
+  ctx: Ctx,
+  resource: Record<string, unknown>,
+  profile: FHIRSchema,
+): Promise<boolean> {
+  if (profile.type !== resource.resourceType) return false;
+  const trial: Ctx = {
+    ...ctx,
+    issues: [],
+    notChecked: new Map(),
+    notEvaluated: new Set(),
+    targetsNotResolved: new Set(),
+    resource,
+    currentResourceType: resource.resourceType as string,
+  };
+  const schemaSet: SchemaNode[] = [];
+  addSchemas(trial, profile, profile.url, schemaSet, 'argument');
+  await walkObject(trial, schemaSet, resource, [], true);
+  return trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
 }
 
 /**
  * Return slice names whose `match` pattern is satisfied by the item.
  * The `@default` slice is excluded — it's a fallback, not a match-by-pattern.
  */
-function classifyItem(item: unknown, slicing: Slicing, ofExtensions: boolean): string[] {
+async function classifyItem(
+  ctx: Ctx,
+  item: unknown,
+  slicing: Slicing,
+  ofExtensions: boolean,
+): Promise<string[]> {
   const out: string[] = [];
   for (const [name, def] of Object.entries(slicing.slices ?? {})) {
     if (name === '@default') continue;
+    if (def.resources) {
+      if (await isResourceOf(ctx, item, def.resources)) out.push(name);
+      continue;
+    }
     const effective = effectiveMatch(def, name, ofExtensions);
     if (effective === undefined) continue;
     if (matchPattern(effective, item)) out.push(name);
   }
   return out;
+}
+
+// Can the validator tell which items belong to the slice?
+function isRecognisable(def: SliceDef, name: string, ofExtensions: boolean): boolean {
+  return def.resources !== undefined || effectiveMatch(def, name, ofExtensions) !== undefined;
 }
 
 /**
@@ -2084,6 +2227,7 @@ function effectiveMatch(
   sliceName: string | undefined,
   ofExtensions: boolean,
 ): unknown | undefined {
+  if (def.byBinding) return undefined;
   if (!isEmptyMatch(def.match)) return def.match;
   // The url conventions hold for extensions only. Any other slice with no match is one
   // the validator cannot tell apart from the other items (see `unrecognisable` below).
@@ -2129,14 +2273,15 @@ async function walkArrayItems(
   const defaultSlice = (slicing.slices as Record<string, SliceDef> | undefined)?.['@default'];
 
   // Slices the validator cannot tell apart: no match could be computed (the discriminator
-  // is of type `profile` / `exists`, goes through `resolve()`, or is not stated anywhere
-  // in the chain). No item is ever counted for such a slice, so its cardinality is not
+  // is of type `exists`, of type `profile` on anything but a resource, goes through
+  // `resolve()`, or is not stated anywhere in the chain), or the slice is told apart by
+  // a value set (`toldApartByBinding`). No item is ever counted for such a slice, so its cardinality is not
   // checked — reporting "found 0" for it would blame correct data. The result lists it as
   // not checked. With such a slice around, an item that matched nothing may belong to it:
   // the closed-slicing error is not raised either.
   const unrecognisable = new Set<string>();
   for (const [name, def] of Object.entries(slicing.slices ?? {})) {
-    if (name !== '@default' && effectiveMatch(def, name, ofExtensions) === undefined) {
+    if (name !== '@default' && !isRecognisable(def, name, ofExtensions)) {
       unrecognisable.add(name);
       noteNotChecked(ctx, addressOf('slicing', slicing.origins?.get(name), undefined, name));
     }
@@ -2144,7 +2289,7 @@ async function walkArrayItems(
 
   for (let i = 0; i < arr.length; i++) {
     const item = arr[i];
-    const matched = classifyItem(valueOfItem(item), slicing, ofExtensions);
+    const matched = await classifyItem(ctx, valueOfItem(item), slicing, ofExtensions);
 
     if (matched.length > 1) {
       addIssue(ctx, {
@@ -2844,7 +2989,7 @@ function checkValueConstraints(
 
     if (value === null || value === undefined) continue;
     for (const limit of limitsOf(el)) {
-      const result = checkLimit(limit.side, limit.type, el[limit.key], value);
+      const result = checkLimit(limit.side, limit.type, el[limit.key], value, ctx.now);
       if (result.outcome === 'broken') {
         addIssue(ctx, {
           code: limit.side === 'min' ? FS.VALUE_BELOW_MINIMUM : FS.VALUE_ABOVE_MAXIMUM,
@@ -2856,7 +3001,7 @@ function checkValueConstraints(
         });
       } else if (result.outcome === 'unknown') {
         // The limit is there and nothing can be said: a year against a day of that
-        // year, a unit that cannot be converted, a limit counted from now.
+        // year, a unit that cannot be converted.
         noteNotChecked(ctx, addressOf('value-limit', o));
       }
     }

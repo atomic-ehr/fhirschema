@@ -59,8 +59,7 @@ tests:
       type: seealso
   valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'we report fs206 at identifier[0].type.coding[0].system: the item goes into slice medicareNumber by `system` alone, though the slicing is discriminated by `type` too. Java reports nothing. Java: no errors'
+    valid: true
 - desc: fhir-tests/bp
   schemas: []
   _loadProfile:

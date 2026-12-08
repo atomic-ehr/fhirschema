@@ -268,8 +268,12 @@ Skipped rules are listed in `result.notChecked`, grouped by address with a count
 - So is `{ rule: 'value-limit', schema, path }`: a `minValue[x]` /
   `maxValue[x]` is written there and could not be compared with the value — a
   year against a day of that year, a Quantity in a unit that cannot be
-  converted, a limit counted from now (`minValueDuration` on a date). See
-  DESIGN.md §5.11.
+  converted, a limit counted from now that cannot be counted (`1.5 a`, a unit
+  that is not a length of time). See DESIGN.md §5.11.
+- So is `{ rule: 'slicing', schema, path, key: <slice name> }`: the validator
+  cannot tell which items belong to the slice — it is discriminated by
+  `exists`, through `resolve()`, by a required binding, or by nothing it can
+  find — so the cardinality of the slice is not checked. See DESIGN.md §10.1.
 - So is `{ rule: 'choice', schema, path: 'value[x]' }`: the profile has rows
   under a choice (`value[x].system`) that allows several types, so they do not
   say which type they are about and are not applied. See DESIGN.md §9.4.

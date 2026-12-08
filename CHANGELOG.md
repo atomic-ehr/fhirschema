@@ -135,6 +135,23 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- A slot that holds a resource, sliced by `profile` (`Bundle.entry` by `resource`): an
+  item belongs to the slice when it conforms to the profile the slice names — a
+  validation on the side, whose findings are not reported. Before, such a slice was never
+  recognised and its cardinality never checked. Sliced by `type`, a slice may now name
+  several types (`resource` of type Practitioner | PractitionerRole): before, that slice
+  was not recognised either. DESIGN.md §10.1.
+- A limit counted from now is checked: `minValueDuration: 100 a` on a date — not earlier
+  than 100 years before now, `maxValueDuration` — not later than that long after now
+  (`fs211` / `fs212`; `expected` is `{ limit, counted }`). Units `a`, `mo` (calendar
+  steps), `wk`, `d`, `h`, `min`, `s`, `ms`. New option `validate(…, { now: Date })` fixes
+  the moment, so a result can be reproduced on another day; the default is the clock.
+  Before, the limit was listed in `notChecked`. DESIGN.md §5.11.
+- A slice with two discriminators, one of which points at an element with only a required
+  binding (no fixed / pattern value), is no longer recognised by the value of the other
+  discriminator alone: its rules are not applied to an item that may not belong to it, and
+  the slice is listed in `notChecked`. None of the 33 such slices in 17 packages was
+  recognised before. DESIGN.md §10.1.
 - Rules for the `id` and the extensions of a primitive element are applied to `_field`.
   A profile writes them on the element (`Patient.birthDate.extension:style` with max 1,
   `Patient.birthDate.extension` with min 1, `Patient.birthDate.id` with max 0); they were
@@ -147,8 +164,7 @@ Version 11 and the validator change that came with it remove the last of this ki
   date is a stretch of time; time zones are taken into account), `time`, and `Quantity`
   (the same unit, or two UCUM units converted with `@atomic-ehr/ucum`, now a dependency).
   Same codes, `fs211` / `fs212`. A limit that cannot be compared with the value — a year
-  against a day of that year, a unit that cannot be converted, a limit counted from now
-  (`minValueDuration` on a date) — is no issue and is listed in `result.notChecked` as
+  against a day of that year, a unit that cannot be converted — is no issue and is listed in `result.notChecked` as
   `{ rule: 'value-limit', schema, path }`. Before, all of these limits were passed over
   silently. DESIGN.md §5.11.
 - Rows a profile writes under a choice itself (`Observation.value[x].system`) are

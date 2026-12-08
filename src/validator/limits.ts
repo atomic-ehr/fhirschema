@@ -42,6 +42,7 @@ export function checkLimit(
   type: string,
   limit: unknown,
   value: unknown,
+  now: number = Date.now(),
 ): LimitResult {
   if (NUMBER_TYPES.has(type)) {
     if (typeof limit !== 'number') return UNKNOWN;
@@ -63,9 +64,13 @@ export function checkLimit(
     if (!v) return NOT_APPLICABLE;
     return checkRange(side, l, v, limit, value);
   }
-  if (type === 'Quantity') return checkQuantity(side, limit, value);
-  // `minValueDuration` on a date ("not more than 100 years ago") and whatever else a
-  // profile may hold here.
+  if (type === 'Quantity' || type === 'Duration') {
+    // On a date the limit is a length of time counted from now.
+    return typeof value === 'string'
+      ? checkFromNow(side, limit, value, now)
+      : checkQuantity(side, limit, value);
+  }
+  // Whatever else a profile may hold here.
   return UNKNOWN;
 }
 
@@ -214,7 +219,6 @@ function checkQuantity(side: LimitSide, limit: unknown, value: unknown): LimitRe
   if (limit === null || typeof limit !== 'object') return UNKNOWN;
   const l = limit as Quantity;
   if (typeof l.value !== 'number') return UNKNOWN;
-  // A Quantity limit on a date is "that long before / after now": not checked.
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return UNKNOWN;
   const v = value as Quantity;
   if (typeof v.value !== 'number') return NOT_APPLICABLE;
@@ -236,4 +240,57 @@ function checkQuantity(side: LimitSide, limit: unknown, value: unknown): LimitRe
     if (Math.abs(amount - l.value) <= TOLERANCE * scale) return OK;
   }
   return verdict(side, amount < l.value, amount > l.value, quantityText(l), quantityText(v));
+}
+
+// ─── a limit counted from now ─────────────────────────────────────────────────
+
+// `minValueDuration: 100 a` on a date: not earlier than 100 years before now.
+// `maxValueDuration: 10 a`: not later than 10 years after now. The units are the ones the
+// reference validator takes (BaseDateTimeType.applyUcumDelta): years and months are
+// calendar steps and have to be whole; the rest are fixed lengths.
+const FIXED_LENGTH: Record<string, number> = {
+  ms: 1,
+  s: 1000,
+  min: MINUTE,
+  h: HOUR,
+  d: 24 * HOUR,
+  wk: 7 * 24 * HOUR,
+};
+// What `Date` can hold.
+const LAST_MOMENT = 8.64e15;
+
+function shifted(now: number, amount: number, code: string): number | undefined {
+  if (code === 'a' || code === 'mo') {
+    if (!Number.isInteger(amount)) return undefined;
+    const from = new Date(now);
+    const months =
+      from.getUTCFullYear() * 12 + from.getUTCMonth() + (code === 'a' ? amount * 12 : amount);
+    const year = Math.floor(months / 12);
+    const month = months - year * 12;
+    // 29 February plus a year is 28 February, not 1 March.
+    const lastDay = new Date(utc(year, month + 1, 0)).getUTCDate();
+    const to = new Date(now);
+    to.setUTCFullYear(year, month, Math.min(from.getUTCDate(), lastDay));
+    return to.getTime();
+  }
+  const length = FIXED_LENGTH[code];
+  if (length === undefined) return undefined;
+  if (code === 'ms' && !Number.isInteger(amount)) return undefined;
+  return now + Math.round(amount * length);
+}
+
+function checkFromNow(side: LimitSide, limit: unknown, value: string, now: number): LimitResult {
+  if (limit === null || typeof limit !== 'object') return UNKNOWN;
+  const l = limit as Quantity;
+  if (typeof l.value !== 'number' || l.value < 0 || l.comparator !== undefined) return UNKNOWN;
+  if (l.system !== UCUM || typeof l.code !== 'string') return UNKNOWN;
+  const at = shifted(now, side === 'min' ? -l.value : l.value, l.code);
+  if (at === undefined || !Number.isFinite(at) || Math.abs(at) > LAST_MOMENT) return UNKNOWN;
+  const v = parseMoment(value);
+  if (!v) return UNKNOWN;
+  const expected = {
+    limit: new Date(at).toISOString(),
+    counted: `${quantityText(l)} ${side === 'min' ? 'before' : 'after'} ${new Date(now).toISOString()}`,
+  };
+  return checkRange(side, { start: at, end: at, zone: true }, v, expected, value);
 }
