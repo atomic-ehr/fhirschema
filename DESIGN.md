@@ -1182,6 +1182,43 @@ Profiles can attach element rules directly to a concrete variant:
 
 This is just normal validation of that element name; nothing choice-specific.
 
+### 9.4 Rows under the choice itself: `value[x].system`
+
+A profile may also constrain what is inside the value without naming a variant:
+
+```jsonc
+// differential
+{ "path": "Observation.value[x]", "type": [{ "code": "Quantity" }] }
+{ "path": "Observation.value[x].system", "patternUri": "http://unitsofmeasure.org" }
+
+// schema
+{ "elements": {
+    "value":         { "choices": ["valueQuantity"] },
+    "valueQuantity": { "type": "Quantity", "choiceOf": "value" },
+    "value[x]":      { "elements": { "system": { "pattern": { ... } } } }
+} }
+```
+
+`translate()` keeps such rows under the key `value[x]` — it cannot put them into
+a variant, because the profile often does not name the types (they are in its
+base, and the translator reads one definition). The key is never the name of a
+JSON property: data that has it gets `fs201`.
+
+The validator adds the node `value[x]` to the rules of the variant the data has
+**when the choice is narrowed to one type** — the intersection of `choices`
+across the SchemaSet (§9.1) is that one variant. Then the rows are plainly about
+that type. The rules keep the address the profile wrote: `value[x].system`.
+
+With several types allowed the rows do not say which type they are about
+(`comparator` is a child of Quantity, not of CodeableConcept), and FHIR asks for
+a type slice there (`value[x]:valueQuantity.system`). Such rows are **not
+applied**; the result lists them in `notChecked` as
+`{ rule: 'choice', schema, path: 'value[x]' }`. This is what the reference
+validator does: fhir-test-cases `obs-max-decimal` (`Observation.value[x].value`
+with `maxValueDecimal`, the choice not narrowed) is valid there.
+
+`toStructureDefinition()` writes the rows back after the one `value[x]` row.
+
 ---
 
 ## 10. Slicing

@@ -131,6 +131,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- Rows a profile writes under a choice itself (`Observation.value[x].system`) are
+  applied. `translate()` always kept them under the key `value[x]`, and the validator
+  never looked there, so the rule was lost: a pattern, a required child, a value limit,
+  a slice of extensions. Now they are rules of the variant in the data when the choice is
+  narrowed to one type; with several types allowed they are not applied and are listed in
+  `notChecked` (`{ rule: 'choice', path: 'value[x]' }`). In the 17 measured packages:
+  genomics-reporting `Variant` (the unit system of the allelic frequency), CDex task
+  inputs, SDC. The key `value[x]` in data is `fs201`. `toStructureDefinition()` writes
+  the rows after the one `value[x]` row instead of adding a second one. DESIGN.md §9.4.
 - `settings.versions: ['url|version', …]` — the version manifest: a reference without a
   version behaves as if it were written with the version named here (`meta.profile`,
   `base`, `profiles`, a reference target, a type name, an extension url). A reference

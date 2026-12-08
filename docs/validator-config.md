@@ -144,6 +144,7 @@ What "not run" means for each type:
 | through a type | the path **ends at the type boundary**; the rest is in the type's schema | `HumanName`, `use` |
 | a recursive element | the path of the element it refers to | `Questionnaire`, `item.type` (not `item.item.type`) |
 | a choice variant | the variant's own name | `Observation`, `valueQuantity` |
+| a row under the choice itself | as the profile wrote it, with `[x]` | `Variant`, `component:sample-allelic-frequency.value[x].system` |
 
 The type boundary is the one to remember. The binding of `Patient.name.use` is
 written in `HumanName`, so its address is schema `HumanName`, path `use`:
@@ -264,6 +265,9 @@ Skipped rules are listed in `result.notChecked`, grouped by address with a count
   for a profile of a type the validator does not apply — one of several profiles
   on a type ("at least one of"), or a profile of a primitive type. See
   DESIGN.md §5.3.
+- So is `{ rule: 'choice', schema, path: 'value[x]' }`: the profile has rows
+  under a choice (`value[x].system`) that allows several types, so they do not
+  say which type they are about and are not applied. See DESIGN.md §9.4.
 
 ## Errors in the configuration
 

@@ -492,6 +492,16 @@ function variantRepeatsDeclaration(
   return true;
 }
 
+// Whether `name` is written out as a `name[x]` row: it lists its variants, or allows
+// none, or its variants are its siblings.
+function isChoiceDeclaration(elementMap: Record<string, FHIRSchemaElement>, name: string): boolean {
+  if (Array.isArray(elementMap[name]?.choices)) return true;
+  return (
+    elementMap[name] !== undefined &&
+    Object.values(elementMap).some((sibling) => sibling.choiceOf === name)
+  );
+}
+
 function buildBaseElement(
   path: string,
   source: FHIRSchemaElement,
@@ -639,6 +649,11 @@ function addElementTree(
     if (child.choiceOf) {
       continue;
     }
+    // `value[x]` holds the rows written under the choice itself (`value[x].system`).
+    // With a declaration of the choice next to it they follow its `value[x]` row.
+    if (name.endsWith('[x]') && isChoiceDeclaration(elementMap, name.slice(0, -3))) {
+      continue;
+    }
 
     const elementPath = `${parentPath}.${name}`;
 
@@ -742,6 +757,20 @@ function addElementTree(
         choiceElement.binding = buildBinding(elementMap[bindable[0]].binding, options.fhirVersion);
       }
       elements.push(choiceElement);
+
+      const shared = elementMap[`${name}[x]`];
+      if (shared?.elements) {
+        addElementTree(
+          elements,
+          shared.elements,
+          `${parentPath}.${name}[x]`,
+          rootType,
+          rootUrl,
+          shared.required,
+          options,
+          shared.excluded,
+        );
+      }
 
       if (prohibitedChoice) {
         choiceElement.min = 0;

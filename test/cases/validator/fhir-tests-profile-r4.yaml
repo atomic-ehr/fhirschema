@@ -2436,8 +2436,11 @@ tests:
       unit: mg
       system: http://unitsofmeasure.org
       code: mg
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
+  _profileRun:
+    # `Observation.value[x].value` with the choice not narrowed to one type: the row
+    # does not say it is about Quantity, and is not applied (DESIGN §9.4). Java: valid.
+    valid: true
 - desc: fhir-tests/toplevel-minvalueduration-pass
   schemas: []
   _loadProfile:

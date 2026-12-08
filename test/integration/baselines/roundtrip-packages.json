@@ -279,9 +279,9 @@
   "hl7.fhir.us.davinci-cdex@2.1.0": {
     "definitions": 8,
     "lostRows": 0,
-    "extraRows": 6,
-    "fieldDistance": 56,
-    "detailDistance": 52,
+    "extraRows": 4,
+    "fieldDistance": 54,
+    "detailDistance": 50,
     "rowsDiffer": [
       "cdex-sdc-questionnaireresponse",
       "cdex-task-attachment-request",

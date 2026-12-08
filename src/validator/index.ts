@@ -1114,7 +1114,7 @@ async function walkObject(
       }
     }
 
-    const childSchemas = findChildSchemas(expanded, baseKey);
+    const childSchemas = findChildSchemas(ctx, expanded, baseKey);
 
     if (childSchemas.length === 0) {
       addIssue(ctx, { code: FS.UNKNOWN_ELEMENT, path: [...path, key], got: key });
@@ -1514,8 +1514,22 @@ function collectStrings(
   return out;
 }
 
-function findChildSchemas(schemaSet: SchemaNode[], key: string): SchemaNode[] {
+function findChildSchemas(ctx: Ctx, schemaSet: SchemaNode[], key: string): SchemaNode[] {
   const out: SchemaNode[] = [];
+  // `value[x]` is how a schema keys the rules shared by the variants of a choice (below).
+  // It is never the name of a JSON property.
+  if (key.endsWith('[x]')) return out;
+  let choice: string | undefined;
+  const add = (o: SchemaNode, name: string, child: FHIRSchemaElement) =>
+    addNode(out, {
+      el: child,
+      def: child,
+      origins: [{ parent: o, step: { step: 'element', name } }],
+      source: o.source,
+      declared: o.declared,
+      at: o.at ? `${o.at}.${name}` : name,
+      owner: o.owner,
+    });
   for (const o of schemaSet) {
     const child = o.el.elements?.[key];
     if (!child) continue;
@@ -1524,17 +1538,41 @@ function findChildSchemas(schemaSet: SchemaNode[], key: string): SchemaNode[] {
     // not a valid FHIR JSON field. Variants like `deceasedBoolean` carry
     // `choiceOf` and are real; the virtual parent has `choices` instead.
     if (Array.isArray(child.choices)) continue;
-    addNode(out, {
-      el: child,
-      def: child,
-      origins: [{ parent: o, step: { step: 'element', name: key } }],
-      source: o.source,
-      declared: o.declared,
-      at: o.at ? `${o.at}.${key}` : key,
-      owner: o.owner,
-    });
+    if (typeof child.choiceOf === 'string') choice = child.choiceOf;
+    add(o, key, child);
   }
+  if (choice !== undefined) addSharedChoiceRules(ctx, schemaSet, choice, key, add);
   return out;
+}
+
+// A profile may constrain what is INSIDE the value of a choice without naming a variant:
+// `Observation.value[x].system`. translate() keeps such rows under the key `value[x]`.
+// They say which type they are about only when the choice is narrowed to ONE type — then
+// they are rules of that variant. With several types allowed the rows are ambiguous (a
+// `comparator` is required of a Quantity, not of a CodeableConcept; FHIR wants a type
+// slice there): they are not applied, and the result says so. DESIGN.md §9.4.
+function addSharedChoiceRules(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  choice: string,
+  variant: string,
+  add: (o: SchemaNode, name: string, child: FHIRSchemaElement) => unknown,
+): void {
+  const shared = `${choice}[x]`;
+  const holders = schemaSet.filter((o) => o.el.elements?.[shared] !== undefined);
+  if (holders.length === 0) return;
+  let allowed: string[] | undefined;
+  for (const o of schemaSet) {
+    const choices = o.el.elements?.[choice]?.choices;
+    if (!Array.isArray(choices)) continue;
+    allowed = allowed === undefined ? [...choices] : allowed.filter((v) => choices.includes(v));
+  }
+  const single = allowed?.length === 1 && allowed[0] === variant;
+  for (const o of holders) {
+    const child = o.el.elements?.[shared] as FHIRSchemaElement;
+    if (single) add(o, shared, child);
+    else noteNotChecked(ctx, addressOf('choice', o, shared));
+  }
 }
 
 function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {

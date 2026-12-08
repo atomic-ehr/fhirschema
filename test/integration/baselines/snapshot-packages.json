@@ -109,7 +109,7 @@
     "detailDistance": 4639,
     "notGenerated": [],
     "rowsDiffer": [],
-    "orderDiffers": ["cdex-task-attachment-request", "cdex-task-data-request"],
+    "orderDiffers": [],
     "repeatedIds": [],
     "incompleteRows": []
   }

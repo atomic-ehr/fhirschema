@@ -164,7 +164,6 @@ tests:
     absent: ['Thing.value[x]:valueCoding']
 
   - desc: the children of the single type of a choice come in the order of the type
-    knownGap: the constrained child is written after the other children of the type
     of: http://test/P
     definitions: [*one-type]
     rows:
