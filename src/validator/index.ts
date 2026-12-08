@@ -835,7 +835,8 @@ async function walk(
   const value = pair ? (pair.hasValue ? pair.value : undefined) : input;
   if (pair) {
     const rule = addressOf('primitive-extension', self);
-    if (pair.hasShadow) await walkShadow(ctx, pair, rule);
+    if (pair.hasShadow) await walkShadow(ctx, pair, rule, resolvedSchemas);
+    else if (pair.hasValue) checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
     if (!pair.hasValue) {
       if (pair.hasShadow) {
         checkExtensionOnly(ctx, resolvedSchemas, path);
@@ -1406,8 +1407,69 @@ async function walkPrimitiveField(
   await walk(ctx, schemaSet, pairs, valuePath);
 }
 
+// What a profile says about the `id` and the extensions of a primitive element
+// (`Patient.birthDate.extension:style` with max 1, `Patient.birthDate.id` with max 0) is
+// written on the element, next to the rules for its value. In JSON those live in `_field`,
+// so for the walk of `_field` the element's nodes are reduced to that part: the children
+// `id` and `extension`, and whether they are required or prohibited. The rules for the
+// value — type, pattern, binding, invariants — stay with the value.
+const SHADOW_CHILDREN = ['id', 'extension'] as const;
+const shadowParts = new WeakMap<object, FHIRSchemaElement | null>();
+
+function shadowPartOf(el: FHIRSchemaElement): FHIRSchemaElement | null {
+  const known = shadowParts.get(el);
+  if (known !== undefined) return known;
+  const part: FHIRSchemaElement = {};
+  for (const name of SHADOW_CHILDREN) {
+    const child = el.elements?.[name];
+    if (child) part.elements = { ...part.elements, [name]: child };
+  }
+  const required = el.required?.filter((name) => isShadowChild(name));
+  if (required?.length) part.required = required;
+  const excluded = el.excluded?.filter((name) => isShadowChild(name));
+  if (excluded?.length) part.excluded = excluded;
+  const result = part.elements || part.required || part.excluded ? part : null;
+  shadowParts.set(el, result);
+  return result;
+}
+
+function isShadowChild(name: string): boolean {
+  return (SHADOW_CHILDREN as readonly string[]).includes(name);
+}
+
+function shadowSchemas(schemaSet: SchemaNode[]): SchemaNode[] {
+  const out: SchemaNode[] = [elementSchema()];
+  for (const o of schemaSet) {
+    const part = shadowPartOf(o.el);
+    // The same element, so the same place in the schema: the address of a rule and the
+    // path to it are those of the element.
+    if (part) addNode(out, { ...o, el: part, def: part });
+  }
+  return out;
+}
+
+// No `_field` at all: nothing to walk, but a required `extension` (or `id`) is missing.
+function checkShadowRequired(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  shadowPath: (string | number)[],
+): void {
+  for (const name of SHADOW_CHILDREN) {
+    const nodes = schemaSet.filter((o) => o.el.required?.includes(name));
+    if (nodes.length === 0) continue;
+    const rule = activeAddress(ctx, 'required', nodes, name);
+    if (rule)
+      addIssue(ctx, { code: FS.REQUIRED, path: [...shadowPath, name], rule, expected: name });
+  }
+}
+
 // The `_field` half of an element: an Element — `id` and `extension[]`.
-async function walkShadow(ctx: Ctx, pair: PrimitivePair, rule: RuleAddress): Promise<void> {
+async function walkShadow(
+  ctx: Ctx,
+  pair: PrimitivePair,
+  rule: RuleAddress,
+  schemaSet: SchemaNode[],
+): Promise<void> {
   const payload = pair.shadow;
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
     addIssue(ctx, {
@@ -1422,7 +1484,7 @@ async function walkShadow(ctx: Ctx, pair: PrimitivePair, rule: RuleAddress): Pro
   // Walking into the Element shape requires the Extension type to be resolvable
   // (R4 loaded). Otherwise shape-check only.
   if (ctx.resolve('Extension') === undefined) return;
-  await walkObject(ctx, [elementSchema()], payload, pair.shadowPath, false);
+  await walkObject(ctx, shadowSchemas(schemaSet), payload, pair.shadowPath, false);
 }
 
 // Spec-strict rule: a primitive with `binding.strength=required` cannot be

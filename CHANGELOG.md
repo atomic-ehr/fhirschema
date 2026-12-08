@@ -132,6 +132,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- Rules for the `id` and the extensions of a primitive element are applied to `_field`.
+  A profile writes them on the element (`Patient.birthDate.extension:style` with max 1,
+  `Patient.birthDate.extension` with min 1, `Patient.birthDate.id` with max 0); they were
+  not checked at all — two `style` extensions in `_birthDate` passed. Now: slice
+  cardinality `fs902`, closed slicing `fs901`, a required `extension` `fs301`, a prohibited
+  `id` / `extension` `fs207`, at `_birthDate…`. In 17 packages: 24 such slices in SDC 3.0.0,
+  one in each US Core release and in ATR. DESIGN.md §7.
 - `minValue[x]` / `maxValue[x]` are checked for every type with an order, not only for
   numbers: `integer64` (as whole numbers), `date` / `dateTime` / `instant` (a partial
   date is a stretch of time; time zones are taken into account), `time`, and `Quantity`

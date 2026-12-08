@@ -1127,6 +1127,27 @@ How the pair is walked (`walkPrimitiveField` builds the pairs, `walk` takes one)
   an element with extensions only is `fs501` (§15).
 - **The `_field` half is an `Element`** (id + extension[]) and is walked under
   the same element rules, at its own path. Anything else there is `fs401`.
+- **What a profile says about the `id` and the extensions of the element is
+  applied to `_field`.** Such rules are written on the element, next to the
+  rules for its value (`Patient.birthDate.extension:style`,
+  `Patient.birthDate.id`); for the walk of `_field` the element's schema nodes
+  are reduced to that part — the children `id` and `extension`, and those two
+  names in `required` / `excluded`:
+
+  | In the profile | Data | Issue |
+  |---|---|---|
+  | `birthDate.extension:style` max 1 | two `style` extensions in `_birthDate` | `fs902` at `_birthDate.extension` |
+  | `birthDate.extension:style` min 1 | `_birthDate` has other extensions only | `fs902` at `_birthDate.extension` |
+  | `birthDate.extension`, slicing `closed` | an extension that is in no slice | `fs901` at `_birthDate.extension.1` |
+  | `birthDate.extension` min 1 | `birthDate` without `_birthDate`, or `_birthDate` without extensions | `fs301` at `_birthDate.extension` |
+  | `birthDate.id` max 0, `birthDate.extension` max 0 | `_birthDate.id`, `_birthDate.extension` | `fs207` |
+
+  The address of the rule is the one in the profile
+  (`{ rule: 'slicing', schema, path: 'birthDate.extension', key: 'style' }`), so
+  it is switched off like any other. The rules for the value — type, pattern,
+  fixed, binding, invariants, and a child named `value` — are not applied to
+  `_field`. A repeating primitive: each position is its own element
+  (`name.0._given.1.extension`).
 - `_field` on an element that is not a primitive is `fs401`; on a value of a
   system type (`_id`, `_url`) — `fs403`, skipped by default.
 
