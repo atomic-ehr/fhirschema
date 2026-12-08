@@ -158,6 +158,35 @@ export function packageFixturesAvailable(pkgId: string): boolean {
   return existsSync(join(FIXTURES_ROOT, pkgId));
 }
 
+/**
+ * A fixture directory as a package for `createRegistry`: its schemas plus the name,
+ * version and dependencies of the package's own `package.json` (kept by prepare-fixtures).
+ */
+export function loadRegistryPackage(pkgId: string): {
+  name: string;
+  version: string;
+  dependencies: Record<string, string>;
+  schemas: FHIRSchema[];
+} {
+  const file = join(FIXTURES_ROOT, pkgId, 'package.json');
+  const json = JSON.parse(readFileSync(file, 'utf8')) as {
+    name: string;
+    version: string;
+    dependencies?: Record<string, string>;
+  };
+  return {
+    name: json.name,
+    version: json.version,
+    dependencies: json.dependencies ?? {},
+    schemas: loadPackageFixtures(pkgId),
+  };
+}
+
+/** Whether the fixtures of a package are there together with its `package.json`. */
+export function registryPackageAvailable(pkgId: string): boolean {
+  return existsSync(join(FIXTURES_ROOT, pkgId, 'package.json'));
+}
+
 export function loadPackageFixtures(pkgId: string): FHIRSchema[] {
   if (pkgId === 'hl7.fhir.r4.core' && _r4Cache) return _r4Cache;
 

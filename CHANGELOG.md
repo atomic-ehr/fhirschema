@@ -133,8 +133,9 @@ Version 11 and the validator change that came with it remove the last of this ki
   `base`, `profiles`, a reference target, a type name, an extension url). A reference
   with its own version keeps it; a pinned version that is not loaded is `fs701`; one url
   pinned twice throws. `versionsFromParameters(parameters)` reads the list out of a FHIR
-  `Parameters` manifest (`default-canonical-version`, `default-valueset-version`).
-  docs/canonical-versions.md.
+  `Parameters` manifest (`default-canonical-version`, `default-valueset-version`). A
+  `binding.valueSet` without a version goes to the terminology engine with the pinned
+  one. docs/canonical-versions.md.
 - `createRegistry({ packages, root? })` — a schema registry that knows packages and
   their dependencies. A reference without a version gets the latest version found in the
   package of the schema it is written in and in its dependencies, then the latest of
@@ -142,7 +143,12 @@ Version 11 and the validator change that came with it remove the last of this ki
   argument, `from`: the schema the reference is written in; a `resolve` of your own may
   ignore it. Also exported: `compareVersions`. With R4 and R5 core and three US Core
   releases in one registry, 198 of the 254 unversioned references of mCODE 4.0.0 get
-  another schema than "the latest" would give. docs/canonical-versions.md.
+  another schema than "the latest" would give. Package names are compared without case
+  (`KBV.Basis` names `kbv.basis`). `fallback: false` makes a reference of a package that
+  its dependencies do not answer "not found" instead of "the latest of everything": on
+  the 20 fixture packages with their own `package.json`, 531 of 17293 unversioned
+  references are answered by that last step, all in packages with a dependency that is
+  not loaded. docs/canonical-versions.md.
 - `FHIRPathEvaluator.evaluate` gets a fourth argument, `FHIRPathNode` — `{ type, path? }`,
   what the value is: `{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`. An engine
   of your own may ignore it. The default engine uses it as the type of its input; an
@@ -202,6 +208,10 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: converter
 
+- The resolvers of `snapshotSchema` and `generateSnapshot` get the definition the
+  reference is written in: `resolve(ref, from)`, `resolver({ canonical, version, from })`.
+  A registry of packages (`createRegistry`) then picks the version for the converter
+  the way it does for the validator. A resolver that ignores it works as before.
 - `mergeFHIRSchema` inherits the additional bindings of the base: a profile that restates
   a binding keeps them, overrides one by stating an entry with the same `key`, and adds
   the others. Before, the profile's binding replaced them. In the six packages this

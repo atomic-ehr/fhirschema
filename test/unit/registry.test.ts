@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { compareVersions, createRegistry, type RegistryPackage, validate } from '../../src/index';
-import { loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import {
+  compareVersions,
+  createRegistry,
+  generateSnapshot,
+  type RegistryPackage,
+  snapshotSchema,
+  validate,
+} from '../../src/index';
+import {
+  loadPackageFixtures,
+  loadRegistryPackage,
+  packageFixturesAvailable,
+  registryPackageAvailable,
+} from '../test-helpers';
 
 // A registry that knows packages. A reference without a version is resolved the way
 // FHIR R6 says: in the package of the schema the reference is written in and in its
@@ -247,6 +259,163 @@ describe('createRegistry: packages', () => {
   });
 });
 
+describe('createRegistry: package names and a closed set of packages', () => {
+  const base1 = profile('Base', 'Thing', { version: '1.0.0' });
+  const base2 = profile('Base', 'Thing', { version: '2.0.0' });
+  const asks = profile('Asks', 'Thing', { base: `${U}Base` });
+
+  it('package names are compared without case (`KBV.Basis` names `kbv.basis`)', () => {
+    const registry = createRegistry({
+      packages: [
+        pkg('kbv.basis#1.0.0', [base1]),
+        pkg('kbv.basis#2.0.0', [base2]),
+        pkg('Asks.IG#1.0.0', [asks], { 'KBV.Basis': '1.0.0' }),
+      ],
+      root: ['asks.ig#1.0.0'],
+    });
+    expect(registry.missing).toEqual([]);
+    expect(registry.resolve(`${U}Base`, asks)).toBe(base1);
+    expect(registry.resolve(`${U}Base`)).toBe(base1);
+    const copy = { ...asks, package_name: 'ASKS.ig', package_version: '1.0.0' } as FHIRSchema;
+    expect(registry.resolve(`${U}Base`, copy)).toBe(base1);
+    expect(() => createRegistry({ packages: [pkg('a.b#1', []), pkg('A.B#1', [])] })).toThrow(
+      'fhirschema registry: package A.B#1 is listed twice',
+    );
+  });
+
+  describe('`fallback: false`', () => {
+    // `asks` depends on a package that is not loaded; `Base` is loaded from elsewhere.
+    const packages = [pkg('base#2.0.0', [base2]), pkg('asks#1.0.0', [asks], { base: '1.0.0' })];
+
+    it('by default the latest of everything answers, and `missing` tells', () => {
+      const registry = createRegistry({ packages });
+      expect(registry.resolve(`${U}Base`, asks)).toBe(base2);
+      expect(registry.missing).toEqual([{ package: 'asks#1.0.0', dependency: 'base#1.0.0' }]);
+    });
+
+    it('off: a reference of a package is answered by its dependencies or not at all', () => {
+      const registry = createRegistry({ packages, fallback: false });
+      expect(registry.resolve(`${U}Base`, asks)).toBeUndefined();
+      expect(registry.resolve(`${U}Base|2.0.0`, asks)).toBeUndefined();
+      // A reference written in data has no package to be closed in.
+      expect(registry.resolve(`${U}Base`)).toBe(base2);
+      // What the package does have is found as before.
+      expect(registry.resolve(`${U}Asks`, asks)).toBe(asks);
+    });
+
+    it('the validator then reports the base as not found', async () => {
+      const Thing = schema('Thing', {
+        elements: { meta: { elements: { profile: { type: 'canonical', array: true } } } },
+      });
+      const registry = createRegistry({
+        packages: [...packages, pkg('core#1.0.0', [Thing])],
+        fallback: false,
+      });
+      const data = { resourceType: 'Thing', meta: { profile: [`${U}Asks`] } };
+      const result = await validate({ resolve: registry.resolve }, [], data, { fhirpath: false });
+      expect(result.issues.map((i) => `${i.code} ${i.expected}`)).toEqual([`fs701 ${U}Base`]);
+    });
+  });
+});
+
+// ─── with the converter ───────────────────────────────────────────────────────
+
+describe('the converter passes the referring definition to the resolver', () => {
+  it('snapshotSchema: `base` is resolved from the schema it is written in', () => {
+    const base1 = profile('Base', 'Thing', { version: '1.0.0', required: ['note'] });
+    const base2 = profile('Base', 'Thing', { version: '2.0.0', required: ['code'] });
+    const leaf = profile('Leaf', 'Thing', { base: `${U}Base` });
+    const registry = createRegistry({
+      packages: [
+        pkg('base#1.0.0', [base1]),
+        pkg('base#2.0.0', [base2]),
+        pkg('leaf#1.0.0', [leaf], { base: '1.0.0' }),
+      ],
+    });
+    expect(snapshotSchema(leaf, { resolve: registry.resolve }).required).toEqual(['note']);
+    // A resolver that takes the url alone still works: it gets the latest here.
+    const byUrl = (ref: string) => registry.resolve(ref);
+    expect(snapshotSchema(leaf, { resolve: byUrl }).required).toEqual(['code']);
+  });
+
+  it('generateSnapshot: `from` is the definition the reference is written in', async () => {
+    const sd = (name: string, more: Partial<StructureDefinition>): StructureDefinition =>
+      ({
+        resourceType: 'StructureDefinition',
+        url: `${U}${name}`,
+        name,
+        kind: 'resource',
+        abstract: false,
+        type: 'Thing',
+        ...more,
+      }) as StructureDefinition;
+    const Thing = sd('Thing', {
+      derivation: 'specialization',
+      differential: {
+        element: [
+          { path: 'Thing' },
+          { path: 'Thing.note', min: 0, max: '1', type: [{ code: 'Note' }] },
+        ],
+      },
+    });
+    const base = (version: string, min: number) =>
+      sd('Base', {
+        version,
+        derivation: 'constraint',
+        baseDefinition: `${U}Thing`,
+        differential: { element: [{ path: 'Thing.note', min }] },
+      });
+    const leaf = sd('Leaf', {
+      derivation: 'constraint',
+      baseDefinition: `${U}Base`,
+      // A child of `note` is constrained, so the type of `note` has to be looked up.
+      differential: {
+        element: [
+          { path: 'Thing.note', short: 'leaf' },
+          { path: 'Thing.note.text', min: 1 },
+        ],
+      },
+    });
+    const Note = {
+      resourceType: 'StructureDefinition',
+      url: 'http://hl7.org/fhir/StructureDefinition/Note',
+      name: 'Note',
+      kind: 'complex-type',
+      abstract: false,
+      type: 'Note',
+      derivation: 'specialization',
+      differential: {
+        element: [
+          { path: 'Note' },
+          { path: 'Note.text', min: 0, max: '1', type: [{ code: 'string' }] },
+        ],
+      },
+    } as StructureDefinition;
+    const asked: string[] = [];
+    const resolver = (input: { canonical: string; from?: StructureDefinition }) => {
+      const what = input.canonical.startsWith(U) ? input.canonical.slice(U.length) : 'type';
+      asked.push(`${what} from ${input.from?.name}`);
+      if (input.canonical === `${U}Thing`) return Thing;
+      if (input.canonical === Note.url) return Note;
+      // Two versions of `Base`: which one depends on who asks.
+      if (input.canonical === `${U}Base`)
+        return input.from?.name === 'Leaf' ? base('1', 1) : base('2', 0);
+      return undefined;
+    };
+    const out = await generateSnapshot(leaf, { resolver });
+    const note = out.snapshot?.element.find((e) => e.path === 'Thing.note');
+    expect(note?.min).toBe(1);
+    expect(asked.filter((line) => !line.startsWith('type'))).toEqual([
+      'Base from Leaf',
+      'Thing from Base',
+    ]);
+    // The type of an element: asked for from the definition the snapshot is made for.
+    expect([...new Set(asked.filter((line) => line.startsWith('type')))]).toEqual([
+      'type from Leaf',
+    ]);
+  });
+});
+
 // ─── with the validator ───────────────────────────────────────────────────────
 
 describe('validate() with a registry of packages', () => {
@@ -396,6 +565,75 @@ describe.skipIf(!REAL.every(packageFixturesAvailable))(
       expect(await required(direct(`${UC}|3.1.0`))).toEqual(['gender']);
       expect(await required(direct(`${UC}|8.0.0`))).toEqual([]);
       expect(await required(direct(UC))).toEqual([]);
+    });
+  },
+);
+
+const WITH_PACKAGE_JSON = [
+  'hl7.fhir.r4.core',
+  'hl7.fhir.r5.core',
+  'hl7.fhir.us.core@3.1.0',
+  'hl7.fhir.us.core@8.0.0',
+  'hl7.fhir.uv.ips@1.1.0',
+];
+describe.skipIf(!WITH_PACKAGE_JSON.every(registryPackageAvailable))(
+  'on real packages with their own package.json',
+  () => {
+    // Read once: the registry knows the package of a schema by the object it was given.
+    let loaded: RegistryPackage[] | undefined;
+    const packages = () => {
+      loaded ??= WITH_PACKAGE_JSON.map(loadRegistryPackage);
+      return loaded;
+    };
+    const registry = () => createRegistry({ packages: packages() });
+    const H = 'http://hl7.org/fhir/StructureDefinition/';
+    const find = (name: string, version: string, url: string) =>
+      packages()
+        .find((p) => p.name === name && p.version === version)
+        ?.schemas.find((s) => s.url === url) as FHIRSchema;
+
+    it('dependencies come from package.json; the ones that are not loaded are listed', () => {
+      const missing = registry().missing.map((m) => `${m.package} → ${m.dependency}`);
+      expect(missing).toContain('hl7.fhir.us.core#8.0.0 → hl7.terminology.r4#6.4.0');
+      expect(missing).toContain('hl7.fhir.uv.ips#1.1.0 → fhir.dicom#2022.4.20221006');
+      expect(missing.filter((line) => line.includes('core#4.0.1'))).toEqual([]);
+    });
+
+    it('a profile of an R4 guide gets the R4 core although R5 is loaded and later', () => {
+      const r = registry();
+      const ips = find(
+        'hl7.fhir.uv.ips',
+        '1.1.0',
+        'http://hl7.org/fhir/uv/ips/StructureDefinition/Patient-uv-ips',
+      );
+      expect(r.resolve('Patient')?.version).toBe('5.0.0');
+      expect(r.resolve('Patient', ips)?.version).toBe('4.0.1');
+      expect(r.resolve(`${H}HumanName`, ips)?.version).toBe('4.0.1');
+    });
+
+    it('the FHIRPath engine gets the same core as the resource: per-1 of R4, not of R5', async () => {
+      // Dates of different precision: R4 `start <= end` cannot be decided (an error, as in
+      // the Java validator); R5 compares `lowBoundary()` / `highBoundary()` and passes.
+      const data = {
+        resourceType: 'Patient',
+        address: [{ period: { start: '2020', end: '2020-05' } }],
+      };
+      const per1 = async (root: string[] | undefined) => {
+        const r = createRegistry({ packages: packages(), ...(root ? { root } : {}) });
+        const result = await validate({ resolve: r.resolve }, [], data);
+        return result.issues.filter((i) => i.rule?.key === 'per-1').map((i) => i.code);
+      };
+      expect(await per1(['hl7.fhir.us.core#3.1.0'])).toEqual(['fs601']);
+      expect(await per1(undefined)).toEqual([]);
+    });
+
+    it('a US Core profile refers to the US Core of its own release', () => {
+      const r = registry();
+      const UC = 'http://hl7.org/fhir/us/core/StructureDefinition/';
+      const old = find('hl7.fhir.us.core', '3.1.0', `${UC}us-core-encounter`);
+      const recent = find('hl7.fhir.us.core', '8.0.0', `${UC}us-core-encounter`);
+      expect(r.resolve(`${UC}us-core-patient`, old)?.version).toBe('3.1.0');
+      expect(r.resolve(`${UC}us-core-patient`, recent)?.version).toBe('8.0.0');
     });
   },
 );

@@ -2489,11 +2489,13 @@ async function checkBindings(
   for (const o of schemaSet) {
     const b = effectiveBinding(ctx, schemaSet, o);
     if (!b?.valueSet || !b.strength) continue;
+    // The manifest (`settings.versions`) may say which version of the value set is meant.
+    const valueSet = pinned(ctx.config.versions, b.valueSet).ref;
     if (b.strength === 'example') continue; // examples never validated
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue; // before the terminology call
     const type = fhirTypeOf(o.el) ?? pickType(schemaSet);
-    const raw = await engine.validateCode(b.valueSet, value, {
+    const raw = await engine.validateCode(valueSet, value, {
       type,
       strength: b.strength,
     });
@@ -2524,7 +2526,7 @@ async function checkBindings(
         path,
         schema: o.source,
         rule,
-        expected: b.valueSet,
+        expected: valueSet,
         got: value,
       });
     } else if (b.strength === 'extensible') {
@@ -2534,7 +2536,7 @@ async function checkBindings(
         path,
         schema: o.source,
         rule,
-        expected: b.valueSet,
+        expected: valueSet,
         got: value,
       });
     } else if (b.strength === 'preferred') {
@@ -2544,7 +2546,7 @@ async function checkBindings(
         path,
         schema: o.source,
         rule,
-        expected: b.valueSet,
+        expected: valueSet,
         got: value,
       });
     }

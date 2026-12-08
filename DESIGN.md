@@ -566,7 +566,8 @@ reference can be switched off: `skip: [{ rule: 'profile', key: '…/p|1.0.0' }]`
 `settings.versions`, a list of `url|version` — and from there on is a pinned
 reference: the version not loaded is the same `fs701`. A type name is pinned
 through `http://hl7.org/fhir/StructureDefinition/<name>`; an extension url is
-pinned too.
+pinned too, and a `binding.valueSet` goes to the terminology engine with that
+version.
 
 A url that is not in the manifest is the registry's to answer. The validator
 passes the schema the reference is written in as the second argument —
@@ -575,7 +576,9 @@ a reference target and `elementReference`; a reference written in data
 (`resourceType`, `meta.profile`) has no `from`. Every node of the SchemaSet
 keeps that schema as `owner`. `createRegistry` uses it for the FHIR R6 rule:
 the latest version in the package of `from` and its dependencies, then the
-latest of everything loaded. A registry that ignores `from` answers as before.
+latest of everything loaded (`fallback: false` turns that last step off for a
+reference of a package). A registry that ignores `from` answers as before. The
+converter passes `from` too (`snapshotSchema`, `generateSnapshot`).
 docs/canonical-versions.md.
 - `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
   `constraint.expression` evaluation.

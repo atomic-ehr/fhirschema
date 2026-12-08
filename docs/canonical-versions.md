@@ -11,6 +11,7 @@ a reference gets.
 - [The manifest: `settings.versions`](#the-manifest-settingsversions)
 - [A registry of packages: `createRegistry`](#a-registry-of-packages-createregistry)
 - [Where the package of a reference comes from](#where-the-package-of-a-reference-comes-from)
+- [The converter](#the-converter)
 - [The latest version](#the-latest-version)
 - [A registry of your own](#a-registry-of-your-own)
 - [Measured](#measured)
@@ -80,6 +81,7 @@ element, an extension url.
 | the pinned version is loaded | that schema |
 | the url is loaded in another version only | the error of rule 1: `fs701`, `expected: 'url\|1.0.0'`, `got: 'url\|2.0.0'` |
 | the url is not loaded at all | as without a manifest (a manifest of an IG lists value sets and code systems too) |
+| `binding.valueSet` without a version | the terminology engine is asked for `url\|version`; the address of the `binding` rule does not change |
 | a type name (`Quantity`) | pinned through `http://hl7.org/fhir/StructureDefinition/Quantity` |
 | one url pinned to two versions, an entry that is not `url\|version` | the configuration throws |
 
@@ -132,6 +134,7 @@ const result = await validate({ resolve: registry.resolve }, [], resource);
 | `packages[].dependencies` | as in the `package.json` of the package: name → version. `4.0.x` is the highest patch version that is loaded |
 | `packages[].schemas` | the FHIRSchemas of the package (`translate(sd)` of each StructureDefinition) |
 | `root` | packages (`name#version`) that references written in **data** are resolved from |
+| `fallback` | `false`: a reference written in a schema of a package is answered by that package and its dependencies or not at all (rule 4 is off for it). Default `true` |
 
 What the registry answers:
 
@@ -153,9 +156,13 @@ More:
 - The same url and version in two packages is a publishing error the registry
   lives with: the package closest by dependencies wins, then the one listed
   first.
+- Package names are compared without case: real packages name a dependency
+  `KBV.Basis` while the package is `kbv.basis`.
 - A dependency that is not loaded is not an error — real packages depend on
-  terminology packages that hold no schemas. Step 4 then answers, which can
-  hide a package you meant to load: read `registry.missing`.
+  terminology packages that hold no schemas. Rule 4 then answers, which can
+  hide a package you meant to load: an R3 guide without its core gets the R5
+  core. Two ways to see it: read `registry.missing`, or pass `fallback: false`
+  — the reference is then not found, and the validator reports it (`fs701`).
 - A package listed twice, or a `root` that is not among the packages, throws.
 
 ## Where the package of a reference comes from
@@ -172,7 +179,20 @@ and `package_version` fields.
 | `resourceType`, `meta.profile` | data | none: `root`, else the latest |
 | `schemas[]`, `additionalProfiles` of `validate()` | the call | none |
 | an extension url | data | none; looked up as written |
-| `binding.valueSet` | a schema | not resolved by the validator: goes to the terminology engine as it is |
+| `binding.valueSet` | a schema | not resolved by the validator: goes to the terminology engine, with the version of the manifest when it names one |
+| a type the FHIRPath engine asks for | an expression | none: `root`, else the latest |
+
+## The converter
+
+The same second argument, so one registry serves both:
+
+| Function | Resolver | Gets |
+|---|---|---|
+| `snapshotSchema(schema, { resolve })` | `resolve(ref, from?)` | `from`: the schema whose `base` is being resolved |
+| `generateSnapshot(sd, { resolver })` | `resolver({ canonical, version, from? })`, `resolver.resolve(canonical, { version, from? })` | `from`: the definition whose `baseDefinition` it is; for the type of an element — the definition the snapshot is generated for |
+
+`createRegistry().resolve` goes into `snapshotSchema` as it is. The manifest
+is a setting of the validator: the converter does not read it.
 
 ## The latest version
 
@@ -216,13 +236,33 @@ an error — the same 98 as with a separate registry per package.
 In the 17 cached packages: `base` 3155 without a version and 6 with one; a
 reference target 11843 and 28; a profile of a type 790 and 0.
 
+**With the packages' own `package.json`** — the 20 packages of the test
+fixtures in one registry, dependencies as published:
+
+| What | Number |
+|---|---|
+| dependencies that are not loaded | 37 — terminology and example packages mostly, 4 named in another case (`KBV.Basis`) |
+| references without a version | 17293 |
+| answered by rule 4, "the latest of everything" | 531 |
+
+The 531 are in packages whose own dependency is not loaded: basisprofil.de
+0.2.40 (196; depends on the R3 core, got the R5 one), the MII medication module
+(208) and colonoscopyreport.no (102), whose core comes through a package that
+is not loaded. With `fallback: false` these are "not found".
+
+**Published manifests.** hl7.fhir.uv.crmi 1.0.0 and hl7.fhir.us.cqfmeasures
+5.0.0 ship four: each is a `Library` with a contained `Parameters`, and each
+holds `system-version` only (15, 15, 2 and 1 entries) — code systems, nothing
+for the validator to pin. No published manifest with
+`default-canonical-version` was found to run against.
+
 ## Not done
 
 | What | Why |
 |---|---|
-| A version for `binding.valueSet` from the manifest | changes what the terminology engine is asked; to be measured first. `versionsFromParameters` already reads `default-valueset-version` |
 | Version wildcards (`\|7.0.x`) | none in the 17 packages |
 | `status` ("approved for production use") | not in the schema |
 | The extension `version-resolution-method` (`package` / `manifest` / `latest`) | not in the 17 packages |
 | `force-canonical-version` | overrides what an author pinned |
-| The same rule in the converter (`generateSnapshot`, `snapshotSchema`) | their resolvers take no `from` |
+| `from` for the FHIRPath engine | it asks for a type by name while it evaluates; it gets `root`, else the latest |
+| A CRMI manifest as a whole (`Library` + contained `Parameters`) | pass the contained `Parameters` to `versionsFromParameters` |

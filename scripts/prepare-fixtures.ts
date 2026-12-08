@@ -137,6 +137,20 @@ async function extractPackage(pkg: Pkg, dest: string): Promise<void> {
   }
 }
 
+// The package's own `package.json` (name, version, dependencies) is kept next to the
+// schemas: a registry of packages is built from it (docs/canonical-versions.md).
+async function ensurePackageJson(pkg: Pkg, out: string): Promise<void> {
+  const file = join(out, 'package.json');
+  if (existsSync(file)) return;
+  try {
+    const tar = Bun.spawnSync(['tar', 'xzOf', await tarballFor(pkg), 'package/package.json']);
+    if (tar.exitCode === 0) writeFileSync(file, new TextDecoder().decode(tar.stdout));
+  } catch {
+    // The tarball is gone (a local one from fhir-test-cases) and the schemas are up to
+    // date: tests that need the package.json are skipped.
+  }
+}
+
 function translatePackage(srcDir: string, outDir: string): { written: number; skipped: number } {
   mkdirSync(outDir, { recursive: true });
   let written = 0;
@@ -198,6 +212,7 @@ async function main(): Promise<void> {
     const found = readVersion(out);
 
     if (!force && found === CONVERTER_VERSION) {
+      await ensurePackageJson(pkg, out);
       fresh++;
       continue;
     }
@@ -224,6 +239,7 @@ async function main(): Promise<void> {
     // without one and it is rebuilt next time.
     rmSync(out, { recursive: true, force: true });
     const { written, skipped } = translatePackage(srcDir, out);
+    await ensurePackageJson(pkg, out);
     writeVersion(out);
     rebuilt++;
     console.log(

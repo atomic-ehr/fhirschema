@@ -25,6 +25,14 @@ export interface RegistryOptions {
    * without `root` such a reference means the latest version that is loaded.
    */
   root?: string[];
+  /**
+   * `false`: a reference written in a schema of a package is resolved in that package
+   * and its dependencies ONLY — nothing found there is "not found", not "the latest of
+   * everything". For a set of packages that is meant to be complete: a dependency that
+   * was not loaded then shows as an error instead of being answered by another version.
+   * Default `true` (FHIR: "the application can then look through any other resources").
+   */
+  fallback?: boolean;
 }
 
 export interface Registry {
@@ -47,12 +55,21 @@ function fail(message: string): never {
   throw new Error(`fhirschema registry: ${message}`);
 }
 
+// Package names are compared without case: real packages name their dependencies as
+// `KBV.Basis` while the package itself is `kbv.basis`.
+const packageKey = (name: string, version: string): string => `${name.toLowerCase()}#${version}`;
+const keyOfId = (id: string): string => {
+  const hash = id.lastIndexOf('#');
+  return hash < 0 ? id.toLowerCase() : packageKey(id.slice(0, hash), id.slice(hash + 1));
+};
+
 export function createRegistry(options: RegistryOptions): Registry {
   const packages = new Map<string, Pkg>();
   options.packages.forEach((def, index) => {
     const id = `${def.name}#${def.version}`;
-    if (packages.has(id)) fail(`package ${id} is listed twice`);
-    packages.set(id, { id, index, def, deps: [] });
+    const key = packageKey(def.name, def.version);
+    if (packages.has(key)) fail(`package ${id} is listed twice`);
+    packages.set(key, { id, index, def, deps: [] });
   });
 
   const missing: Registry['missing'] = [];
@@ -78,7 +95,7 @@ export function createRegistry(options: RegistryOptions): Registry {
   }
 
   const roots = (options.root ?? []).map(
-    (id) => packages.get(id) ?? fail(`root package ${id} is not among the packages`),
+    (id) => packages.get(keyOfId(id)) ?? fail(`root package ${id} is not among the packages`),
   );
   const rootScope = roots.length > 0 ? scopeOf(roots) : undefined;
   const scopes = new Map<Pkg, Scope>();
@@ -96,7 +113,7 @@ export function createRegistry(options: RegistryOptions): Registry {
   const packageOf = (schema: FHIRSchema): Pkg | undefined =>
     packageOfSchema.get(schema) ??
     (schema.package_name && schema.package_version
-      ? packages.get(`${schema.package_name}#${schema.package_version}`)
+      ? packages.get(packageKey(schema.package_name, schema.package_version))
       : undefined);
 
   const answers = new Map<Scope | undefined, Map<string, FHIRSchema | undefined>>();
@@ -126,6 +143,9 @@ export function createRegistry(options: RegistryOptions): Registry {
     if (pool.length === 0) return undefined;
     // The package of the reference and its dependencies first, then everything loaded.
     const inScope = scope ? pool.filter((e) => scope.has(e.pkg)) : [];
+    if (inScope.length === 0 && scope && scope !== rootScope && options.fallback === false) {
+      return undefined;
+    }
     return latest(inScope.length > 0 ? inScope : pool, scope)[0]?.schema;
   }
 
@@ -152,12 +172,13 @@ function keysOf(schema: FHIRSchema): string[] {
 
 // `6.0.x`: the highest patch version that is loaded (R6 packages.html).
 function findPackage(packages: Map<string, Pkg>, name: string, version: string): Pkg | undefined {
-  const exact = packages.get(`${name}#${version}`);
+  const exact = packages.get(packageKey(name, version));
   if (exact || !/\.[x*]$/.test(version)) return exact;
   const prefix = version.slice(0, -1);
+  const lower = name.toLowerCase();
   let best: Pkg | undefined;
   for (const pkg of packages.values()) {
-    if (pkg.def.name !== name || !pkg.def.version.startsWith(prefix)) continue;
+    if (pkg.def.name.toLowerCase() !== lower || !pkg.def.version.startsWith(prefix)) continue;
     if (!best || compareVersions(pkg.def.version, best.def.version) > 0) best = pkg;
   }
   return best;

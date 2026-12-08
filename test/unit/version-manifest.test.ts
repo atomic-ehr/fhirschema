@@ -209,6 +209,73 @@ describe('settings.versions: the other places a schema is looked up', () => {
   });
 });
 
+describe('settings.versions: binding.valueSet', () => {
+  const VS = 'http://example.org/ValueSet/colors';
+  const Bound = schema('Bound', {
+    elements: {
+      resourceType: { type: 'code' },
+      color: { type: 'code', binding: { strength: 'required', valueSet: VS } },
+      shade: { type: 'code', binding: { strength: 'required', valueSet: `${VS}|0.9` } },
+    },
+  });
+  const check = async (versions: string[] | undefined) => {
+    const asked: string[] = [];
+    const terminology = {
+      validateCode: (valueSet: string) => {
+        asked.push(valueSet);
+        return 'not-in' as const;
+      },
+    };
+    const result = await validate(
+      { resolve: byUrl(Bound), ...(versions ? { settings: { versions } } : {}) },
+      [],
+      { resourceType: 'Bound', color: 'red', shade: 'dark' },
+      { fhirpath: false, terminology },
+    );
+    return {
+      asked,
+      expected: result.issues.map((i) => `${i.path.join('.')} ${String(i.expected)}`),
+    };
+  };
+
+  it('the terminology engine is asked for the version the manifest names', async () => {
+    expect(await check(undefined)).toEqual({
+      asked: [VS, `${VS}|0.9`],
+      expected: [`color ${VS}`, `shade ${VS}|0.9`],
+    });
+    // The binding that states its own version keeps it.
+    expect(await check([`${VS}|1.0.0`])).toEqual({
+      asked: [`${VS}|1.0.0`, `${VS}|0.9`],
+      expected: [`color ${VS}|1.0.0`, `shade ${VS}|0.9`],
+    });
+  });
+
+  it('the address of the rule does not change: the binding is skipped as before', async () => {
+    const asked: string[] = [];
+    const result = await validate(
+      {
+        resolve: byUrl(Bound),
+        settings: {
+          versions: [`${VS}|1.0.0`],
+          skip: [{ rule: 'binding', schema: `${U}Bound`, path: 'color' }],
+        },
+      },
+      [],
+      { resourceType: 'Bound', color: 'red' },
+      {
+        fhirpath: false,
+        terminology: {
+          validateCode: (valueSet: string) => {
+            asked.push(valueSet);
+            return 'not-in' as const;
+          },
+        },
+      },
+    );
+    expect({ asked, issues: result.issues.length }).toEqual({ asked: [], issues: 0 });
+  });
+});
+
 describe('settings.versions: errors in the configuration', () => {
   const resolve = byUrl(Thing, Extension);
   const error = async (versions: unknown) => {

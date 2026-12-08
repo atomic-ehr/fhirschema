@@ -14,6 +14,12 @@ export interface ResolveInput {
   canonical: string;
   version?: string;
   resourceType?: string;
+  /**
+   * The definition the reference is written in: the one whose `baseDefinition` this is,
+   * or — for the type of an element — the definition the snapshot is generated for. A
+   * resolver that holds several versions picks by its package (docs/canonical-versions.md).
+   */
+  from?: StructureDefinition;
 }
 
 export interface ResolverObject {
@@ -22,6 +28,7 @@ export interface ResolverObject {
     options?: {
       version?: string;
       resourceType?: string;
+      from?: StructureDefinition;
     },
   ) => MaybePromise<unknown>;
 }
@@ -88,6 +95,7 @@ function isStructureDefinition(resource: unknown): resource is StructureDefiniti
 async function lookupByCanonical(
   resolver: StructureDefinitionResolver,
   canonicalWithVersion: string,
+  from?: StructureDefinition,
 ): Promise<StructureDefinition | undefined> {
   const { canonical, version } = splitCanonicalVersion(canonicalWithVersion);
 
@@ -97,6 +105,7 @@ async function lookupByCanonical(
       canonical,
       version,
       resourceType: 'StructureDefinition',
+      from,
     })) as unknown;
 
     if (isStructureDefinition(asInput) || asInput === undefined) {
@@ -113,6 +122,7 @@ async function lookupByCanonical(
     const resolved = await resolver.resolve(canonical, {
       version,
       resourceType: 'StructureDefinition',
+      from,
     });
     return isStructureDefinition(resolved) ? resolved : undefined;
   }
@@ -128,8 +138,9 @@ async function lookupByCanonical(
 async function resolveByCanonical(
   resolver: StructureDefinitionResolver,
   canonicalWithVersion: string,
+  from?: StructureDefinition,
 ): Promise<StructureDefinition | undefined> {
-  const found = await lookupByCanonical(resolver, canonicalWithVersion);
+  const found = await lookupByCanonical(resolver, canonicalWithVersion, from);
   const { version } = splitCanonicalVersion(canonicalWithVersion);
   if (found && version && found.version && found.version !== version) {
     throw new Error(
@@ -206,7 +217,7 @@ async function buildBaseDefinitionChain(
       break;
     }
 
-    const next = await resolveByCanonical(resolver, baseCanonical);
+    const next = await resolveByCanonical(resolver, baseCanonical, current);
     if (!next) {
       throw new Error(`Unable to resolve baseDefinition: ${baseCanonical}`);
     }
@@ -229,7 +240,7 @@ async function buildResolvedBaseChain(
 
   for (const sd of baseChain) {
     for (const canonical of getImplementedCanonicals(sd)) {
-      const implemented = await resolveByCanonical(resolver, canonical);
+      const implemented = await resolveByCanonical(resolver, canonical, sd);
       if (!implemented) {
         throw new Error(`Unable to resolve implemented profile: ${canonical}`);
       }
@@ -272,12 +283,13 @@ async function buildTypeElementTemplates(
   resolver: StructureDefinitionResolver,
   maxDepth: number,
   cache: Map<string, StructureDefinitionElement[]>,
+  from?: StructureDefinition,
 ): Promise<StructureDefinitionElement[]> {
   const cached = cache.get(typeCode);
   if (cached) return cached;
 
   const typeCanonical = `http://hl7.org/fhir/StructureDefinition/${typeCode}`;
-  const typeDefinition = await resolveByCanonical(resolver, typeCanonical);
+  const typeDefinition = await resolveByCanonical(resolver, typeCanonical, from);
   if (!typeDefinition) {
     cache.set(typeCode, []);
     return [];
@@ -331,6 +343,7 @@ async function expandInheritedTypeElements(
   resolver: StructureDefinitionResolver,
   maxDepth: number,
   preserveSource = false,
+  from?: StructureDefinition,
 ): Promise<StructureDefinitionElement[]> {
   // Rows are identified by their slice-aware id (`component:systolic.code`), never by
   // path: the same path occurs once per slice. `ids` stays parallel to `result`.
@@ -478,6 +491,7 @@ async function expandInheritedTypeElements(
         resolver,
         maxDepth,
         templatesCache,
+        from,
       );
       for (const template of templates) {
         const templatePath = template.path;
@@ -802,7 +816,7 @@ export async function generateSnapshot(
   );
   const chainMerged = mergeFHIRSchemaChain(schemas, { materializeSlices: true });
   const merged = await mergeTypesIntoReachedElements(chainMerged, maxDepth, (typeCode) =>
-    typeAsSchema(typeCode, options, maxDepth, typeSchemas),
+    typeAsSchema(typeCode, options, maxDepth, typeSchemas, structureDefinition),
   );
   const asStructureDefinition = toStructureDefinition(merged, {
     status: structureDefinition.status,
@@ -823,6 +837,7 @@ export async function generateSnapshot(
     options.resolver,
     maxDepth,
     options.mode === 'all',
+    structureDefinition,
   );
   const styledElements = normalizeChoicePathsToXStyle(expandedElements);
   const chainDifferentialElements = chain.flatMap((sd) => sd.differential?.element || []);
@@ -849,12 +864,14 @@ async function typeAsSchema(
   options: SnapshotGenerationOptions,
   maxDepth: number,
   cache: Map<string, FHIRSchemaElement | undefined>,
+  from: StructureDefinition,
 ): Promise<FHIRSchemaElement | undefined> {
   if (cache.has(typeCode)) return cache.get(typeCode);
   cache.set(typeCode, undefined);
   const definition = await resolveByCanonical(
     options.resolver,
     `http://hl7.org/fhir/StructureDefinition/${typeCode}`,
+    from,
   );
   if (!definition) return undefined;
   const chain = await buildBaseDefinitionChain(definition, options.resolver, maxDepth);
