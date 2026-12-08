@@ -937,7 +937,8 @@ async function walk(
     }
     // With the `format` rule skipped only the JSON type is checked.
     const formatOff = ruleOff(ctx, addressOf('format', self));
-    const check = formatOff ? checkPrimitiveJsonType(type, value) : checkPrimitive(type, value);
+    const format = type === 'string' && isResourceId(resolvedSchemas) ? 'id' : type;
+    const check = formatOff ? checkPrimitiveJsonType(type, value) : checkPrimitive(format, value);
     if (!check.ok && check.code) {
       addIssue(ctx, {
         code: check.code,
@@ -1557,6 +1558,16 @@ async function validateShadowPayload(
 // next to it (`Extension.url`: `uri`), or the obvious one. docs/system-types.md.
 function fhirTypeOf(el: FHIRSchemaElement): string | undefined {
   return isSystemType(el.type) ? fhirTypeOfSystemValue(el.type, el.fhirType) : el.type;
+}
+
+const RESOURCE = 'http://hl7.org/fhir/StructureDefinition/Resource';
+
+// `Resource.id` is an id in every FHIR version. R4 alone writes it as a string (the
+// fhir-type extension of its definition says `string`), while its text gives the rule of
+// an id: "up to 64 characters long … ASCII letters, numerals, '-' and '.'". R4B and later
+// state `id`, and so does the schema (docs/system-types.md).
+function isResourceId(schemaSet: SchemaNode[]): boolean {
+  return schemaSet.some((o) => o.declared === RESOURCE && o.at === 'id');
 }
 
 function pickType(schemaSet: SchemaNode[]): string | undefined {

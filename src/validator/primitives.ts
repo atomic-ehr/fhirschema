@@ -53,6 +53,25 @@ function isValidDateComponent(literal: string): boolean {
 const INT64_MIN = -9223372036854775808n;
 const INT64_MAX = 9223372036854775807n;
 
+const WHITESPACE = /\s/;
+
+// The example of `Identifier.system` in the R4 core definitions is a sentence, not a uri.
+// It is inherited into the snapshot of every profile that has an Identifier, so those
+// would all fail; the reference validator lets this one string through, and so do we.
+const R4_URI_EXAMPLE =
+  'http://www.acme.com/identifiers/patient or urn:ietf:rfc:3986 if the Identifier.value itself is a full uri';
+const hasWhitespace = (value: string): boolean =>
+  WHITESPACE.test(value) && value !== R4_URI_EXAMPLE;
+
+// RFC 4648 base64: whole groups of four characters, `=` only as the last one or two.
+// Whitespace inside the value is passed over: R4 allows it (line-folded payloads), R5
+// says a writer does not produce it and a reader ignores it.
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+function isBase64(value: string): boolean {
+  const packed = value.replace(/\s+/g, '');
+  return packed.length > 0 && BASE64.test(packed);
+}
+
 function ok(): PrimitiveCheck {
   return { ok: true };
 }
@@ -115,31 +134,29 @@ export function checkPrimitive(type: string, value: unknown): PrimitiveCheck {
       if (value.length === 0) return fail(FS.INVALID_MARKDOWN, 'non-empty');
       return ok();
 
+    // uri, url, canonical: the regex of every FHIR version is `\S*` — no whitespace.
     case 'uri':
       if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'uri');
       if (value.length === 0) return fail(FS.INVALID_URI, 'non-empty');
+      if (hasWhitespace(value)) return fail(FS.INVALID_URI, 'no whitespace');
       return ok();
 
     case 'url':
       if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'url');
       if (value.length === 0) return fail(FS.INVALID_URL, 'non-empty');
+      if (hasWhitespace(value)) return fail(FS.INVALID_URL, 'no whitespace');
       return ok();
 
     case 'canonical':
       if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'canonical');
       if (value.length === 0) return fail(FS.INVALID_CANONICAL, 'non-empty');
+      if (hasWhitespace(value)) return fail(FS.INVALID_CANONICAL, 'no whitespace');
       return ok();
 
     case 'base64Binary':
       if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'base64Binary');
       if (value.length === 0) return fail(FS.INVALID_BASE64, 'non-empty');
-      // Accept only base64 alphabet (RFC 4648) plus optional internal
-      // whitespace (FHIR allows it for line-folded payloads). Padding
-      // length isn't validated — Java reference validator accepts
-      // unpadded fragments and we follow.
-      if (!/^[A-Za-z0-9+/=\s]+$/.test(value))
-        return fail(FS.INVALID_BASE64, 'base64 alphabet');
-      return ok();
+      return isBase64(value) ? ok() : fail(FS.INVALID_BASE64, 'base64');
 
     case 'xhtml':
       if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'xhtml');

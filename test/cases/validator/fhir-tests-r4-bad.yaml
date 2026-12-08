@@ -134,9 +134,10 @@ tests:
       name: Test
   issues:
   - code: fs110
-  skip: true
-  _skipReason: 'R4 translator gap: Resource.id typed `string` (typeCode extension not lifted); R5 normalized — equivalent R5 cases work. (DESIGN
-    §15 → "R4 Resource.id typing")'
+    path:
+    - contained
+    - 0
+    - id
 - desc: fhir-tests/comments-4
   schemas: []
   data:
@@ -300,8 +301,6 @@ tests:
         - 0
         - valueAttachment
         - data
-  skip: true
-  _skipReason: 'FINDING: Java reports "not valid base64: incorrect ending byte" (error); we accept padding in the middle of the value and return no issue.'
 - desc: 'fhir-tests/base64-ws-bad-length: base64 that is not a whole number of quads → fs104'
   schemas: []
   data:
@@ -321,8 +320,6 @@ tests:
         - 0
         - valueAttachment
         - data
-  skip: true
-  _skipReason: 'FINDING: Java reports "not a valid Base64 value" (error); once whitespace is removed the length is not a multiple of 4, we return no issue.'
 - desc: 'fhir-tests/patient-id-bad-1 / R4: Patient.id with "_" → fs110'
   schemas: []
   data:
@@ -332,10 +329,6 @@ tests:
     - code: fs110
       path:
         - id
-  skip: true
-  _skipReason: >-
-    R4 translator gap: Resource.id typed `string` (typeCode extension not lifted), so the id regex is not applied; the R5 twin in fhir-tests-misc.yaml
-    passes. We return no issue. (DESIGN §15 → "R4 Resource.id typing")
 - desc: 'fhir-tests/patient-id-bad-3 / R4: Patient.id longer than 64 chars → fs110'
   schemas: []
   data:
@@ -345,8 +338,6 @@ tests:
     - code: fs110
       path:
         - id
-  skip: true
-  _skipReason: Same R4 Resource.id typing gap as patient-id-bad-1 / R4; we return no issue. (DESIGN §15 → "R4 Resource.id typing")
 - desc: 'fhir-tests/patient-hs-1: given has 1 item, _given has 2 (index 1 is null in both) → fs402'
   schemas: []
   data:
@@ -556,3 +547,22 @@ tests:
   _skipReason: >-
     FINDING: Java reports "Extensions are not allowed on Resource.id" (error) at Patient.id; we accept `_id.extension` and return no issue. There is
     no dedicated fsNNN code — fs401 (invalid-primitive-extension) is the nearest one.
+- desc: 'fhir-tests/contained-resource-bad-id-ignore: 65-char id of a contained resource → fs110 (Java is run with validateContains=IGNORE and reports nothing; we have no such option)'
+  schemas: []
+  data:
+    resourceType: Condition
+    subject:
+      reference: http://some.random.reference.that.doesnt.matter.com/yeah
+    contained:
+      - resourceType: Practitioner
+        id: '12345678901234567890123456789012345678901234567890123456789012345'
+        name:
+          - family: Person
+            given:
+              - Patricia
+  issues:
+    - code: fs110
+      path:
+        - contained
+        - 0
+        - id

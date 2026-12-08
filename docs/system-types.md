@@ -129,7 +129,7 @@ obvious one otherwise.
 
 | data | R4 | R5, R6 |
 | --- | --- | --- |
-| `Patient.id = "bad id!"` | valid — R4 says `string` | `fs110` — they say `id` |
+| `Patient.id = "bad id!"` | `fs110` — R4 says `string`, but `Resource.id` is checked as an id in every version (DESIGN.md §15) | `fs110` — they say `id` |
 | `Patient.id = 5` | `fs101` | `fs101` |
 | `extension.url = ""` | `fs120` | `fs120` |
 

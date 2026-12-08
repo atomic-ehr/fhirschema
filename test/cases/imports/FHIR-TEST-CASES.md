@@ -72,10 +72,9 @@ versions covered:
 
 ### Not imported — translator gap
 
-- `resource-invalid-id-3`: R4 SD has `Resource.id.type = string` (with
-  a typeCode extension carrying the actual `id` constraint that our
-  translator doesn't lift). R5 normalized this and the equivalent
-  R5 case works. Translator follow-up.
+- `resource-invalid-id-3`: R4 SD has `Resource.id.type = string`. Imported
+  since (r4-bad): the validator checks `Resource.id` as an id in every
+  version (DESIGN §15).
 
 ### Skipped — by design
 
@@ -219,10 +218,10 @@ differently — the note says how.
 | base64-ws-wrong-size | general | R4 | ⛔ N/A | — | — | Attachment.size vs decoded data length — no fsNNN code, not implemented |
 | base64-ws-wrong-hash | general | R4 | ⛔ N/A | — | — | Attachment.hash vs SHA-1 of data — no fsNNN code, not implemented |
 | base64-ws-bad-char | general | R4 | ✅ | r4-bad | fs104 | illegal character inside line-wrapped base64 → fs104 |
-| base64-ws-bad-padding | general | R4 | ⏸ skip | r4-bad | fs104 | FINDING: Java reports "not valid base64: incorrect ending byte" (error); we accept padding in the middle of the value and return no issue. |
-| base64-ws-bad-length | general | R4 | ⏸ skip | r4-bad | fs104 | FINDING: Java reports "not a valid Base64 value" (error); once whitespace is removed the length is not a multiple of 4, we return no issue. |
-| patient-id-bad-1 / R4 | general | R4 | ⏸ skip | r4-bad | fs110 | R4 translator gap: Resource.id typed `string` (typeCode extension not lifted), so the id regex is not applied; the R5 twin in fhir-tests-misc.yaml passes. We return no issue. (DESIGN §15 → "R4 Resource.id typing") |
-| patient-id-bad-3 / R4 | general | R4 | ⏸ skip | r4-bad | fs110 | Same R4 Resource.id typing gap as patient-id-bad-1 / R4; we return no issue. (DESIGN §15 → "R4 Resource.id typing") |
+| base64-ws-bad-padding | general | R4 | ✅ | r4-bad | fs104 | padding (==) in the middle of line-wrapped base64 → fs104 |
+| base64-ws-bad-length | general | R4 | ✅ | r4-bad | fs104 | base64 that is not a whole number of quads → fs104 |
+| patient-id-bad-1 / R4 | general | R4 | ✅ | r4-bad | fs110 | Patient.id with "_" → fs110 (R4 `Resource.id` is checked as an id, DESIGN §15) |
+| patient-id-bad-3 / R4 | general | R4 | ✅ | r4-bad | fs110 | Patient.id longer than 64 chars → fs110 |
 | patient-id-bad-2 / R4 | general | R4 | ➖ duplicate | — | — | same check as patient-id-bad-1 / R4 (invalid character in id) |
 | ai8 | general | R4 | ➖ duplicate | — | — | 3 of 6 Java errors are the fs301 ×3 already asserted by ai7; the other 3 are snapshot-generation errors with no fsNNN code |
 | pat-ms-3.0.0 | general | R4 | ⛔ N/A | — | — | checks CodeSystem version handling — terminology server |
@@ -253,7 +252,7 @@ differently — the note says how.
 | patient-id-bad-1 / R5 | general | R5 | ✅ (earlier) | — | — | already imported as `patient-id-bad-1` in fhir-tests-misc.yaml (the manifest renamed it) |
 | patient-id-bad-3 / R5 | general | R5 | ✅ (earlier) | — | — | already imported as `patient-id-bad-3` in fhir-tests-misc.yaml |
 | patient-id-bad-2 / R5 | general | R5 | ✅ (earlier) | — | — | already imported as `patient-id-bad-2` in fhir-tests-misc.yaml |
-| patient-ig-ig | general | R5 | ⏸ skip | r5-bad | fs105 | FINDING: Java reports "The canonical URL cannot end in '\|'" (error) at ImplementationGuide.dependsOn[0]; we accept the canonical and return no error. |
+| patient-ig-ig | general | R5 | ⏸ skip | r5-bad | fs105 | FINDING: Java reports "The canonical URL cannot end in '\|'" (error) at ImplementationGuide.dependsOn[0] — a rule of its ImplementationGuide validator, not of the canonical type (regex `\S*`); we have no resource-specific rules. |
 | dr-bad-att-hash | general | R5 | ⛔ N/A | — | — | Attachment.size / hash checks — no fsNNN code, not implemented |
 | issue-2771-cm-valueset-first | general | R5 | ✅ | fhirpath-r5 | fs601(cmd-6) | dependsOn with both valueSet and valueString → cmd-6 |
 | issue-2771-cm-valuestring-first | general | R5 | ➖ duplicate | — | — | same data as issue-2771-cm-valueset-first with JSON keys swapped |
@@ -268,7 +267,7 @@ differently — the note says how.
 | hakan-se-nofetch | references | R4 | ✅ | fhirpath-r4 | fs301 + fs108 + fs601(ref-1) | local reference (#id) with no contained resource → ref-1, plus fs301 medication[x] and fs108 authoredOn |
 | hakan-se-2 | references | R4 | ✅ | fhirpath-r4 | fs301 + fs108 | contained Practitioner referenced as #id; exactly fs301 medication[x] + fs108 authoredOn (dom-3 evaluates on the default engine) |
 | target-ref-profile-empty | references | R4 | ⛔ N/A | — | — | `fetcher: standalone` (network) + 8 unknown-extension errors |
-| contained-resource-bad-id | references | R4 | ⏸ skip | fhirpath-r4 | fs110 + fs601(dom-3) | R4 Resource.id typing gap: the 65-char contained id is not rejected, we only emit fs601 dom-3 at []. (DESIGN §15 → "R4 Resource.id typing") |
+| contained-resource-bad-id | references | R4 | ✅ | fhirpath-r4 | fs110 + fs601(dom-3) | 65-char id of a contained resource that nobody references |
 | bundle-conditional-reference-bad | references | R5 | ⛔ N/A | — | — | conditional-reference query syntax — no fsNNN code, not implemented |
 | contained-canonical | references | R5 | ➖ duplicate | — | — | only Java error is "extension could not be found so is not allowed here" — same divergence as pat-dob-ext (fs1101 is a warning for us) |
 | patient-duplicate-contained | references | R5 | ⛔ N/A | — | — | duplicate / missing id on contained resources — no fsNNN code, not implemented |
@@ -308,17 +307,19 @@ Validator answers differently from the Java outcome:
   (`json-empty-primitive-array-ext`, `-ext-only`); `given`/`_given` of
   different length is not reported, fs402 is never emitted (`patient-hs-1`).
 - **base64**: padding in the middle and a length that is not a multiple of 4
-  are accepted (`base64-ws-bad-padding`, `base64-ws-bad-length`).
+  were accepted (`base64-ws-bad-padding`, `base64-ws-bad-length`) — fixed, both
+  are fs104 now.
 - **Extension URL with `|version`** is not reported (`versioned-extension`);
   **extensions on `Resource.id`** are accepted (`patient-id-extensions`).
-- **Canonical ending in `|`** is accepted (`patient-ig-ig`).
+- **Canonical ending in `|`** is accepted (`patient-ig-ig`): Java's rule is about
+  `ImplementationGuide.dependsOn`, not about the type.
 - **Decimal lexical limits** are not checked on parsed numbers (`obs-decimal`).
 - **Empty `fullUrl`** is reported twice, fs120 + fs1003 (`bundle-bad-empty`).
 - **Unknown extension** is an error for Java, fs1101 warning for us
   (`pat-dob-ext`) — by design, DESIGN §13.
 
 Known gaps hit again: R4 `Resource.id` typing (`patient-id-bad-1/3 / R4`,
-`contained-resource-bad-id`), `fhir_comments` (`list-extension2`), terminology
+`contained-resource-bad-id` — closed since), `fhir_comments` (`list-extension2`), terminology
 not wired (`synthea`).
 
 ## Blocked by feature gaps

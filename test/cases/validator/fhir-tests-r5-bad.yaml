@@ -72,8 +72,9 @@ tests:
     - code: fs105
   skip: true
   _skipReason: >-
-    FINDING: Java reports "The canonical URL cannot end in '|'" (error) at ImplementationGuide.dependsOn[0]; we accept the canonical and return no
-    error.
+    FINDING: Java reports "The canonical URL cannot end in '|'" (error) at ImplementationGuide.dependsOn[0]. That is a rule of its
+    ImplementationGuide validator (dependsOn.uri against dependsOn.version), not of the canonical type: the regex of canonical is `\S*`. We have no
+    resource-specific rules and return no error.
 - desc: 'fhir-tests/bundle-bad-empty: Bundle.entry.fullUrl = "" → fs120 (Java: "value cannot be empty" + ele-1, one problem)'
   schemas: []
   data:

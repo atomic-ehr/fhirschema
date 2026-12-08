@@ -19,6 +19,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| `base64Binary` | any mix of the base64 alphabet, `=` and whitespace passed | RFC 4648: whole groups of four, `=` only as the last one or two characters; whitespace inside the value is still passed over. Otherwise `fs104` | fix the data, or `skip: [{ rule: 'format' }]` |
+| `uri`, `url`, `canonical` | only "not empty" | no whitespace (the regex of every FHIR version is `\S*`): `fs120` / `fs121` / `fs105` | fix the data |
+| `Resource.id` in R4 | a string: `bad_id`, 65 characters passed (R4 writes the type as `string`) | checked as an id in every version: `fs110` | fix the data, or skip `{ rule: 'format', schema: '…/StructureDefinition/Resource', path: 'id' }` |
 | `ctx.settings` is checked | an unknown key, an unknown rule type, a schema that does not resolve were ignored | `validate()` throws `fhirschema validator config: …` | fix the entry; the message names it (`skip[0]: schema not found: …`) |
 | a schema reached by two routes (as the type and through `meta.profile` → `base`) | its rules ran once per route: the same issue twice | its rules run once: one issue, with every route in `issue.schemaPaths` | do not rely on the number of issues; count distinct `rule` + `path` |
 | `ele-1`, `ext-1` | never evaluated (hard-coded) | skipped by `DEFAULT_CONFIG.skip`. A `skip` list of your own **replaces** the default, so they start running | write `skip: [...DEFAULT_CONFIG.skip, ...yours]` |

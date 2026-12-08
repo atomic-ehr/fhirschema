@@ -1042,12 +1042,12 @@ JSON string
   │   └── markdown              (same as string)
   ├── code                      (no leading/trailing whitespace; single-space separators)
   ├── id                        ([A-Za-z0-9-.]{1,64})
-  ├── uri                       (RFC 3986)
-  │   ├── url                   (absolute)
-  │   ├── canonical             (uri + optional |version)
+  ├── uri                       (non-empty, no whitespace: the regex of FHIR is \S*)
+  │   ├── url                   (same)
+  │   ├── canonical             (same; `|version` and `#fragment` are not parsed here)
   │   ├── oid                   (urn:oid:...)
   │   └── uuid                  (urn:uuid:...)
-  ├── base64Binary
+  ├── base64Binary              (RFC 4648: groups of four, `=` only at the end; whitespace passed over)
   ├── date                      (yyyy / yyyy-mm / yyyy-mm-dd)
   ├── dateTime                  (date + optional time + optional tz)
   ├── instant                   (full dateTime + required tz)
@@ -1862,17 +1862,17 @@ priority order:
 
 - **R4 `Resource.id` typing.** In R4 SDs, `Resource.id` is declared with
   `code: "http://hl7.org/fhirpath/System.String"` and
-  `extension.valueUrl: "string"` — the typeCode extension says `"string"`,
-  not `"id"`. The translator correctly extracts what the SD encodes, so
-  R4 ids validate as plain strings (no `fs110` on underscore, length>64,
-  slash, etc.). The R4 spec **text** mandates id-pattern conformance, but
-  this isn't reflected in the SD; R4B and later state `id` (in the schema:
-  `type: 'System.String', fhirType: 'id'` — docs/system-types.md).
-  To match Java reference-validator behaviour on R4 ids, the translator
-  would need a version-aware shim: when `fhirVersion` is 4.x AND the
-  element path is `Resource.id`, set `fhirType` to `id`. Affected:
-  upstream `resource-invalid-id-3` (R4-only), `patient-id-bad-*` R4
-  variants — currently `skip: true`.
+  `extension.valueUrl: "string"` — the fhir-type extension says `"string"`,
+  not `"id"`; R4B and later state `id` (in the schema:
+  `type: 'System.String', fhirType: 'id'` — docs/system-types.md). The
+  translator keeps what the SD says. The **validator** checks the value as
+  an id all the same: the R4 text gives the rule of an id ("up to 64
+  characters long … ASCII letters, numerals, '-' and '.'"), and the
+  reference validator reports `Invalid Resource id`. The node is recognised
+  by where it is written — schema `…/StructureDefinition/Resource`, path
+  `id` — so `Element.id` and every other string are untouched. Cases:
+  `patient-id-bad-1/3 / R4`, `resource-invalid-id-3`,
+  `contained-resource-bad-id`.
 
 - **Extension-only primitive with required binding.** A primitive field
   with `binding.strength: required` cannot be satisfied by `_field`

@@ -103,8 +103,6 @@ tests:
     - code: fs601
       path: []
       expected: dom-3
-  skip: true
-  _skipReason: 'R4 Resource.id typing gap: the 65-char contained id is not rejected, we only emit fs601 dom-3 at []. (DESIGN §15 → "R4 Resource.id typing")'
 - desc: 'fhir-tests/sd-xml-namespace: logical-model StructureDefinition with xml-namespace extensions is valid'
   schemas: []
   data:

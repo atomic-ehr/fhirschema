@@ -910,20 +910,6 @@ tests:
     total: 1
     type: searchset
   valid: true
-- desc: fhir-tests/contained-resource-bad-id-ignore
-  schemas: []
-  data:
-    resourceType: Condition
-    subject:
-      reference: http://some.random.reference.that.doesnt.matter.com/yeah
-    contained:
-    - resourceType: Practitioner
-      id: '12345678901234567890123456789012345678901234567890123456789012345'
-      name:
-      - family: Person
-        given:
-        - Patricia
-  valid: true
 - desc: fhir-tests/bundle-profiles
   schemas: []
   data:
