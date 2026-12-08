@@ -8,7 +8,7 @@ Six packages: `hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 `davinci-hrex` 1.1.0, `davinci-cdex` 2.1.0. How each number is counted, and the history of
 every cause: [converter-status.md](converter-status.md).
 
-Now: `8b92dd7`. Was: `a77d7fb`.
+Now: `567f695`. Was: `8b92dd7`.
 
 Status: **open** — to be fixed; **by design** — the format does not carry it on purpose;
 **decided** — a deliberate difference from the published result; **notation** — the same
@@ -22,15 +22,15 @@ thing written another way; **fixed** — gone since the previous run.
 | source rows | 9588 | 9588 |  |
 | roundtrip: source rows lost | 86 | 86 |  |
 | roundtrip: rows the source does not have | 106 | 106 |  |
-| roundtrip: definitions with the same rows and no difference in validator fields | 533 | 551 | +18 |
-| roundtrip: differences in validator fields | 899 | 749 | −150 |
+| roundtrip: definitions with the same rows and no difference in validator fields | 551 | 551 |  |
+| roundtrip: differences in validator fields | 749 | 749 |  |
 | roundtrip: differences in documentation fields, mode `all` | 1806 | 1806 |  |
 | roundtrip: definitions identical in every field, mode `all` | 0 | 0 |  |
 | snapshot: shipped rows | 23120 | 23120 |  |
 | snapshot: shipped rows we do not generate | 50 | 50 |  |
 | snapshot: generated rows the shipped one does not have | 45 | 45 |  |
 | snapshot: definitions with the same rows in the same order | 817 | 817 |  |
-| snapshot: differences in validator fields | 23363 | 23088 | −275 |
+| snapshot: differences in validator fields | 23088 | 23087 | −1 |
 | snapshot: differences in other fields, mode `all` | 6815 | 6815 |  |
 
 ## SD → schema → SD: rows lost or added
@@ -58,14 +58,13 @@ thing written another way; **fixed** — gone since the previous run.
 | R-F19 | slicing: `description` dropped, empty `slicing: {}` added, type slicing lost | 32 | 32 |  | open |  |
 | R-F17 | `type` lost | 19 | 19 |  | open |  |
 | R-F22 | `patternUri` added on an extension slice row (from `match.url`) | 19 | 19 |  | open |  |
-| R-F15 | `type.extension` / `aggregation` / `_targetProfile` dropped | 158 | 11 | −147 | open | left: `hierarchy`, `aggregation`, `profile-element`; type-entries.md |
+| R-F15 | `type.extension` / `aggregation` / `_targetProfile` dropped | 11 | 11 |  | open | left: `hierarchy`, `aggregation`, `profile-element`; type-entries.md |
 | R-F3 | reverse adds a `min` the source did not state (`..N` -> `0..N`) | 10 | 10 |  | open |  |
 | R-F21 | `mustSupport: true` lost | 10 | 10 |  | open |  |
 | R-F6 | required array loses `min` (`1..` / `2..` -> `0..*`) | 8 | 8 |  | open |  |
 | R-F20 | `mustSupport: false` / `isModifier: false` dropped | 4 | 4 |  | open |  |
 | R-F14 | `type.profile` dropped (non-Extension types) | 3 | 3 |  | open |  |
 | R-F23 | `short` lost on a non-root row | 3 | 3 |  | open |  |
-| R-F13 | `type.targetProfile` moved off the `value[x]` row | 3 | 0 | −3 | fixed | |
 
 ## SD → schema → SD: documentation fields, mode `all`
 
@@ -116,7 +115,7 @@ thing written another way; **fixed** — gone since the previous run.
 | S-F7 | FHIRPath `System.*` type code replaced by the FHIR type | 176 | 176 |  | decided | what is left differs in the packages themselves; system-types.md |
 | S-F14 | `contentReference` written as `#X.y` instead of the absolute form | 170 | 170 |  | notation | the same reference, local form |
 | S-F5 | `binding.description` / binding extensions dropped | 162 | 162 |  | open | what is left is mostly an `isCommonBinding` the shipped row does not have; §16 |
-| S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 375 | 100 | −275 | open | left: a `type.profile` added, `hierarchy`, a mark the shipped row repeats; type-entries.md |
+| S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 100 | 99 | −1 | open | left: a `type.profile` added, `hierarchy`, a mark the shipped row repeats; type-entries.md |
 | S-F13 | `mustSupport` absent | 80 | 80 |  | open |  |
 | S-F4 | other cardinality difference | 36 | 36 |  | open |  |
 | S-F6 | binding absent | 27 | 27 |  | open |  |

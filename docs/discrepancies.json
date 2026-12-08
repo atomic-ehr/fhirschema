@@ -1,5 +1,5 @@
 {
- "commit": "8b92dd7",
+ "commit": "567f695",
  "rows": {
   "R-E1": 6,
   "R-E2": 5,
@@ -51,7 +51,7 @@
   "S-F5": 162,
   "S-F6": 27,
   "S-F7": 176,
-  "S-F8": 100,
+  "S-F8": 99,
   "S-F9": 3,
   "S-F10": 1036,
   "S-F11": 693,
@@ -81,7 +81,7 @@
   "total: snapshot: shipped rows we do not generate": 50,
   "total: snapshot: generated rows the shipped one does not have": 45,
   "total: snapshot: definitions with the same rows in the same order": 817,
-  "total: snapshot: differences in validator fields": 23088,
+  "total: snapshot: differences in validator fields": 23087,
   "total: snapshot: differences in other fields, mode `all`": 6815
  },
  "labels": {
