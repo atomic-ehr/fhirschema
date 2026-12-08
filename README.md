@@ -73,6 +73,8 @@ const withSnapshot = await generateSnapshot(profileSD, {
 `resolver` is a map by canonical url, an object with `resolve(canonical)`, or a function
 called with `{ canonical, version, resourceType }`. Every definition of the base chain
 must resolve (otherwise it throws); a data type that does not resolve is left unexpanded.
+A `baseDefinition` that pins a version (`url|7.0.0`) resolves only to that version: with
+another version in the resolver it throws.
 
 Pipeline and parity against official IG snapshots: `docs/snapshoting.md`.
 
@@ -104,10 +106,11 @@ itself (`{ type: 'dateTime' }`). The terminology and reference-resolver hooks
 may answer with a Promise.
 
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
-a `base`). `resolve` is asked for it as written; a registry keyed by url alone
-is then asked for the url, and its schema is used when it is that version (or
-states none). Another version is "not found" (`fs701`), never a silent
-substitute.
+a `base`, in a reference target). `resolve` is asked for it as written; a
+registry keyed by url alone is then asked for the url, and its schema is used
+when it is that version (or states none). A pinned version that is not loaded
+is an error everywhere — `fs701` (`fs1006` for a reference target), with or
+without `strict` — and another version is never used in its place.
 
 Which rules run is configurable. Every issue carries the address of the rule it
 broke (`issue.rule`), and the same address goes into `ctx.settings.skip` to

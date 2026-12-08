@@ -65,13 +65,11 @@ function round(value: number): number {
 }
 
 function splitVersionTokens(version: string): Array<number | string> {
-  return version
-    .split(/[.-]/g)
-    .map((part) => {
-      const numeric = Number(part);
-      if (!Number.isNaN(numeric) && /^\d+$/.test(part)) return numeric;
-      return part.toLowerCase();
-    });
+  return version.split(/[.-]/g).map((part) => {
+    const numeric = Number(part);
+    if (!Number.isNaN(numeric) && /^\d+$/.test(part)) return numeric;
+    return part.toLowerCase();
+  });
 }
 
 function compareVersions(a: string, b: string): number {
@@ -156,7 +154,10 @@ async function discoverLatestCorePackages(): Promise<PackageRef[]> {
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-async function compareSnapshots(target: PackageRef, dependencies: PackageRef[] = []): Promise<CompareTotals> {
+async function compareSnapshots(
+  target: PackageRef,
+  dependencies: PackageRef[] = [],
+): Promise<CompareTotals> {
   const allRefs = [target, ...dependencies];
   const paths = await Promise.all(allRefs.map((ref) => ensurePackage(ref)));
   const packageResources = await Promise.all(paths.map((p) => loadNdjsonGz(p)));
@@ -179,18 +180,17 @@ async function compareSnapshots(target: PackageRef, dependencies: PackageRef[] =
   let precisionSum = 0;
   let recallSum = 0;
 
-  const comparable = targetSds.filter((sd) => sd.snapshot?.element && sd.snapshot.element.length > 0);
+  const comparable = targetSds.filter(
+    (sd) => sd.snapshot?.element && sd.snapshot.element.length > 0,
+  );
 
   for (const sd of comparable) {
     try {
       const generatedSd = await generateSnapshot(sd, {
         resolver: {
-          resolve: async (canonical, options) => {
-            const direct = resolver.get(canonical);
-            if (direct) return direct;
-            if (options?.version) return resolver.get(`${canonical}|${options.version}`);
-            return undefined;
-          },
+          resolve: async (canonical, options) =>
+            (options?.version ? resolver.get(`${canonical}|${options.version}`) : undefined) ??
+            resolver.get(canonical),
         },
       });
 
@@ -244,13 +244,10 @@ describe('IG snapshot parity against package snapshots (cached from get-ig)', ()
   });
 
   it('US Core differential-based snapshot parity', async () => {
-    const totals = await compareSnapshots(
-      { id: 'hl7.fhir.us.core', version: '8.0.0-ballot' },
-      [
-        { id: 'hl7.fhir.r4.core', version: '4.0.1' },
-        { id: 'hl7.fhir.uv.sdc', version: '3.0.0' },
-      ],
-    );
+    const totals = await compareSnapshots({ id: 'hl7.fhir.us.core', version: '8.0.0-ballot' }, [
+      { id: 'hl7.fhir.r4.core', version: '4.0.1' },
+      { id: 'hl7.fhir.uv.sdc', version: '3.0.0' },
+    ]);
 
     expect(totals.generated + totals.failed).toBe(totals.profiles);
     expect(totals.failed).toBe(0);
@@ -262,15 +259,12 @@ describe('IG snapshot parity against package snapshots (cached from get-ig)', ()
   });
 
   it('DaVinci HRex differential-based compatibility run', async () => {
-    const totals = await compareSnapshots(
-      { id: 'hl7.fhir.us.davinci-hrex', version: '1.1.0' },
-      [
-        { id: 'hl7.fhir.r4.core', version: '4.0.1' },
-        { id: 'hl7.fhir.us.core', version: '8.0.0-ballot' },
-        { id: 'hl7.fhir.uv.sdc', version: '3.0.0' },
-        { id: 'hl7.fhir.r5.core', version: '5.0.0' },
-      ],
-    );
+    const totals = await compareSnapshots({ id: 'hl7.fhir.us.davinci-hrex', version: '1.1.0' }, [
+      { id: 'hl7.fhir.r4.core', version: '4.0.1' },
+      { id: 'hl7.fhir.us.core', version: '8.0.0-ballot' },
+      { id: 'hl7.fhir.uv.sdc', version: '3.0.0' },
+      { id: 'hl7.fhir.r5.core', version: '5.0.0' },
+    ]);
 
     expect(totals.generated + totals.failed).toBe(totals.profiles);
     expect(totals.failed).toBe(0);
@@ -281,16 +275,15 @@ describe('IG snapshot parity against package snapshots (cached from get-ig)', ()
   });
 
   it('DaVinci CDex differential-based compatibility run', async () => {
-    const totals = await compareSnapshots(
-      { id: 'hl7.fhir.us.davinci-cdex', version: '2.1.0' },
-      [
-        { id: 'hl7.fhir.r4.core', version: '4.0.1' },
-        { id: 'hl7.fhir.us.core', version: '8.0.0-ballot' },
-        { id: 'hl7.fhir.us.davinci-hrex', version: '1.1.0' },
-        { id: 'hl7.fhir.uv.sdc', version: '3.0.0' },
-        { id: 'hl7.fhir.r5.core', version: '5.0.0' },
-      ],
-    );
+    const totals = await compareSnapshots({ id: 'hl7.fhir.us.davinci-cdex', version: '2.1.0' }, [
+      { id: 'hl7.fhir.r4.core', version: '4.0.1' },
+      { id: 'hl7.fhir.us.core', version: '8.0.0-ballot' },
+      // CDex pins `us-core-questionnaireresponse|7.0.0` as a base.
+      { id: 'hl7.fhir.us.core', version: '7.0.0' },
+      { id: 'hl7.fhir.us.davinci-hrex', version: '1.1.0' },
+      { id: 'hl7.fhir.uv.sdc', version: '3.0.0' },
+      { id: 'hl7.fhir.r5.core', version: '5.0.0' },
+    ]);
 
     expect(totals.generated + totals.failed).toBe(totals.profiles);
     expect(totals.failed).toBe(0);
@@ -311,7 +304,12 @@ describe('IG snapshot parity against package snapshots (cached from get-ig)', ()
       }
     > = {
       'hl7.fhir.r4.core': { minGenerated: 640, maxFailed: 10, minPrecision: 0.99, minRecall: 0.98 },
-      'hl7.fhir.r4b.core': { minGenerated: 640, maxFailed: 10, minPrecision: 0.99, minRecall: 0.98 },
+      'hl7.fhir.r4b.core': {
+        minGenerated: 640,
+        maxFailed: 10,
+        minPrecision: 0.99,
+        minRecall: 0.98,
+      },
       'hl7.fhir.r5.core': { minGenerated: 280, maxFailed: 30, minPrecision: 0.96, minRecall: 0.94 },
       'hl7.fhir.r6.core': { minGenerated: 220, maxFailed: 30, minPrecision: 0.95, minRecall: 0.93 },
     };

@@ -527,6 +527,8 @@ interface ValidateOptions {
   `resourceType` and no schemas passed means nothing was checked.
 - `strict: true` — both emit `fs701` profile-not-found. Use in pipelines
   that demand declared profiles to be loaded.
+- A `meta.profile` entry that pins a version while another version is loaded
+  is `fs701` in both modes (below).
 - An unresolved `base` of a schema that *is* in the set emits `fs701` in both
   modes.
 
@@ -535,20 +537,30 @@ in `profiles` of an element, in `additionalProfiles`. Every lookup of a schema
 goes through one rule, whatever `ctx.resolve` is keyed by:
 
 1. `ctx.resolve` is asked for the reference as written. A registry that keeps
-   several versions answers exactly, and its answer is taken as it is.
-2. Otherwise it is asked for the url. Its schema is taken when its `version` is
-   the one asked for, or when it states none.
-3. A schema of another version is not the one that was asked for: not found.
-   `fs701` then carries what is loaded in `got`
-   (`expected: '…/p|1.0.0'`, `got: '…/p|2.0.0'`).
+   several versions answers exactly.
+2. Otherwise it is asked for the url.
+3. The schema is taken when its `version` is the one pinned, or when it states
+   none. A schema of another version is not the one that was asked for —
+   whoever answered with it — and is never used in its place.
+
+**A pinned version that is not loaded is an error everywhere**, with or without
+`strict`:
+
+| where the version is pinned | result |
+|---|---|
+| `meta.profile`, `additionalProfiles`, `base`, `profiles` of an element | `fs701` error; `got` names the loaded version (`expected: '…/p\|1.0.0'`, `got: '…/p\|2.0.0'`) |
+| a reference target (`refers`, §5.10) | the target is not found: `fs1006` when the list cannot be judged without it |
+| the converter: `baseDefinition` in `generateSnapshot`, `base` in `resolveFHIRSchemaChain` / `snapshotSchema` | throws, naming the version the resolver has |
+
+A url that is not loaded in any version is treated as before: a profile from
+`meta.profile` is reported only with `strict`, a profile of an element type is
+a warning.
 
 An empty version (`url|`) pins nothing. Without a version the registry decides.
-The address of the rule keeps the reference as written:
-`{ rule: 'profile', key: '…/p|1.0.0' }`.
+The address of the rule keeps the reference as written, so one pinned
+reference can be switched off: `skip: [{ rule: 'profile', key: '…/p|1.0.0' }]`.
 
-Two places do not follow the rule. `Extension.url` is a uri, not a canonical:
-it is looked up as written. A reference target (§5.10) is read for its type
-only, so any loaded version answers.
+`Extension.url` is a uri, not a canonical: it is looked up as written.
 - `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`
@@ -698,7 +710,8 @@ walkObject(obj, overlays, path):
   own rules still run once.
 - A profile that does not resolve is `fs701` — a **warning**, an error with
   `strict`. The node is validated by its type either way. A profile pinned to
-  a version that is not the loaded one does not resolve (§5.1).
+  a version while another version is loaded is an **error** in both modes
+  (§5.1).
 - Several profiles mean "at least one of them". That needs a trial validation
   per candidate, which the walk does not do (§15): none is applied, and each is
   listed in `result.notChecked` as `{ rule: 'profile', key }`.
@@ -922,8 +935,8 @@ Medication/1  fs1001 twice — the rule of the base and the rule of the profile
 a resource definition (`…/Patient`) or of a profile (`…/us-core-patient`). The
 validator resolves it with `ctx.resolve` and takes `type` of the schema — both
 allow `Patient`. A canonical with a version (`…/us-core-practitioner|7.0.0`) is
-looked up like any other (§5.1); when that version is not loaded, any loaded
-version answers — a profile keeps its type from version to version. A target of type `Resource` or
+looked up like any other (§5.1): when that version is not loaded the target is
+not found, and another loaded version does not answer for it. A target of type `Resource` or
 `DomainResource` (the definition itself, or a profile on it) allows any resource.
 
 | the type in the reference | result |
@@ -1503,7 +1516,7 @@ fs504.
 
 | Code  | Name              | Description |
 |-------|-------------------|-------------|
-| fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it |
+| fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it and the issue is an error in every mode |
 | fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
 
 ### fs8xx — Choice types

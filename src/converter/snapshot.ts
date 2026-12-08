@@ -85,7 +85,7 @@ function isStructureDefinition(resource: unknown): resource is StructureDefiniti
   );
 }
 
-async function resolveByCanonical(
+async function lookupByCanonical(
   resolver: StructureDefinitionResolver,
   canonicalWithVersion: string,
 ): Promise<StructureDefinition | undefined> {
@@ -121,6 +121,22 @@ async function resolveByCanonical(
   const mapResolver = resolver as Record<string, StructureDefinition>;
   const direct = mapResolver[canonicalWithVersion] || mapResolver[canonical];
   return direct;
+}
+
+// A canonical may pin a version (`url|version`). Whatever form the resolver has, a
+// definition of another version is never used in its place.
+async function resolveByCanonical(
+  resolver: StructureDefinitionResolver,
+  canonicalWithVersion: string,
+): Promise<StructureDefinition | undefined> {
+  const found = await lookupByCanonical(resolver, canonicalWithVersion);
+  const { version } = splitCanonicalVersion(canonicalWithVersion);
+  if (found && version && found.version && found.version !== version) {
+    throw new Error(
+      `Unable to resolve ${canonicalWithVersion}: the resolver has version ${found.version}`,
+    );
+  }
+  return found;
 }
 
 function ensureDifferential(sd: StructureDefinition): StructureDefinition {

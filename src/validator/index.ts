@@ -574,30 +574,41 @@ function splitCanonical(ref: string): { url: string; version?: string } {
   return version ? { url: ref.slice(0, bar), version } : { url: ref.slice(0, bar) };
 }
 
-// The registry is asked for the reference as written first: one that keeps several
-// versions of a schema answers exactly, and its answer is taken as it is. A registry
-// keyed by url alone knows nothing of `url|version`; it is then asked for the url, and
-// its schema is taken when it is the version asked for, or states none. Another
-// version is not the schema that was asked for: not found.
+// What the registry has for a reference: asked for it as written first (a registry that
+// keeps several versions answers exactly), then for the url alone (a registry keyed by
+// url knows nothing of `url|version`).
+function lookup(
+  resolve: (ref: SchemaRef) => FHIRSchema | undefined,
+  ref: SchemaRef,
+): FHIRSchema | undefined {
+  const asWritten = resolve(ref);
+  if (asWritten || typeof ref !== 'string') return asWritten;
+  const { url } = splitCanonical(ref);
+  return url === ref ? undefined : resolve(url);
+}
+
+// A pinned version is the version of the schema, or the schema states none. A schema
+// of another version is not the one that was asked for, whoever answered with it: it
+// is never used in its place.
 function versionAware(
   resolve: (ref: SchemaRef) => FHIRSchema | undefined,
 ): (ref: SchemaRef) => FHIRSchema | undefined {
   return (ref) => {
-    const asWritten = resolve(ref);
-    if (asWritten || typeof ref !== 'string') return asWritten;
-    const { url, version } = splitCanonical(ref);
-    if (url === ref) return undefined;
-    const byUrl = resolve(url);
-    if (!byUrl || version === undefined) return byUrl;
-    return byUrl.version === undefined || byUrl.version === version ? byUrl : undefined;
+    const found = lookup(resolve, ref);
+    if (!found || typeof ref !== 'string') return found;
+    const { version } = splitCanonical(ref);
+    return version === undefined || found.version === undefined || found.version === version
+      ? found
+      : undefined;
   };
 }
 
 // What to say about a schema that was not found: the reference, and — when the
-// registry has the url in another version — that version.
+// registry has the url in another version — that version. `got` set means "the pinned
+// version is not loaded": an error wherever it happens, `strict` or not.
 function notFound(ctx: Ctx, ref: string): { expected: string; got?: string } {
   const { url, version } = splitCanonical(ref);
-  const other = version === undefined ? undefined : ctx.asWritten(url)?.version;
+  const other = version === undefined ? undefined : lookup(ctx.asWritten, ref)?.version;
   return other === undefined ? { expected: ref } : { expected: ref, got: `${url}|${other}` };
 }
 
@@ -663,13 +674,14 @@ function addResolvedProfile(
     addSchemas(ctx, resolved, resolved.url, out, via);
     return;
   }
-  if (!missing.reportMissing) return;
+  const what = notFound(ctx, ref);
+  if (!missing.reportMissing && what.got === undefined) return;
   addIssue(ctx, {
     code: FS.PROFILE_NOT_FOUND,
     path: missing.path,
     schema: missing.schema,
     rule: { rule: 'profile', key: ref },
-    ...notFound(ctx, ref),
+    ...what,
   });
 }
 
@@ -1441,13 +1453,14 @@ function addTypeProfiles(
       // part of the schemas, not a fault of the data: a warning unless `strict`.
       const rule: RuleAddress = { rule: 'profile', key: canonical };
       ruleNodes.set(rule, [o]);
+      const what = notFound(ctx, canonical);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
-        severity: ctx.opts.strict === true ? 'error' : 'warning',
+        severity: ctx.opts.strict === true || what.got !== undefined ? 'error' : 'warning',
         path,
         schema: o.source,
         rule,
-        ...notFound(ctx, canonical),
+        ...what,
       });
       continue;
     }
@@ -2364,11 +2377,10 @@ function checkTargetList(
   });
 }
 
-// A target may name a version of the profile (`…/us-core-practitioner|7.0.0`). Only the
-// type of the target is read, and a profile keeps its type from version to version: any
-// version that is loaded answers.
+// A target may name a version of the profile (`…/us-core-practitioner|7.0.0`). A version
+// that is not loaded is a target whose schema is not found, like any other.
 function targetSchema(ctx: Ctx, canonical: string): FHIRSchema | undefined {
-  return ctx.resolve(canonical) ?? ctx.asWritten(splitCanonical(canonical).url);
+  return ctx.resolve(canonical);
 }
 
 const REF_TYPE_RX = /(?:^|\/)([A-Z][A-Za-z]+)\/[^/]+(?:\/_history\/.+)?$/;

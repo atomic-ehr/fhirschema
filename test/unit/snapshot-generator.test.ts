@@ -229,6 +229,36 @@ describe('Snapshot generation via FHIRSchema merge', () => {
     expect(paths).toContain('Patient.active');
   });
 
+  it('a pinned version of baseDefinition must be the version of the definition', async () => {
+    const base = {
+      ...createSD({
+        url: 'http://example.org/fhir/StructureDefinition/BasePatient',
+        name: 'BasePatient',
+        type: 'Patient',
+        elements: [{ path: 'Patient.id', type: [{ code: 'id' }] }],
+      }),
+      version: '2.0.0',
+    };
+    const derived = (version: string) =>
+      createSD({
+        url: 'http://example.org/fhir/StructureDefinition/DerivedPatient',
+        name: 'DerivedPatient',
+        type: 'Patient',
+        baseDefinition: `${base.url}|${version}`,
+        derivation: 'constraint',
+        elements: [{ path: 'Patient.active', type: [{ code: 'boolean' }] }],
+      });
+    const message = `Unable to resolve ${base.url}|1.0.0: the resolver has version 2.0.0`;
+
+    // Every form of resolver: a map by url, a function, an object with `resolve`.
+    const resolvers = [{ [base.url]: base }, async () => base, { resolve: async () => base }];
+    for (const resolver of resolvers) {
+      const ok = await generateSnapshot(derived('2.0.0'), { resolver });
+      expect((ok.snapshot?.element || []).map((e) => e.path)).toContain('Patient.id');
+      await expect(generateSnapshot(derived('1.0.0'), { resolver })).rejects.toThrow(message);
+    }
+  });
+
   it('uses differential as source of truth even if snapshot has extra rows', async () => {
     const base = createSD({
       url: 'http://example.org/fhir/StructureDefinition/BaseObservation',
@@ -429,7 +459,12 @@ describe('Snapshot generation via FHIRSchema merge', () => {
       baseDefinition: domain.url,
       derivation: 'specialization',
       elements: [
-        { path: 'DeviceDefinition.property', min: 0, max: '*', type: [{ code: 'BackboneElement' }] },
+        {
+          path: 'DeviceDefinition.property',
+          min: 0,
+          max: '*',
+          type: [{ code: 'BackboneElement' }],
+        },
         // a child defines the backbone's structure → the node is "reached into",
         // so its inherited BackboneElement children (id/extension/modifierExtension)
         // are materialized structurally (no input snapshot needed).

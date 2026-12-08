@@ -269,6 +269,19 @@ export interface SnapshotSchemaContext {
   maxDepth?: number;
 }
 
+// `base` may pin a version (`url|version`). The resolver is asked for it as written, then
+// for the url. A schema of another version is never used in its place.
+function resolvePinned(context: SnapshotSchemaContext, ref: string): FHIRSchema | undefined {
+  const bar = ref.indexOf('|');
+  const url = bar < 0 ? ref : ref.slice(0, bar);
+  const version = bar < 0 ? '' : ref.slice(bar + 1);
+  const found = context.resolve(ref) ?? (url === ref ? undefined : context.resolve(url));
+  if (found && version && found.version !== undefined && found.version !== version) {
+    throw new Error(`Unable to resolve base: ${ref} (the resolver has version ${found.version})`);
+  }
+  return found;
+}
+
 // The `base` chain of a schema, root first, the schema itself last.
 export function resolveFHIRSchemaChain(
   schema: FHIRSchema,
@@ -284,7 +297,7 @@ export function resolveFHIRSchemaChain(
         `Base chain depth exceeded maxDepth=${maxDepth} while resolving ${schema.url}`,
       );
     }
-    const next = context.resolve(current.base) ?? context.resolve(current.base.split('|')[0]);
+    const next = resolvePinned(context, current.base);
     if (!next) throw new Error(`Unable to resolve base: ${current.base}`);
     if (visited.has(next.url)) throw new Error(`Circular base chain detected at ${next.url}`);
     visited.add(next.url);

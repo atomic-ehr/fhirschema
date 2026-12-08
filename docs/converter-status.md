@@ -45,7 +45,7 @@ about 11 seconds together (0.8 s + 2.0 s + 8.2 s on the machine they were run on
 | hl7.fhir.us.core 6.1.0 | r4.core, uv.sdc 3.0.0 |
 | hl7.fhir.us.mcode 4.0.0 | r4.core, us.core 6.1.0, uv.genomics-reporting 2.0.0, uv.extensions.r4 5.2.0 |
 | hl7.fhir.us.davinci-hrex 1.1.0 | r4.core, us.core 8.0.0-ballot, uv.sdc 3.0.0, r5.core 5.0.0 |
-| hl7.fhir.us.davinci-cdex 2.1.0 | r4.core, us.core 8.0.0-ballot, davinci-hrex, uv.sdc, r5.core |
+| hl7.fhir.us.davinci-cdex 2.1.0 | r4.core, us.core 8.0.0-ballot, us.core 7.0.0 (a base is pinned to it), davinci-hrex, uv.sdc, r5.core |
 
 Checked that the cache is the published content: for `hl7.fhir.r4.core#4.0.1` in
 `~/.fhir/packages`, 655 of 658 StructureDefinition files have an identical

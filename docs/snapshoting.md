@@ -76,7 +76,8 @@ beyond that (docs/converter-status.md §4 and §8 say how often each one changes
 and why it is still there):
 
 1. **`buildResolvedBaseChain`** — walk `baseDefinition` from leaf to root. Returns
-   base→leaf order. A link with a base and no differential rows constrains nothing and
+   base→leaf order. A `baseDefinition` that pins a version (`url|7.0.0`) resolves only to
+   that version: when the resolver has another one, the walk throws instead of using it. A link with a base and no differential rows constrains nothing and
    counts as an empty differential; a link with neither throws (`ensureDifferential`).
    An SD that is itself an interface (`structuredefinition-interface`) also gets the
    chain of the interface it names in `structuredefinition-implements` (R5

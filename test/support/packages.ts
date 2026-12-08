@@ -16,6 +16,8 @@ const R5: PackageRef = { id: 'hl7.fhir.r5.core', version: '5.0.0' };
 const SDC: PackageRef = { id: 'hl7.fhir.uv.sdc', version: '3.0.0' };
 const US_CORE_8: PackageRef = { id: 'hl7.fhir.us.core', version: '8.0.0-ballot' };
 const US_CORE_6: PackageRef = { id: 'hl7.fhir.us.core', version: '6.1.0' };
+// CDex pins `us-core-questionnaireresponse|7.0.0` as a base: that version has to be loaded.
+const US_CORE_7: PackageRef = { id: 'hl7.fhir.us.core', version: '7.0.0' };
 const GENOMICS: PackageRef = { id: 'hl7.fhir.uv.genomics-reporting', version: '2.0.0' };
 const EXTENSIONS_R4: PackageRef = { id: 'hl7.fhir.uv.extensions.r4', version: '5.2.0' };
 const MCODE: PackageRef = { id: 'hl7.fhir.us.mcode', version: '4.0.0' };
@@ -29,7 +31,7 @@ export const TARGETS: Array<{ target: PackageRef; deps: PackageRef[] }> = [
   { target: US_CORE_6, deps: [R4, SDC] },
   { target: MCODE, deps: [R4, US_CORE_6, GENOMICS, EXTENSIONS_R4] },
   { target: HREX, deps: [R4, US_CORE_8, SDC, R5] },
-  { target: CDEX, deps: [R4, US_CORE_8, HREX, SDC, R5] },
+  { target: CDEX, deps: [R4, US_CORE_8, US_CORE_7, HREX, SDC, R5] },
 ];
 
 export const refName = (ref: PackageRef): string => `${ref.id}@${ref.version}`;

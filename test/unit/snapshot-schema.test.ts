@@ -252,6 +252,19 @@ describe('resolveFHIRSchemaChain', () => {
     ]);
   });
 
+  it('a pinned version of `base` must be the version of the schema', () => {
+    const v2 = schema('Thing', { version: '2.0.0' });
+    const ok = schema('Pinned', { base: `${BASE}|2.0.0` });
+    expect(resolveFHIRSchemaChain(ok, context(v2)).map((s) => s.name)).toEqual(['Thing', 'Pinned']);
+
+    // Another version is never used in its place — also when the resolver hands it out
+    // for the pinned reference itself.
+    const pinned = schema('Pinned', { base: `${BASE}|1.0.0` });
+    const message = `Unable to resolve base: ${BASE}|1.0.0 (the resolver has version 2.0.0)`;
+    expect(() => resolveFHIRSchemaChain(pinned, context(v2))).toThrow(message);
+    expect(() => resolveFHIRSchemaChain(pinned, { resolve: () => v2 })).toThrow(message);
+  });
+
   it('throws when a base cannot be resolved', () => {
     expect(() => resolveFHIRSchemaChain(leaf, context(thing))).toThrow('Unable to resolve base');
   });
