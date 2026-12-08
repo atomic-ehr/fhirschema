@@ -43,6 +43,7 @@ export const FS = {
   STRING_TOO_LONG: 'fs210',
   VALUE_BELOW_MINIMUM: 'fs211',
   VALUE_ABOVE_MAXIMUM: 'fs212',
+  UNEXPECTED_NULL: 'fs213',
 
   // fs3xx — cardinality
   REQUIRED: 'fs301',
@@ -51,7 +52,7 @@ export const FS = {
 
   // fs4xx — primitive extensions
   INVALID_PRIMITIVE_EXTENSION: 'fs401',
-  MISALIGNED_ARRAYS: 'fs402',
+  EMPTY_PRIMITIVE_ELEMENT: 'fs402',
   EXTENSION_ON_SYSTEM_VALUE: 'fs403',
 
   // fs5xx — terminology bindings

@@ -811,7 +811,7 @@ function collectChain(
 async function walk(
   ctx: Ctx,
   schemaSet: SchemaNode[],
-  value: unknown,
+  input: unknown,
   path: (string | number)[],
 ): Promise<void> {
   if (schemaSet.length === 0) return;
@@ -827,6 +827,43 @@ async function walk(
 
   const declaredArray = resolvedSchemas.some((o) => o.el.array === true);
   const self = typeNode(resolvedSchemas);
+
+  // An element of a primitive type comes as a pair: the value and the `_field` half
+  // (DESIGN.md §7). The `_field` half is walked here, the value below, like any value.
+  const pair = input instanceof PrimitivePair ? input : undefined;
+  const value = pair ? (pair.hasValue ? pair.value : undefined) : input;
+  if (pair) {
+    const rule = addressOf('primitive-extension', self);
+    if (pair.hasShadow) await walkShadow(ctx, pair, rule);
+    if (!pair.hasValue) {
+      if (pair.hasShadow) {
+        checkExtensionOnly(ctx, resolvedSchemas, path);
+      } else {
+        // `null` on both sides (or one array shorter than the other, and `null` here):
+        // an element with nothing in it.
+        addIssue(ctx, {
+          code: FS.EMPTY_PRIMITIVE_ELEMENT,
+          path,
+          rule,
+          expected: 'a value or an extension',
+          got: 'null',
+        });
+      }
+      return;
+    }
+    if (value === null) {
+      // `"birthDate": null`: `null` is only a placeholder inside the two arrays of a
+      // repeating primitive. An element without a value is written as `_field` alone.
+      addIssue(ctx, {
+        code: FS.UNEXPECTED_NULL,
+        path,
+        rule: addressOf('empty', self),
+        expected: 'a value, or no property',
+        got: 'null',
+      });
+      return;
+    }
+  }
 
   if (Array.isArray(value)) {
     if (!declaredArray) {
@@ -918,7 +955,18 @@ async function walk(
     return;
   }
 
-  if (value === null) return;
+  if (value === null) {
+    // JSON properties never have null values; the one exception is the pair of arrays
+    // of a repeating primitive, handled above.
+    addIssue(ctx, {
+      code: FS.UNEXPECTED_NULL,
+      path,
+      rule: addressOf('empty', self),
+      expected: 'an object, or no property',
+      got: 'null',
+    });
+    return;
+  }
   if (typeof value !== 'object') {
     // primitive value where complex type was expected
     addIssue(ctx, {
@@ -1100,71 +1148,41 @@ async function walkObject(
       }
     }
 
-    if (isShadow) {
+    // A primitive is two JSON properties: the value in `field`, its id and extensions
+    // in `_field`. Both lead to ONE element, walked once (DESIGN.md §7).
+    const type = pickType(childSchemas);
+    const primitive = type !== undefined && isPrimitiveType(type);
+    if (isShadow && !primitive) {
       // `_field` is only valid for primitive-typed fields.
-      const type = pickType(childSchemas);
-      if (!type || !isPrimitiveType(type)) {
-        addIssue(ctx, {
-          code: FS.INVALID_PRIMITIVE_EXTENSION,
-          path: [...path, key],
-          rule: addressOf('primitive-extension', typeNode(childSchemas)),
-          expected: 'primitive field',
-          got: type,
-        });
-        continue;
-      }
-      // A value of a system type is bare: it has no `id` and no `extension`, so there
-      // is nothing a `_field` could hold. Skipped by default (DEFAULT_CONFIG) — real
-      // systems do put extensions on `Resource.id`; docs/system-types.md.
-      const bare = childSchemas.find((o) => isSystemType(o.el.type));
-      if (bare) {
-        addIssue(ctx, {
-          code: FS.EXTENSION_ON_SYSTEM_VALUE,
-          severity: 'warning',
-          path: [...path, key],
-          rule: addressOf('system-value', bare),
-          expected: 'no id or extension on a value of a system type',
-          got: bare.el.type,
-        });
-      }
-      // Spec-strict rule: a primitive with `binding.strength=required`
-      // cannot be extension-only. The shadow may carry id/extension but
-      // a code MUST also be present. Per chat.fhir.org consensus (Grahame
-      // Grieve, Elliot Silver, Lloyd McKenzie):
-      //   "not if there's a required binding" — Grahame
-      //   "For a code-type element with a required binding... must be
-      //    present with one of the specified values" — Elliot
-      // Reference Java validator emits this even without a tx server.
-      if (!(baseKey in obj)) {
-        for (const o of childSchemas) {
-          const b = effectiveBinding(ctx, childSchemas, o);
-          if (b?.strength === 'required' && b.valueSet) {
-            const rule = addressOf('binding', o);
-            if (ruleOff(ctx, rule)) continue;
-            addIssue(ctx, {
-              code: FS.INVALID_CODE_FOR_BINDING,
-              path: [...path, baseKey],
-              schema: o.source,
-              rule,
-              expected: b.valueSet,
-              got: 'extension-only',
-            });
-            break;
-          }
+      addIssue(ctx, {
+        code: FS.INVALID_PRIMITIVE_EXTENSION,
+        path: [...path, key],
+        rule: addressOf('primitive-extension', typeNode(childSchemas)),
+        expected: 'primitive field',
+        got: type,
+      });
+      continue;
+    }
+    if (primitive) {
+      if (isShadow) {
+        // A value of a system type is bare: it has no `id` and no `extension`, so there
+        // is nothing a `_field` could hold. Skipped by default (DEFAULT_CONFIG) — real
+        // systems do put extensions on `Resource.id`; docs/system-types.md.
+        const bare = childSchemas.find((o) => isSystemType(o.el.type));
+        if (bare) {
+          addIssue(ctx, {
+            code: FS.EXTENSION_ON_SYSTEM_VALUE,
+            severity: 'warning',
+            path: [...path, key],
+            rule: addressOf('system-value', bare),
+            expected: 'no id or extension on a value of a system type',
+            got: bare.el.type,
+          });
         }
+        // The element is walked at `field` when the value is there too.
+        if (baseKey in obj) continue;
       }
-      // Deep `_field` validation: payload shape (object for scalar primitive,
-      // array<object|null> for array primitive) plus walking into Element
-      // (id + extension[]). Extension's own elements are resolved via the
-      // standard expandTypeSchemas path.
-      const isArrayPrimitive = childSchemas.some((o) => o.el.array === true);
-      await validateShadowPayload(
-        ctx,
-        obj[key],
-        [...path, key],
-        isArrayPrimitive,
-        addressOf('primitive-extension', typeNode(childSchemas)),
-      );
+      await walkPrimitiveField(ctx, childSchemas, obj, baseKey, path);
       continue;
     }
 
@@ -1300,59 +1318,172 @@ function elementSchema(): SchemaNode {
   };
 }
 
-async function validateShadowPayload(
-  ctx: Ctx,
-  payload: unknown,
-  path: (string | number)[],
-  isArrayPrimitive: boolean,
-  rule: RuleAddress,
-): Promise<void> {
-  // Walking into the Element shape requires the Extension type to be
-  // resolvable in ctx (R4 loaded). Otherwise shape-check only.
-  const deep = ctx.resolve('Extension') !== undefined;
+// One element of a primitive type as the walk sees it: the value from `field` and the
+// id / extensions from `_field`, whichever of the two the JSON has. For a repeating
+// element — one pair per position of the two arrays.
+class PrimitivePair {
+  constructor(
+    readonly value: unknown,
+    readonly shadow: unknown,
+    readonly hasValue: boolean,
+    readonly hasShadow: boolean,
+    readonly shadowPath: (string | number)[],
+    readonly inArray: boolean,
+  ) {}
+}
 
-  if (isArrayPrimitive) {
-    if (!Array.isArray(payload)) {
-      addIssue(ctx, {
-        code: FS.INVALID_PRIMITIVE_EXTENSION,
-        path,
-        rule,
-        expected: 'array of Element|null',
-        got: jsTypeOf(payload),
-      });
-      return;
-    }
-    for (let i = 0; i < payload.length; i++) {
-      const item = payload[i];
-      if (item === null) continue;
-      if (typeof item !== 'object' || Array.isArray(item)) {
-        addIssue(ctx, {
-          code: FS.INVALID_PRIMITIVE_EXTENSION,
-          path: [...path, i],
-          rule,
-          expected: 'Element object or null',
-          got: jsTypeOf(item),
-        });
-        continue;
-      }
-      if (deep) {
-        await walkObject(ctx, [elementSchema()], item, [...path, i], false);
-      }
-    }
+// What an item of an array is matched against a slice by: the value.
+function valueOfItem(item: unknown): unknown {
+  return item instanceof PrimitivePair ? (item.hasValue ? item.value : null) : item;
+}
+
+// `field` and `_field` of a primitive element, turned into pairs and walked as one
+// element (one array of elements when it repeats). Paths stay those of the JSON: a
+// value issue is at `field[.i]`, an issue inside the extensions at `_field[.i]…`.
+async function walkPrimitiveField(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  obj: Record<string, unknown>,
+  key: string,
+  path: (string | number)[],
+): Promise<void> {
+  const shadowKey = `_${key}`;
+  const hasValue = key in obj;
+  const hasShadow = shadowKey in obj;
+  const value = obj[key];
+  const shadow = obj[shadowKey];
+  const valuePath = [...path, key];
+  const shadowPath = [...path, shadowKey];
+
+  if (!schemaSet.some((o) => o.el.array === true)) {
+    const pair = new PrimitivePair(value, shadow, hasValue, hasShadow, shadowPath, false);
+    await walk(ctx, schemaSet, pair, valuePath);
     return;
   }
+
+  // A repeating element is two arrays. A property that is not an array gets its own
+  // shape error and takes no part in the pairs.
+  const self = typeNode(schemaSet);
+  const rule = addressOf('primitive-extension', self);
+  if (hasValue && !Array.isArray(value)) {
+    await walk(ctx, schemaSet, value, valuePath);
+    if (hasShadow) await validateShadowPayload(ctx, shadow, shadowPath, rule);
+    return;
+  }
+  const values = hasValue ? (value as unknown[]) : [];
+  let shadows: unknown[] = [];
+  if (hasShadow) {
+    if (Array.isArray(shadow)) shadows = shadow;
+    else await validateShadowPayload(ctx, shadow, shadowPath, rule);
+  }
+  // `[]` is never written: one issue for the element, at the property that is empty
+  // (the Java validator reports one too).
+  const emptyAt =
+    hasValue && values.length === 0
+      ? valuePath
+      : hasShadow && Array.isArray(shadow) && shadows.length === 0
+        ? shadowPath
+        : undefined;
+  if (emptyAt) {
+    addIssue(ctx, {
+      code: FS.UNEXPECTED_EMPTY_ARRAY,
+      path: emptyAt,
+      rule: addressOf('empty', self),
+      expected: 'non-empty array',
+      got: 0,
+    });
+  }
+  // The number of elements is the number of positions: the longer array counts.
+  const count = Math.max(values.length, shadows.length);
+  if (count === 0) return;
+  const pairs: PrimitivePair[] = [];
+  for (let i = 0; i < count; i++) {
+    const v = values[i];
+    const sh = shadows[i];
+    pairs.push(new PrimitivePair(v, sh, v != null, sh != null, [...shadowPath, i], true));
+  }
+  await walk(ctx, schemaSet, pairs, valuePath);
+}
+
+// The `_field` half of an element: an Element — `id` and `extension[]`.
+async function walkShadow(ctx: Ctx, pair: PrimitivePair, rule: RuleAddress): Promise<void> {
+  const payload = pair.shadow;
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
     addIssue(ctx, {
       code: FS.INVALID_PRIMITIVE_EXTENSION,
-      path,
+      path: pair.shadowPath,
       rule,
-      expected: 'Element object',
+      expected: pair.inArray ? 'Element object or null' : 'Element object',
       got: jsTypeOf(payload),
     });
     return;
   }
-  if (deep) {
-    await walkObject(ctx, [elementSchema()], payload, path, false);
+  // Walking into the Element shape requires the Extension type to be resolvable
+  // (R4 loaded). Otherwise shape-check only.
+  if (ctx.resolve('Extension') === undefined) return;
+  await walkObject(ctx, [elementSchema()], payload, pair.shadowPath, false);
+}
+
+// Spec-strict rule: a primitive with `binding.strength=required` cannot be
+// extension-only. The `_field` may carry id/extension but a code MUST also be
+// present. Per chat.fhir.org consensus (Grahame Grieve, Elliot Silver, Lloyd McKenzie):
+//   "not if there's a required binding" — Grahame
+//   "For a code-type element with a required binding... must be
+//    present with one of the specified values" — Elliot
+// Reference Java validator emits this even without a tx server.
+function checkExtensionOnly(ctx: Ctx, schemaSet: SchemaNode[], path: (string | number)[]): void {
+  for (const o of schemaSet) {
+    const b = effectiveBinding(ctx, schemaSet, o);
+    if (b?.strength !== 'required' || !b.valueSet) continue;
+    const rule = addressOf('binding', o);
+    if (ruleOff(ctx, rule)) continue;
+    addIssue(ctx, {
+      code: FS.INVALID_CODE_FOR_BINDING,
+      path,
+      schema: o.source,
+      rule,
+      expected: b.valueSet,
+      got: 'extension-only',
+    });
+    return;
+  }
+}
+
+// The `_field` of a repeating primitive that could not be paired with `field` (one of the
+// two properties is not an array): its shape, and the Element in each item.
+async function validateShadowPayload(
+  ctx: Ctx,
+  payload: unknown,
+  path: (string | number)[],
+  rule: RuleAddress,
+): Promise<void> {
+  if (!Array.isArray(payload)) {
+    addIssue(ctx, {
+      code: FS.INVALID_PRIMITIVE_EXTENSION,
+      path,
+      rule,
+      expected: 'array of Element|null',
+      got: jsTypeOf(payload),
+    });
+    return;
+  }
+  // Walking into the Element shape requires the Extension type to be resolvable
+  // (R4 loaded). Otherwise shape-check only.
+  const deep = ctx.resolve('Extension') !== undefined;
+  for (let i = 0; i < payload.length; i++) {
+    const item = payload[i];
+    if (item === null) continue;
+    if (typeof item !== 'object' || Array.isArray(item)) {
+      addIssue(ctx, {
+        code: FS.INVALID_PRIMITIVE_EXTENSION,
+        path: [...path, i],
+        rule,
+        expected: 'Element object or null',
+        got: jsTypeOf(item),
+      });
+      continue;
+    }
+    if (deep) await walkObject(ctx, [elementSchema()], item, [...path, i], false);
   }
 }
 
@@ -1901,7 +2032,7 @@ async function walkArrayItems(
 
   for (let i = 0; i < arr.length; i++) {
     const item = arr[i];
-    const matched = classifyItem(item, slicing, ofExtensions);
+    const matched = classifyItem(valueOfItem(item), slicing, ofExtensions);
 
     if (matched.length > 1) {
       addIssue(ctx, {

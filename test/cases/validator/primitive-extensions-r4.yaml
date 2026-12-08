@@ -253,9 +253,8 @@ tests:
           - 0
           - foo
   - desc: >-
-      aidbox/primitive-extensions-test/as array with nulls (L2592): _given longer than given (1 value, 3 entries incl. a null) is accepted by Aidbox.
-      NOTE: the Java validator rejects this kind of misalignment — see fhir-tests/patient-hs-1 (skip) in fhir-tests-r4-bad.yaml; the two sources
-      disagree
+      aidbox/primitive-extensions-test/as array with nulls (L2592): given has 1 value, _given has 3 entries, the middle one null — element 1 has
+      neither a value nor an extension → fs402. Aidbox accepts this; the Java validator rejects it (fhir-tests/patient-hs-1), and so do we
     schemas: []
     data:
       resourceType: Patient
@@ -266,7 +265,13 @@ tests:
             - id: test
             - null
             - id: test
-    valid: true
+    issues:
+      - code: fs402
+        path:
+          - name
+          - 0
+          - given
+          - 1
   - desc: >-
       aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): null value whose _given counterpart carries an extension →
       valid
@@ -282,8 +287,8 @@ tests:
             - null
     valid: true
   - desc: >-
-      aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): given: [null] with _given: [null, null] — a null with no
-      extension behind it → exactly one error (Aidbox asserts only the count; the code is our nearest one)
+      aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): given: [null] with _given: [null, null] — two elements,
+      each with nothing in it → fs402 for each (Aidbox asserts one error; the Java validator reports every empty position)
     schemas: []
     data:
       resourceType: Patient
@@ -294,14 +299,22 @@ tests:
             - null
             - null
     issues:
-      - code: fs117
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports one error (matcher `[{} nil?]`); we return valid — a null item in a primitive array is accepted even when its `_field`
-      counterpart is null too. There is no fsNNN code for "null with nothing in its place"; fs117 (invalid-string, empty) is the nearest.
+      - code: fs402
+        path:
+          - name
+          - 0
+          - given
+          - 0
+      - code: fs402
+        path:
+          - name
+          - 0
+          - given
+          - 1
   - desc: >-
       aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): null value whose _given counterpart has only an `id` (no
-      extension) → empty value
+      extension) → valid: an `id` is content, the element is not empty. Aidbox reports empty-value here; the Java validator (JsonParser: a non-null
+      `_field` item makes the element) accepts it, and so do we
     schemas: []
     data:
       resourceType: Patient
@@ -312,20 +325,10 @@ tests:
           _given:
             - id: test
             - null
-    issues:
-      - code: fs117
-        path:
-          - name
-          - 0
-          - given
-          - 0
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports empty-value at name[0].given[0] (an Element with only `id` does not stand in for a missing value); we return valid. There
-      is no fsNNN code for "null with nothing in its place"; fs117 (invalid-string, empty) is the nearest.
+    valid: true
   - desc: >-
       aidbox/primitive-extensions-test/array of primitives, containing null values (L2601): _given[0] is a string instead of an Element, and given[0] is
-      null → both reported
+      null → fs401 for the string. Aidbox adds empty-value for given[0]; one issue for one broken element is enough (the Java validator reports one)
     schemas: []
     data:
       resourceType: Patient
@@ -338,20 +341,9 @@ tests:
             - null
             - id: test
     issues:
-      - code: fs117
-        path:
-          - name
-          - 0
-          - given
-          - 0
       - code: fs401
         path:
           - name
           - 0
           - _given
           - 0
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports two errors (empty-value at name[0].given[0] and underscore-keys-should-be-element-type at name[0]._given[0]); we emit only
-      fs401 at [name,0,_given,0] — the null with nothing behind it is not reported. There is no fsNNN code for "null with nothing in its place"; fs117
-      (invalid-string, empty) is the nearest.

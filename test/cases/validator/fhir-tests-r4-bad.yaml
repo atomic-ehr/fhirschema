@@ -83,6 +83,7 @@ tests:
   - code: fs501
     path:
     - category
+    - 0
 - desc: 'fhir-tests/attachment-tx: data field not valid base64 → fs104'
   schemas: []
   data:
@@ -358,10 +359,11 @@ tests:
           - null
   issues:
     - code: fs402
-  skip: true
-  _skipReason: >-
-    FINDING: Java reports "The JSON array is invalid at index 1 - must have at least one valid value" (error) at Patient.name[0].given; we return no
-    issue. fs402 (misaligned-arrays) is declared in DESIGN §13 but never emitted by the validator.
+      path:
+        - name
+        - 0
+        - given
+        - 1
 - desc: 'fhir-tests/json-empty-primitive-array: empty array of primitives (given: []) → fs209'
   schemas: []
   data:
@@ -394,8 +396,10 @@ tests:
         _given: []
   issues:
     - code: fs209
-  skip: true
-  _skipReason: 'FINDING: Java reports "Array cannot be empty" (error) at Patient.name[0].given; an empty `_given` array is not checked by us — no issue.'
+      path:
+        - name
+        - 0
+        - _given
 - desc: 'fhir-tests/json-empty-primitive-array-ext-only: given: ["Peter"] with _given: [] → fs209'
   schemas: []
   data:
@@ -407,10 +411,10 @@ tests:
         _given: []
   issues:
     - code: fs209
-  skip: true
-  _skipReason: >-
-    FINDING: Java reports "Array cannot be empty" (error) at Patient.name[0].given; an empty `_given` array next to a populated `given` is not checked
-    by us — no issue.
+      path:
+        - name
+        - 0
+        - _given
 - desc: 'fhir-tests/Observation-ex-pain.json: `value` inside a primitive extension object (_valueInteger: {value: 0}) → fs201, plus missing code → fs301'
   schemas: []
   data:

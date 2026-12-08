@@ -1060,24 +1060,53 @@ new code) are **not** supported. This is a design boundary.
 
 ## 7. Primitive extensions (`_field`)
 
-In FHIR JSON, primitive metadata (id, extensions) lives in a sibling field
-prefixed with `_`. The validator pairs `field` and `_field` in one pass:
+In FHIR JSON a primitive is two properties: the value in `field`, its id and
+extensions in the sibling `_field`. Both describe ONE element, and the
+validator walks it as one — a pair `{ value, _field half }`:
 
-| Form | Meaning |
+| JSON | The element |
 |------|---------|
-| `birthDate: "1970-01-01"` | primitive value only |
-| `birthDate: "1970-01-01"`, `_birthDate: { extension: [...] }` | value + metadata |
-| `_birthDate: { extension: [...] }` (no `birthDate`) | metadata only, value omitted |
-| `name: ["John", null]`, `_name: [null, {extension:[...]}]` | array form: `_name[i]` aligned with `name[i]`; nulls are placeholders |
+| `birthDate: "1970-01-01"` | value only |
+| `birthDate: "1970-01-01"`, `_birthDate: { extension: [...] }` | value + extensions |
+| `_birthDate: { extension: [...] }` (no `birthDate`) | extensions only |
+| `given: ["au", null]`, `_given: [null, { extension: [...] }]` | two elements: element i is `given[i]` + `_given[i]`, `null` fills the half an element does not have |
 
-Rules:
+How the pair is walked (`walkPrimitiveField` builds the pairs, `walk` takes one):
 
-- `_field` is only valid when `field`'s declared type is primitive
-  (otherwise `fs401`).
-- In array form `_field` and `field` must have equal length; misalignment
-  is `fs402` (not implemented: see the table).
-- The validator descends into `_field`'s contents (id, extension) under the
-  same element rules — the `_field` payload is an `Element` (id + extension).
+- **One element, walked once.** `walkObject` meets `field` or `_field`,
+  whichever comes first, and walks the element; the other property is not
+  walked again.
+- **The number of elements of a repeating primitive is the number of
+  positions**: the longer of the two arrays. `min` / `max` (`fs302`, `fs303`)
+  and `required` count those. `given: ["a"]` with `_given: [null, {...}]` is
+  two elements.
+- **Arrays of different length are allowed.** A position past the end of the
+  shorter array is the same as a `null` there. (The Java validator allows it
+  too.)
+- **An element with neither half is `fs402`** — `null` on both sides, or `null`
+  on one and nothing on the other: `given: ["a"]`, `_given: [{...}, null]` →
+  `fs402` at `given.1`. An `id` alone is content: such an element is not empty.
+- **The value half that is absent is not checked**: no format, no binding, no
+  pattern / fixed, no invariant for it. A required binding still wants a code:
+  an element with extensions only is `fs501` (§15).
+- **The `_field` half is an `Element`** (id + extension[]) and is walked under
+  the same element rules, at its own path. Anything else there is `fs401`.
+- `_field` on an element that is not a primitive is `fs401`; on a value of a
+  system type (`_id`, `_url`) — `fs403`, skipped by default.
+
+Paths stay those of the JSON, so an issue points at what the author wrote: the
+value and the element as a whole are at `field[.i]`, the content of the
+extensions at `_field[.i]…`.
+
+**`null` anywhere else is `fs213`.** "Properties never have null values" (FHIR
+json.html); the pair of arrays above is the one exception. `birthDate: null`
+(with or without `_birthDate` — an element without a value is written as
+`_birthDate` alone), `maritalStatus: null`, `contact: [null]` are errors, rule
+`empty`. An array property that is `null` stays `fs203`.
+
+Not done: a slice of a repeating primitive is matched by the value alone; an
+invariant written on the element is not evaluated for an element that has only
+`_field` (§5.1).
 
 ---
 
@@ -1432,7 +1461,7 @@ Codes follow `fsNNN`, grouped by range:
 | fs1xx  | Primitive              | JSON type checks and literal validation        |
 | fs2xx  | Structure              | JSON shape: expected object/array/scalar       |
 | fs3xx  | Cardinality            | min/max element count                          |
-| fs4xx  | Primitive extensions   | `_field` semantics, array alignment            |
+| fs4xx  | Primitive extensions   | `_field` semantics, empty elements             |
 | fs5xx  | Terminology            | ValueSet bindings, code validation             |
 | fs6xx  | Constraints            | FHIRPath invariants                            |
 | fs7xx  | Profiles               | Inheritance, profile resolution                |
@@ -1492,6 +1521,7 @@ Literal validation (JSON type correct, value invalid):
 | fs210 | string-too-long   | String value longer than `maxLength` |
 | fs211 | value-below-minimum | Numeric value below `minValue[x]` (integer/decimal/unsignedInt/positiveInt) |
 | fs212 | value-above-maximum | Numeric value above `maxValue[x]` (integer/decimal/unsignedInt/positiveInt) |
+| fs213 | unexpected-null | A property, or an item of an array of objects, is `null`. FHIR JSON has no null values except in the two arrays of a repeating primitive (§7). Rule `empty` |
 
 ### fs3xx — Cardinality
 
@@ -1506,7 +1536,7 @@ Literal validation (JSON type correct, value invalid):
 | Code  | Name                        | Description |
 |-------|-----------------------------|-------------|
 | fs401 | invalid-primitive-extension | `_field` on a non-primitive element |
-| fs402 | misaligned-arrays           | `_field[]` length != `field[]` length. **Reserved: not emitted yet** — arrays of different length validate without an issue |
+| fs402 | empty-primitive-element     | An element of a repeating primitive has neither a value nor a `_field` item: `null` on both sides, or `null` on one and nothing on the other (§7). Arrays of different length are not an error by themselves |
 | fs403 | extension-on-system-value   | `_field` on a value of a FHIRPath system type (`_id`, `_url`): such a value has no `id` and no `extension`. Warning; rule `system-value`, **skipped by default** ([docs/system-types.md](docs/system-types.md)) |
 
 ### fs5xx — Terminology
@@ -1643,8 +1673,9 @@ implementation.
    strings (`""`), empty objects, and empty arrays with `min>0` all error.
    The equivalent FHIRPath constraints (`ele-1`, `ext-1`) are skipped by the
    default rules (§5.7), not stripped from the schema.
-8. **Primitive extensions paired in one pass.** `field` and `_field` are
-   matched up while walking; `_field` on non-primitive errors as `fs401`.
+8. **A primitive is one element.** `field` and `_field` are two JSON
+   properties of one element and are walked as a pair (§7); `_field` on
+   non-primitive errors as `fs401`.
 9. **No XML.** The IR and validator are JSON-shaped. FHIR's XML side leaks
    schizophrenia (everything-is-an-array, attribute vs element) we refuse
    to inherit. XML producers must convert to JSON first.
@@ -1694,7 +1725,7 @@ priority order:
   applied (§5.3), nothing else.
 - **A slice with `min > 0` does not make its array required** unless the row
   of the array states `min` itself: an absent array is not reported. Q1 there.
-- **Declared codes that are never emitted:** `fs402`, `fs702`, `fs1005` (§13).
+- **Declared codes that are never emitted:** `fs702`, `fs1005` (§13).
 - **Slices the validator cannot recognise are not checked** (§10.1): a
   discriminator of type `profile` or `exists`, one that goes through
   `resolve()`, several slices of the same resource type, or no discriminator

@@ -178,11 +178,11 @@ Every issue code belongs to exactly one type.
 | `pattern` | fs205 | `pattern[x]` | schema, path |
 | `fixed` | fs206 | `fixed[x]` | schema, path |
 | `excluded` | fs207 | forbidden element (`max = 0`) | schema, path |
-| `empty` | fs208, fs209 | empty object or array | schema, path |
+| `empty` | fs208, fs209, fs213 | empty object or array; `null` where a value or an object is expected | schema, path |
 | `value-limit` | fs210–fs212 | `maxLength`, `minValue[x]`, `maxValue[x]` | schema, path |
 | `required` | fs301 | required element | schema, path |
 | `cardinality` | fs302, fs303 | array `min` / `max` | schema, path |
-| `primitive-extension` | fs401, fs402 | `_field` shape | schema, path |
+| `primitive-extension` | fs401, fs402 | `_field` shape; an element of a repeating primitive with neither a value nor a `_field` item | schema, path |
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
