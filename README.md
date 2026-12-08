@@ -112,6 +112,24 @@ when it is that version (or states none). A pinned version that is not loaded
 is an error everywhere — `fs701` (`fs1006` for a reference target), with or
 without `strict` — and another version is never used in its place.
 
+A reference without a version means the version in the package of the schema it
+is written in and in that package's dependencies (FHIR R6). That takes a
+registry that knows packages:
+
+```ts
+const registry = createRegistry({
+  packages: [
+    { name: 'hl7.fhir.r4.core', version: '4.0.1', schemas: r4 },
+    { name: 'hl7.fhir.us.core', version: '6.1.0',
+      dependencies: { 'hl7.fhir.r4.core': '4.0.1' }, schemas: usCore },
+  ],
+  root: ['hl7.fhir.us.core#6.1.0'],   // where references written in data resolve from
+});
+await validate({ resolve: registry.resolve }, [], resource);
+```
+
+See [docs/canonical-versions.md](docs/canonical-versions.md).
+
 Which rules run is configurable. Every issue carries the address of the rule it
 broke (`issue.rule`), and the same address goes into `ctx.settings.skip` to
 switch the rule off, or into `ctx.settings.severity` to re-grade it:
@@ -259,6 +277,7 @@ tasks/                ← task-tracking workflow
 | [CHANGELOG.md](CHANGELOG.md) | what changed, what breaks, what to do about it |
 | [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
 | [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
+| [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, package dependencies, latest; `createRegistry` |
 | [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
 | [docs/system-types.md](docs/system-types.md) | `System.String` and its siblings: in FHIR, in a schema, in the validator; the research, with links |
 | [docs/type-entries.md](docs/type-entries.md) | the targets of a reference (`refers`) and the `type-must-support` marks: in FHIR, in a schema; the research, with links |

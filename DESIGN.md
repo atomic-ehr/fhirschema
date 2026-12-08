@@ -561,6 +561,16 @@ The address of the rule keeps the reference as written, so one pinned
 reference can be switched off: `skip: [{ rule: 'profile', key: '…/p|1.0.0' }]`.
 
 `Extension.url` is a uri, not a canonical: it is looked up as written.
+
+**A reference without a version** is the registry's to answer. The validator
+passes the schema the reference is written in as the second argument —
+`ctx.resolve(ref, from)` — for `base`, the `type` and `profiles` of an element,
+a reference target and `elementReference`; a reference written in data
+(`resourceType`, `meta.profile`) has no `from`. Every node of the SchemaSet
+keeps that schema as `owner`. `createRegistry` uses it for the FHIR R6 rule:
+the latest version in the package of `from` and its dependencies, then the
+latest of everything loaded. A registry that ignores `from` answers as before.
+docs/canonical-versions.md.
 - `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`

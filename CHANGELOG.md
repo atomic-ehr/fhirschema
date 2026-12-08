@@ -128,6 +128,14 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `createRegistry({ packages, root? })` — a schema registry that knows packages and
+  their dependencies. A reference without a version gets the latest version found in the
+  package of the schema it is written in and in its dependencies, then the latest of
+  everything loaded (FHIR R6, references.html). `ValidateContext.resolve` gets a second
+  argument, `from`: the schema the reference is written in; a `resolve` of your own may
+  ignore it. Also exported: `compareVersions`. With R4 and R5 core and three US Core
+  releases in one registry, 198 of the 254 unversioned references of mCODE 4.0.0 get
+  another schema than "the latest" would give. docs/canonical-versions.md.
 - `FHIRPathEvaluator.evaluate` gets a fourth argument, `FHIRPathNode` — `{ type, path? }`,
   what the value is: `{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`. An engine
   of your own may ignore it. The default engine uses it as the type of its input; an

@@ -49,6 +49,10 @@ export type {
   StructureDefinition,
   StructureDefinitionElement,
 } from './converter/types.js';
+// A schema registry that knows packages: resolves a reference without a version the way
+// FHIR R6 says (docs/canonical-versions.md).
+export type { Registry, RegistryOptions, RegistryPackage } from './validator/registry.js';
+export { compareVersions, createRegistry } from './validator/registry.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
 export type {

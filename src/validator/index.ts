@@ -38,11 +38,19 @@ export { formatSchemaPath } from './schema-path.js';
 // ─── public surface ────────────────────────────────────────────────────────
 
 export type SchemaRef = string;
+type Resolve = (ref: SchemaRef, from?: FHIRSchema) => FHIRSchema | undefined;
 
 // System context (immutable across validations): schema resolution + settings.
 // This is what the caller builds once and reuses for many validate() calls.
 export interface ValidateContext {
-  resolve: (ref: SchemaRef) => FHIRSchema | undefined;
+  /**
+   * The schema registry. `ref` is a canonical (`url`, `url|version`) or a type name;
+   * `from` is the schema the reference is written in — absent for a reference written
+   * in data (`resourceType`, `meta.profile`). A registry that knows packages uses it to
+   * pick the version a reference without one means (`createRegistry`,
+   * docs/canonical-versions.md); a plain lookup by url ignores it.
+   */
+  resolve: (ref: SchemaRef, from?: FHIRSchema) => FHIRSchema | undefined;
   settings?: ValidateSettings;
 }
 
@@ -219,9 +227,10 @@ export type InputSchema = FHIRSchema & { additionalProfiles?: string[] };
 //                   inner-resource walks
 interface Ctx {
   // Version-aware (`versionAware` below): every lookup of a schema goes through it.
-  resolve: (ref: SchemaRef) => FHIRSchema | undefined;
+  // `from`: the schema the reference is written in (`SchemaNode.owner`).
+  resolve: Resolve;
   // The caller's registry, asked as written — for a value that is not a canonical.
-  asWritten: (ref: SchemaRef) => FHIRSchema | undefined;
+  asWritten: Resolve;
   settings: ValidateSettings;
   // `settings.skip` + `settings.severity`, compiled into lookup tables.
   config: CompiledConfig;
@@ -415,6 +424,9 @@ type SchemaNode = {
   // root). Unknown for the built-in Element schema.
   declared?: string;
   at?: string;
+  // The schema these rules are written in. A reference found here (`type`, `base`,
+  // `profiles`, a target) is resolved from it: `ctx.resolve(ref, owner)`.
+  owner?: FHIRSchema;
 };
 
 type Origin = { parent?: SchemaNode; step: SchemaStep };
@@ -530,7 +542,8 @@ async function tryInnerResource(
 ): Promise<boolean> {
   if (typeof obj.resourceType !== 'string') return false;
   const type = pickType(schemaSet);
-  if (!type || !isResourceType(ctx, type)) return false;
+  const owner = schemaSet.find((o) => o.el.type)?.owner;
+  if (!type || !isResourceType(ctx, type, owner)) return false;
   if (!ctx.resolve(obj.resourceType)) return false;
 
   const innerCtx: Ctx = {
@@ -550,16 +563,16 @@ async function tryInnerResource(
 }
 
 // Whether `type` is (or descends from) the FHIR `Resource` meta-type.
-function isResourceType(ctx: Ctx, type: string): boolean {
+function isResourceType(ctx: Ctx, type: string, from?: FHIRSchema): boolean {
   if (type === 'Resource' || type === 'DomainResource') return true;
-  let cur: FHIRSchema | undefined = ctx.resolve(type);
+  let cur: FHIRSchema | undefined = ctx.resolve(type, from);
   const seen = new Set<string>();
   while (cur) {
     if (cur.kind === 'resource') return true;
     const key = cur.url ?? cur.name ?? '';
     if (!key || seen.has(key)) break;
     seen.add(key);
-    cur = cur.base ? ctx.resolve(cur.base) : undefined;
+    cur = cur.base ? ctx.resolve(cur.base, cur) : undefined;
   }
   return false;
 }
@@ -577,24 +590,19 @@ function splitCanonical(ref: string): { url: string; version?: string } {
 // What the registry has for a reference: asked for it as written first (a registry that
 // keeps several versions answers exactly), then for the url alone (a registry keyed by
 // url knows nothing of `url|version`).
-function lookup(
-  resolve: (ref: SchemaRef) => FHIRSchema | undefined,
-  ref: SchemaRef,
-): FHIRSchema | undefined {
-  const asWritten = resolve(ref);
+function lookup(resolve: Resolve, ref: SchemaRef, from?: FHIRSchema): FHIRSchema | undefined {
+  const asWritten = resolve(ref, from);
   if (asWritten || typeof ref !== 'string') return asWritten;
   const { url } = splitCanonical(ref);
-  return url === ref ? undefined : resolve(url);
+  return url === ref ? undefined : resolve(url, from);
 }
 
 // A pinned version is the version of the schema, or the schema states none. A schema
 // of another version is not the one that was asked for, whoever answered with it: it
 // is never used in its place.
-function versionAware(
-  resolve: (ref: SchemaRef) => FHIRSchema | undefined,
-): (ref: SchemaRef) => FHIRSchema | undefined {
-  return (ref) => {
-    const found = lookup(resolve, ref);
+function versionAware(resolve: Resolve): Resolve {
+  return (ref, from) => {
+    const found = lookup(resolve, ref, from);
     if (!found || typeof ref !== 'string') return found;
     const { version } = splitCanonical(ref);
     return version === undefined || found.version === undefined || found.version === version
@@ -606,9 +614,9 @@ function versionAware(
 // What to say about a schema that was not found: the reference, and — when the
 // registry has the url in another version — that version. `got` set means "the pinned
 // version is not loaded": an error wherever it happens, `strict` or not.
-function notFound(ctx: Ctx, ref: string): { expected: string; got?: string } {
+function notFound(ctx: Ctx, ref: string, from?: FHIRSchema): { expected: string; got?: string } {
   const { url, version } = splitCanonical(ref);
-  const other = version === undefined ? undefined : lookup(ctx.asWritten, ref)?.version;
+  const other = version === undefined ? undefined : lookup(ctx.asWritten, ref, from)?.version;
   return other === undefined ? { expected: ref } : { expected: ref, got: `${url}|${other}` };
 }
 
@@ -740,10 +748,11 @@ function collectChain(
     source,
     declared: schema.url,
     at: '',
+    owner: schema,
   };
 
   if (schema.base) {
-    const parent = ctx.resolve(schema.base);
+    const parent = ctx.resolve(schema.base, schema);
     if (!parent) {
       const rule: RuleAddress = { rule: 'profile', key: schema.base };
       ruleNodes.set(rule, [node]);
@@ -752,7 +761,7 @@ function collectChain(
         path: [],
         schema: source,
         rule,
-        ...notFound(ctx, schema.base),
+        ...notFound(ctx, schema.base, schema),
       });
     } else {
       const step: SchemaStep = { step: 'base', schema: parent.url ?? schema.base };
@@ -1343,6 +1352,7 @@ function findChildSchemas(schemaSet: SchemaNode[], key: string): SchemaNode[] {
       source: o.source,
       declared: o.declared,
       at: o.at ? `${o.at}.${key}` : key,
+      owner: o.owner,
     });
   }
   return out;
@@ -1353,7 +1363,7 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
   if (!ref || ref.length === 0) return o;
   const [schemaUrl, ...segments] = ref;
   if (!schemaUrl) return o;
-  const schema = ctx.resolve(schemaUrl);
+  const schema = ctx.resolve(schemaUrl, o.owner);
   if (!schema) return o;
   let cursor: unknown = schema;
   for (const seg of segments) {
@@ -1379,6 +1389,7 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
     source: o.source,
     declared: schema.url,
     at,
+    owner: schema,
   };
 }
 
@@ -1392,7 +1403,7 @@ function expandTypeSchemas(
     const type = fhirTypeOf(o.el);
     if (!type || isPrimitiveType(type) || PRIMITIVE_TYPES.has(type)) continue;
     // Resolve named complex type into its element-def.
-    const sch = ctx.resolve(type);
+    const sch = ctx.resolve(type, o.owner);
     if (!sch) {
       const rule: RuleAddress = { rule: 'profile', key: type };
       ruleNodes.set(rule, [o]);
@@ -1421,7 +1432,7 @@ function expandTypeSchemas(
 function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: string): void {
   for (const o of schemaSet) {
     for (const canonical of o.el.profiles ?? []) {
-      const sch = ctx.resolve(canonical);
+      const sch = ctx.resolve(canonical, o.owner);
       if (sch && sch.type === type && sch.derivation !== 'constraint') continue;
       noteNotChecked(ctx, { rule: 'profile', key: canonical });
     }
@@ -1447,13 +1458,13 @@ function addTypeProfiles(
       continue;
     }
     const canonical = profiles[0];
-    const sch = ctx.resolve(canonical);
+    const sch = ctx.resolve(canonical, o.owner);
     if (!sch) {
       // The node is still validated against its type. A missing profile is a missing
       // part of the schemas, not a fault of the data: a warning unless `strict`.
       const rule: RuleAddress = { rule: 'profile', key: canonical };
       ruleNodes.set(rule, [o]);
-      const what = notFound(ctx, canonical);
+      const what = notFound(ctx, canonical, o.owner);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
         severity: ctx.opts.strict === true || what.got !== undefined ? 'error' : 'warning',
@@ -1583,15 +1594,17 @@ function inheritedPart<T>(
   o: SchemaNode,
   part: (node: SchemaNode) => T | undefined,
 ): T | undefined {
-  let url = o.declared === undefined ? undefined : ctx.resolve(o.declared)?.base;
+  let from = o.owner;
+  let url = from?.base;
   for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
-    const schema = ctx.resolve(url);
+    const schema = ctx.resolve(url, from);
     const canonical = schema?.url ?? url;
     for (const node of schemaSet) {
       if (node.declared !== canonical || node.at !== o.at) continue;
       const value = part(node);
       if (value !== undefined) return value;
     }
+    from = schema;
     url = schema?.base;
   }
   return undefined;
@@ -1708,7 +1721,13 @@ function withComputedMatch(
 // type Observation: matching those by type would put one item into all ten.)
 function addResourceTypeMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing): void {
   let discriminator: Discriminator | undefined;
-  for (const o of schemaSet) discriminator = discriminatorOf(o) ?? discriminator;
+  let owner: FHIRSchema | undefined;
+  for (const o of schemaSet) {
+    const own = discriminatorOf(o);
+    if (!own) continue;
+    discriminator = own;
+    owner = o.owner;
+  }
   if (discriminator?.length !== 1 || discriminator[0]?.type !== 'type') return;
   const parts = (discriminator[0].path ?? '')
     .split('.')
@@ -1722,7 +1741,7 @@ function addResourceTypeMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slic
     if (name === '@default' || !isEmptyMatch(def.match)) continue;
     let node: FHIRSchemaElement | undefined = def.schema;
     for (const part of parts) node = node?.elements?.[part];
-    const schema = node?.type ? ctx.resolve(node.type) : undefined;
+    const schema = node?.type ? ctx.resolve(node.type, owner) : undefined;
     if (schema?.kind !== 'resource' || schema.abstract === true) continue;
     if (schema.derivation === 'constraint') continue;
     typeOf.set(name, schema.type ?? (node?.type as string));
@@ -1958,6 +1977,7 @@ function withSliceSchema(
       el: stripArrayAndSlicing(schema),
       def: schema,
       origins: [{ parent: origin, step: { step: 'slice', name } }],
+      owner: origin?.owner,
       source: origin?.source,
       // Rules inside a slice are addressed `<element>:<slice>…`.
       declared: origin?.declared,
@@ -2241,7 +2261,7 @@ function fhirpathNodeOf(ctx: Ctx, schemaSet: SchemaNode[]): FHIRPathNode | undef
   if (type && type !== 'BackboneElement' && type !== 'Element') return { type };
   for (const o of schemaSet) {
     if (o.declared === undefined || o.at === undefined) continue;
-    const of = ctx.resolve(o.declared)?.type;
+    const of = (o.owner ?? ctx.resolve(o.declared))?.type;
     if (!of) continue;
     const path = o.at
       .split('.')
@@ -2339,7 +2359,7 @@ function checkTargetList(
         'fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema',
       );
     }
-    const type = targetSchema(ctx, target.profile)?.type;
+    const type = targetSchema(ctx, target.profile, o.owner)?.type;
     if (!type) {
       unresolved.push(target.profile);
       continue;
@@ -2379,8 +2399,8 @@ function checkTargetList(
 
 // A target may name a version of the profile (`…/us-core-practitioner|7.0.0`). A version
 // that is not loaded is a target whose schema is not found, like any other.
-function targetSchema(ctx: Ctx, canonical: string): FHIRSchema | undefined {
-  return ctx.resolve(canonical);
+function targetSchema(ctx: Ctx, canonical: string, from?: FHIRSchema): FHIRSchema | undefined {
+  return ctx.resolve(canonical, from);
 }
 
 const REF_TYPE_RX = /(?:^|\/)([A-Z][A-Za-z]+)\/[^/]+(?:\/_history\/.+)?$/;

@@ -1,0 +1,177 @@
+# Which version a reference means
+
+A schema refers to other schemas by canonical url: in `base`, in the `type` and
+`profiles` of an element, in a reference target (`refers`). Data does the same in
+`resourceType` and `meta.profile`. A registry may hold several versions of one
+url — two releases of US Core, the R4 and the R5 core. This page says which one
+a reference gets.
+
+- [The rule](#the-rule)
+- [What FHIR says](#what-fhir-says)
+- [A registry of packages: `createRegistry`](#a-registry-of-packages-createregistry)
+- [Where the package of a reference comes from](#where-the-package-of-a-reference-comes-from)
+- [The latest version](#the-latest-version)
+- [A registry of your own](#a-registry-of-your-own)
+- [Measured](#measured)
+- [Not done](#not-done)
+
+## The rule
+
+| # | The reference | The version used |
+|---|---|---|
+| 1 | pins a version: `…/us-core-patient\|7.0.0` | that version. Not loaded — an error (`fs701`, `fs1006` for a reference target), never another version |
+| 2 | no version, the url is in the manifest (`settings.versions`) | the version the manifest names, then as in 1 — **not implemented yet** |
+| 3 | no version, written in a schema of a package | the latest version found in that package and its dependencies, all the way down |
+| 4 | no version, nothing found by 3, or the package is not known | the latest version of everything that is loaded |
+
+Step 1 is the validator's (DESIGN.md §5.1) and works with any registry. Steps 3
+and 4 need to know packages, so they live in the registry: `createRegistry`.
+
+## What FHIR says
+
+R6, [references.html — Version Matching for Canonical Resources](https://build.fhir.org/references.html#matching)
+and [Choosing the right Canonical Reference](https://build.fhir.org/references.html#canonical-matching):
+
+> If there is no stated version for the reference, or the version is a wildcard,
+> and if the reference is found in a resource in an NPM Package, then any
+> application looking for the correct version SHALL first look through the
+> package and its dependencies when resolving the reference. If no matching
+> version is found in the package or its dependencies, the application can then
+> look through any other resources it has available.
+
+> Some contexts of use require that applications consult a manifest that
+> provides a default or mandatory version to use for each canonical resource.
+> In these contexts, the application SHALL use the version specified in the
+> manifest […] Typically, these manifests must be consulted before looking
+> through the package dependencies.
+
+> In general, the correct version to use is the latest version approved for
+> production use. This specification does not define the algorithm for servers
+> to use to determine the latest version.
+
+[packages.html](https://build.fhir.org/packages.html): "A dependency on a core
+package is required, and this dependency defines the FHIR version used to
+resolve the contents of this dependency tree."
+
+## A registry of packages: `createRegistry`
+
+```ts
+import { createRegistry, validate } from '@atomic-ehr/fhirschema';
+
+const registry = createRegistry({
+  packages: [
+    { name: 'hl7.fhir.r4.core', version: '4.0.1', schemas: r4 },
+    { name: 'hl7.fhir.r5.core', version: '5.0.0', schemas: r5 },
+    { name: 'hl7.fhir.us.core', version: '6.1.0',
+      dependencies: { 'hl7.fhir.r4.core': '4.0.1' }, schemas: usCore6 },
+    { name: 'hl7.fhir.us.core', version: '8.0.0',
+      dependencies: { 'hl7.fhir.r4.core': '4.0.1' }, schemas: usCore8 },
+    { name: 'hl7.fhir.us.mcode', version: '4.0.0',
+      dependencies: { 'hl7.fhir.r4.core': '4.0.1', 'hl7.fhir.us.core': '6.1.0' },
+      schemas: mcode },
+  ],
+  root: ['hl7.fhir.us.mcode#4.0.0'],
+});
+
+const result = await validate({ resolve: registry.resolve }, [], resource);
+```
+
+| Field | Meaning |
+|---|---|
+| `packages[].dependencies` | as in the `package.json` of the package: name → version. `4.0.x` is the highest patch version that is loaded |
+| `packages[].schemas` | the FHIRSchemas of the package (`translate(sd)` of each StructureDefinition) |
+| `root` | packages (`name#version`) that references written in **data** are resolved from |
+
+What the registry answers:
+
+| Call | Answer |
+|---|---|
+| `resolve('…/us-core-patient', mcodeCancerPatient)` | 6.1.0 — mCODE depends on US Core 6.1.0 |
+| `resolve('CodeableConcept', mcodeCancerPatient)` | the R4 one — the core mCODE depends on |
+| `resolve('…/us-core-patient\|8.0.0', anything)` | 8.0.0; `undefined` when that version is not loaded |
+| `resolve('…/us-core-patient')` with `root` | 6.1.0 — as if the data were in mCODE |
+| `resolve('…/us-core-patient')` without `root` | 8.0.0 — the latest that is loaded |
+| `versions('…/us-core-patient')` | every loaded version, the latest first |
+| `missing` | dependencies a package names that are not loaded |
+
+More:
+
+- A type name (`Patient`, `Quantity`) is resolved like a canonical. A profile
+  answers to its url only, so a profile named `Observation` cannot stand in for
+  the resource.
+- The same url and version in two packages is a publishing error the registry
+  lives with: the package closest by dependencies wins, then the one listed
+  first.
+- A dependency that is not loaded is not an error — real packages depend on
+  terminology packages that hold no schemas. Step 4 then answers, which can
+  hide a package you meant to load: read `registry.missing`.
+- A package listed twice, or a `root` that is not among the packages, throws.
+
+## Where the package of a reference comes from
+
+The validator passes the schema a reference is written in as the second
+argument of `resolve`. The registry knows the package of every schema it was
+given; a schema that is not one of its objects is placed by its `package_name`
+and `package_version` fields.
+
+| The reference | Written in | `from` |
+|---|---|---|
+| `base` | a schema | that schema |
+| `type` of an element, `profiles`, `refers`, `elementReference` | a schema | that schema |
+| `resourceType`, `meta.profile` | data | none: `root`, else the latest |
+| `schemas[]`, `additionalProfiles` of `validate()` | the call | none |
+| an extension url | data | none; looked up as written |
+| `binding.valueSet` | a schema | not resolved by the validator: goes to the terminology engine as it is |
+
+## The latest version
+
+FHIR does not define the order. `compareVersions` follows the working rule of
+the [IG guidance](https://build.fhir.org/ig/FHIR/ig-guidance/en/pinning.html):
+
+| Both versions look like | Order |
+|---|---|
+| SemVer | SemVer: `8.0.0-ballot` < `8.0.0` < `8.0.1` < `10.0.0` |
+| a date (`2024-03-01`, `20240301`) | by date |
+| anything else, or the two disagree | alphabetical |
+
+A schema with no version is before any version. `status` is not looked at.
+
+## A registry of your own
+
+`ValidateContext.resolve` stays what it was: `(ref, from?) => schema`. A lookup
+by url that ignores `from` keeps working, and gets rule 1 from the validator. It
+does not get rules 3 and 4: it answers with whatever it holds for the url.
+
+## Measured
+
+Eleven packages loaded into one registry (R4 and R5 core, US Core 6.1.0, 7.0.0
+and 8.0.0-ballot, SDC, extensions, genomics-reporting, mCODE, HRex, CDex).
+References without a version in a package, and how many of them get another
+schema by rule 3 than by "the latest of everything":
+
+| Package | References | Answer differs | Of them |
+|---|---|---|---|
+| mCODE 4.0.0 | 254 | 198 | 168 to the core (R4, not R5), 30 to US Core (6.1.0, not 8.0.0-ballot) |
+| HRex 1.1.0 | 72 | 52 | 47 to the core, 5 to US Core (7.0.0) |
+| CDex 2.1.0 | 72 | 53 | 53 to the core |
+| US Core 6.1.0 | 386 | 383 | 251 to the core, 132 to itself (6.1.0, not 8.0.0-ballot) |
+| US Core 8.0.0-ballot | 593 | 371 | 371 to the core |
+
+583 published examples (US Core 6.1.0, 8.0.0-ballot, mCODE 4.0.0), all eleven
+packages in one registry, `root` = the package of the example: 98 examples with
+an error — the same 98 as with a separate registry per package.
+
+In the 17 cached packages: `base` 3155 without a version and 6 with one; a
+reference target 11843 and 28; a profile of a type 790 and 0.
+
+## Not done
+
+| What | Why |
+|---|---|
+| The manifest (`settings.versions`, FHIR `Parameters`) | next step |
+| A version for `binding.valueSet` | changes what the terminology engine is asked; to be measured first |
+| Version wildcards (`\|7.0.x`) | none in the 17 packages |
+| `status` ("approved for production use") | not in the schema |
+| The extension `version-resolution-method` (`package` / `manifest` / `latest`) | not in the 17 packages |
+| `force-canonical-version` | overrides what an author pinned |
+| The same rule in the converter (`generateSnapshot`, `snapshotSchema`) | their resolvers take no `from` |
