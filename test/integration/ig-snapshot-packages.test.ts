@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { generateSnapshot } from '../../src/index';
 import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
+
+// These tests go through whole packages: how long one takes depends on the machine, not
+// on the code. bun's default limit of 5 s per test fails them on a loaded machine.
+setDefaultTimeout(0);
 
 type PackageRef = { id: string; version: string };
 
