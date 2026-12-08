@@ -102,11 +102,6 @@ tests:
       - code: fs301
         path:
           - subject
-    skip: true
-    _skipReason: >-
-      FINDING: `meta.profile` = "<url>|1.0.0" is looked up verbatim, the registered profile "<url>" is not found, and (non-strict) the profile is
-      silently not applied — we return valid. Without the "|1.0.0" suffix the same data gives fs301 at [subject]; with options.strict we emit fs701
-      instead of applying the profile.
   - desc: 'rh/validation_test::test_validate_with_profile_not_found: unknown profile → still valid, with exactly one WARNING that the profile was not checked'
     schemas: []
     _applyProfileUrl: http://example.com/StructureDefinition/fake-profile

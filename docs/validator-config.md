@@ -185,7 +185,7 @@ Every issue code belongs to exactly one type.
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
-| `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical) |
+| `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical, as written: `…/p\|1.0.0` keeps its version) |
 | `choice` | fs801, fs802 | `value[x]` variants | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002 | reference target type — one rule per list of targets (`refers`); resolver | schema, path |

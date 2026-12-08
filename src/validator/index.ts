@@ -218,7 +218,10 @@ export type InputSchema = FHIRSchema & { additionalProfiles?: string[] };
 //   rootResource  — the outermost resource (%rootResource), preserved through
 //                   inner-resource walks
 interface Ctx {
+  // Version-aware (`versionAware` below): every lookup of a schema goes through it.
   resolve: (ref: SchemaRef) => FHIRSchema | undefined;
+  // The caller's registry, asked as written — for a value that is not a canonical.
+  asWritten: (ref: SchemaRef) => FHIRSchema | undefined;
   settings: ValidateSettings;
   // `settings.skip` + `settings.severity`, compiled into lookup tables.
   config: CompiledConfig;
@@ -453,7 +456,8 @@ export async function validate(
   // Build the per-call session from the system context + options.
   const config = compileConfig(ctx.settings, ctx.resolve);
   const session: Ctx = {
-    resolve: ctx.resolve,
+    resolve: versionAware(ctx.resolve),
+    asWritten: ctx.resolve,
     settings: ctx.settings ?? {},
     config,
     opts: options ?? {},
@@ -560,6 +564,43 @@ function isResourceType(ctx: Ctx, type: string): boolean {
   return false;
 }
 
+// ─── canonical references ─────────────────────────────────────────────────────
+
+// A canonical may pin a version: `url|version`. An empty version pins nothing.
+function splitCanonical(ref: string): { url: string; version?: string } {
+  const bar = ref.indexOf('|');
+  if (bar < 0) return { url: ref };
+  const version = ref.slice(bar + 1);
+  return version ? { url: ref.slice(0, bar), version } : { url: ref.slice(0, bar) };
+}
+
+// The registry is asked for the reference as written first: one that keeps several
+// versions of a schema answers exactly, and its answer is taken as it is. A registry
+// keyed by url alone knows nothing of `url|version`; it is then asked for the url, and
+// its schema is taken when it is the version asked for, or states none. Another
+// version is not the schema that was asked for: not found.
+function versionAware(
+  resolve: (ref: SchemaRef) => FHIRSchema | undefined,
+): (ref: SchemaRef) => FHIRSchema | undefined {
+  return (ref) => {
+    const asWritten = resolve(ref);
+    if (asWritten || typeof ref !== 'string') return asWritten;
+    const { url, version } = splitCanonical(ref);
+    if (url === ref) return undefined;
+    const byUrl = resolve(url);
+    if (!byUrl || version === undefined) return byUrl;
+    return byUrl.version === undefined || byUrl.version === version ? byUrl : undefined;
+  };
+}
+
+// What to say about a schema that was not found: the reference, and — when the
+// registry has the url in another version — that version.
+function notFound(ctx: Ctx, ref: string): { expected: string; got?: string } {
+  const { url, version } = splitCanonical(ref);
+  const other = version === undefined ? undefined : ctx.asWritten(url)?.version;
+  return other === undefined ? { expected: ref } : { expected: ref, got: `${url}|${other}` };
+}
+
 // ─── schema-set collection ────────────────────────────────────────────────────
 
 // Build the SchemaSet for a validation in one place: the explicit input schemas
@@ -628,7 +669,7 @@ function addResolvedProfile(
     path: missing.path,
     schema: missing.schema,
     rule: { rule: 'profile', key: ref },
-    expected: ref,
+    ...notFound(ctx, ref),
   });
 }
 
@@ -699,7 +740,7 @@ function collectChain(
         path: [],
         schema: source,
         rule,
-        expected: schema.base,
+        ...notFound(ctx, schema.base),
       });
     } else {
       const step: SchemaStep = { step: 'base', schema: parent.url ?? schema.base };
@@ -1153,7 +1194,8 @@ function handleExtension(
   // definition is not looked up and only the base Extension shape is checked.
   const rule: RuleAddress = { rule: 'extension', key: obj.url };
   if (ruleOff(ctx, rule)) return expanded;
-  const extSchema = ctx.resolve(obj.url);
+  // `Extension.url` is a uri, not a canonical: a `|version` is not read out of it.
+  const extSchema = ctx.asWritten(obj.url);
   if (!extSchema) {
     // Opportunistic: definition not available → warn (not error) and leave the
     // content unvalidated. (Bare sub-extension names are excluded above.)
@@ -1405,7 +1447,7 @@ function addTypeProfiles(
         path,
         schema: o.source,
         rule,
-        expected: canonical,
+        ...notFound(ctx, canonical),
       });
       continue;
     }
@@ -2322,10 +2364,11 @@ function checkTargetList(
   });
 }
 
-// A target may name a version of the profile (`…/us-core-practitioner|7.0.0`).
+// A target may name a version of the profile (`…/us-core-practitioner|7.0.0`). Only the
+// type of the target is read, and a profile keeps its type from version to version: any
+// version that is loaded answers.
 function targetSchema(ctx: Ctx, canonical: string): FHIRSchema | undefined {
-  const bar = canonical.indexOf('|');
-  return ctx.resolve(canonical) ?? (bar > 0 ? ctx.resolve(canonical.slice(0, bar)) : undefined);
+  return ctx.resolve(canonical) ?? ctx.asWritten(splitCanonical(canonical).url);
 }
 
 const REF_TYPE_RX = /(?:^|\/)([A-Z][A-Za-z]+)\/[^/]+(?:\/_history\/.+)?$/;

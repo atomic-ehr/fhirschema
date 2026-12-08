@@ -529,6 +529,26 @@ interface ValidateOptions {
   that demand declared profiles to be loaded.
 - An unresolved `base` of a schema that *is* in the set emits `fs701` in both
   modes.
+
+**A canonical may pin a version** (`url|version`): in `meta.profile`, in `base`,
+in `profiles` of an element, in `additionalProfiles`. Every lookup of a schema
+goes through one rule, whatever `ctx.resolve` is keyed by:
+
+1. `ctx.resolve` is asked for the reference as written. A registry that keeps
+   several versions answers exactly, and its answer is taken as it is.
+2. Otherwise it is asked for the url. Its schema is taken when its `version` is
+   the one asked for, or when it states none.
+3. A schema of another version is not the one that was asked for: not found.
+   `fs701` then carries what is loaded in `got`
+   (`expected: '…/p|1.0.0'`, `got: '…/p|2.0.0'`).
+
+An empty version (`url|`) pins nothing. Without a version the registry decides.
+The address of the rule keeps the reference as written:
+`{ rule: 'profile', key: '…/p|1.0.0' }`.
+
+Two places do not follow the rule. `Extension.url` is a uri, not a canonical:
+it is looked up as written. A reference target (§5.10) is read for its type
+only, so any loaded version answers.
 - `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`
@@ -677,7 +697,8 @@ walkObject(obj, overlays, path):
   leads to the type, and a definition is in the set once (§5.2), so the type's
   own rules still run once.
 - A profile that does not resolve is `fs701` — a **warning**, an error with
-  `strict`. The node is validated by its type either way.
+  `strict`. The node is validated by its type either way. A profile pinned to
+  a version that is not the loaded one does not resolve (§5.1).
 - Several profiles mean "at least one of them". That needs a trial validation
   per candidate, which the walk does not do (§15): none is applied, and each is
   listed in `result.notChecked` as `{ rule: 'profile', key }`.
@@ -901,7 +922,8 @@ Medication/1  fs1001 twice — the rule of the base and the rule of the profile
 a resource definition (`…/Patient`) or of a profile (`…/us-core-patient`). The
 validator resolves it with `ctx.resolve` and takes `type` of the schema — both
 allow `Patient`. A canonical with a version (`…/us-core-practitioner|7.0.0`) is
-tried as written, then without the version. A target of type `Resource` or
+looked up like any other (§5.1); when that version is not loaded, any loaded
+version answers — a profile keeps its type from version to version. A target of type `Resource` or
 `DomainResource` (the definition itself, or a profile on it) allows any resource.
 
 | the type in the reference | result |
@@ -1481,7 +1503,7 @@ fs504.
 
 | Code  | Name              | Description |
 |-------|-------------------|-------------|
-| fs701 | profile-not-found | Referenced profile/base URL not resolvable |
+| fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it |
 | fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
 
 ### fs8xx — Choice types

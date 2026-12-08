@@ -103,6 +103,12 @@ invariant written on an element of a primitive type is evaluated on the value
 itself (`{ type: 'dateTime' }`). The terminology and reference-resolver hooks
 may answer with a Promise.
 
+A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
+a `base`). `resolve` is asked for it as written; a registry keyed by url alone
+is then asked for the url, and its schema is used when it is that version (or
+states none). Another version is "not found" (`fs701`), never a silent
+substitute.
+
 Which rules run is configurable. Every issue carries the address of the rule it
 broke (`issue.rule`), and the same address goes into `ctx.settings.skip` to
 switch the rule off, or into `ctx.settings.severity` to re-grade it:
