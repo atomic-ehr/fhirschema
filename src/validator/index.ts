@@ -13,6 +13,7 @@ import {
   type ValidatorConfig,
 } from './config.js';
 import { FS, type FSCode } from './errors.js';
+import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
   checkPrimitive,
   checkPrimitiveJsonType,
@@ -2722,21 +2723,27 @@ async function checkBindings(
   }
 }
 
-// ─── value constraints: maxLength + numeric minValue[x]/maxValue[x] ────────
+// ─── value constraints: maxLength + minValue[x] / maxValue[x] ──────────────
 
-// Only the genuinely-numeric value[x] variants (integer64 is a string in FHIR).
-const NUMERIC_MIN_KEYS = [
-  'minValueInteger',
-  'minValueDecimal',
-  'minValueUnsignedInt',
-  'minValuePositiveInt',
-] as const;
-const NUMERIC_MAX_KEYS = [
-  'maxValueInteger',
-  'maxValueDecimal',
-  'maxValueUnsignedInt',
-  'maxValuePositiveInt',
-] as const;
+type LimitRule = { key: string; side: LimitSide; type: string };
+
+// The limits written on a schema node. Most nodes have none: looked up once per node.
+const limitRules = new WeakMap<object, LimitRule[]>();
+const NO_LIMITS: LimitRule[] = [];
+
+function limitsOf(el: object): LimitRule[] {
+  let rules = limitRules.get(el);
+  if (rules) return rules;
+  rules = NO_LIMITS;
+  for (const key of Object.keys(el)) {
+    const limit = limitKey(key);
+    if (!limit) continue;
+    if (rules === NO_LIMITS) rules = [];
+    rules.push({ key, ...limit });
+  }
+  limitRules.set(el, rules);
+  return rules;
+}
 
 function checkValueConstraints(
   ctx: Ctx,
@@ -2762,29 +2769,22 @@ function checkValueConstraints(
       });
     }
 
-    if (typeof value !== 'number') continue;
-    for (const k of NUMERIC_MIN_KEYS) {
-      if (typeof el[k] === 'number' && value < (el[k] as number)) {
+    if (value === null || value === undefined) continue;
+    for (const limit of limitsOf(el)) {
+      const result = checkLimit(limit.side, limit.type, el[limit.key], value);
+      if (result.outcome === 'broken') {
         addIssue(ctx, {
-          code: FS.VALUE_BELOW_MINIMUM,
+          code: limit.side === 'min' ? FS.VALUE_BELOW_MINIMUM : FS.VALUE_ABOVE_MAXIMUM,
           path,
           schema: o.source,
           rule: addressOf('value-limit', o),
-          expected: el[k],
-          got: value,
+          expected: result.expected,
+          got: result.got,
         });
-      }
-    }
-    for (const k of NUMERIC_MAX_KEYS) {
-      if (typeof el[k] === 'number' && value > (el[k] as number)) {
-        addIssue(ctx, {
-          code: FS.VALUE_ABOVE_MAXIMUM,
-          path,
-          schema: o.source,
-          rule: addressOf('value-limit', o),
-          expected: el[k],
-          got: value,
-        });
+      } else if (result.outcome === 'unknown') {
+        // The limit is there and nothing can be said: a year against a day of that
+        // year, a unit that cannot be converted, a limit counted from now.
+        noteNotChecked(ctx, addressOf('value-limit', o));
       }
     }
   }

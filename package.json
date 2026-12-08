@@ -62,6 +62,7 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "@atomic-ehr/fhirpath": "0.1.6"
+    "@atomic-ehr/fhirpath": "0.1.6",
+    "@atomic-ehr/ucum": "^0.2.5"
   }
 }

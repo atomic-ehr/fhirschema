@@ -180,7 +180,7 @@ Every issue code belongs to exactly one type.
 | `fixed` | fs206 | `fixed[x]` | schema, path |
 | `excluded` | fs207 | forbidden element (`max = 0`) | schema, path |
 | `empty` | fs208, fs209, fs213 | empty object or array; `null` where a value or an object is expected | schema, path |
-| `value-limit` | fs210–fs212 | `maxLength`, `minValue[x]`, `maxValue[x]` | schema, path |
+| `value-limit` | fs210–fs212 | `maxLength`; `minValue[x]`, `maxValue[x]` of a number, integer64, date, dateTime, instant, time, Quantity | schema, path |
 | `required` | fs301 | required element | schema, path |
 | `cardinality` | fs302, fs303 | array `min` / `max` | schema, path |
 | `primitive-extension` | fs401, fs402 | `_field` shape; an element of a repeating primitive with neither a value nor a `_field` item | schema, path |
@@ -265,6 +265,11 @@ Skipped rules are listed in `result.notChecked`, grouped by address with a count
   for a profile of a type the validator does not apply — one of several profiles
   on a type ("at least one of"), or a profile of a primitive type. See
   DESIGN.md §5.3.
+- So is `{ rule: 'value-limit', schema, path }`: a `minValue[x]` /
+  `maxValue[x]` is written there and could not be compared with the value — a
+  year against a day of that year, a Quantity in a unit that cannot be
+  converted, a limit counted from now (`minValueDuration` on a date). See
+  DESIGN.md §5.11.
 - So is `{ rule: 'choice', schema, path: 'value[x]' }`: the profile has rows
   under a choice (`value[x].system`) that allows several types, so they do not
   say which type they are about and are not applied. See DESIGN.md §9.4.

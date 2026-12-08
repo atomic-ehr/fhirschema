@@ -1,5 +1,5 @@
 import { calculateActions } from './action-calculator.js';
-import { applyActions } from './apply-actions.js';
+import { applyActions, mergeElementRows } from './apply-actions.js';
 import { bindingToSchema } from './binding.js';
 import {
   collapseChoiceTypeSlicing,
@@ -278,7 +278,7 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 17;
+export const CONVERTER_VERSION = 18;
 
 export function translate(
   structureDefinition: StructureDefinition,
@@ -387,6 +387,16 @@ export function translate(
       lastComponent.el !== 'modifierExtension'
     ) {
       elementWithIndex.slicing = { ...lastComponent.slicing };
+    }
+
+    // A second row for the element that is open (no step to take): `value[x]` with one
+    // type expands into `valueQuantity`, and the profile's own `valueQuantity` row comes
+    // right after it. It is the same element, so the row is merged into it.
+    if (actions.length === 0 && stack.length > 1) {
+      const top = stack[stack.length - 1] as Record<string, unknown>;
+      stack = [...stack.slice(0, -1), mergeElementRows(top, elementWithIndex)];
+      prevPath = enrichedPath;
+      continue;
     }
 
     // Apply actions

@@ -657,8 +657,8 @@ tests:
       code: kg
   valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'minValue[x] on a Quantity is not checked. Java: Observation.value.ofType(Quantity): The value in the instance ({2}) is less than the specified minimum value ({3})'
+    issues:
+    - { code: fs211, path: [valueQuantity] }
 - desc: fhir-tests/obs-value-min-g
   schemas: []
   _loadProfile:
@@ -676,8 +676,8 @@ tests:
       code: g
   valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'minValue[x] on a Quantity is not checked (and takes UCUM conversion). Java: Observation.value.ofType(Quantity): The value in the instance (-1 g) is less than the specified minValue (0 kg) after UCUM conversion'
+    issues:
+    - { code: fs211, path: [valueQuantity] }
 - desc: fhir-tests/obs-value-max-g
   schemas: []
   _loadProfile:
@@ -695,8 +695,8 @@ tests:
       code: g
   valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'maxValue[x] on a Quantity is not checked (and takes UCUM conversion). Java: Observation.value.ofType(Quantity): The value in the instance (11000 g) is greater than the specified maxValue (0 kg) after UCUM conversion'
+    issues:
+    - { code: fs212, path: [valueQuantity] }
 - desc: fhir-tests/bundle-enrl
   schemas: []
   _loadProfile:
@@ -2401,11 +2401,10 @@ tests:
     resourceType: Patient
     id: test-pass-fixed-date-top-level
     birthDate: '2024-01-01'
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
   _profileRun:
-    skip: true
-    _skipReason: 'minValueDate is not checked. Java: Patient.birthDate: date/time value is less than permitted minimum value of 2025-01-01'
+    issues:
+    - { code: fs211, path: [birthDate] }
 - desc: fhir-tests/param-mintime
   schemas: []
   _loadProfile:
@@ -2419,8 +2418,11 @@ tests:
       valueTime: 02:15:00
     - name: value
       valueTime: '14:12:00'
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
+  _profileRun:
+    issues:
+    - { code: fs211, path: [parameter, 0, valueTime] }
+    - { code: fs212, path: [parameter, 2, valueTime] }
 - desc: fhir-tests/obs-max-decimal
   schemas: []
   _loadProfile:
@@ -2458,8 +2460,8 @@ tests:
   - toplevel-minvalueduration-profile.json
   _applyProfile: true
   skip: true
-  _skipReason: minValueDuration/maxValueDuration constraints not enforced
-    by our validator (DESIGN §15 — temporal-value constraints are a future feature)
+  _skipReason: a limit counted from now (minValueDuration / maxValueDuration on a date) is not
+    checked; the rule is listed in notChecked (DESIGN §5.11)
   data:
     resourceType: Patient
     id: test-minvalue-duration-fail
@@ -2481,8 +2483,8 @@ tests:
   - toplevel-maxvalueduration-profile.json
   _applyProfile: true
   skip: true
-  _skipReason: minValueDuration/maxValueDuration constraints not enforced
-    by our validator (DESIGN §15 — temporal-value constraints are a future feature)
+  _skipReason: a limit counted from now (minValueDuration / maxValueDuration on a date) is not
+    checked; the rule is listed in notChecked (DESIGN §5.11)
   data:
     resourceType: Patient
     id: test-maxvalue-duration-fail

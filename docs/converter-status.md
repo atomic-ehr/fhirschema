@@ -1859,3 +1859,28 @@ US Core 6.1.0, shipped without the mark of that type; US Core 8.0.0-ballot ships
 rows with it.
 Not carried yet: `hierarchy`, `aggregation`, `profile-element`.
 
+## 22. Change: a choice row and a row of its variant are one element (`CONVERTER_VERSION = 18`)
+
+A differential may have a row for a choice with its types and a row for one variant:
+
+```
+Observation.value[x]       type: Quantity
+Observation.valueQuantity  minValueQuantity: 0 kg
+```
+
+The first row expands into a declaration (`value`) and a variant per type
+(`valueQuantity`); the second names the same element. One replaced the other:
+
+| the choice allows | before | now |
+| --- | --- | --- |
+| one type | the variant row was lost (`minValueQuantity`, `mustSupport`, …), whatever the order of the rows | one element: `type`, `choiceOf` and what the variant row says |
+| several types | the variant kept its own row and lost `type` and `choiceOf` | the same one element |
+
+What the variant row states wins over what the expansion copied from the choice row;
+children and `required` of both are kept. `toStructureDefinition` gives back a row for
+the choice and a row for the variant.
+
+Measured: `translate()` of the 3176 StructureDefinitions of the 17 cached packages gives
+the same schemas before and after — none of them writes a choice this way. The case is
+the profile of the `obs-value-min` case of fhir-test-cases, where the limit on the
+Quantity was lost before the validator saw it.

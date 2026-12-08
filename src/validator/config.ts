@@ -7,6 +7,7 @@
 
 import type { FHIRSchema } from '../converter/types.js';
 import { FS } from './errors.js';
+import { limitKey } from './limits.js';
 
 export const RULE_TYPES = [
   'type',
@@ -442,17 +443,11 @@ type Node = {
   [field: string]: unknown;
 };
 
-const VALUE_LIMITS = [
-  'maxLength',
-  'minValueInteger',
-  'minValueDecimal',
-  'minValueUnsignedInt',
-  'minValuePositiveInt',
-  'maxValueInteger',
-  'maxValueDecimal',
-  'maxValueUnsignedInt',
-  'maxValuePositiveInt',
-];
+// `maxLength` and every `minValue[x]` / `maxValue[x]`, whatever its type.
+function hasValueLimit(node: Node): boolean {
+  if (node.maxLength !== undefined) return true;
+  return Object.keys(node).some((field) => node[field] !== undefined && limitKey(field));
+}
 
 // Does `node` carry a rule of this type? `undefined` when the rule type has
 // nothing to look for on a node (`type`, `format`, `empty`, …).
@@ -467,7 +462,7 @@ function hasRule(rule: RuleType, node: Node, key: string | undefined): boolean |
     case 'fixed':
       return node.fixed !== undefined;
     case 'value-limit':
-      return VALUE_LIMITS.some((field) => node[field] !== undefined);
+      return hasValueLimit(node);
     case 'cardinality':
       return node.array === true || node.min !== undefined || node.max !== undefined;
     case 'slicing':

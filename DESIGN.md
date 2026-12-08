@@ -981,6 +981,42 @@ targets of a `canonical` and of a `CodeableReference`; an abstract target other
 than `Resource` / `DomainResource` (in the base definitions of R4 to R6 there is
 one: `CanonicalResource`, the target of a `canonical` in R6 `Task.focus`).
 
+### 5.11 Value limits: `minValue[x]` / `maxValue[x]`
+
+A limit is a key of the element, `minValue<Type>` / `maxValue<Type>`, kept by
+the converter as written. The validator checks it against the value of the
+element (`src/validator/limits.ts`); `fs211` is below the minimum, `fs212`
+above the maximum, rule `value-limit`.
+
+A check has three answers: within the limit, outside it, **cannot be told**.
+The third is not an error and not silence: the rule goes to
+`result.notChecked` (`{ rule: 'value-limit', schema, path, count }`).
+
+| Limit | How it is compared | Cannot be told |
+|---|---|---|
+| `Integer`, `Decimal`, `UnsignedInt`, `PositiveInt` | numbers | — |
+| `Integer64` | the strings as whole numbers (`BigInt`): a JSON number loses digits above 2^53 | — |
+| `Date`, `DateTime`, `Instant` | each side is a stretch of time — `2024` the year, `2024-03` the month, a full date the day, with seconds a point. An error only when **all** of the value is outside the limit | the value overlaps the limit: `2025` against `minValueDate 2025-06-15` |
+| the same, one side with a time zone and one without | the side without a zone is somewhere within UTC−12:00 … UTC+14:00 | closer than that span: `2025-01-01T00:30:00+02:00` against `minValueDateTime 2025-01-01` |
+| `Time` | order within a day | `03:00` against `maxValueTime 03:00:00` |
+| `Quantity`, the same `system` and `code` | the numbers | the value has a `comparator` (`< 5 mg` is not a point) |
+| `Quantity`, both UCUM | the value is converted to the unit of the limit (`@atomic-ehr/ucum`) | units of different kinds (`[in_i]` and `kg`), `mg/dL` and `mmol/L`, a code that is not UCUM |
+| `Quantity`, another system or no unit on one side | — | always |
+| `Duration` / `Quantity` on a date ("not more than 100 years ago") | — | always: the limit is counted from now |
+
+A converted value is a floating-point product (`37 Cel` is
+`98.59999999999997 [degF]`): closer to the limit than 1e-9 of their size is at
+the limit.
+
+A value of another JSON type than the limit is about gets its type error and
+no limit error.
+
+Where the Java validator differs (read in its source, not run): a partial date
+is taken as the start of its period, so `2025` against `minValueDate
+2025-06-15` is an error there and "cannot be told" here; a Quantity that
+cannot be converted is a warning there; a limit counted from now is checked
+there.
+
 ---
 
 ## 6. Primitives
@@ -1556,8 +1592,8 @@ Literal validation (JSON type correct, value invalid):
 | fs208 | unexpected-empty-object | A non-root object is `{}` (empty). FHIR JSON forbids empty objects |
 | fs209 | unexpected-empty-array  | An array field is `[]` (empty). FHIR JSON forbids empty arrays — omit the field |
 | fs210 | string-too-long   | String value longer than `maxLength` |
-| fs211 | value-below-minimum | Numeric value below `minValue[x]` (integer/decimal/unsignedInt/positiveInt) |
-| fs212 | value-above-maximum | Numeric value above `maxValue[x]` (integer/decimal/unsignedInt/positiveInt) |
+| fs211 | value-below-minimum | Value below `minValue[x]`: a number, an integer64, a date / dateTime / instant / time, a Quantity (§5.11) |
+| fs212 | value-above-maximum | Value above `maxValue[x]`, the same types |
 | fs213 | unexpected-null | A property, or an item of an array of objects, is `null`. FHIR JSON has no null values except in the two arrays of a repeating primitive (§7). Rule `empty` |
 
 ### fs3xx — Cardinality
@@ -1838,10 +1874,10 @@ priority order:
   (e.g. minimum-length 20 digits in the `jv-patient` upstream test) do
   not currently produce a validation issue. Affected: `fhir-tests/jv-patient-bad`.
 
-- **min/maxValueDuration constraints.** Temporal-value constraints
-  asserted on a date/dateTime element (`minValueDuration`,
-  `maxValueDuration` in an SD differential) are not enforced. Affected:
-  `fhir-tests/toplevel-{min,max}valueduration-fail`. Future feature.
+- **A limit counted from now.** `minValueDuration` / `maxValueDuration` (or a
+  Quantity limit) on a date / dateTime element — "not more than 100 years
+  ago" — is not checked; the rule is listed in `notChecked` (§5.11). Affected:
+  `fhir-tests/toplevel-{min,max}valueduration-fail`.
 
 ### 15.1 Stricter-than-spec behaviour (documented)
 

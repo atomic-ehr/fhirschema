@@ -6,6 +6,7 @@
       "name": "@atomic-ehr/fhirschema",
       "dependencies": {
         "@atomic-ehr/fhirpath": "0.1.6",
+        "@atomic-ehr/ucum": "^0.2.5",
       },
       "devDependencies": {
         "@biomejs/biome": "2.2.4",

@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 17. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 18. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -39,7 +39,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 17)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 18)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -66,6 +66,7 @@ the package.
 | 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
+| 18 | a choice with its types and a row of one variant in the same differential (`Observation.value[x]`, type Quantity + `Observation.valueQuantity` with `minValueQuantity`) | one row replaced the other: with one type the variant row was lost, with several the variant lost `type` and `choiceOf` | one element with what both rows say; the variant row wins. No schema of the 17 measured packages changes |
 | 17 | `refers`; the `type-must-support` extension | `refers: ['…/Patient', '…/Group']`; the marks on a target and on a type of a `value[x]` were lost | `refers: [{ profile: '…/Patient', mustSupport: true }, { profile: '…/Group' }]`; `typeMustSupport: true \| false` on the variant of a marked type ([type-entries](docs/type-entries.md)) |
 
 Versions 2, 4, 6, 8 and 9 make the validator report what it used to accept. On real schemas:
@@ -131,6 +132,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `minValue[x]` / `maxValue[x]` are checked for every type with an order, not only for
+  numbers: `integer64` (as whole numbers), `date` / `dateTime` / `instant` (a partial
+  date is a stretch of time; time zones are taken into account), `time`, and `Quantity`
+  (the same unit, or two UCUM units converted with `@atomic-ehr/ucum`, now a dependency).
+  Same codes, `fs211` / `fs212`. A limit that cannot be compared with the value — a year
+  against a day of that year, a unit that cannot be converted, a limit counted from now
+  (`minValueDuration` on a date) — is no issue and is listed in `result.notChecked` as
+  `{ rule: 'value-limit', schema, path }`. Before, all of these limits were passed over
+  silently. DESIGN.md §5.11.
 - Rows a profile writes under a choice itself (`Observation.value[x].system`) are
   applied. `translate()` always kept them under the key `value[x]`, and the validator
   never looked there, so the rule was lost: a pattern, a required child, a value limit,

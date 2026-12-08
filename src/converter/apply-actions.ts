@@ -139,6 +139,38 @@ function slicingToExtensions(slicingElement: ProcessingObject): Record<string, P
   return extensions;
 }
 
+// Two rows of a differential for one element: a choice with its types
+// (`Observation.value[x]`, type Quantity) is expanded into a row per variant, and the
+// profile may write the variant as a row of its own as well (`Observation.valueQuantity`
+// with `minValueQuantity`). Both describe the element; neither replaces the other.
+// What the variant row states wins over what the expansion copied from the declaration.
+// The element keeps the place of its first row.
+export function mergeElementRows(
+  first: ProcessingObject,
+  second: ProcessingObject,
+): ProcessingObject {
+  const secondIsExpansion = second.choiceOf !== undefined && first.choiceOf === undefined;
+  const [base, over] = secondIsExpansion ? [second, first] : [first, second];
+  const merged: ProcessingObject = { ...base, ...over };
+  if (first.index !== undefined) merged.index = first.index;
+  const baseElements = base.elements as Record<string, ProcessingObject> | undefined;
+  const overElements = over.elements as Record<string, ProcessingObject> | undefined;
+  if (baseElements && overElements) {
+    const elements: Record<string, ProcessingObject> = { ...baseElements };
+    for (const [name, element] of Object.entries(overElements)) {
+      const existing = elements[name];
+      elements[name] = existing ? mergeElementRows(existing, element) : element;
+    }
+    merged.elements = elements;
+  }
+  for (const list of ['required', 'excluded'] as const) {
+    const a = base[list] as string[] | undefined;
+    const b = over[list] as string[] | undefined;
+    if (a && b) merged[list] = [...a, ...b.filter((name) => !a.includes(name))];
+  }
+  return merged;
+}
+
 function addElement(
   elementName: string,
   parent: ProcessingObject,
@@ -181,7 +213,8 @@ function addElement(
     return updated;
   }
 
-  elements[elementName] = cleanChild;
+  const existing = elements[elementName];
+  elements[elementName] = existing ? mergeElementRows(existing, cleanChild) : cleanChild;
 
   // Add to required array if needed
   if (_required) {
