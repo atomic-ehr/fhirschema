@@ -518,6 +518,27 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
       ]);
     });
 
+    // `lowBoundary()` of a date is a date, of a date-time a date-time: the two are of
+    // different precision, and `<=` between them is empty when they overlap. Empty is
+    // "cannot tell", which the R5 text reads as a violation; the Java validator passes.
+    it('per-1: a date against a date-time of the same day is not a violation', async () => {
+      const issues = async (start: string, end: string) =>
+        (await check(encounter({ start, end }))).issues;
+      expect(await issues('2023-06-21', '2023-06-21T06:20:00Z')).toEqual([]);
+      expect(await issues('2023-06-21T10:00:00Z', '2023-06-21')).toEqual([]);
+      expect(await issues('2023', '2023-06-21')).toEqual([]);
+      expect(await issues('2023-06', '2023-06-21T06:20:00Z')).toEqual([]);
+      expect(await issues('2023-06-21', '2023-06-21')).toEqual([]);
+      // What can be told is still told.
+      const error = ['fs601 per-1 actualPeriod'];
+      expect(await issues('2023-06-23', '2023-06-21T23:00:00Z')).toEqual(error);
+      expect(await issues('2023-06-23T10:00:00Z', '2023-06-21')).toEqual(error);
+      expect(await issues('2024', '2023-06-21')).toEqual(error);
+      expect(await issues('2023-07', '2023-06-21T06:20:00Z')).toEqual(error);
+      expect(await issues('2023-06-22', '2023-06-21')).toEqual(error);
+      expect(await issues('2023-06-21T06:20:01Z', '2023-06-21T06:20:00Z')).toEqual(error);
+    });
+
     it('ref-1 is right in R5: not replaced', async () => {
       const observation = {
         resourceType: 'Observation',

@@ -630,7 +630,11 @@ docs/canonical-versions.md.
   are not comparable and `<=` is empty — which an invariant reads as a
   violation. R4 `per-1` (`… or (start <= end)`) therefore reports `fs601` on
   `start: "2023-06-21"`, `end: "2023-06-21T06:20:00Z"`, as the Java validator
-  does; R5 rewrote it with `lowBoundary()` / `highBoundary()` and passes.
+  does. R5 rewrote it with `lowBoundary()` / `highBoundary()`, but the boundary
+  of a date is a date and of a date-time a date-time, so the comparison is
+  empty all the same; the default replacement for R5 / R6 `per-1` ends in
+  `.allTrue()` — empty is "cannot tell", not a violation — and such a period
+  passes, as in the Java validator (docs/validator-config.md).
   - **`false`** — invariants are not evaluated.
 
   An expression the engine cannot evaluate (unknown function, type error)

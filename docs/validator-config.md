@@ -231,13 +231,29 @@ errors in 98 resources.
 |---|---|---|---|
 | `ref-1` | `Reference` 4.0.1, 4.3.0 | the reference has no `reference` (only `display` or `identifier`) | `reference.exists() implies (…)` — the text of R5 |
 | `bdl-8` | `Bundle` 4.0.1, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies …` — the text of R4B |
-| `per-1` | `Period` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (…)`, the comparison as published |
+| `per-1` | `Period` 4.0.1, 4.3.0 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (start <= end)` |
+| `per-1` | `Period` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent; or one is a date and the other a date-time of the same day (boundaries of different precision: `<=` is empty) | `… or (start.lowBoundary() <= end.highBoundary()).allTrue()` — an empty comparison is "cannot tell", not a violation |
 | `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
 
 `ref-1`, `bdl-8` and `pd-1` take the text a later version of the same
 specification published. `per-1` is not fixed in any version: the HL7 Java
 validator passes it because its `hasValue()` answers false for nothing, where
 the FHIRPath text says empty. `replace: []` evaluates everything as published.
+
+`per-1` on dates of different precision, measured against the Java validator
+(6.x, 20 periods):
+
+| `start` … `end` | R4 | R5 | Java R5 |
+|---|---|---|---|
+| `2023-06-21` … `2023-06-21T06:20:00Z` (same day) | `fs601`, as Java R4 | valid | valid |
+| `2023` … `2023-06-21`, `2023-06` … `2023-06-21T06:20:00Z` | — | valid | valid |
+| `2023-06-23` … `2023-06-21T23:00:00Z` (two days apart) | `fs601` | `fs601` | error |
+| `2023-06-22` … `2023-06-21` (two dates, a day apart) | `fs601` | `fs601` | valid |
+| `2023-06-22` … `2023-06-21T23:00:00-12:00`, `2023-06-21` … `2023-06-20T23:00:00Z` (next day, a time zone could close the gap) | `fs601` | `fs601` | valid |
+
+The last two rows differ from Java on purpose: its boundary of a date is a
+date-time at the edge of all time zones (+14:00 / −12:00), 26 hours of slack,
+so it passes even two plain dates in the wrong order.
 
 ## What the result reports
 

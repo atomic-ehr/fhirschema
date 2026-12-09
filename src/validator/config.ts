@@ -122,6 +122,8 @@ export interface ConstraintReplacement {
  * - `ref-1` (R4, R4B): a Reference with no `reference`. The text R5 has.
  * - `bdl-8` (R4): a Bundle entry with no `fullUrl`. The text R4B has.
  * - `per-1`: a Period with no `start` or no `end` — `hasValue()` of nothing is empty.
+ *   In R5 / R6 also a date against a date-time of the same day: the boundaries are of
+ *   different precision, `<=` is empty — unknown, not a violation (`allTrue()`).
  * - `pd-1` (US Core before 7.0.0): `telecom or endpoint`. The text US Core 7.0.0 has.
  */
 const CORE = 'http://hl7.org/fhir/StructureDefinition/';
@@ -165,7 +167,7 @@ export const DEFAULT_CONFIG: {
       rule: 'constraint',
       schema: ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map((v) => `${CORE}Period|${v}`),
       key: 'per-1',
-      expression: `${NO_START_OR_END} or (start.lowBoundary() <= end.highBoundary())`,
+      expression: `${NO_START_OR_END} or (start.lowBoundary() <= end.highBoundary()).allTrue()`,
     },
     {
       rule: 'constraint',
