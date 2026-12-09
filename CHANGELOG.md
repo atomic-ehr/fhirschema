@@ -155,7 +155,8 @@ Version 11 and the validator change that came with it remove the last of this ki
   one version) and its key. A schema that is not loaded leaves the entry without effect;
   a loaded one is checked. `result.replaced` lists the invariants evaluated this way.
   On 583 published examples of US Core 6.1.0, 8.0.0-ballot and mCODE 4.0.0 the default
-  replacements take the resources with an error from 98 to 1. docs/validator-config.md.
+  replacements take the resources with an error from 98 to 1 — and that one is invalid
+  as published (the Java validator reports the same two errors). docs/validator-config.md.
 - A slot that holds a resource, sliced by `profile` (`Bundle.entry` by `resource`): an
   item belongs to the slice when it conforms to the profile the slice names — a
   validation on the side, whose findings are not reported. Before, such a slice was never

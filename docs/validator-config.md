@@ -227,6 +227,14 @@ implementations do — [system-types.md](system-types.md).
 violation. On 583 published examples of US Core and mCODE they were false
 errors in 98 resources.
 
+One of the 583 still has an error, and it is a real one: `Patient-example` of
+US Core 8.0.0-ballot. Its `patient-sexParameterForClinicalUse` extension carries
+the `supportingInfo` part as nested extensions (`_datatype`, `concept`,
+`reference` — the R5 type CodeableReference written the cross-version way),
+where the definition requires a `value[x]` and forbids extensions: `fs301` and
+`fs207`. The Java validator reports the same two errors, with the extensions
+package US Core depends on (5.1.0) and with the latest one.
+
 | Invariant | Schema, versions | Published expression is empty when | Evaluated instead |
 |---|---|---|---|
 | `ref-1` | `Reference` 4.0.1, 4.3.0 | the reference has no `reference` (only `display` or `identifier`) | `reference.exists() implies (…)` — the text of R5 |
