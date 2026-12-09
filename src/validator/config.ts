@@ -126,9 +126,20 @@ export interface ConstraintReplacement {
  *   different precision, `<=` is empty — unknown, not a violation (`allTrue()`).
  * - `pd-1` (US Core before 7.0.0): `telecom or endpoint`. The text US Core 7.0.0 has.
  *
- * And two the engine refuses to evaluate at all:
+ * - `exp-2` (R5, R6): an Expression with no `name` — `hasValue()` of nothing again. With
+ *   a name the engine refused the text: its regular expression escapes `_`.
+ * - `ratrng-2` (R5, R6): a RatioRange with one numerator, or with both — `hasValue()` of
+ *   a Quantity is empty. The comparison of the boundaries is kept as published.
+ * - `mdd-1` (R6): a MedicationDispense without both dates. The text R5 has.
+ *
+ * And those the engine refuses to evaluate at all:
  * - `sdf-24`, `sdf-25` (R4B): `$this.length()` where `$this` is an ElementDefinition, not
  *   a string. The text R5 has (`$this.path.length()`).
+ * - `eld-16`, `eld-19`, `eld-20` (every version): regular expressions with escapes that
+ *   mean nothing (`\/`, `\:`, `\@`, a `.` escaped inside a class) — an error for a regular
+ *   expression in Unicode mode, which is how the engine compiles one. The same
+ *   expressions without those escapes; `eld-19` / `eld-20` of R4, published without
+ *   `^…$`, get the anchors of the later versions.
  */
 const CORE = 'http://hl7.org/fhir/StructureDefinition/';
 const US_CORE_PRACTITIONER_ROLE =
@@ -136,6 +147,16 @@ const US_CORE_PRACTITIONER_ROLE =
 const REF_1 =
   "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))";
 const NO_START_OR_END = 'start.where(hasValue()).empty() or end.where(hasValue()).empty()';
+const R5_AND_R6 = ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'];
+const R6 = ['6.0.0-ballot4', '6.0.0-snapshot1'];
+const EVERY_CORE = ['4.0.1', '4.3.0', ...R5_AND_R6];
+const core = (name: string, versions: string[]) => versions.map((v) => `${CORE}${name}|${v}`);
+// One step of an element path: anything but white space and punctuation, 1 to 64 long.
+const STEP = String.raw`[^\\s.,:;\'"/|?!@#$%&*()\\[\\]{}]{1,64}`;
+const ELD_19 = String.raw`path.matches('^${STEP}(\\.${STEP}(\\[x\\])?(:[^\\s.]+)?)*$')`;
+const eld20 = (length: string) =>
+  String.raw`path.matches('^[A-Za-z][A-Za-z0-9]${length}(\\.[a-z][A-Za-z0-9]${length}(\\[x\\])?)*$')`;
+const ELD_16 = String.raw`sliceName.empty() or sliceName.matches('^[a-zA-Z0-9/\\-_\\[\\]@]+$')`;
 // `<kind>` of element under a CodeableReference: the texts of R5 sdf-24 / sdf-25.
 const underCodeableReference = (type: string, child: string, also: string) =>
   `element.where(type.where(code='${type}').exists() and path.endsWith('.${child}') and ${also} and ` +
@@ -174,9 +195,54 @@ export const DEFAULT_CONFIG: {
     },
     {
       rule: 'constraint',
-      schema: ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map((v) => `${CORE}Period|${v}`),
+      schema: core('Period', R5_AND_R6),
       key: 'per-1',
       expression: `${NO_START_OR_END} or (start.lowBoundary() <= end.highBoundary()).allTrue()`,
+    },
+    {
+      rule: 'constraint',
+      schema: core('Expression', R5_AND_R6),
+      key: 'exp-2',
+      expression: "name.where(hasValue()).empty() or name.matches('[A-Za-z][A-Za-z0-9_]{0,63}')",
+    },
+    {
+      rule: 'constraint',
+      schema: core('RatioRange', R5_AND_R6),
+      key: 'ratrng-2',
+      expression:
+        'lowNumerator.empty() or highNumerator.empty() or ' +
+        '(lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()',
+    },
+    {
+      rule: 'constraint',
+      schema: core('MedicationDispense', R6),
+      key: 'mdd-1',
+      expression:
+        'whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared',
+    },
+    {
+      rule: 'constraint',
+      schema: core('ElementDefinition', EVERY_CORE),
+      key: 'eld-16',
+      expression: ELD_16,
+    },
+    {
+      rule: 'constraint',
+      schema: core('ElementDefinition', EVERY_CORE),
+      key: 'eld-19',
+      expression: ELD_19,
+    },
+    {
+      rule: 'constraint',
+      schema: core('ElementDefinition', ['4.0.1', '4.3.0']),
+      key: 'eld-20',
+      expression: eld20('*'),
+    },
+    {
+      rule: 'constraint',
+      schema: core('ElementDefinition', R5_AND_R6),
+      key: 'eld-20',
+      expression: eld20('{0,63}'),
     },
     {
       rule: 'constraint',

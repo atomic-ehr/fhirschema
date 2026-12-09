@@ -23,6 +23,8 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | A slice with `min ≥ 1` on an array that is not in the data (`Observation.category:lab`, no `category`) | not checked: the count ran only when the array was there | `fs902` at the place of the array, `got: 0` — also next to `fs301` when the element itself is required | add the item, or `skip: [{ rule: 'slicing', schema, path, key }]` |
 | `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (3.0.0 – 6.1.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`; `pd-1` on a PractitionerRole with two telecoms is not evaluated (`fs602`) | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
 | R5 / R6 `per-1`, one end a date and the other a date-time of the same day (`2023-06-21` … `2023-06-21T06:20:00Z`), or a year / month against a day inside it | `fs601`: the boundaries are of different precision, the comparison is empty | valid: the default replacement ends in `.allTrue()`, an empty comparison is not a violation. A gap that can be told (two days apart, two dates in the wrong order) is still `fs601`. R4 is unchanged (`fs601`, as the Java validator) | nothing |
+| `eld-16`, `eld-19`, `eld-20` (every FHIR version), `exp-2` with a name (R5, R6) | not evaluated — the engine refuses their regular expressions: an `fs602` warning on every StructureDefinition, nothing checked | replaced by default with the same regular expressions written without meaningless escapes: a bad element path or slice name is `fs601` (`eld-20` a warning), as the Java validator reports | `replace: []` for the published text |
+| `exp-2` without a name, `ratrng-2` (R5, R6), `mdd-1` without both dates (R6) | `fs601` on every such Expression, every RatioRange, every such MedicationDispense: `hasValue()` of nothing is empty | replaced by default; valid data passes. `ratrng-2` cannot fail yet (docs/validator-config.md) | — |
 | `DEFAULT_CONFIG` | `{ skip, severity }` | `{ skip, severity, replace }` | — |
 | `base64Binary` | any mix of the base64 alphabet, `=` and whitespace passed | RFC 4648: whole groups of four, `=` only as the last one or two characters; whitespace inside the value is still passed over. Otherwise `fs104` | fix the data, or `skip: [{ rule: 'format' }]` |
 | `uri`, `url`, `canonical` | only "not empty" | no whitespace (the regex of every FHIR version is `\S*`): `fs120` / `fs121` / `fs105` | fix the data |
@@ -141,6 +143,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `validate(…, { resolveReference })` — the resource a reference points to, for
+  `resolve()` in invariants. The default engine finds contained resources and entries of
+  the same Bundle by itself and asks this function for the rest
+  (`{ reference?, identifier?, item, resource, rootResource }` → the resource, may be a
+  Promise; nothing or an exception — not found). Without it nothing changes.
+  `createAtomicFhirpath(resolve, { resolveReference })` and `engine.withReferences(fn)`
+  for callers that build the engine themselves. DESIGN.md §5.1.
 - The default FHIRPath engine is driven through what 0.2.0 opened: the type of a value
   is `getNodeType`, nothing is written into the engine's private cache, `trace()` goes
   to a sink (`onTrace`) — the process environment is no longer written to

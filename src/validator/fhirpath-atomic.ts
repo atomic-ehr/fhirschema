@@ -9,7 +9,7 @@
 
 import type { TypeInfo } from '@atomic-ehr/fhirpath';
 import type { FHIRSchema } from '../converter/types.js';
-import type { FHIRPathEvaluator, FHIRPathNode } from './index.js';
+import type { FHIRPathEvaluator, FHIRPathNode, ResolveReference } from './index.js';
 
 type Resolve = (ref: string) => FHIRSchema | undefined;
 
@@ -21,7 +21,19 @@ type Resolve = (ref: string) => FHIRSchema | undefined;
 const AS_ON_COLLECTION = 'as() can only be used on single values';
 const AS_FUNCTION = /(^|[.(\s])as\(/g;
 
-export async function createAtomicFhirpath(resolve: Resolve): Promise<FHIRPathEvaluator> {
+/** The default engine, and the same engine with another source of referenced resources. */
+export interface AtomicFhirpath extends FHIRPathEvaluator {
+  /**
+   * The same engine — one type model, one set of caches — whose `resolve()` asks
+   * `resolveReference` for a target it does not find in the resource itself.
+   */
+  withReferences(resolveReference: ResolveReference | undefined): FHIRPathEvaluator;
+}
+
+export async function createAtomicFhirpath(
+  resolve: Resolve,
+  options?: { resolveReference?: ResolveReference },
+): Promise<AtomicFhirpath> {
   const fp = await import('@atomic-ehr/fhirpath');
 
   // The engine prints every `trace()` call to stdout (dom-3 has one) unless it is given
@@ -86,41 +98,41 @@ export async function createAtomicFhirpath(resolve: Resolve): Promise<FHIRPathEv
     return type;
   };
 
-  const evaluateWith = (
-    expression: string,
-    root: unknown,
-    variables: Record<string, unknown> | undefined,
-    inputType: TypeInfo | undefined,
-  ) =>
-    fp.evaluate(expression, {
-      input: root,
-      variables,
-      modelProvider,
-      inputType,
-      onTrace,
-    }) as Promise<unknown[]>;
+  // `resolve()` finds a contained resource and an entry of the Bundle by itself; any
+  // other target it asks the host for. Without a host it answers nothing.
+  const engineWith = (resolveReference: ResolveReference | undefined): FHIRPathEvaluator => {
+    const run = async (
+      expression: string,
+      root: unknown,
+      variables: Record<string, unknown> | undefined,
+      node: FHIRPathNode | undefined,
+    ): Promise<unknown[]> =>
+      fp.evaluate(expression, {
+        input: root,
+        variables,
+        modelProvider,
+        inputType: await inputTypeOf(node),
+        onTrace,
+        resolveReference,
+      }) as Promise<unknown[]>;
 
-  const run = async (
-    expression: string,
-    root: unknown,
-    variables: Record<string, unknown> | undefined,
-    node: FHIRPathNode | undefined,
-  ): Promise<unknown[]> => evaluateWith(expression, root, variables, await inputTypeOf(node));
-
-  return {
-    async evaluate(expression, root, context, node) {
-      const rewritten = legacyAs.get(expression);
-      if (rewritten) return run(rewritten, root, context, node);
-      try {
-        return await run(expression, root, context, node);
-      } catch (e) {
-        if (!(e instanceof Error) || !e.message.includes(AS_ON_COLLECTION)) throw e;
-        const legacy = expression.replace(AS_FUNCTION, '$1ofType(');
-        if (legacy === expression) throw e;
-        const result = await run(legacy, root, context, node);
-        legacyAs.set(expression, legacy);
-        return result;
-      }
-    },
+    return {
+      async evaluate(expression, root, context, node) {
+        const rewritten = legacyAs.get(expression);
+        if (rewritten) return run(rewritten, root, context, node);
+        try {
+          return await run(expression, root, context, node);
+        } catch (e) {
+          if (!(e instanceof Error) || !e.message.includes(AS_ON_COLLECTION)) throw e;
+          const legacy = expression.replace(AS_FUNCTION, '$1ofType(');
+          if (legacy === expression) throw e;
+          const result = await run(legacy, root, context, node);
+          legacyAs.set(expression, legacy);
+          return result;
+        }
+      },
+    };
   };
+
+  return { ...engineWith(options?.resolveReference), withReferences: engineWith };
 }

@@ -54,6 +54,7 @@ export type {
 export type { Registry, RegistryOptions, RegistryPackage } from './validator/registry.js';
 export { compareVersions, createRegistry } from './validator/registry.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
+export type { AtomicFhirpath } from './validator/fhirpath-atomic.js';
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
 export type {
   FHIRPathEvaluator,
@@ -62,6 +63,8 @@ export type {
   NotChecked,
   Replaced,
   ReferenceResolver,
+  ResolveReference,
+  ResolveReferenceRequest,
   RuleAddress,
   RuleSelector,
   RuleType,

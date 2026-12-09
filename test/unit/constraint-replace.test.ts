@@ -354,6 +354,18 @@ describe('DEFAULT_CONFIG.replace', () => {
       'per-1 Period|5.0.0',
       'per-1 Period|6.0.0-ballot4',
       'per-1 Period|6.0.0-snapshot1',
+      ...['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].flatMap((v) => [`exp-2 Expression|${v}`]),
+      ...['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map((v) => `ratrng-2 RatioRange|${v}`),
+      'mdd-1 MedicationDispense|6.0.0-ballot4',
+      'mdd-1 MedicationDispense|6.0.0-snapshot1',
+      ...['eld-16', 'eld-19'].flatMap((key) =>
+        ['4.0.1', '4.3.0', '5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map(
+          (v) => `${key} ElementDefinition|${v}`,
+        ),
+      ),
+      ...['4.0.1', '4.3.0', '5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map(
+        (v) => `eld-20 ElementDefinition|${v}`,
+      ),
       'sdf-24 StructureDefinition|4.3.0 @snapshot',
       'sdf-25 StructureDefinition|4.3.0 @snapshot',
       ...['3.0.0', '3.0.1', '3.1.0', '3.1.1', '3.2.0', '4.0.0', '4.1.0', '5.0.0', '5.0.1'].map(
@@ -552,3 +564,221 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
     });
   },
 );
+
+// ─── invariants the engine refused, or left empty on every resource ────────────
+
+const fixtures = (pkg: string) =>
+  packageFixturesAvailable(pkg)
+    ? buildResolverMap(loadPackageFixtures(pkg))
+    : new Map<string, FHIRSchema>();
+const PUBLISHED: ValidateSettings = { replace: [] };
+// Issues of the named invariants: `code severity key path`; an invariant that was not
+// evaluated (fs602) is reported once, wherever it was met first — without the path.
+const found = async (
+  map: Map<string, FHIRSchema>,
+  keys: string[],
+  resource: unknown,
+  settings?: ValidateSettings,
+) => {
+  const result = await validate(
+    { resolve: (ref) => map.get(ref), ...(settings ? { settings } : {}) },
+    [],
+    resource,
+  );
+  return result.issues
+    .filter((i) => keys.includes(i.rule?.key ?? ''))
+    .map((i) =>
+      i.code === 'fs602'
+        ? `fs602 ${i.rule?.key}`
+        : `${i.code} ${i.severity} ${i.rule?.key} ${i.path.join('.')}`,
+    );
+};
+const definition = (path: string, sliceName?: string) => ({
+  resourceType: 'StructureDefinition',
+  url: 'http://example.org/StructureDefinition/x',
+  name: 'X',
+  status: 'draft',
+  kind: 'resource',
+  abstract: false,
+  type: 'Patient',
+  baseDefinition: `${CORE}Patient`,
+  derivation: 'constraint',
+  differential: {
+    element: [
+      { id: 'Patient', path: 'Patient' },
+      { id: 'e', path, ...(sliceName ? { sliceName } : {}) },
+    ],
+  },
+});
+const ELD = ['eld-16', 'eld-19', 'eld-20'];
+const AT = 'differential.element.1';
+
+for (const [pkg, label, longPath] of [
+  ['hl7.fhir.r4.core', 'R4', [`fs601 error eld-19 ${AT}`]],
+  // R5 limits the length in eld-20 as well.
+  ['hl7.fhir.r5.core', 'R5', [`fs601 error eld-19 ${AT}`, `fs601 warning eld-20 ${AT}`]],
+] as const) {
+  describe.skipIf(!packageFixturesAvailable(pkg))(
+    `default replacements on ${label} core: eld-16, eld-19, eld-20`,
+    () => {
+      const map = fixtures(pkg);
+      const eld = (path: string, sliceName?: string, settings?: ValidateSettings) =>
+        found(map, ELD, definition(path, sliceName), settings);
+
+      it('as published the engine refuses all three: nothing is checked', async () => {
+        expect(await eld('Patient,name', 'a b', PUBLISHED)).toEqual([
+          'fs602 eld-19',
+          'fs602 eld-20',
+          'fs602 eld-16',
+        ]);
+      });
+
+      it('eld-19 and eld-20: the path of an element', async () => {
+        expect(await eld('Patient.name')).toEqual([]);
+        expect(await eld('Patient.deceased[x]')).toEqual([]);
+        expect(await eld('Patient,name')).toEqual([
+          `fs601 error eld-19 ${AT}`,
+          `fs601 warning eld-20 ${AT}`,
+        ]);
+        // A capital first letter is against the naming rule only: a warning.
+        expect(await eld('Patient.Name')).toEqual([`fs601 warning eld-20 ${AT}`]);
+        expect(await eld(`Patient.${'a'.repeat(70)}`)).toEqual([...longPath]);
+      });
+
+      it('eld-16: the name of a slice', async () => {
+        expect(await eld('Patient.name', 'official-1')).toEqual([]);
+        expect(await eld('Patient.name', 'a/b_c[1]@d')).toEqual([]);
+        expect(await eld('Patient.name', 'a b')).toEqual([`fs601 error eld-16 ${AT}`]);
+        expect(await eld('Patient.name', 'a.b')).toEqual([`fs601 error eld-16 ${AT}`]);
+      });
+    },
+  );
+}
+
+describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
+  'default replacements on R5 core: exp-2 and ratrng-2',
+  () => {
+    const map = fixtures('hl7.fhir.r5.core');
+    const plan = (expression: Record<string, unknown>) => ({
+      resourceType: 'PlanDefinition',
+      status: 'draft',
+      action: [
+        {
+          condition: [
+            {
+              kind: 'applicability',
+              expression: { language: 'text/fhirpath', expression: 'true', ...expression },
+            },
+          ],
+        },
+      ],
+    });
+    const EXP = 'action.0.condition.0.expression';
+    const exp = (expression: Record<string, unknown>, settings?: ValidateSettings) =>
+      found(map, ['exp-2'], plan(expression), settings);
+
+    it('exp-2 as published: an error on every Expression without a name', async () => {
+      expect(await exp({}, PUBLISHED)).toEqual([`fs601 error exp-2 ${EXP}`]);
+      // …and with a name the engine refuses its regular expression.
+      expect(await exp({ name: 'weight' }, PUBLISHED)).toEqual(['fs602 exp-2']);
+    });
+
+    it('exp-2: no name passes, a name is checked', async () => {
+      expect(await exp({})).toEqual([]);
+      expect(await exp({ name: 'weight_kg1' })).toEqual([]);
+      expect(await exp({ name: '???' })).toEqual([`fs601 error exp-2 ${EXP}`]);
+      // The published expression has no `^…$`: a name passes when a part of it fits.
+      expect(await exp({ name: '1abc' })).toEqual([]);
+    });
+
+    const mg = (value: number) => ({
+      value,
+      unit: 'mg',
+      system: 'http://unitsofmeasure.org',
+      code: 'mg',
+    });
+    const ingredient = (concentrationRatioRange: unknown) => ({
+      resourceType: 'Ingredient',
+      status: 'active',
+      role: { text: 'active' },
+      substance: { code: { concept: { text: 'x' } }, strength: [{ concentrationRatioRange }] },
+    });
+    const RANGE = 'substance.strength.0.concentrationRatioRange';
+    const range = (value: unknown, settings?: ValidateSettings) =>
+      found(map, ['ratrng-2'], ingredient(value), settings);
+
+    it('ratrng-2 as published: an error on every RatioRange', async () => {
+      const error = [`fs601 error ratrng-2 ${RANGE}`];
+      expect(await range({ lowNumerator: mg(1), highNumerator: mg(2) }, PUBLISHED)).toEqual(error);
+      expect(await range({ lowNumerator: mg(1) }, PUBLISHED)).toEqual(error);
+    });
+
+    it('ratrng-2: a RatioRange with one numerator or with both passes', async () => {
+      expect(await range({ lowNumerator: mg(1), highNumerator: mg(2) })).toEqual([]);
+      expect(await range({ lowNumerator: mg(1) })).toEqual([]);
+      expect(await range({ highNumerator: mg(2) })).toEqual([]);
+      expect(await range({ denominator: mg(1) })).toEqual([]);
+    });
+
+    // The comparison is kept as published — `lowBoundary() <= highBoundary()` — and the
+    // engine answers nothing for `highBoundary()` of a Quantity, so nothing fails it.
+    // When that changes, 5 … 2 becomes an error and this test says so.
+    it('ratrng-2 cannot fail yet: low above high passes', async () => {
+      expect(await range({ lowNumerator: mg(5), highNumerator: mg(2) })).toEqual([]);
+    });
+  },
+);
+
+describe('default replacement of mdd-1 (R6)', () => {
+  // R6 is not among the test fixtures: the schema is a model with the published text.
+  const R6_TEXT =
+    '(whenHandedOver.hasValue() and whenPrepared.hasValue()) implies whenHandedOver >= whenPrepared';
+  const model = (version: string): Map<string, FHIRSchema> => {
+    const schema = {
+      url: `${CORE}MedicationDispense`,
+      name: 'MedicationDispense',
+      type: 'MedicationDispense',
+      kind: 'resource',
+      class: 'resource',
+      version,
+      elements: {
+        resourceType: { type: 'code' },
+        whenPrepared: { type: 'dateTime' },
+        whenHandedOver: { type: 'dateTime' },
+      },
+      constraint: { 'mdd-1': { expression: R6_TEXT, human: 'order', severity: 'error' } },
+    } as unknown as FHIRSchema;
+    return new Map([
+      [schema.url, schema],
+      ['MedicationDispense', schema],
+    ]);
+  };
+  const dispense = (dates: Record<string, string>) => ({
+    resourceType: 'MedicationDispense',
+    ...dates,
+  });
+  const mdd = (version: string, dates: Record<string, string>, settings?: ValidateSettings) =>
+    found(model(version), ['mdd-1'], dispense(dates), settings);
+  const ERROR = ['fs601 error mdd-1 '];
+
+  it('as published: an error on a dispense without both dates', async () => {
+    expect(await mdd('6.0.0-ballot4', {}, PUBLISHED)).toEqual(ERROR);
+    expect(await mdd('6.0.0-ballot4', { whenPrepared: '2024-01-01' }, PUBLISHED)).toEqual(ERROR);
+  });
+
+  it('replaced in both R6 versions: a missing date passes, the order is checked', async () => {
+    for (const version of ['6.0.0-ballot4', '6.0.0-snapshot1']) {
+      expect(await mdd(version, {})).toEqual([]);
+      expect(await mdd(version, { whenPrepared: '2024-01-01' })).toEqual([]);
+      expect(await mdd(version, { whenHandedOver: '2024-01-02' })).toEqual([]);
+      const inOrder = { whenPrepared: '2024-01-01', whenHandedOver: '2024-01-02' };
+      expect(await mdd(version, inOrder)).toEqual([]);
+      const reversed = { whenPrepared: '2024-01-03', whenHandedOver: '2024-01-02' };
+      expect(await mdd(version, reversed)).toEqual(ERROR);
+    }
+  });
+
+  it('another version of the schema keeps its own text', async () => {
+    expect(await mdd('7.0.0', {})).toEqual(ERROR);
+  });
+});

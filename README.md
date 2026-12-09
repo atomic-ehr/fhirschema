@@ -100,7 +100,10 @@ if (!result.valid) {
 is your `ctx.resolve`, so nothing is downloaded. Pass `{ fhirpath: false }` to
 skip invariants, or `{ fhirpath: myEngine }` to use another engine: it is called
 as `evaluate(expression, value, variables, node)`, where `node` says what the
-value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`). An
+value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`).
+`resolve()` in an invariant finds contained resources and entries of the same
+Bundle; pass `{ resolveReference: ({ reference }) => resource }` to give it
+anything else. An
 invariant written on an element of a primitive type is evaluated on the value
 itself (`{ type: 'dateTime' }`). The terminology and reference-resolver hooks
 may answer with a Promise.

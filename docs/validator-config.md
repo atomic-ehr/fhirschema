@@ -243,11 +243,25 @@ package US Core depends on (5.1.0) and with the latest one.
 | `per-1` | `Period` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent; or one is a date and the other a date-time of the same day (boundaries of different precision: `<=` is empty) | `… or (start.lowBoundary() <= end.highBoundary()).allTrue()` — an empty comparison is "cannot tell", not a violation |
 | `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
 | `sdf-24`, `sdf-25` | `StructureDefinition` 4.3.0, at `snapshot` | never empty — the engine refuses it: `$this.length()` where `$this` is an ElementDefinition (`fs602`, a warning, on every StructureDefinition) | `… path.substring(0,$this.path.length()-10) in …` — the text of R5 |
+| `exp-2` | `Expression` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | the expression has no `name`: `hasValue()` of nothing is empty — an error on every such Expression. With a name the engine refuses the text: its regular expression escapes `_` (`fs602`) | `name.where(hasValue()).empty() or name.matches('[A-Za-z][A-Za-z0-9_]{0,63}')` |
+| `ratrng-2` | `RatioRange` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | always: `hasValue()` of a Quantity is empty — an error on every RatioRange | `lowNumerator.empty() or highNumerator.empty() or (lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()` |
+| `mdd-1` | `MedicationDispense` 6.0.0-ballot4, 6.0.0-snapshot1 | `whenHandedOver` or `whenPrepared` is absent — an error on every such dispense | `whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared` — the text of R5 |
+| `eld-16`, `eld-19`, `eld-20` | `ElementDefinition` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | never empty — the engine refuses it: the regular expression has escapes that mean nothing (`\/`, `\:`, `\@`, `\.` inside a class), an error in Unicode mode (`fs602`, a warning, on every StructureDefinition) | the same regular expressions without those escapes; `eld-19` / `eld-20` of 4.0.1, published without `^…$`, get the anchors of the later versions |
 
-`ref-1`, `bdl-8`, `pd-1`, `sdf-24` and `sdf-25` take the text a later version
-of the same specification published. `per-1` is not fixed in any version: the HL7 Java
-validator passes it because its `hasValue()` answers false for nothing, where
-the FHIRPath text says empty. `replace: []` evaluates everything as published.
+`ref-1`, `bdl-8`, `pd-1`, `sdf-24`, `sdf-25` and `mdd-1` take the text another
+version of the same specification published. `per-1`, `exp-2` and `ratrng-2` are
+not fixed in any version: the HL7 Java validator passes them because its
+`hasValue()` answers false for nothing, where the FHIRPath text says empty.
+`replace: []` evaluates everything as published.
+
+What the replacements were checked against:
+
+| Invariant | Checked |
+|---|---|
+| `eld-16`, `eld-19`, `eld-20` | 13239 distinct element paths and 706 slice names of the 3176 StructureDefinitions in 17 packages: no violation. Against the Java validator (R4, R5): a path with a comma — `eld-19` error and `eld-20` warning; `Patient.Name` — `eld-20` warning; a path step of 70 characters — `eld-19`, in R5 also `eld-20`; a slice name with a space or a dot — `eld-16` error. The same here |
+| `exp-2` | Java: `???` is an error; `1abc` and `a b c` pass (the published expression has no `^…$`, a part of the name is enough). The same here |
+| `mdd-1` | Java (R6): no dates, one date, dates in order — valid; reversed — error. The same here |
+| `ratrng-2` | Java (R5): one numerator, both, `5 mg … 2 mg` — no error in any. The same here, and for the same reason it **cannot fail**: the engine answers nothing for `highBoundary()` of a Quantity, so the comparison is unknown. A simple `lowNumerator <= highNumerator` would catch `5 mg … 2 mg`, and would also call `2.4 mg … 2 mg` an error, which the published boundaries allow |
 
 `per-1` on dates of different precision, measured against the Java validator
 (6.x, 20 periods):
@@ -546,5 +560,9 @@ Known gaps in what is reported:
   missing terminology engine or an unresolved value set is not reported there.
 - A rule written in the built-in `Element` shape used for `_field` payloads has
   no schema address; its issues carry only the rule type.
+- `resolve()` in an invariant finds a contained resource and an entry of the same
+  Bundle. Any other target takes `validate(…, { resolveReference })`; without it
+  the invariant is decided as if the reference pointed to nothing
+  (us-core `provenance-1` passes whatever `agent.who` is).
 - An issue names the rule it broke, not the route to it. For that, see
   `issue.schemaPaths` — [validator-schema-paths.md](validator-schema-paths.md).

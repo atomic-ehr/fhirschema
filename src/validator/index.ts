@@ -15,6 +15,7 @@ import {
   type ValidatorConfig,
 } from './config.js';
 import { FS, type FSCode } from './errors.js';
+import type { AtomicFhirpath } from './fhirpath-atomic.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
   checkPrimitive,
@@ -112,7 +113,32 @@ export interface ValidateOptions {
    * ago") is counted from it. Give it to get the same result on another day.
    */
   now?: Date;
+  /**
+   * The resource a reference points to, for `resolve()` in invariants
+   * (`agent.who.resolve().ofType(Practitioner)`). The default FHIRPath engine finds a
+   * contained resource and an entry of the same Bundle by itself, and asks this function
+   * for anything else; without it such a `resolve()` answers nothing, and an invariant
+   * that depends on the target is decided without it. An engine of your own
+   * (`fhirpath`) resolves references its own way.
+   */
+  resolveReference?: ResolveReference;
 }
+
+/** What `resolve()` could not find by itself. */
+export interface ResolveReferenceRequest {
+  /** `Reference.reference`, or the uri / canonical / url itself. */
+  reference?: string;
+  /** `Reference.identifier`, when the value is a Reference that has one. */
+  identifier?: unknown;
+  /** The value `resolve()` was called on: the Reference, or the string. */
+  item: unknown;
+  /** `%resource` and `%rootResource` of the invariant. */
+  resource: unknown;
+  rootResource: unknown;
+}
+
+/** Answers with the target resource; `undefined` / `null` — not found. May be async. */
+export type ResolveReference = (request: ResolveReferenceRequest) => unknown | Promise<unknown>;
 
 export type ReferenceVerdict = 'resolved' | 'unresolved' | 'unknown';
 
@@ -529,7 +555,7 @@ export async function validate(
 
 // The default engine is built once per schema resolver: its type model is that
 // resolver, so it can be shared by every validation that uses the same one.
-const defaultEngines = new WeakMap<ValidateContext['resolve'], Promise<FHIRPathEvaluator>>();
+const defaultEngines = new WeakMap<ValidateContext['resolve'], Promise<AtomicFhirpath>>();
 
 async function fhirpathFor(
   ctx: ValidateContext,
@@ -542,7 +568,10 @@ async function fhirpathFor(
     engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(ctx.resolve));
     defaultEngines.set(ctx.resolve, engine);
   }
-  return engine;
+  // The source of referenced resources may differ from one validation to the next: it
+  // is given to the shared engine, not built into it.
+  const resolveReference = options?.resolveReference;
+  return resolveReference ? (await engine).withReferences(resolveReference) : engine;
 }
 
 // Collect the SchemaSet and walk, into the given session. Reused for inner

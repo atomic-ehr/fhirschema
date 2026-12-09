@@ -2,7 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import type { FHIRSchema } from '../../src/converter/types';
 import { createAtomicFhirpath } from '../../src/validator/fhirpath-atomic';
-import { type ValidateContext, type ValidateSettings, validate } from '../../src/validator/index';
+import {
+  DEFAULT_CONFIG,
+  type ValidateContext,
+  type ValidateSettings,
+  validate,
+} from '../../src/validator/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // The default FHIRPath engine (@atomic-ehr/fhirpath) as the validator drives it: the type
@@ -230,7 +235,12 @@ describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
     el('X.other.reference', 'Reference', TARGET),
     { ...el('X.other.concept', 'CodeableConcept'), binding: { strength: 'example' } },
   );
-  const run = async (data: unknown, settings?: ValidateSettings) => {
+  // The two default entries alone: this model of ElementDefinition has none of the other
+  // invariants the default list names for 4.3.0.
+  const SDF: ValidateSettings = {
+    replace: DEFAULT_CONFIG.replace.filter((entry) => entry.key.startsWith('sdf-')),
+  };
+  const run = async (data: unknown, settings: ValidateSettings = SDF) => {
     const result = await validate({ resolve: find, settings }, [], data);
     return {
       issues: brief(result),
@@ -302,5 +312,176 @@ describe.skipIf(!R4)('default engine on R4: invariants that test the type of a v
       'fs601 error effectiveDateTime us-core-1',
     ]);
     expect(await failed(all, observation(LAB, '2023-06-21'), 'us-core-1')).toEqual([]);
+  });
+});
+
+// ─── resolve() ────────────────────────────────────────────────────────────────
+
+describe('default engine: resolve() and `resolveReference`', () => {
+  const ref = {
+    type: 'Reference',
+    constraint: {
+      // "Signed by a practitioner": decided by what the reference points to.
+      'by-1': rule(
+        'resolve().empty() or resolve().resourceType = "Practitioner"'.replace(/"/g, "'"),
+      ),
+    },
+  };
+  const model: Record<string, FHIRSchema> = {
+    Reference: type('Reference', {
+      elements: {
+        reference: { type: 'string' },
+        identifier: { elements: { system: { type: 'uri' }, value: { type: 'string' } } },
+      },
+    }),
+    Note: type('Note', {
+      kind: 'resource',
+      class: 'resource',
+      elements: { resourceType: { type: 'code' }, id: { type: 'id' }, author: ref },
+    }),
+  };
+  const urls = new Map(Object.values(model).map((s) => [s.url, s]));
+  const find: ValidateContext['resolve'] = (r) => model[r] ?? urls.get(r);
+  const note = (author: unknown, more: Record<string, unknown> = {}) => ({
+    resourceType: 'Note',
+    author,
+    ...more,
+  });
+  type Options = NonNullable<Parameters<typeof validate>[3]>;
+  // (`contained` is not in this model: only the invariant is looked at.)
+  const run = async (data: unknown, resolveReference?: Options['resolveReference']) =>
+    brief(await validate({ resolve: find }, [], data, { resolveReference })).filter((line) =>
+      line.endsWith('by-1'),
+    );
+  const ERROR = ['fs601 error author by-1'];
+  const AUTHOR = { reference: 'Organization/1' };
+
+  it('without it a reference to another resource resolves to nothing', async () => {
+    expect(await run(note(AUTHOR))).toEqual([]);
+  });
+
+  it('with it the invariant sees the target', async () => {
+    expect(await run(note(AUTHOR), () => ({ resourceType: 'Organization' }))).toEqual(ERROR);
+    expect(await run(note(AUTHOR), () => ({ resourceType: 'Practitioner' }))).toEqual([]);
+    // The answer may be a Promise.
+    expect(await run(note(AUTHOR), async () => ({ resourceType: 'Organization' }))).toEqual(ERROR);
+  });
+
+  it('is told the reference, the value and the resources around it', async () => {
+    const asked: unknown[] = [];
+    const data = note(AUTHOR, { id: 'n1' });
+    await run(data, (request) => {
+      asked.push(request);
+      return undefined;
+    });
+    expect(asked).toEqual([
+      { reference: 'Organization/1', item: AUTHOR, resource: data, rootResource: data },
+    ]);
+  });
+
+  it('a Reference with an identifier only is asked for too', async () => {
+    const asked: unknown[] = [];
+    const identifier = { system: 'urn:x', value: '7' };
+    const issues = await run(note({ identifier }), (request) => {
+      asked.push(request.identifier);
+      return { resourceType: 'Organization' };
+    });
+    // Once for each `resolve()` the expression gets to: nothing is remembered between them.
+    expect(asked).toEqual([identifier, identifier]);
+    expect(issues).toEqual(ERROR);
+  });
+
+  it('not found — `undefined`, `null` or an exception — is nothing, not an error', async () => {
+    expect(await run(note(AUTHOR), () => undefined)).toEqual([]);
+    expect(await run(note(AUTHOR), () => null)).toEqual([]);
+    expect(
+      await run(note(AUTHOR), () => {
+        throw new Error('the server is down');
+      }),
+    ).toEqual([]);
+  });
+
+  it('a contained resource is found by the engine itself', async () => {
+    let asked = 0;
+    const contained = { contained: [{ resourceType: 'Organization', id: 'o' }] };
+    const issues = await run(note({ reference: '#o' }, contained), () => {
+      asked++;
+      return undefined;
+    });
+    expect(issues).toEqual(ERROR);
+    expect(asked).toBe(0);
+  });
+
+  it('belongs to one validation: the next one without it resolves nothing again', async () => {
+    // A resolver of its own, so the shared engine is built by the first call below.
+    const ctx: ValidateContext = { resolve: (r) => find(r) };
+    const options: Options = { resolveReference: () => ({ resourceType: 'Organization' }) };
+    expect(brief(await validate(ctx, [], note(AUTHOR), options))).toEqual(ERROR);
+    expect(brief(await validate(ctx, [], note(AUTHOR)))).toEqual([]);
+    const other: Options = { resolveReference: () => ({ resourceType: 'Practitioner' }) };
+    expect(brief(await validate(ctx, [], note(AUTHOR), other))).toEqual([]);
+  });
+
+  it('createAtomicFhirpath takes it as an option; withReferences gives another view', async () => {
+    const data = note(AUTHOR);
+    const expression = 'author.resolve().resourceType';
+    const variables = { resource: data, rootResource: data };
+    const engine = await createAtomicFhirpath(find as never, {
+      resolveReference: () => ({ resourceType: 'Organization' }),
+    });
+    expect(await engine.evaluate(expression, data, variables)).toEqual(['Organization']);
+    const practitioner = engine.withReferences(() => ({ resourceType: 'Practitioner' }));
+    expect(await practitioner.evaluate(expression, data, variables)).toEqual(['Practitioner']);
+    expect(await engine.withReferences(undefined).evaluate(expression, data, variables)).toEqual(
+      [],
+    );
+  });
+});
+
+const US_CORE = R4 && packageFixturesAvailable('hl7.fhir.us.core');
+describe.skipIf(!US_CORE)('resolveReference on US Core 5.0.1: provenance-1', () => {
+  const map = US_CORE
+    ? buildResolverMap([
+        ...loadPackageFixtures('hl7.fhir.us.core'),
+        ...loadPackageFixtures('hl7.fhir.r4.core'),
+      ])
+    : new Map<string, FHIRSchema>();
+  // "An agent that is a practitioner or a device acts on behalf of an organization."
+  const provenance = (onBehalfOf?: unknown) => ({
+    resourceType: 'Provenance',
+    meta: { profile: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-provenance'] },
+    target: [{ reference: 'Patient/1' }],
+    recorded: '2024-01-01T00:00:00Z',
+    agent: [
+      {
+        type: {
+          coding: [
+            {
+              system: 'http://terminology.hl7.org/CodeSystem/provenance-participant-type',
+              code: 'author',
+            },
+          ],
+        },
+        who: { reference: 'Practitioner/1' },
+        ...(onBehalfOf ? { onBehalfOf } : {}),
+      },
+    ],
+  });
+  const run = async (data: unknown, target?: unknown) => {
+    const result = await validate(
+      { resolve: (r) => map.get(r) },
+      [],
+      data,
+      target ? { resolveReference: () => target } : {},
+    );
+    return brief(result).filter((line) => line.endsWith('provenance-1'));
+  };
+
+  it('the invariant depends on the target: it needs the target to be checked', async () => {
+    const practitioner = { resourceType: 'Practitioner', id: '1' };
+    expect(await run(provenance())).toEqual([]);
+    expect(await run(provenance(), practitioner)).toEqual(['fs601 error agent.0 provenance-1']);
+    expect(await run(provenance({ reference: 'Organization/1' }), practitioner)).toEqual([]);
+    expect(await run(provenance(), { resourceType: 'Organization', id: '1' })).toEqual([]);
   });
 });

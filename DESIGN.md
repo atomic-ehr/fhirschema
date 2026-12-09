@@ -624,6 +624,20 @@ docs/canonical-versions.md.
   (`onTrace`). `FHIRPATH_TRACE` set by the caller to anything but `false`
   turns the engine's own printing on. The environment is not written to.
 
+  `resolve()` finds, by itself, a contained resource (`#id`), the container
+  (`#`) and an entry of the Bundle the resource is in. For any other reference
+  the engine asks the host: `validate(…, { resolveReference })`, a function
+  from `{ reference?, identifier?, item, resource, rootResource }` to the target
+  resource (or a Promise of it); `undefined`, `null` or an exception mean "not
+  found". Without it such a `resolve()` answers nothing, and an invariant that
+  depends on the target is decided without it — us-core `provenance-1`
+  (`who.resolve() is Practitioner implies onBehalfOf.exists()`) passes whatever
+  `who` points to. The function belongs to one validation: the engine is shared
+  per schema resolver (its type model and caches), and each validation gets a
+  view of it with its own source of resources (`withReferences`). It is asked
+  once for each `resolve()` an expression gets to; nothing is remembered. In 17
+  packages `resolve()` is in 17 distinct invariants.
+
   An invariant written on an element of a primitive type (`eld-3` on
   `ElementDefinition.max`, us-core-1 on `Observation.effectiveDateTime`) is
   evaluated on the value: the input is the JSON value, the node is
@@ -668,6 +682,10 @@ docs/canonical-versions.md.
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
+- `resolveReference?: ResolveReference` — the resource a reference points to,
+  for `resolve()` in invariants (default engine only). Unlike
+  `referenceResolver`, which says whether a target exists (fs1002), this one
+  returns the target.
 
 `ValidationResult`:
 
