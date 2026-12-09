@@ -205,7 +205,10 @@ describe('the rules can be switched off', () => {
 });
 
 describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))('on R4', () => {
-  const map = buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'));
+  // (bun runs the body of a skipped describe too: no fixtures, nothing to load)
+  const map = buildResolverMap(
+    packageFixturesAvailable('hl7.fhir.r4.core') ? loadPackageFixtures('hl7.fhir.r4.core') : [],
+  );
   const resolve: ValidateContext['resolve'] = (ref) => map.get(ref);
   const issues = async (data: unknown) => {
     const result = await validate({ resolve }, [], data, { fhirpath: false });

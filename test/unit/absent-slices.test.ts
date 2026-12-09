@@ -50,7 +50,8 @@ const patient = (more: Row = {}) => ({ resourceType: 'Patient', meta: { profile:
 
 const R4 = 'hl7.fhir.r4.core';
 describe.skipIf(!packageFixturesAvailable(R4))('a required slice of an absent array', () => {
-  const core = loadPackageFixtures(R4);
+  // (bun runs the body of a skipped describe too: no fixtures, nothing to load)
+  const core = packageFixturesAvailable(R4) ? loadPackageFixtures(R4) : [];
   const run = async (schemas: FHIRSchema[], data: unknown, settings?: ValidateSettings) => {
     const map = buildResolverMap([...core, ...schemas]);
     const result = await validate(
@@ -284,7 +285,11 @@ describe.skipIf(!packageFixturesAvailable(R4))('a required slice of an absent ar
 
 const US = 'hl7.fhir.us.core';
 describe.skipIf(![R4, US].every(packageFixturesAvailable))('on US Core', () => {
-  const map = buildResolverMap([...loadPackageFixtures(R4), ...loadPackageFixtures(US)]);
+  const map = buildResolverMap(
+    [R4, US].every(packageFixturesAvailable)
+      ? [...loadPackageFixtures(R4), ...loadPackageFixtures(US)]
+      : [],
+  );
   const BMI = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-bmi';
   const VITALS = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-vital-signs';
 

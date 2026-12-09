@@ -19,7 +19,10 @@ const TEST_CASES = join(import.meta.dir, '..', '..', '..', 'fhir-test-cases');
 const NS = 'xmlns="http://hl7.org/fhir"';
 
 describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))('fhirXmlToJson', () => {
-  const core = buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'));
+  // (bun runs the body of a skipped describe too: no fixtures, nothing to load)
+  const core = buildResolverMap(
+    packageFixturesAvailable('hl7.fhir.r4.core') ? loadPackageFixtures('hl7.fhir.r4.core') : [],
+  );
   const resolve = (ref: string) => core.get(ref);
   const json = (xml: string) => fhirXmlToJson(xml, resolve);
 
