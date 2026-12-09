@@ -1,4 +1,0 @@
-[submodule "vendor/fhirpath"]
-	path = vendor/fhirpath
-	url = https://github.com/atomic-ehr/fhirpath.git
-	branch = v2

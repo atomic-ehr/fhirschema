@@ -19,8 +19,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| The default FHIRPath engine | `@atomic-ehr/fhirpath` 0.1.6 | 0.2.0. One non-Boolean operand of `and` / `or` / `xor` / `implies` is true (`us-core-13` no longer fails on correct data). Several items where one is expected is an error of the engine: the invariant is reported as not evaluated (`fs602`), not as violated. On 583 published examples (US Core 6.1.0, 8.0.0-ballot, mCODE 4.0.0): 44 `fs602` warnings gone (`vs-1`, `ctm-1`, `provenance-1` are evaluated now), no new issue | nothing; an engine of your own is not affected |
 | A slice with `min ≥ 1` on an array that is not in the data (`Observation.category:lab`, no `category`) | not checked: the count ran only when the array was there | `fs902` at the place of the array, `got: 0` — also next to `fs301` when the element itself is required | add the item, or `skip: [{ rule: 'slicing', schema, path, key }]` |
-| `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (3.0.0 – 6.1.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`, a PractitionerRole with two telecoms | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
+| `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (3.0.0 – 6.1.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`; `pd-1` on a PractitionerRole with two telecoms is not evaluated (`fs602`) | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
 | `DEFAULT_CONFIG` | `{ skip, severity }` | `{ skip, severity, replace }` | — |
 | `base64Binary` | any mix of the base64 alphabet, `=` and whitespace passed | RFC 4648: whole groups of four, `=` only as the last one or two characters; whitespace inside the value is still passed over. Otherwise `fs104` | fix the data, or `skip: [{ rule: 'format' }]` |
 | `uri`, `url`, `canonical` | only "not empty" | no whitespace (the regex of every FHIR version is `\S*`): `fs120` / `fs121` / `fs105` | fix the data |
@@ -328,12 +329,6 @@ got worse.
 
 ### Known issues
 
-- The default FHIRPath engine, `@atomic-ehr/fhirpath` 0.1.6, evaluates one non-Boolean
-  operand of `and` / `or` / `xor` / `implies` as empty, not as true: an invariant written
-  like US Core `us-core-13` (`practitioner or organization or …`) is reported as violated
-  (`fs601`) on correct data. Fixed on branch `v2` of the engine, not released. This
-  repository runs its own tests on that branch (the submodule `vendor/fhirpath`); the
-  published package depends on 0.1.6 and has the issue until the engine is released.
 - `Extension.extension 1..*` comes back from `toStructureDefinition()` as `0..*`
   (8 of the 9 rows in the six packages). Q2.
 - A slice with `min > 0` does not put its array into `required`, unless the row of the

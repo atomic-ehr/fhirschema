@@ -232,7 +232,7 @@ errors in 98 resources.
 | `ref-1` | `Reference` 4.0.1, 4.3.0 | the reference has no `reference` (only `display` or `identifier`) | `reference.exists() implies (…)` — the text of R5 |
 | `bdl-8` | `Bundle` 4.0.1, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies …` — the text of R4B |
 | `per-1` | `Period` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (…)`, the comparison as published |
-| `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and an error with two telecoms | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
+| `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
 
 `ref-1`, `bdl-8` and `pd-1` take the text a later version of the same
 specification published. `per-1` is not fixed in any version: the HL7 Java

@@ -471,7 +471,9 @@ describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
     };
     // (`practitioner` is a Reference: its ref-1 is replaced too.)
     expect(await check(role(phones))).toEqual({ issues: [], replaced: ['pd-1×1', 'ref-1×1'] });
-    expect((await check(role(phones), { replace: [] })).issues).toEqual(['fs601 pd-1 ']);
+    // The text as published is `telecom or endpoint`: with two telecoms the engine (from
+    // 0.2.0 on) refuses a collection where one item is expected — not evaluated, a warning.
+    expect((await check(role(phones), { replace: [] })).issues).toEqual(['fs602 pd-1 ']);
     expect((await check(role({}))).issues).toEqual(['fs601 pd-1 ']);
     expect((await check(role({ endpoint: [{ reference: 'Endpoint/1' }] }))).issues).toEqual([]);
   });

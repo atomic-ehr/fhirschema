@@ -86,10 +86,10 @@ describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
   });
 
   // US Core us-core-13 is written this way: `practitioner or organization or …`. One item
-  // that is not a Boolean is true (FHIRPath, Singleton Evaluation of Collections). The npm
-  // release 0.1.6 of the engine answers empty here — a violation on correct data; the
-  // engine in vendor/fhirpath is fixed. This test fails if that engine is not the one in use.
-  it('one non-Boolean operand of `or` / `and` is true (the engine of vendor/fhirpath)', async () => {
+  // that is not a Boolean is true (FHIRPath, Singleton Evaluation of Collections). The
+  // engine before 0.2.0 answered empty here — a violation on correct data. This test
+  // fails on such an engine.
+  it('one non-Boolean operand of `or` / `and` is true (the engine from 0.2.0 on)', async () => {
     const withInvariant = (expression: string): ValidateContext => ({
       resolve: (ref) =>
         ref === 'Thing' || ref === schemas.Thing?.url
