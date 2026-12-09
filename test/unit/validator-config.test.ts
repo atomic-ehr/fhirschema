@@ -82,7 +82,7 @@ const schemas: Record<string, FHIRSchema> = {
           slices: {
             main: {
               match: { kind: 'main' },
-              min: 1,
+              max: 1,
               schema: { elements: { text: { pattern: { type: 'string', value: 'M' } } } },
             },
           },
@@ -229,6 +229,8 @@ const thing = (more: Record<string, unknown> = {}) => ({
   code: 'a',
   ...more,
 });
+// One `main` tag too many: the slice allows one.
+const main = { kind: 'main', text: 'M' };
 const profiled = (more: Record<string, unknown> = {}) =>
   thing({ meta: { profile: [PROFILE] }, when: '2024-01-01', ...more });
 
@@ -275,7 +277,7 @@ describe('issue.rule — the address of the broken rule', () => {
   });
 
   it('an invariant is addressed by schema and key; a slice by element and slice name', async () => {
-    const r = await run(thing({ tags: [{ kind: 'side' }] }), { failing: ['thing-1'] });
+    const r = await run(thing({ tags: [main, main] }), { failing: ['thing-1'] });
     expect(r.issues).toEqual(['fs601 error (root)', 'fs902 error tags']);
     expect(r.rules).toEqual([
       { rule: 'constraint', schema: THING, key: 'thing-1' },
@@ -513,7 +515,7 @@ describe('skip — the rule is not run', () => {
   });
 
   it('slicing: one slice, by element and slice name', async () => {
-    const r = await run(thing({ tags: [{ kind: 'side' }] }), {
+    const r = await run(thing({ tags: [main, main] }), {
       settings: { skip: [{ rule: 'slicing', schema: THING, path: 'tags', key: 'main' }] },
     });
     expect(r.issues).toEqual([]);

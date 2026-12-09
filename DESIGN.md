@@ -1417,6 +1417,22 @@ For each array element with `slicing`:
 3. After all items: for each slice, if count < min or count > max → fs902.
 ```
 
+**The array is not in the data.** There are no items to walk, so the steps above
+never run — but a slice with `min ≥ 1` is short of its minimum all the same.
+`checkAbsentSlices` reports it when the object is walked: `fs902` at the place
+the array would be, `got: 0`, the same rule address as in step 3.
+
+| Case | Result |
+|---|---|
+| `Observation.category:lab` min 1, no `category` | `fs902` at `category` |
+| the element is required too (`category` 1..*) | `fs301` and `fs902`: two rules, both broken (the Java validator reports both) |
+| `Observation.code.coding:loinc` min 1, `code` present, no `coding` | `fs902` at `code.coding` |
+| the same slice under `component`, no `component` | nothing: the slice is required of an object that is there |
+| `birthDate.extension:style` min 1, `birthDate` present, no `_birthDate` | `fs902` at `_birthDate.extension` |
+| the element is forbidden by another profile (`max 0`) | nothing |
+| a variant of a choice (`valueCodeableConcept`) | nothing: it is absent whenever another variant is chosen |
+| a slice the validator cannot recognise (§10.1) | `fs902`: with no items there is nothing to tell apart |
+
 ### 10.4 Nested slicing vs FHIR "reslicing"
 
 Two distinct features share confusing names.

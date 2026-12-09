@@ -19,6 +19,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| A slice with `min ≥ 1` on an array that is not in the data (`Observation.category:lab`, no `category`) | not checked: the count ran only when the array was there | `fs902` at the place of the array, `got: 0` — also next to `fs301` when the element itself is required | add the item, or `skip: [{ rule: 'slicing', schema, path, key }]` |
 | `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (3.0.0 – 6.1.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`, a PractitionerRole with two telecoms | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
 | `DEFAULT_CONFIG` | `{ skip, severity }` | `{ skip, severity, replace }` | — |
 | `base64Binary` | any mix of the base64 alphabet, `=` and whitespace passed | RFC 4648: whole groups of four, `=` only as the last one or two characters; whitespace inside the value is still passed over. Otherwise `fs104` | fix the data, or `skip: [{ rule: 'format' }]` |

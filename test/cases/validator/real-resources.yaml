@@ -263,7 +263,9 @@ tests:
     issues:
       - { code: fs902, path: [category] }
 
-  - desc: 'aidbox/slicing: missing category entirely → fs301'
+  # The element is required (fs301) and so is its slice VSCat (fs902): the Java validator
+  # reports both ("minimum required = 1" and "a matching slice is required").
+  - desc: 'aidbox/slicing: missing category entirely → fs301 + fs902'
     schemas: []
     data:
       resourceType: Observation
@@ -275,6 +277,7 @@ tests:
       code: { text: '123' }
     issues:
       - { code: fs301, path: [category] }
+      - { code: fs902, path: [category] }
 
   # ─── aidbox `validation-c/empty complex type` (core_test.clj:720) ────
   - desc: 'aidbox/validation-c: empty array on collection (Patient.name = [])'

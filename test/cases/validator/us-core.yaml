@@ -288,7 +288,8 @@ tests:
           - unexist-key
 
   # ─── converter: required at any min > 0 — us-core-blood-pressure component 2..* ────
-  - desc: 'us-core-blood-pressure: no component at all (profile: component 2..*) → fs301'
+  # The element is required (fs301), and so is each of its two slices (fs902).
+  - desc: 'us-core-blood-pressure: no component at all (profile: component 2..*) → fs301 + fs902'
     schemas: []
     data:
       resourceType: Observation
@@ -304,6 +305,8 @@ tests:
       effectiveDateTime: '2020-01-01'
     issues:
       - { code: fs301, path: [component] }
+      - { code: fs902, path: [component] }
+      - { code: fs902, path: [component] }
 
   - desc: 'us-core-blood-pressure: systolic + diastolic components → valid'
     schemas: []

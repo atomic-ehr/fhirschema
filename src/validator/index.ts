@@ -864,7 +864,10 @@ async function walk(
   if (pair) {
     const rule = addressOf('primitive-extension', self);
     if (pair.hasShadow) await walkShadow(ctx, pair, rule, resolvedSchemas);
-    else if (pair.hasValue) checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
+    else if (pair.hasValue) {
+      checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
+      checkAbsentSlices(ctx, shadowSchemas(resolvedSchemas), {}, pair.shadowPath);
+    }
     if (!pair.hasValue) {
       if (pair.hasShadow) {
         checkExtensionOnly(ctx, resolvedSchemas, path);
@@ -1119,6 +1122,9 @@ async function walkObject(
   // Choice enforcement: at most one variant present (per parent), narrowed
   // choices respected.
   checkChoiceGroups(ctx, expanded, choiceGroups, obj, path);
+
+  // Slices that need an item, on elements that are not in the data.
+  checkAbsentSlices(ctx, expanded, obj, path);
 
   // Iterate over data keys (data-driven traversal).
   for (const key of Object.keys(obj)) {
@@ -2414,6 +2420,49 @@ async function walkArrayItems(
         expected: { slice: name, max: slice.max },
         got: count,
       });
+    }
+  }
+}
+
+// A slice that needs at least one item, on an element that is not in the data at all.
+// With the array present the items are counted in walkArrayItems; with no array there is
+// nothing to count and nothing to recognise — every such slice is short of its minimum,
+// whatever it is told apart by. The element itself may be optional: the slice is required
+// of the object that is there (`Observation.code.coding:loinc` of a `code` that is present),
+// not of a parent that is absent. Reported where the array would be, like the count.
+function checkAbsentSlices(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  obj: Record<string, unknown>,
+  path: (string | number)[],
+): void {
+  const done = new Set<string>();
+  let excluded: Set<string> | undefined;
+  for (const o of schemaSet) {
+    for (const [key, child] of Object.entries(o.el.elements ?? {})) {
+      if (done.has(key) || key in obj || `_${key}` in obj) continue;
+      if (!(child as { slicing?: unknown }).slicing) continue;
+      // A variant of a choice is absent whenever another variant is chosen.
+      if (typeof child.choiceOf === 'string') continue;
+      done.add(key);
+      // An element a profile forbids has no slices to fill.
+      excluded ??= collectStrings(schemaSet, (node) => node.el.excluded);
+      if (excluded.has(key)) continue;
+      const nodes: SchemaNode[] = [];
+      for (const node of findChildSchemas(ctx, schemaSet, key)) {
+        addNode(nodes, resolveElementReference(ctx, node));
+      }
+      const slicing = mergeSlicing(ctx, nodes);
+      for (const [name, slice] of Object.entries(slicing?.slices ?? {})) {
+        if (name === '@default' || typeof slice.min !== 'number' || slice.min < 1) continue;
+        addIssue(ctx, {
+          code: FS.SLICE_CARDINALITY,
+          path: [...path, key],
+          rule: addressOf('slicing', slicing?.origins?.get(name), undefined, name),
+          expected: { slice: name, min: slice.min },
+          got: 0,
+        });
+      }
     }
   }
 }
