@@ -307,3 +307,167 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
     });
   },
 );
+
+// A profile may write the same kind of rule one level deeper, under the `value` of the
+// primitive element: `Questionnaire.item.required.value.extension:requiredExpression`
+// (SDC). JSON has no such place, and the HL7 Java validator applies no such rule. It is
+// not applied here either; the result lists it as not checked. DESIGN.md §7.
+describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
+  'rules written under `value` of a primitive element',
+  () => {
+    const core = packageFixturesAvailable('hl7.fhir.r4.core')
+      ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'))
+      : new Map<string, FHIRSchema>();
+    const run = async (rows: Row[], data: Row) => {
+      const schema = profile(rows);
+      const result = await validate(
+        { resolve: (ref) => (ref === P ? schema : core.get(ref)) },
+        [],
+        { resourceType: 'Patient', meta: { profile: [P] }, ...data },
+        { fhirpath: false },
+      );
+      return {
+        issues: result.issues.map((i) => `${i.code} ${i.path.join('.')}`),
+        notChecked: (result.notChecked ?? [])
+          .filter((n) => n.schema === P)
+          .map((n) => `${n.rule} ${n.path}${n.key ? ` ${n.key}` : ''} ×${n.count}`),
+      };
+    };
+    const max1 = styleSlice('birthDate.value', 'open', { max: '1' });
+    const noted = 'slicing birthDate.value.extension style ×1';
+
+    it('a slice with max 1: two such extensions in `_field` pass, the slice is not checked', async () => {
+      expect(
+        await run(max1, {
+          birthDate: '2020-01-01',
+          _birthDate: { extension: [style(), style('x')] },
+        }),
+      ).toEqual({ issues: [], notChecked: [noted] });
+    });
+
+    it('nothing is listed when the element has no `_field`: there was nothing to check', async () => {
+      expect(await run(max1, { birthDate: '2020-01-01' })).toEqual({ issues: [], notChecked: [] });
+      expect(await run(max1, {})).toEqual({ issues: [], notChecked: [] });
+    });
+
+    it('a required slice is listed even without `_field`, and is not an error', async () => {
+      const min1 = styleSlice('birthDate.value', 'open', { min: 1 });
+      expect(await run(min1, { birthDate: '2020-01-01' })).toEqual({
+        issues: [],
+        notChecked: [noted],
+      });
+    });
+
+    it('a closed slicing under `value` rejects nothing', async () => {
+      const closed = styleSlice('birthDate.value', 'closed');
+      expect(
+        await run(closed, { birthDate: '2020-01-01', _birthDate: { extension: [birthTime] } }),
+      ).toEqual({ issues: [], notChecked: [noted] });
+    });
+
+    it('`value.extension` required and `value.id` prohibited are listed, not applied', async () => {
+      const rows = [
+        row('birthDate.value.extension', { min: 1 }),
+        row('birthDate.value.id', { max: '0' }),
+      ];
+      expect(await run(rows, { birthDate: '2020-01-01', _birthDate: { id: 'a' } })).toEqual({
+        issues: [],
+        notChecked: ['excluded birthDate.value.id ×1', 'required birthDate.value.extension ×1'],
+      });
+    });
+
+    it('a repeating element: counted once per element that has a `_field` half', async () => {
+      const rows = styleSlice('name.given.value', 'open', { max: '1' });
+      const result = await run(rows, {
+        name: [
+          { given: ['Ann', 'B', 'C'], _given: [{ extension: [style()] }, null, { id: 'x' }] },
+          { given: ['D'] },
+        ],
+      });
+      expect(result).toEqual({
+        issues: [],
+        notChecked: ['slicing name.given.value.extension style ×2'],
+      });
+    });
+
+    it('the rule written on the element itself still applies next to it', async () => {
+      const rows = [...styleSlice('birthDate', 'open', { max: '1' }), ...max1];
+      expect(
+        await run(rows, {
+          birthDate: '2020-01-01',
+          _birthDate: { extension: [style(), style('x')] },
+        }),
+      ).toEqual({ issues: ['fs902 _birthDate.extension'], notChecked: [noted] });
+    });
+
+    it('the content of the extension is validated all the same', async () => {
+      expect(
+        await run(max1, {
+          birthDate: '2020-01-01',
+          _birthDate: { extension: [{ url: STYLE, valueInteger: 5 }] },
+        }),
+      ).toEqual({ issues: ['fs801 _birthDate.extension.0.valueInteger'], notChecked: [noted] });
+    });
+  },
+);
+
+const SDC = ['hl7.fhir.r4.core', 'hl7.fhir.uv.sdc@4.0.0-ballot'];
+describe.skipIf(!SDC.every(packageFixturesAvailable))(
+  'SDC: Questionnaire.item.required.value.extension:requiredExpression',
+  () => {
+    const BEHAVE = 'http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-behave';
+    const CQF = 'http://hl7.org/fhir/StructureDefinition/cqf-expression';
+    const map = SDC.every(packageFixturesAvailable)
+      ? buildResolverMap(SDC.flatMap((name) => loadPackageFixtures(name)))
+      : new Map<string, FHIRSchema>();
+    const expression = (text: string) => ({
+      url: CQF,
+      valueExpression: { language: 'text/fhirpath', expression: text },
+    });
+    const run = async (item: Row) => {
+      const result = await validate(
+        { resolve: (ref) => map.get(ref) },
+        [],
+        {
+          resourceType: 'Questionnaire',
+          meta: { profile: [BEHAVE] },
+          status: 'draft',
+          item: [{ linkId: 'a', type: 'string', ...item }],
+        },
+        { fhirpath: false },
+      );
+      return {
+        issues: result.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`),
+        notChecked: (result.notChecked ?? [])
+          .filter((n) => n.rule === 'slicing' && n.path === 'item.required.value.extension')
+          .map((n) => `${n.key} ×${n.count}`),
+      };
+    };
+
+    it('two expressions on `_required` pass, as in the Java validator; the slice is listed', async () => {
+      const two = await run({
+        required: true,
+        _required: { extension: [expression('true'), expression('false')] },
+      });
+      expect(two.issues).toEqual([]);
+      expect(two.notChecked).toContain('requiredExpression ×1');
+    });
+
+    it('no `_required`: nothing listed', async () => {
+      expect(await run({ required: true })).toEqual({ issues: [], notChecked: [] });
+    });
+
+    it('the extension itself is validated by its definition', async () => {
+      const bad = await run({
+        required: true,
+        _required: { extension: [{ url: CQF, valueString: 'x' }] },
+      });
+      expect(bad.issues).toEqual(['fs801 error item.0._required.extension.0.valueString']);
+      const unknown = await run({
+        required: true,
+        _required: { extension: [{ url: 'http://example.org/nope', valueString: 'x' }] },
+      });
+      expect(unknown.issues).toEqual(['fs1101 warning item.0._required.extension.0']);
+    });
+  },
+);

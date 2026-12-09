@@ -530,9 +530,11 @@ What this configuration cannot express:
 
 Known gaps in what is reported:
 
-- `notChecked` lists what the configuration skipped, and the profiles of a type
-  that were not applied. A missing terminology engine or an unresolved value set
-  is not reported there.
+- `notChecked` lists what the configuration skipped, and what the validator
+  cannot check: the profiles of a type that were not applied, a slice it cannot
+  tell apart, a limit it cannot compare, a rule written under the `value` of a
+  primitive element (`item.required.value.extension:requiredExpression`). A
+  missing terminology engine or an unresolved value set is not reported there.
 - A rule written in the built-in `Element` shape used for `_field` payloads has
   no schema address; its issues carry only the rule type.
 - An issue names the rule it broke, not the route to it. For that, see

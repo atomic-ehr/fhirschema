@@ -163,6 +163,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   discriminator alone: its rules are not applied to an item that may not belong to it, and
   the slice is listed in `notChecked`. None of the 33 such slices in 17 packages was
   recognised before. DESIGN.md §10.1.
+- A rule a profile writes under the `value` of a primitive element
+  (`Questionnaire.item.required.value.extension:requiredExpression` with max 1 — SDC, four
+  places in 17 packages) is listed in `notChecked` instead of being dropped silently. It
+  is not applied: JSON has no such place, and the HL7 Java validator applies no such rule
+  either (two such extensions in `_required` pass). DESIGN.md §7.
 - Rules for the `id` and the extensions of a primitive element are applied to `_field`.
   A profile writes them on the element (`Patient.birthDate.extension:style` with max 1,
   `Patient.birthDate.extension` with min 1, `Patient.birthDate.id` with max 0); they were

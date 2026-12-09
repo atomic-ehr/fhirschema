@@ -1172,6 +1172,25 @@ How the pair is walked (`walkPrimitiveField` builds the pairs, `walk` takes one)
   fixed, binding, invariants, and a child named `value` — are not applied to
   `_field`. A repeating primitive: each position is its own element
   (`name.0._given.1.extension`).
+- **A rule written one level deeper, under the `value` of a primitive element, is
+  not applied.** SDC writes
+  `Questionnaire.item.required.value.extension:requiredExpression` with max 1
+  (and the same for `repeats`, `readOnly`, `answerValueSet`). The snapshot has
+  such a place — the primitive type has `id`, `extension`, `value` — but JSON
+  does not: the value is a bare JSON value and the extensions of the element
+  are in `_field`, where the rules written on the element itself apply. Which
+  of the two the author meant cannot be told, and the HL7 Java validator
+  applies no such rule: a Questionnaire with two `cqf-expression` extensions in
+  `_required` passes. So nothing is reported, and the result lists the rule in
+  `notChecked`:
+
+  | Under `value` | Listed |
+  |---|---|
+  | a slice of `extension` (or `id`) | when the element has a `_field` half, or the slice is required (min ≥ 1) — `{ rule: 'slicing', schema, path: 'item.required.value.extension', key: 'requiredExpression' }` |
+  | `extension` / `id` required or prohibited | for every such element that has a value or a `_field` — `{ rule: 'required' \| 'excluded', schema, path: '….value.extension' }` |
+
+  The extension itself is validated by its own definition all the same. In 17
+  packages: the four places in SDC 3.0.0, nowhere else.
 - `_field` on an element that is not a primitive is `fs401`; on a value of a
   system type (`_id`, `_url`) — `fs403`, skipped by default.
 

@@ -863,6 +863,7 @@ async function walk(
   const value = pair ? (pair.hasValue ? pair.value : undefined) : input;
   if (pair) {
     const rule = addressOf('primitive-extension', self);
+    noteRulesUnderValue(ctx, resolvedSchemas, pair);
     if (pair.hasShadow) await walkShadow(ctx, pair, rule, resolvedSchemas);
     else if (pair.hasValue) {
       checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
@@ -1481,6 +1482,38 @@ function shadowSchemas(schemaSet: SchemaNode[]): SchemaNode[] {
     if (part) addNode(out, { ...o, el: part, def: part });
   }
   return out;
+}
+
+// A profile may write rules one level deeper, under the `value` of a primitive element:
+// `Questionnaire.item.required.value.extension:requiredExpression` with max 1 (SDC). The
+// snapshot does have such a place — the primitive type has `id`, `extension`, `value` —
+// but JSON does not: the value is a bare JSON value, and the extensions of the element
+// are in `_field`, where the rules written on the element itself apply. Which of the two
+// the author meant cannot be told, and the HL7 Java validator applies no such rule (two
+// such extensions in `_required` pass). So it is not applied here either, and the result
+// lists it as not checked: a slice when the element has a `_field` (or the slice is
+// required), `required` / `excluded` always.
+function noteRulesUnderValue(ctx: Ctx, schemaSet: SchemaNode[], pair: PrimitivePair): void {
+  for (const o of schemaSet) {
+    const value = o.el.elements?.value;
+    if (!value) continue;
+    for (const name of SHADOW_CHILDREN) {
+      const slices = (value.elements?.[name] as { slicing?: Slicing } | undefined)?.slicing
+        ?.slices as Record<string, SliceDef> | undefined;
+      for (const [slice, def] of Object.entries(slices ?? {})) {
+        if (slice === '@default') continue;
+        if (pair.hasShadow || (def.min ?? 0) > 0) {
+          noteNotChecked(ctx, addressOf('slicing', o, `value.${name}`, slice));
+        }
+      }
+      if (value.required?.includes(name)) {
+        noteNotChecked(ctx, addressOf('required', o, `value.${name}`));
+      }
+      if (value.excluded?.includes(name)) {
+        noteNotChecked(ctx, addressOf('excluded', o, `value.${name}`));
+      }
+    }
+  }
 }
 
 // No `_field` at all: nothing to walk, but a required `extension` (or `id`) is missing.
