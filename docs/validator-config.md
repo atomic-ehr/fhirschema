@@ -14,6 +14,7 @@ Which rules the validator runs, and how loud each one is.
 - [Errors in the configuration](#errors-in-the-configuration)
 - [`metaProfiles`](#metaprofiles)
 - [`versions`](#versions)
+- [`replace`: another expression for an invariant](#replace-another-expression-for-an-invariant)
 - [Recipes](#recipes)
 - [Limits](#limits)
 
@@ -201,6 +202,7 @@ Every issue code belongs to exactly one type.
 DEFAULT_CONFIG = {
   skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
   severity: [],
+  replace: [ /* the table below */ ],
 }
 ```
 
@@ -217,8 +219,25 @@ implementations do — [system-types.md](system-types.md).
   `skip: []` runs `ele-1` and `ext-1` on every node, and `txt-1` / `txt-2` on every
   narrative.
 - To keep the defaults, spread them: `skip: [...DEFAULT_CONFIG.skip, …]`.
-- The two lists are independent: settings that give only `severity` keep the
-  default `skip`.
+- The lists are independent: settings that give only `severity` keep the
+  default `skip` and the default `replace`.
+
+**Default replacements.** Each of these invariants, as published, comes out
+*empty* — neither true nor false — on valid data, and an empty result is a
+violation. On 583 published examples of US Core and mCODE they were false
+errors in 98 resources.
+
+| Invariant | Schema, versions | Published expression is empty when | Evaluated instead |
+|---|---|---|---|
+| `ref-1` | `Reference` 4.0.1, 4.3.0 | the reference has no `reference` (only `display` or `identifier`) | `reference.exists() implies (…)` — the text of R5 |
+| `bdl-8` | `Bundle` 4.0.1, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies …` — the text of R4B |
+| `per-1` | `Period` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (…)`, the comparison as published |
+| `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and an error with two telecoms | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
+
+`ref-1`, `bdl-8` and `pd-1` take the text a later version of the same
+specification published. `per-1` is not fixed in any version: the HL7 Java
+validator passes it because its `hasValue()` answers false for nothing, where
+the FHIRPath text says empty. `replace: []` evaluates everything as published.
 
 ## What the result reports
 
@@ -252,6 +271,11 @@ Skipped rules are listed in `result.notChecked`, grouped by address with a count
   { "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient", "path": "address.state", "count": 1 }
 ]
 ```
+
+Invariants evaluated with a replaced expression are listed in `result.replaced`
+the same way — `{ "rule": "constraint", "schema": "…/Reference", "key": "ref-1",
+"count": 3 }` — so a result says which invariants were not evaluated as
+published. Absent when there were none.
 
 - `notChecked` is absent when nothing was skipped for this resource. With the
   default configuration it is present for almost every FHIR resource, because
@@ -291,6 +315,8 @@ Shape errors:
 | `{ "skip": [{ "rule": "binding", "element": "gender" }] }` | `skip[0] has an unknown field "element"` |
 | `{ "skip": [{ "rule": "bundle", "schema": "…/Bundle" }] }` | `skip[0]: rule "bundle" has no address, remove "schema"` |
 | `{ "severity": [{ "rule": "binding", "level": "off" }] }` | `severity[0].level must be one of error, warning, information` |
+| `{ "replace": [{ "rule": "constraint", "key": "ref-1", "expression": "…" }] }` | `replace[0].schema is required: the schema the invariant is written in` |
+| `{ "replace": [{ "rule": "binding", … }] }` | `replace[0].rule must be "constraint": only an invariant has an expression` |
 | `{ "versions": ["…/us-core-patient"] }` | `versions[0] must be "url\|version", got "…/us-core-patient"` |
 | `{ "versions": ["…/p\|1.0.0", "…/p\|2.0.0"] }` | `versions pins …/p to both 1.0.0 and 2.0.0` |
 
@@ -334,6 +360,49 @@ loaded is `fs701`, as for a version written in the reference. This is a choice
 of schemas, not a rule, so it is a setting of its own. `versionsFromParameters`
 reads the list out of a FHIR `Parameters` manifest.
 See [canonical-versions.md](canonical-versions.md#the-manifest-settingsversions).
+
+## `replace`: another expression for an invariant
+
+```ts
+settings: {
+  replace: [
+    ...DEFAULT_CONFIG.replace,
+    {
+      rule: 'constraint',
+      schema: 'http://example.org/StructureDefinition/my-profile|1.2.0',
+      key: 'my-1',
+      expression: 'code.exists() implies value.exists()',
+    },
+  ],
+}
+```
+
+An entry names **one invariant** by where it is written and gives the
+expression to evaluate instead of the published one.
+
+| Field | Meaning |
+|---|---|
+| `rule` | always `'constraint'` |
+| `schema` | the schema the invariant is written in: `url`, or `url\|version` for one version of it. A list names several |
+| `key` | the key of the invariant |
+| `path` | optional: the place inside the schema, for an invariant on a nested element (`entry`) |
+| `expression` | the FHIRPath to evaluate |
+
+- **The version matters**: `Reference` has one url in R4 and R5 and two texts
+  of `ref-1`. `…/Reference|4.0.1` replaces the R4 text and leaves R5 alone. An
+  entry for a version wins over one without a version.
+- The schema is the one the invariant is **written in** — the same as
+  `issue.rule.schema` — not a profile that inherits it.
+- **A schema that is not loaded leaves the entry without effect**, and that is
+  not an error: the default entries cover several FHIR versions, of which a
+  registry holds one. A schema that is loaded is checked: the invariant has to
+  be written there (`schema Thing has no constraint "thing-9"`).
+- One invariant replaced twice with different expressions throws.
+- The severity and the message of the invariant stay. `skip` wins: a skipped
+  invariant is not evaluated at all.
+- A caller's list replaces the default one; spread `DEFAULT_CONFIG.replace` to
+  keep it.
+- `result.replaced` lists what was evaluated this way.
 
 ## Recipes
 

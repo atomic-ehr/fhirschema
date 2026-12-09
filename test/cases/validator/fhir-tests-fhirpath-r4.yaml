@@ -227,7 +227,3 @@ tests:
       system: http://unitsofmeasure.org
       code: Cel
   valid: true
-  skip: true
-  _skipReason: >-
-    FINDING: Java reports no errors. With FHIRPath wired we emit fs601 ref-1 at [subject]: the R4 ref-1 expression evaluates to empty (not true) when
-    Reference.reference is absent, and an empty result is reported as a violation. R5 changed the expression to `reference.exists() implies …`, which is true for this data.

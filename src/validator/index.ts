@@ -7,8 +7,10 @@ import {
   isSkipped,
   levelFor,
   type NotChecked,
+  type Replaced,
   type RuleAddress,
   type RuleType,
+  replacementFor,
   ruleOfCode,
   type ValidatorConfig,
 } from './config.js';
@@ -23,7 +25,9 @@ import {
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 
 export type {
+  ConstraintReplacement,
   NotChecked,
+  Replaced,
   RuleAddress,
   RuleSelector,
   RuleType,
@@ -218,6 +222,11 @@ export interface ValidationResult {
    * for it: it speaks only for the rules that ran.
    */
   notChecked?: NotChecked[];
+  /**
+   * The invariants evaluated with the expression `settings.replace` gives them instead
+   * of the one in their schema, by address, with a count. Absent when there were none.
+   */
+  replaced?: Replaced[];
 }
 
 // Input schema may carry `base` (canonical) or `additionalProfiles` to combine.
@@ -256,6 +265,8 @@ interface Ctx {
   // Rules the configuration skipped in this call. Like `notEvaluated`, shared
   // with inner-resource walks.
   notChecked: Map<string, NotChecked>;
+  // Invariants evaluated with a replaced expression in this call. Shared like `notChecked`.
+  replaced: Map<string, Replaced>;
   issues: ValidationIssue[];
   resource: unknown;
   rootResource: unknown;
@@ -347,10 +358,14 @@ function ruleOff(ctx: Ctx, address: RuleAddress): boolean {
 }
 
 function noteNotChecked(ctx: Ctx, address: RuleAddress): void {
+  count(ctx.notChecked, address);
+}
+
+function count(into: Map<string, RuleAddress & { count: number }>, address: RuleAddress): void {
   const id = `${address.rule}\u0000${address.schema ?? ''}\u0000${address.path ?? ''}\u0000${address.key ?? ''}`;
-  const entry = ctx.notChecked.get(id);
+  const entry = into.get(id);
   if (entry) entry.count++;
-  else ctx.notChecked.set(id, { ...address, count: 1 });
+  else into.set(id, { ...address, count: 1 });
 }
 
 // The address of a rule written on schema node `o` — or, with `child`, on the
@@ -486,6 +501,7 @@ export async function validate(
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
     notChecked: new Map(),
+    replaced: new Map(),
     issues: [],
     resource: data,
     rootResource: data,
@@ -507,6 +523,7 @@ export async function validate(
     issues: session.issues,
   };
   if (session.notChecked.size > 0) result.notChecked = [...session.notChecked.values()];
+  if (session.replaced.size > 0) result.replaced = [...session.replaced.values()];
   return result;
 }
 
@@ -2171,6 +2188,7 @@ async function conformsTo(
     ...ctx,
     issues: [],
     notChecked: new Map(),
+    replaced: new Map(),
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
     resource,
@@ -2637,6 +2655,11 @@ async function checkConstraints(
       // `ele-1` / `ext-1` / `txt-1` / `txt-2` are skipped by DEFAULT_CONFIG (config.ts).
       const rule = addressOf('constraint', o, undefined, key);
       if (ruleOff(ctx, rule)) continue;
+      // `settings.replace`: another expression for this invariant of this version of
+      // the schema it is written in.
+      const replacement = replacementFor(ctx.config, rule, o.owner?.version);
+      const expression = replacement ?? c.expression;
+      if (replacement !== undefined) count(ctx.replaced, rule);
       let result: unknown[];
       try {
         // FHIR FHIRPath env vars: %resource (containing resource),
@@ -2644,7 +2667,7 @@ async function checkConstraints(
         // (current node being validated). Constraints like dom-3 reference
         // %resource explicitly.
         result = await engine.evaluate(
-          c.expression,
+          expression,
           obj,
           {
             resource: ctx.resource ?? obj,
@@ -2657,7 +2680,7 @@ async function checkConstraints(
         // The engine could not evaluate the expression. That says nothing about
         // the data, so it is not reported as a violation: surface it as a
         // warning (fs602), once per invariant, and move on.
-        const seen = `${key}\u0000${c.expression}`;
+        const seen = `${key}\u0000${expression}`;
         if (ctx.notEvaluated.has(seen)) continue;
         ctx.notEvaluated.add(seen);
         addIssue(ctx, {

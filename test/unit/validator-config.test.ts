@@ -348,13 +348,15 @@ describe('default configuration', () => {
   });
 
   it('is exported, so a caller can see it and build on it', () => {
-    expect(DEFAULT_CONFIG).toEqual({
+    // `replace` has tests of its own: constraint-replace.test.ts.
+    expect({ skip: DEFAULT_CONFIG.skip, severity: DEFAULT_CONFIG.severity }).toEqual({
       skip: [
         { rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] },
         { rule: 'system-value' },
       ],
       severity: [],
     });
+    expect(Object.keys(DEFAULT_CONFIG)).toEqual(['skip', 'severity', 'replace']);
   });
 
   it("a caller's skip list REPLACES the default one: ele-1 and ext-1 run again", async () => {

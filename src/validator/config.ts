@@ -77,6 +77,26 @@ export interface ValidatorConfig {
    * states its own version keeps it. docs/canonical-versions.md.
    */
   versions?: string[];
+  /**
+   * Invariants evaluated with another expression than the one their schema states.
+   * Each entry names one invariant: the schema it is written in and its key.
+   */
+  replace?: ConstraintReplacement[];
+}
+
+/**
+ * Another expression for one invariant. The invariant is named by where it is written:
+ * `schema` (the canonical; `url|version` for one version of the schema — the text of an
+ * invariant differs between FHIR versions) and `key`. An entry whose schema is not
+ * loaded does nothing.
+ */
+export interface ConstraintReplacement {
+  rule: 'constraint';
+  schema: string | string[];
+  /** Place inside the schema, for an invariant written on a nested element (`entry`). */
+  path?: string;
+  key: string;
+  expression: string;
 }
 
 /**
@@ -95,14 +115,83 @@ export interface ValidatorConfig {
  * `system-value` (fs403: `_id` / `_url` on a value of a FHIRPath system type) follows
  * from the type but is not what implementations do: extensions on `Resource.id` are
  * widely accepted (docs/system-types.md). Off unless asked for.
+ *
+ * `replace`: invariants whose published expression is empty — neither true nor false —
+ * on valid data, which reads as a violation. Each is replaced in the versions that have
+ * that text (docs/validator-config.md, "Default configuration"):
+ * - `ref-1` (R4, R4B): a Reference with no `reference`. The text R5 has.
+ * - `bdl-8` (R4): a Bundle entry with no `fullUrl`. The text R4B has.
+ * - `per-1`: a Period with no `start` or no `end` — `hasValue()` of nothing is empty.
+ * - `pd-1` (US Core before 7.0.0): `telecom or endpoint`. The text US Core 7.0.0 has.
  */
-export const DEFAULT_CONFIG: { skip: RuleSelector[]; severity: SeverityOverride[] } = {
+const CORE = 'http://hl7.org/fhir/StructureDefinition/';
+const US_CORE_PRACTITIONER_ROLE =
+  'http://hl7.org/fhir/us/core/StructureDefinition/us-core-practitionerrole';
+const REF_1 =
+  "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))";
+const NO_START_OR_END = 'start.where(hasValue()).empty() or end.where(hasValue()).empty()';
+
+export const DEFAULT_CONFIG: {
+  skip: RuleSelector[];
+  severity: SeverityOverride[];
+  replace: ConstraintReplacement[];
+} = {
   skip: [
     { rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] },
     { rule: 'system-value' },
   ],
   severity: [],
+  replace: [
+    {
+      rule: 'constraint',
+      schema: [`${CORE}Reference|4.0.1`, `${CORE}Reference|4.3.0`],
+      key: 'ref-1',
+      expression: `reference.exists() implies (${REF_1} or (reference='#' and %rootResource!=%resource))`,
+    },
+    {
+      rule: 'constraint',
+      schema: `${CORE}Bundle|4.0.1`,
+      path: 'entry',
+      key: 'bdl-8',
+      expression: "fullUrl.exists() implies fullUrl.contains('/_history/').not()",
+    },
+    {
+      rule: 'constraint',
+      schema: [`${CORE}Period|4.0.1`, `${CORE}Period|4.3.0`],
+      key: 'per-1',
+      expression: `${NO_START_OR_END} or (start <= end)`,
+    },
+    {
+      rule: 'constraint',
+      schema: ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map((v) => `${CORE}Period|${v}`),
+      key: 'per-1',
+      expression: `${NO_START_OR_END} or (start.lowBoundary() <= end.highBoundary())`,
+    },
+    {
+      rule: 'constraint',
+      schema: [
+        '3.0.0',
+        '3.0.1',
+        '3.1.0',
+        '3.1.1',
+        '3.2.0',
+        '4.0.0',
+        '4.1.0',
+        '5.0.0',
+        '5.0.1',
+        '6.0.0',
+        '6.1.0',
+      ].map((version) => `${US_CORE_PRACTITIONER_ROLE}|${version}`),
+      key: 'pd-1',
+      expression: 'telecom.exists() or endpoint.exists()',
+    },
+  ],
 };
+
+/** An invariant evaluated with the expression of `settings.replace`, with how many times. */
+export interface Replaced extends RuleAddress {
+  count: number;
+}
 
 /** A rule the configuration kept from running, with how many times. */
 export interface NotChecked extends RuleAddress {
@@ -189,6 +278,15 @@ export interface CompiledConfig {
   severity: Map<RuleType, SelectorTable>;
   /** `settings.versions`: url → the version a reference without one means. */
   versions: Map<string, string>;
+  /** `settings.replace`: invariant key → the entries for it. */
+  replace: Map<string, CompiledReplacement[]>;
+}
+
+interface CompiledReplacement {
+  url: string;
+  version?: string;
+  path?: string;
+  expression: string;
 }
 
 export type Resolve = (ref: string) => FHIRSchema | undefined;
@@ -224,6 +322,7 @@ const SETTINGS_KEYS = new Set<string>([
   'skip',
   'severity',
   'versions',
+  'replace',
   'metaProfiles',
   'understoodModifierExtensions',
   'errorOnUnknownModifierExtension',
@@ -265,7 +364,7 @@ export function compileConfig(
   if (!settings) {
     let config = defaults.get(resolve);
     if (!config) {
-      config = build(undefined, undefined, undefined, resolve);
+      config = build(undefined, undefined, undefined, undefined, resolve);
       defaults.set(resolve, config);
     }
     return config;
@@ -280,7 +379,7 @@ export function compileConfig(
     for (const field of Object.keys(settings)) {
       if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
     }
-    config = build(settings.skip, settings.severity, settings.versions, resolve);
+    config = build(settings.skip, settings.severity, settings.versions, settings.replace, resolve);
     perSettings.set(settings, config);
   }
   return config;
@@ -290,17 +389,129 @@ function build(
   skip: RuleSelector[] | undefined,
   severity: SeverityOverride[] | undefined,
   versions: unknown,
+  replace: unknown,
   resolve: Resolve,
 ): CompiledConfig {
   const config: CompiledConfig = {
     skip: new Map(),
     severity: new Map(),
     versions: compileVersions(versions),
+    replace: compileReplacements(replace ?? DEFAULT_CONFIG.replace, resolve),
   };
   addEntries(config, 'skip', skip ?? DEFAULT_CONFIG.skip, resolve);
   addEntries(config, 'severity', severity ?? DEFAULT_CONFIG.severity, resolve);
   return config;
 }
+
+const REPLACEMENT_KEYS = new Set<string>(['rule', 'schema', 'path', 'key', 'expression']);
+
+// `settings.replace`. An entry names one invariant; its schema may be one version of a
+// schema (`url|version`). A schema that is not loaded leaves the entry without effect —
+// the default entries cover several FHIR versions, of which a registry holds one. A
+// schema that is loaded is checked like an entry of `skip`: the invariant has to be
+// written there.
+function compileReplacements(
+  entries: unknown,
+  resolve: Resolve,
+): Map<string, CompiledReplacement[]> {
+  const byKey = new Map<string, CompiledReplacement[]>();
+  if (!Array.isArray(entries)) bad('replace must be a list');
+  const seen = new Map<string, string>();
+  for (let i = 0; i < entries.length; i++) {
+    const where = `replace[${i}]`;
+    const entry = entries[i] as unknown;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      bad(`${where} must be an object`);
+    }
+    const e = entry as Record<string, unknown>;
+    for (const field of Object.keys(e)) {
+      if (!REPLACEMENT_KEYS.has(field)) bad(`${where} has an unknown field "${field}"`);
+    }
+    if (e.rule !== 'constraint') {
+      bad(`${where}.rule must be "constraint": only an invariant has an expression`);
+    }
+    if (e.schema === undefined)
+      bad(`${where}.schema is required: the schema the invariant is written in`);
+    const schemas = list(e.schema, `${where}.schema`);
+    for (const field of ['key', 'expression'] as const) {
+      if (typeof e[field] !== 'string' || e[field] === '') {
+        bad(`${where}.${field} must be a non-empty string`);
+      }
+    }
+    if (e.path !== undefined && (typeof e.path !== 'string' || e.path === '')) {
+      bad(`${where}.path must be a non-empty string`);
+    }
+    const key = e.key as string;
+    const path = e.path as string | undefined;
+    const expression = e.expression as string;
+
+    for (const ref of schemas) {
+      const bar = ref.indexOf('|');
+      if (bar === 0 || bar === ref.length - 1)
+        bad(`${where}.schema "${ref}" is not "url" or "url|version"`);
+      const url = bar < 0 ? ref : ref.slice(0, bar);
+      const version = bar < 0 ? undefined : ref.slice(bar + 1);
+
+      const id = `${ref}\u0000${path ?? ''}\u0000${key}`;
+      const other = seen.get(id);
+      if (other !== undefined && other !== expression) {
+        bad(`${where}: ${key} of ${ref} is replaced twice, with different expressions`);
+      }
+      seen.set(id, expression);
+
+      const loaded = loadedSchema(resolve, ref, url, version);
+      if (loaded) {
+        const problem = checkAddress(resolve, 'constraint', ref, path, key, loaded);
+        if (problem) bad(`${where}: ${problem}`);
+      }
+
+      const compiled: CompiledReplacement = { url, expression };
+      if (version !== undefined) compiled.version = version;
+      if (path !== undefined) compiled.path = path;
+      const forKey = byKey.get(key);
+      if (forKey) forKey.push(compiled);
+      else byKey.set(key, [compiled]);
+    }
+  }
+  return byKey;
+}
+
+// The schema an entry names, when the registry has it: asked as written, then — a
+// registry keyed by url — by the url, and then it has to be that version.
+function loadedSchema(
+  resolve: Resolve,
+  ref: string,
+  url: string,
+  version: string | undefined,
+): FHIRSchema | undefined {
+  const schema = resolve(ref) ?? (version === undefined ? undefined : resolve(url));
+  if (!schema) return undefined;
+  return version === undefined || schema.version === version ? schema : undefined;
+}
+
+/**
+ * The expression `settings.replace` gives the invariant at `address`, written in a
+ * schema of this `version`. An entry for that version wins over one for any version.
+ */
+export function replacementFor(
+  config: CompiledConfig,
+  address: RuleAddress,
+  version: string | undefined,
+): string | undefined {
+  const entries = address.key === undefined ? undefined : config.replace.get(address.key);
+  if (!entries) return undefined;
+  let best: CompiledReplacement | undefined;
+  for (const entry of entries) {
+    if (entry.url !== address.schema) continue;
+    if (entry.version !== undefined && entry.version !== version) continue;
+    if (entry.path !== undefined && entry.path !== address.path) continue;
+    if (!best || rank(entry) > rank(best)) best = entry;
+  }
+  return best?.expression;
+}
+
+const rank = (entry: CompiledReplacement): number =>
+  (entry.version === undefined ? 0 : 2) + (entry.path === undefined ? 0 : 1);
 
 // One version per url. Two different ones cannot both be meant: an error, not "the last
 // one wins".
@@ -502,8 +713,10 @@ function checkAddress(
   schemaUrl: string,
   path: string | undefined,
   key: string | undefined,
+  // The schema, when the caller has found it already (`replace`: one version of it).
+  loaded?: FHIRSchema,
 ): string | undefined {
-  const schema = resolve(schemaUrl) as (Node & { name?: string }) | undefined;
+  const schema = (loaded ?? resolve(schemaUrl)) as (Node & { name?: string }) | undefined;
   if (!schema) return `schema not found: ${schemaUrl}`;
   const name = schema.name ?? schemaUrl;
   const ofKey = key === undefined ? '' : ` "${key}"`;

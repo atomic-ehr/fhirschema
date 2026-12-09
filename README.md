@@ -154,6 +154,12 @@ const ctx = {
 };
 ```
 
+An invariant whose published expression is wrong can be given another one:
+`settings.replace: [{ rule: 'constraint', schema: 'url|version', key, expression }]`.
+The defaults replace `ref-1`, `bdl-8`, `per-1` and US Core `pd-1`, which are
+empty — and so read as violated — on valid data; `result.replaced` lists what
+was evaluated that way.
+
 See [docs/validator-config.md](docs/validator-config.md).
 
 An issue also says why its rule applied: `issue.schemaPaths` lists every chain of

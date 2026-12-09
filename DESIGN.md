@@ -789,7 +789,7 @@ return { valid: issues.every(i => i.severity != 'error'), issues }
 `walkBaseChain` recursively follows `schema.base` via `ctx.resolve`, pushing
 each ancestor's body into the overlay list. Unresolved bases emit `fs701`.
 
-### 5.7 Configuration: `settings.skip` and `settings.severity`
+### 5.7 Configuration: `settings.skip`, `settings.severity`, `settings.replace`
 
 Which rules run is configuration, not code. Full reference:
 [docs/validator-config.md](docs/validator-config.md). Implementation:
@@ -810,6 +810,7 @@ interface RuleAddress {
 interface ValidateSettings {
   skip?: RuleSelector[]          // RuleAddress whose fields may be lists; omitted = any
   severity?: (RuleSelector & { level: 'error' | 'warning' | 'information' })[]
+  replace?: { rule: 'constraint', schema, path?, key, expression }[]   // another expression for one invariant
   metaProfiles?: boolean         // false: do not apply meta.profile
   understoodModifierExtensions?: string[]      // fs1102, §13
   errorOnUnknownModifierExtension?: boolean
@@ -843,6 +844,17 @@ Decisions:
   `htmlChecks()`, which the default engine does not have.
   `system-value` (`fs403`) is off because implementations accept what it
   reports ([docs/system-types.md](docs/system-types.md)).
+
+- **`replace` gives one invariant another expression.** Some published
+  invariants come out empty — neither true nor false — on valid data (`ref-1`
+  in R4 on a reference with no `reference`, `per-1` on a period with no `end`),
+  and an empty result is a violation. An entry names the invariant by address:
+  the schema it is written in — `url|version`, because one url has different
+  texts in R4 and R5 — and its key; not by a pattern over expressions. A schema
+  that is not loaded leaves the entry without effect; a loaded one is checked.
+  `DEFAULT_CONFIG.replace` holds `ref-1`, `bdl-8`, `per-1` and US Core `pd-1`;
+  `result.replaced` lists what was evaluated with a replaced expression. The
+  engine stays with the FHIRPath text: `hasValue()` of nothing is empty.
 
 To support this each SchemaNode knows its address: `declared` (schema url) and
 `at` (path inside it), extended on every step down — child key, slice

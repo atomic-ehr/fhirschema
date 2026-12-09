@@ -424,11 +424,6 @@ tests:
             dosageInstruction:
               - {timing: {repeat: {period: 0, periodUnit: d}}}
     valid: true
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports no errors; we emit 2 false errors on the Bundle. bdl-8 (`fullUrl.contains('/_history/').not()`) evaluates to empty for
-      an entry that has no fullUrl, and the validator reports an empty invariant result as violated — so fs601 bdl-8 fires at [entry,0] and [entry,1].
-      (With the default engine the earlier false bdl-11/bdl-12 are gone: `.is(<Type>)` is answered from the schema model.)
   - desc: >-
       aidbox/constraints-test/constraint on bundled resource (L119): period = -1 → exactly one error: tim-5 on the Timing.repeat inside the bundled
       resource
@@ -463,11 +458,6 @@ tests:
           - timing
           - repeat
         expected: tim-5
-    skip: true
-    _skipReason: >-
-      FINDING: tim-5 IS reported at the expected path, but together with 2 false Bundle errors. bdl-8 (`fullUrl.contains('/_history/').not()`)
-      evaluates to empty for an entry that has no fullUrl, and the validator reports an empty invariant result as violated — so fs601 bdl-8 fires at
-      [entry,0] and [entry,1]. (With the default engine the earlier false bdl-11/bdl-12 are gone: `.is(<Type>)` is answered from the schema model.)
   - desc: >-
       aidbox/constraints-test/constraint on bundled resource (L119): profile adds an invariant on Patient.contact.extension
       (`value.ofType(boolean).exists()`); bundled Patient satisfies it → valid
@@ -503,12 +493,6 @@ tests:
             meta:
               profile: [btest]
     valid: true
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports no errors; the profile invariant e1 now passes, but we still emit 2 false errors on the Bundle. bdl-8
-      (`fullUrl.contains('/_history/').not()`) evaluates to empty for an entry that has no fullUrl, and the validator reports an empty invariant
-      result as violated — so fs601 bdl-8 fires at [entry,0] and [entry,1]. (With the default engine the earlier false bdl-11/bdl-12 are gone:
-      `.is(<Type>)` is answered from the schema model.)
   - desc: >-
       aidbox/dom-3-contained-references-perfomance (L3723): reduced from the 179-Observation fixture: one contained Observation is referenced from
       result, the other only from its sibling (hasMember) → dom-3 satisfied, valid

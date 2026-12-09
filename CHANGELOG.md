@@ -19,6 +19,8 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (3.0.0 – 6.1.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`, a PractitionerRole with two telecoms | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
+| `DEFAULT_CONFIG` | `{ skip, severity }` | `{ skip, severity, replace }` | — |
 | `base64Binary` | any mix of the base64 alphabet, `=` and whitespace passed | RFC 4648: whole groups of four, `=` only as the last one or two characters; whitespace inside the value is still passed over. Otherwise `fs104` | fix the data, or `skip: [{ rule: 'format' }]` |
 | `uri`, `url`, `canonical` | only "not empty" | no whitespace (the regex of every FHIR version is `\S*`): `fs120` / `fs121` / `fs105` | fix the data |
 | `Resource.id` in R4 | a string: `bad_id`, 65 characters passed (R4 writes the type as `string`) | checked as an id in every version: `fs110` | fix the data, or skip `{ rule: 'format', schema: '…/StructureDefinition/Resource', path: 'id' }` |
@@ -135,6 +137,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `settings.replace: [{ rule: 'constraint', schema, path?, key, expression }]` — another
+  expression for one invariant, named by the schema it is written in (`url|version` for
+  one version) and its key. A schema that is not loaded leaves the entry without effect;
+  a loaded one is checked. `result.replaced` lists the invariants evaluated this way.
+  On 583 published examples of US Core 6.1.0, 8.0.0-ballot and mCODE 4.0.0 the default
+  replacements take the resources with an error from 98 to 1. docs/validator-config.md.
 - A slot that holds a resource, sliced by `profile` (`Bundle.entry` by `resource`): an
   item belongs to the slice when it conforms to the profile the slice names — a
   validation on the side, whose findings are not reported. Before, such a slice was never
