@@ -86,9 +86,15 @@ export function getCommonPath(path1: PathComponent[], path2: PathComponent[]): P
 
 export function enrichPath(prevPath: PathComponent[], newPath: PathComponent[]): PathComponent[] {
   const enriched: PathComponent[] = [];
+  // Slice names and slicing are inherited along the part of the path the two rows share.
+  // Past the first step that differs the element is another one, whatever it is called:
+  // `item.repeats.value.extension` after `item.required.value.extension:requiredExpression`
+  // is not in that slice.
+  let shared = true;
 
   for (let i = 0; i < newPath.length; i++) {
-    if (i < prevPath.length && prevPath[i].el === newPath[i].el) {
+    shared = shared && i < prevPath.length && prevPath[i].el === newPath[i].el;
+    if (shared) {
       // Merge slicing info from previous path, but prefer new slice name
       enriched.push({
         ...prevPath[i],

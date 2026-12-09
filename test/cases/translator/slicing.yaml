@@ -132,3 +132,103 @@ tests:
             slices:
               phone: {match: {system: phone}}
               email: {match: {system: email}}
+  - desc: >-
+      extension slices under same-named children of sibling elements stay apart (SDC 4.0.0-ballot,
+      Questionnaire.item.required.value.extension / item.repeats.value.extension): only the first
+      sibling has a row of its own
+    exact: true
+    sd:
+      derivation: constraint
+      type: Questionnaire
+      baseDefinition: http://hl7.org/fhir/StructureDefinition/Questionnaire
+      differential:
+        element:
+          - id: Questionnaire.item.required
+            path: Questionnaire.item.required
+            mustSupport: true
+          - id: Questionnaire.item.required.value.extension
+            path: Questionnaire.item.required.value.extension
+            slicing:
+              discriminator: [{type: value, path: url}]
+              rules: open
+          - id: Questionnaire.item.required.value.extension:requiredExpression
+            path: Questionnaire.item.required.value.extension
+            sliceName: requiredExpression
+            max: '1'
+            type: [{code: Extension, profile: ['http://test/required-expression']}]
+          - id: Questionnaire.item.repeats.value.extension
+            path: Questionnaire.item.repeats.value.extension
+            slicing:
+              discriminator: [{type: value, path: url}]
+              rules: open
+          - id: Questionnaire.item.repeats.value.extension:repeatsExpression
+            path: Questionnaire.item.repeats.value.extension
+            sliceName: repeatsExpression
+            max: '1'
+            type: [{code: Extension, profile: ['http://test/repeats-expression']}]
+          - id: Questionnaire.item.readOnly.value.extension:readOnlyExpression
+            path: Questionnaire.item.readOnly.value.extension
+            sliceName: readOnlyExpression
+            max: '1'
+            type: [{code: Extension, profile: ['http://test/read-only-expression']}]
+    expected:
+      url: http://test/T
+      name: T
+      type: Questionnaire
+      kind: resource
+      class: profile
+      derivation: constraint
+      base: http://hl7.org/fhir/StructureDefinition/Questionnaire
+      elements:
+        item:
+          elements:
+            required:
+              index: 0
+              mustSupport: true
+              elements:
+                value:
+                  extensions:
+                    requiredExpression: {index: 2, max: 1, url: http://test/required-expression}
+                  elements:
+                    extension:
+                      index: 1
+                      slicing:
+                        discriminator: [{type: value, path: url}]
+                        rules: open
+                        slices:
+                          requiredExpression:
+                            match: {}
+                            max: 1
+                            schema: {index: 2, max: 1, type: Extension, url: http://test/required-expression}
+            repeats:
+              elements:
+                value:
+                  extensions:
+                    repeatsExpression: {index: 4, max: 1, url: http://test/repeats-expression}
+                  elements:
+                    extension:
+                      index: 3
+                      slicing:
+                        discriminator: [{type: value, path: url}]
+                        rules: open
+                        slices:
+                          repeatsExpression:
+                            match: {}
+                            max: 1
+                            schema: {index: 4, max: 1, type: Extension, url: http://test/repeats-expression}
+            # No `…readOnly.value.extension` row of its own: the slicing block of the
+            # sibling's extension is not handed over either.
+            readOnly:
+              elements:
+                value:
+                  extensions:
+                    readOnlyExpression: {index: 5, max: 1, url: http://test/read-only-expression}
+                  elements:
+                    extension:
+                      index: 5
+                      slicing:
+                        slices:
+                          readOnlyExpression:
+                            match: {}
+                            max: 1
+                            schema: {index: 5, max: 1, type: Extension, url: http://test/read-only-expression}

@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 18. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 19. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -47,7 +47,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 18)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 19)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -74,6 +74,7 @@ the package.
 | 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
+| 19 | a slice row followed by a row of a sibling whose path has the same step names (`item.required.value.extension:requiredExpression`, then `item.repeats.value.extension`) | the slice was written a second time, under the sibling: 5 schemas in SDC 4.0.0-ballot and kbv.basis 1.2.0 | each element has its own slices only. docs/converter-status.md §23 |
 | 18 | a choice with its types and a row of one variant in the same differential (`Observation.value[x]`, type Quantity + `Observation.valueQuantity` with `minValueQuantity`) | one row replaced the other: with one type the variant row was lost, with several the variant lost `type` and `choiceOf` | one element with what both rows say; the variant row wins. No schema of the 17 measured packages changes |
 | 17 | `refers`; the `type-must-support` extension | `refers: ['…/Patient', '…/Group']`; the marks on a target and on a type of a `value[x]` were lost | `refers: [{ profile: '…/Patient', mustSupport: true }, { profile: '…/Group' }]`; `typeMustSupport: true \| false` on the variant of a marked type ([type-entries](docs/type-entries.md)) |
 

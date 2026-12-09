@@ -57,7 +57,10 @@ describe('parsePath', () => {
 describe('getCommonPath', () => {
   it('common prefix of two paths', () => {
     expect(
-      getCommonPath([{ el: 'a' }, { el: 'b' }, { el: 'c' }], [{ el: 'a' }, { el: 'b' }, { el: 'd' }]),
+      getCommonPath(
+        [{ el: 'a' }, { el: 'b' }, { el: 'c' }],
+        [{ el: 'a' }, { el: 'b' }, { el: 'd' }],
+      ),
     ).toEqual([{ el: 'a' }, { el: 'b' }]);
   });
 
@@ -101,5 +104,29 @@ describe('enrichPath', () => {
 
   it('different paths inherit nothing', () => {
     expect(enrichPath([{ el: 'a' }], [{ el: 'b' }])).toEqual([{ el: 'b' }]);
+  });
+
+  // `item.required.value.extension:s1` then `item.repeats.value.extension`: the two rows
+  // share `item` only. `value` and `extension` under `repeats` are other elements that
+  // happen to have the same names, and are in no slice of the previous row.
+  it('past the first step that differs nothing is inherited, same names or not', () => {
+    const prev = [
+      { el: 'item' },
+      { el: 'required' },
+      { el: 'value' },
+      { el: 'extension', sliceName: 's1', slicing: { rules: 'open' } },
+    ];
+    const next = [{ el: 'item' }, { el: 'repeats' }, { el: 'value' }, { el: 'extension' }];
+    expect(enrichPath(prev, next)).toEqual(next);
+  });
+
+  it('a slice name on the shared part is still inherited', () => {
+    const prev = [{ el: 'a', sliceName: 's1' }, { el: 'b' }, { el: 'c', sliceName: 's2' }];
+    const next = [{ el: 'a' }, { el: 'x' }, { el: 'c' }];
+    expect(enrichPath(prev, next)).toEqual([
+      { el: 'a', sliceName: 's1' },
+      { el: 'x' },
+      { el: 'c' },
+    ]);
   });
 });

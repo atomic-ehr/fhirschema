@@ -19,7 +19,8 @@ here is estimated. Sections marked **not measured** say so.
   for every FHIR version, `fhirVersion` on the way back — version 13), §18 (the root
   row — version 14), §19 (system types — version 15), §20 (the order of
   reference targets — version 16), §21 (reference targets as objects, the marks of a type
-  entry — version 17), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
+  entry — version 17), §22 (a choice row and a row of its variant — version 18), §23 (a slice
+  name stops at the first step that differs — version 19), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1884,3 +1885,44 @@ Measured: `translate()` of the 3176 StructureDefinitions of the 17 cached packag
 the same schemas before and after — none of them writes a choice this way. The case is
 the profile of the `obs-value-min` case of fhir-test-cases, where the limit on the
 Quantity was lost before the validator saw it.
+
+## 23. Change: a slice name stops at the first step that differs (`CONVERTER_VERSION = 19`)
+
+A row inherits slice names and slicing from the row before it along the part of the
+path they share (`Patient.telecom:phone` then `Patient.telecom.system` is inside the
+slice `phone`). The comparison went step by step and did not stop at the first step that
+differs, so a later step with the same NAME took the slice of an unrelated element:
+
+```
+Questionnaire.item.required.value.extension:requiredExpression
+Questionnaire.item.repeats.value.extension                      ← another `extension`
+Questionnaire.item.repeats.value.extension:repeatsExpression
+```
+
+`item.repeats.value.extension` was read as being in the slice `requiredExpression`, and
+that slice was written a second time, under `repeats`.
+
+| profile | element | before | now |
+| --- | --- | --- | --- |
+| SDC 4.0.0-ballot `sdc-questionnaire-behave` | `item.repeats.value.extension` | `requiredExpression`, `repeatsExpression` | `repeatsExpression` |
+| | `item.readOnly.value.extension` | `repeatsExpression`, `readOnlyExpression` | `readOnlyExpression` |
+| | `item.answerValueSet.value.extension` | `readOnlyExpression`, `answerValueSetExpression` | `answerValueSetExpression` |
+| SDC 4.0.0-ballot `sdc-questionnaire-render` | `item.text.extension` | also `itemLabel-xhtml` (of `item.prefix`) | without it |
+| | `item.answerOption.extension` | also `expression` (of `item.text`) | without it |
+| SDC 4.0.0-ballot `sdc-valueset` | `…concept.designation.extension` | also `codeDisplay-xhtml` (of `concept.display`) | without it |
+| kbv.basis 1.2.0 `KBV_PR_Base_Practitioner` | `birthDate.extension` | also `anzeigenameCode` (of `gender`) | without it |
+| kbv.basis 1.2.0 `KBV_PR_Base_Medication` | `form.coding` | also `atcCode` (of `code.coding`) | without it |
+
+The copy was a whole slice — its cardinality and, for a slice with a pattern, its match —
+so the validator applied one element's slice to another: a second `cqf-expression` on
+`item.repeats` could be counted against the limit written for `item.required`.
+
+It takes a slice row that is the last row of its element, followed by a row whose path
+has the same step names after the step that differs. A row for the sibling itself in
+between (`Questionnaire.item.repeats`) resets the path, which is why most profiles never
+showed it.
+
+Measured: `translate()` of the 1732 StructureDefinitions of the 20 fixture packages —
+these 5 schemas change, nothing else; of the 3176 of the 17 cached IG packages — none
+(SDC 3.0.0 writes a row for each sibling).
+
