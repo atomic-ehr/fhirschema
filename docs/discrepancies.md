@@ -8,7 +8,7 @@ Six packages: `hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 `davinci-hrex` 1.1.0, `davinci-cdex` 2.1.0. How each number is counted, and the history of
 every cause: [converter-status.md](converter-status.md).
 
-Now: `441e5b2`. Was: `567f695`.
+Now: `47ecf8a`. Was: `441e5b2`.
 
 Status: **open** — to be fixed; **by design** — the format does not carry it on purpose;
 **decided** — a deliberate difference from the published result; **notation** — the same
@@ -21,7 +21,7 @@ thing written another way; **fixed** — gone since the previous run.
 | definitions with a differential | 852 | 852 |  |
 | source rows | 9588 | 9588 |  |
 | roundtrip: source rows lost | 86 | 86 |  |
-| roundtrip: rows the source does not have | 106 | 104 | −2 |
+| roundtrip: rows the source does not have | 104 | 104 |  |
 | roundtrip: definitions with the same rows and no difference in validator fields | 551 | 551 |  |
 | roundtrip: differences in validator fields | 749 | 749 |  |
 | roundtrip: differences in documentation fields, mode `all` | 1806 | 1806 |  |
@@ -29,7 +29,7 @@ thing written another way; **fixed** — gone since the previous run.
 | snapshot: shipped rows | 23120 | 23120 |  |
 | snapshot: shipped rows we do not generate | 50 | 50 |  |
 | snapshot: generated rows the shipped one does not have | 45 | 45 |  |
-| snapshot: definitions with the same rows in the same order | 817 | 819 | +2 |
+| snapshot: definitions with the same rows in the same order | 819 | 819 |  |
 | snapshot: differences in validator fields | 23087 | 23087 |  |
 | snapshot: differences in other fields, mode `all` | 6815 | 6815 |  |
 
@@ -44,7 +44,6 @@ thing written another way; **fixed** — gone since the previous run.
 | R-E10 | same rows, different order: prohibited (`max=0`) row emitted at the end of its level | 6 | 6 |  | open |  |
 | R-E2 | prohibited row (`max=0`) lost | 5 | 5 |  | open |  |
 | R-E9 | row with documentation only lost | 4 | 4 |  | by design | in mode `minimal`; mode `all` keeps the row |
-| R-E6 | row re-attached to another slice / emitted twice | 2 | 0 | −2 | fixed | |
 | | other, not grouped | | 25 | | open | see converter-status.md |
 
 ## SD → schema → SD: fields a validator acts on
