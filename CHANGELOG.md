@@ -34,7 +34,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | a target that is a profile (`…/us-core-patient`) | compared by the last segment of its canonical (`us-core-patient`): `Patient/1` was `fs1001` when no base named `Patient` | allows the `type` of its schema (`Patient`) | — |
 | a target whose schema is not found | compared by the last segment of its canonical | `fs1006` (rule `reference-target`, error) when the type matches no target that is known | load the package the profile refers to, or `skip: [{ rule: 'reference-target' }]` |
 | an invariant on a date | the default engine got the value untyped, a date was a string: `start <= end` compared text (a start four hours after the end passed when the time zones differ), `lowBoundary()` / `highBoundary()` answered empty — R5 `per-1` was `fs601` on every period that has both ends | the engine is told the type of the value; dates are compared as dates. Dates of different precision that overlap are not comparable, so R4 `per-1` is `fs601` on `start: "2023-06-21"`, `end: "2023-06-21T06:20:00Z"`, as in the Java validator | — |
-| an invariant on an element of a primitive type (`eld-3` on `ElementDefinition.max`, us-core-1 on `effectiveDateTime`, an invariant of your own on a `string`) | never evaluated: invariants ran on objects only | evaluated on the value, each item of a repeating element on its own: `fs601` when it fails, `fs602` (warning) when the engine cannot evaluate it. `vs-1` of the R4 vital-signs profile is such a warning on every `effectiveDateTime` — the default engine refuses `($this as dateTime).toString()`. us-core-1 is evaluated but cannot fail yet: the engine answers `false` to `$this is dateTime` for a primitive input | skip an invariant by its address if you do not want it |
+| an invariant on an element of a primitive type (`eld-3` on `ElementDefinition.max`, us-core-1 on `effectiveDateTime`, an invariant of your own on a `string`) | never evaluated: invariants ran on objects only | evaluated on the value, each item of a repeating element on its own: `fs601` when it fails, `fs602` (warning) when the engine cannot evaluate it. The value is typed, so `vs-1` of the R4 vital-signs profile (`($this as dateTime).toString().length() >= 8`) is an error on a year alone | skip an invariant by its address if you do not want it |
 | `DEFAULT_CONFIG.skip` | `ele-1`, `ext-1`, `system-value` | also `txt-1`, `txt-2` (on `Narrative.div`): they call `htmlChecks()`, which the default engine does not have | nothing, unless you compare with `DEFAULT_CONFIG` literally |
 | a canonical with a version (`…/us-core-patient\|6.1.0`) in `meta.profile`, `base`, `profiles`, `additionalProfiles` | looked up as written only: with a registry keyed by url the schema was not found — a profile from `meta.profile` was silently not applied (`fs701` with `strict`), a `base` was `fs701` | asked as written, then by url: the schema is used when its `version` is the one pinned, or when it states none. On 583 published examples 208 pin a version in `meta.profile` (US Core 8.0.0-ballot): with a url-keyed registry none of their profiles was applied, all are now | nothing; the pinned version has to be loaded |
 | a pinned version that is not loaded, another version is | `meta.profile`: silently not applied (`fs701` with `strict`); `profiles` of an element: `fs701` warning; a reference target: the loaded version answered | an error everywhere, with or without `strict`: `fs701` with the loaded version in `got`; a reference target is not found (`fs1006` when the list cannot be judged). A registry that answers a pinned reference with another version is not believed | load the version the profile pins, or switch the one reference off: `skip: [{ rule: 'profile', key: '…\|1.0.0' }]` |
@@ -140,6 +140,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- The default FHIRPath engine is driven through what 0.2.0 opened: the type of a value
+  is `getNodeType`, nothing is written into the engine's private cache, `trace()` goes
+  to a sink (`onTrace`) — the process environment is no longer written to
+  (`FHIRPATH_TRACE=false` used to be set). An expression is evaluated once: what the
+  engine refuses for the typed value is `fs602`, not evaluated again without the type.
+  On 3430 distinct invariants of 17 packages that changes two, `sdf-24` and `sdf-25` of
+  R4B, whose published text is wrong; both get the text of R5 by default
+  (`DEFAULT_CONFIG.replace`). A primitive value is typed: `vs-1` and us-core-1 of
+  US Core 3.1.0 fail on a year alone. DESIGN.md §5.1.
 - `settings.replace: [{ rule: 'constraint', schema, path?, key, expression }]` — another
   expression for one invariant, named by the schema it is written in (`url|version` for
   one version) and its key. A schema that is not loaded leaves the entry without effect;
@@ -215,10 +224,8 @@ Version 11 and the validator change that came with it remove the last of this ki
   not loaded. docs/canonical-versions.md.
 - `FHIRPathEvaluator.evaluate` gets a fourth argument, `FHIRPathNode` — `{ type, path? }`,
   what the value is: `{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`. An engine
-  of your own may ignore it. The default engine uses it as the type of its input; an
-  expression it refuses for a typed input is evaluated without the type, as before
-  (25 of 9314 evaluations on 583 published examples of US Core and mCODE, all
-  `us-core-17`). DESIGN.md §5.1.
+  of your own may ignore it. The default engine uses it as the type of its input.
+  DESIGN.md §5.1.
 
 - `fs1006`, rule `reference-target`: the schema of a reference target is not found and
   the type of the reference matches no target that is known. An error, reported once per

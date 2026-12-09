@@ -234,9 +234,10 @@ errors in 98 resources.
 | `per-1` | `Period` 4.0.1, 4.3.0 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (start <= end)` |
 | `per-1` | `Period` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent; or one is a date and the other a date-time of the same day (boundaries of different precision: `<=` is empty) | `… or (start.lowBoundary() <= end.highBoundary()).allTrue()` — an empty comparison is "cannot tell", not a violation |
 | `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
+| `sdf-24`, `sdf-25` | `StructureDefinition` 4.3.0, at `snapshot` | never empty — the engine refuses it: `$this.length()` where `$this` is an ElementDefinition (`fs602`, a warning, on every StructureDefinition) | `… path.substring(0,$this.path.length()-10) in …` — the text of R5 |
 
-`ref-1`, `bdl-8` and `pd-1` take the text a later version of the same
-specification published. `per-1` is not fixed in any version: the HL7 Java
+`ref-1`, `bdl-8`, `pd-1`, `sdf-24` and `sdf-25` take the text a later version
+of the same specification published. `per-1` is not fixed in any version: the HL7 Java
 validator passes it because its `hasValue()` answers false for nothing, where
 the FHIRPath text says empty. `replace: []` evaluates everything as published.
 

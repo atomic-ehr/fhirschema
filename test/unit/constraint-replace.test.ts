@@ -354,6 +354,8 @@ describe('DEFAULT_CONFIG.replace', () => {
       'per-1 Period|5.0.0',
       'per-1 Period|6.0.0-ballot4',
       'per-1 Period|6.0.0-snapshot1',
+      'sdf-24 StructureDefinition|4.3.0 @snapshot',
+      'sdf-25 StructureDefinition|4.3.0 @snapshot',
       ...['3.0.0', '3.0.1', '3.1.0', '3.1.1', '3.2.0', '4.0.0', '4.1.0', '5.0.0', '5.0.1'].map(
         (v) => `pd-1 us-core-practitionerrole|${v}`,
       ),

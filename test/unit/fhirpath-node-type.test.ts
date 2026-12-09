@@ -205,10 +205,9 @@ describe('default engine: dates are dates', () => {
     ]);
   });
 
-  // With a type the engine checks an expression before running it, and refuses what
-  // published invariants do: `notes or period` because `notes` may repeat. Such an
-  // expression is evaluated without the type, as before — not reported as fs602.
-  it('an expression the engine refuses for the typed input still runs', async () => {
+  // `notes` may repeat, and one value that is not a Boolean is true: the engine takes
+  // `notes or period` for the typed value as it is written.
+  it('an operand that may repeat is evaluated with the type', async () => {
     const r = await validate(ctx, [], { resourceType: 'Thing', notes: ['a'] });
     expect(failed(r)).toEqual([]);
     expect(failed(await validate(ctx, [], { resourceType: 'Thing' }))).toEqual([

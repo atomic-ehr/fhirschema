@@ -600,14 +600,29 @@ docs/canonical-versions.md.
   elements only. Without the type a date is a string to the engine: `start <=
   end` compares text and `lowBoundary()` answers empty.
 
-  The default engine turns the node into its own input type, one value at a
-  time whatever the element's cardinality. With a type the engine checks an
-  expression before it runs it, and that check refuses some published
-  invariants (`practitioner or location`, because `location` may repeat;
-  us-core-17, because `select()` may return several numbers). Such an
-  expression is evaluated again without the type, as it was before. This is
-  tried anew on every call, so a result never depends on what was validated
-  earlier.
+  The default engine turns the node into its own input type
+  (`getNodeType(type, path)`), one value at a time whatever the element's
+  cardinality. A place its model does not know is evaluated untyped. The
+  engine reads the validator's schemas through `getSchema`, so there is one
+  model, not two.
+
+  An expression is evaluated once, with the type. What the engine refuses is
+  `fs602` (a warning: nothing is known about the data) — it is not evaluated a
+  second time without the type. Until engine 0.2.0 it was: the typed check
+  refused published invariants such as `practitioner or location` and
+  us-core-17, which 0.2.0 evaluates. Measured: on 583 published examples
+  (9611 evaluations) the retry never happened, and on 1148 resources of
+  fhir-test-cases the issues are the same without it; on the 3430 distinct
+  invariants of the 17 cached packages (R4,
+  R4B, R5, R6 cores and IGs), each run on an empty value, it changed the
+  answer for two, `sdf-24` and `sdf-25` of R4B — their text (`$this.length()`
+  on an ElementDefinition) is wrong, the untyped engine happened to answer
+  `true` whatever the data, and both are now among the default replacements
+  (§5.7) with the text of R5.
+
+  `trace()` prints nothing: the engine is given a sink that drops the calls
+  (`onTrace`). `FHIRPATH_TRACE` set by the caller to anything but `false`
+  turns the engine's own printing on. The environment is not written to.
 
   An invariant written on an element of a primitive type (`eld-3` on
   `ElementDefinition.max`, us-core-1 on `Observation.effectiveDateTime`) is
@@ -619,12 +634,12 @@ docs/canonical-versions.md.
   invariants — a primitive is checked in code — so only what the element (or a
   profile on it) states runs.
 
-  Known limit of the default engine: for a primitive input `$this is dateTime`
-  answers `false` and `$this as dateTime` is refused, whatever type the node
-  states. So us-core-1 (`$this is dateTime implies $this.toString().length() >=
-  10`) is evaluated but never fails, and `vs-1` (`($this as dateTime)…`) is an
-  `fs602` warning. Expressions that do not test the type (`matches()`,
-  `length()`, `toInteger()`, `$this = '*'`) work.
+  The value is typed like any other: `$this is dateTime` is true and
+  `$this as dateTime` answers the value. So `vs-1` and us-core-1 of US Core
+  3.1.0 (`($this as dateTime).toString().length() >= 8`) fail on a year alone.
+  The type name is the FHIR one: us-core-1 of US Core 5.0.1 is written
+  `$this is DateTime` — the System type, which a FHIR `dateTime` is not — and
+  never fails, as published.
 
   Typed dates follow FHIRPath: two dates of different precision that overlap
   are not comparable and `<=` is empty — which an invariant reads as a

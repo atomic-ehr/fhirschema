@@ -125,6 +125,10 @@ export interface ConstraintReplacement {
  *   In R5 / R6 also a date against a date-time of the same day: the boundaries are of
  *   different precision, `<=` is empty — unknown, not a violation (`allTrue()`).
  * - `pd-1` (US Core before 7.0.0): `telecom or endpoint`. The text US Core 7.0.0 has.
+ *
+ * And two the engine refuses to evaluate at all:
+ * - `sdf-24`, `sdf-25` (R4B): `$this.length()` where `$this` is an ElementDefinition, not
+ *   a string. The text R5 has (`$this.path.length()`).
  */
 const CORE = 'http://hl7.org/fhir/StructureDefinition/';
 const US_CORE_PRACTITIONER_ROLE =
@@ -132,6 +136,11 @@ const US_CORE_PRACTITIONER_ROLE =
 const REF_1 =
   "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))";
 const NO_START_OR_END = 'start.where(hasValue()).empty() or end.where(hasValue()).empty()';
+// `<kind>` of element under a CodeableReference: the texts of R5 sdf-24 / sdf-25.
+const underCodeableReference = (type: string, child: string, also: string) =>
+  `element.where(type.where(code='${type}').exists() and path.endsWith('.${child}') and ${also} and ` +
+  `(path.substring(0,$this.path.length()-${child.length + 1}) in ` +
+  "%context.element.where(type.where(code='CodeableReference').exists()).path)).exists().not()";
 
 export const DEFAULT_CONFIG: {
   skip: RuleSelector[];
@@ -168,6 +177,20 @@ export const DEFAULT_CONFIG: {
       schema: ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map((v) => `${CORE}Period|${v}`),
       key: 'per-1',
       expression: `${NO_START_OR_END} or (start.lowBoundary() <= end.highBoundary()).allTrue()`,
+    },
+    {
+      rule: 'constraint',
+      schema: `${CORE}StructureDefinition|4.3.0`,
+      path: 'snapshot',
+      key: 'sdf-24',
+      expression: underCodeableReference('Reference', 'reference', 'type.targetProfile.exists()'),
+    },
+    {
+      rule: 'constraint',
+      schema: `${CORE}StructureDefinition|4.3.0`,
+      path: 'snapshot',
+      key: 'sdf-25',
+      expression: underCodeableReference('CodeableConcept', 'concept', 'binding.exists()'),
     },
     {
       rule: 'constraint',

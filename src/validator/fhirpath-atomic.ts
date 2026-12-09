@@ -24,14 +24,14 @@ const AS_FUNCTION = /(^|[.(\s])as\(/g;
 export async function createAtomicFhirpath(resolve: Resolve): Promise<FHIRPathEvaluator> {
   const fp = await import('@atomic-ehr/fhirpath');
 
-  // The engine prints every `trace()` call to stdout (dom-3 has one) unless told
-  // otherwise. A validator must not write to stdout; respect an explicit setting.
-  if (typeof process !== 'undefined' && process.env.FHIRPATH_TRACE === undefined) {
-    process.env.FHIRPATH_TRACE = 'false';
-  }
+  // The engine prints every `trace()` call to stdout (dom-3 has one) unless it is given
+  // somewhere else to send them. A validator must not write to stdout, so the calls go
+  // nowhere — unless the caller asked for the printing with FHIRPATH_TRACE.
+  const asked = typeof process !== 'undefined' ? process.env.FHIRPATH_TRACE : undefined;
+  const onTrace = asked === undefined || asked === 'false' ? () => {} : undefined;
 
-  // FHIRModelProvider keeps its schema cache private and loads schemas through
-  // `getSchema`; overriding that one method is enough to feed it our schemas.
+  // FHIRModelProvider loads schemas through `getSchema`; overriding that one method is
+  // enough to feed it ours.
   // biome-ignore lint/suspicious/noExplicitAny: subclassing across the package's node/browser constructors
   const Base = fp.FHIRModelProvider as any;
   class SchemaModelProvider extends Base {
@@ -50,10 +50,7 @@ export async function createAtomicFhirpath(resolve: Resolve): Promise<FHIRPathEv
       // The engine asks for the type of an element that has none of its own
       // (`Questionnaire.item.item` is an `elementReference`) with `undefined`.
       if (typeof typeName !== 'string') return undefined;
-      const schema = resolve(typeName);
-      // biome-ignore lint/suspicious/noExplicitAny: the base class reads this cache synchronously
-      if (schema) (this as any).schemaCache?.set(typeName, schema);
-      return schema;
+      return resolve(typeName);
     }
   }
 
@@ -77,13 +74,9 @@ export async function createAtomicFhirpath(resolve: Resolve): Promise<FHIRPathEv
     if (!type) {
       type = (async (): Promise<TypeInfo | undefined> => {
         try {
-          let info: TypeInfo | undefined = await modelProvider.getType(node.type);
-          for (const name of node.path ? node.path.split('.') : []) {
-            if (!info) break;
-            info = await modelProvider.getElementType(info, name);
-          }
-          // One value is evaluated at a time, whatever the element's cardinality.
-          return info ? { ...info, singleton: true } : undefined;
+          // The type of ONE value: an invariant is evaluated on one at a time, whatever
+          // the cardinality of the element.
+          return await modelProvider.getNodeType(node.type, node.path);
         } catch {
           return undefined;
         }
@@ -99,30 +92,20 @@ export async function createAtomicFhirpath(resolve: Resolve): Promise<FHIRPathEv
     variables: Record<string, unknown> | undefined,
     inputType: TypeInfo | undefined,
   ) =>
-    fp.evaluate(expression, { input: root, variables, modelProvider, inputType }) as Promise<
-      unknown[]
-    >;
+    fp.evaluate(expression, {
+      input: root,
+      variables,
+      modelProvider,
+      inputType,
+      onTrace,
+    }) as Promise<unknown[]>;
 
-  // With a type the engine checks the expression before it runs, and that check is
-  // stricter than the published invariants: `practitioner or location` is refused
-  // because `location` may repeat, us-core-17 because `select()` may return several
-  // numbers. Such an expression is evaluated as it was before the type was passed.
-  // Tried anew on every call, so the answer never depends on what was validated before.
   const run = async (
     expression: string,
     root: unknown,
     variables: Record<string, unknown> | undefined,
     node: FHIRPathNode | undefined,
-  ): Promise<unknown[]> => {
-    const inputType = await inputTypeOf(node);
-    if (!inputType) return evaluateWith(expression, root, variables, undefined);
-    try {
-      return await evaluateWith(expression, root, variables, inputType);
-    } catch (typed) {
-      if (typed instanceof Error && typed.message.includes(AS_ON_COLLECTION)) throw typed;
-      return evaluateWith(expression, root, variables, undefined);
-    }
-  };
+  ): Promise<unknown[]> => evaluateWith(expression, root, variables, await inputTypeOf(node));
 
   return {
     async evaluate(expression, root, context, node) {
