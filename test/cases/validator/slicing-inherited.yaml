@@ -174,7 +174,8 @@ tests:
     valid: true
   - desc: >-
       aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): parent slice matches {use: home} (min 1), child constrains it
-      with {text: some} (min 1); item {use: work, text: some} satisfies neither → two slice-cardinality errors
+      with {text: some} (min 1); item {use: work, text: some} is not in the slice (it has to match both) → slice-cardinality error. Aidbox reports it
+      twice, once per statement of `min`; here a slice has one cardinality rule, so once.
     schemas: []
     registry:
       - url: http://example.com/test/slicing/foo
@@ -207,14 +208,6 @@ tests:
       - code: fs902
         path:
           - address
-      - code: fs902
-        path:
-          - address
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports invalid-slice-cardinality twice (parent rule and child rule); we return valid. For a `sliceIsConstraining` slice the child
-      `match` REPLACES the parent one ({...parent, ...child}) instead of being added to it, so {use: work, text: some} matches the merged slice and the
-      parent's {use: home} requirement is lost.
   - desc: >-
       aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): item {use: home, text: invlid} satisfies the parent pattern but
       not the child one → one slice-cardinality error
@@ -314,11 +307,6 @@ tests:
           - extension
           - 0
           - extension
-    skip: true
-    _skipReason: >-
-      FINDING: Aidbox reports invalid-slice-cardinality (breed max 0, actual 1) at extension[0].extension; we return valid. A slicing block nested in a
-      slice `schema` on `extension` (tightening a slice that the extension's own definition declares) is not applied — other keys of the same slice
-      schema (`required`, `excluded`) are.
   - desc: 'aidbox/slicing-validation/constraint existing extension (L1624): same profile, only `species` present → valid'
     schemas: []
     registry:

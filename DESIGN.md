@@ -969,7 +969,7 @@ the same place** in the schema.
 - **Slice.** `match` is computed from the inherited discriminator and the
   slice's own schema, per node, before the slices of the chain are folded — so
   a profile further down that re-declares the slice without repeating the
-  values keeps the match.
+  values keeps the match (§10.5).
 
 Example, US Core: `us-core-observation-clinical-result` writes `binding:
 { strength: extensible }` on `Observation.code` (the value set, with strength
@@ -1502,19 +1502,46 @@ Two distinct features share confusing names.
 - **Reslicing (FHIR-spec, our `slicing-inherited.yaml`)**: a derived
   profile sub-divides a parent slice via slash notation (e.g.
   `example/example1`) with `sliceIsConstraining: true`. The child
-  slice merges into the same-named parent slice; constraints
-  (min/max/value) tighten as in §5.4. We implement merge-not-replace —
-  the parent slice's discriminators/match are kept and the child's
-  refinements layer on top. The R4 spec text is ambiguous on this
-  point and implementations differ; merge is our choice.
+  slice merges into the same-named parent slice, as in §10.5. The R4 spec
+  text is ambiguous on this point and implementations differ; merge is
+  our choice.
 
 ### 10.5 Inheritance of slicing
 
 A profile can introduce new slices on an inherited element. The slice map
-is **unioned** across overlays: a slice defined in the parent and a new
-slice defined in the child both apply. A slice with the same name as a
-parent slice **overrides** it (last-write-wins on the slice schema; min/max
-take the tightest bound as in §5.4).
+is **unioned** across the schemas of the set: a slice defined in the parent
+and a new slice defined in the child both apply.
+
+**A slice stated again under the same name is the same slice, constrained
+further** — with or without `sliceIsConstraining`. Profiles do this to raise
+`min`, to add a rule, or only to mark the slice must-support
+(mCODE `GenomicVariant` over genomics-reporting `Variant`: `component:genomic-hgvs`
+is stated again with nothing but `mustSupport`, and the base slice requires
+`value[x]`). Nothing the base wrote is lost:
+
+| Part of the slice | Over the statements of the chain |
+|---|---|
+| rules of the slice's `schema` (`required`, `elements`, patterns, bindings, nested slices …) | all apply. One layer per statement, the base first; each rule keeps the address of the schema it is written in |
+| `min` / `max` | the tightest: the highest `min`, the lowest `max`. One slice has one count — a broken bound is one `fs902`, addressed by the schema that states the bound in effect (the later one when two state the same) |
+| `match` | of the last statement that has one. An earlier, different `match` still has to hold: an item is in the slice when it matches all of them (`{use: home}` in the base, `{text: some}` in the profile) |
+| `url` of an extension slice | of the nearest statement that has it (a profile may repeat the slice without the url) |
+| "told apart by a binding" (§10.1) | judged over all statements: a later one may state the value an earlier one left to a value set |
+
+Two statements are the same slice when the later one says so
+(`sliceIsConstraining`), when its schema derives (by `base`) from the schema
+of an earlier one, or when one `match` is empty or contains the other — the
+last covers a profile constraining a part of an extension that the extension's
+own definition slices, where the two schemas are not related by `base`.
+
+Two slices that only share a name — unrelated profiles, different non-empty
+`match` — are not folded: the later one is kept and the earlier one is listed
+in `notChecked` (`{ rule: 'slicing', schema, path, key: <name> }`).
+
+Measured: 38 slices stated again in the 17 cached packages, 33 of them with
+rules in the base slice (mCODE 21, PDex 4, US Core 6.1.0 / 7.0.0 / 8.0.0-ballot
+2 each, genomics-reporting 2). On the 583 published examples and the 1148
+resources of fhir-test-cases the findings are the same as before — no example
+breaks a rule of a base slice. Tests: `test/unit/redeclared-slices.test.ts`.
 
 ### 10.6 Implicit IR defaults
 

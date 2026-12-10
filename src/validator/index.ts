@@ -2022,7 +2022,19 @@ type SliceDef = {
   // Never stated in a schema: computed by `withComputedMatch`. Whether an item belongs
   // to the slice depends on a value set (`toldApartByBinding`): `match` does not decide.
   byBinding?: boolean;
+  // Never stated in a schema: computed by `mergeSlicing`. Every statement of the slice
+  // along the chain, the base first — a profile that re-declares a slice constrains it,
+  // so the rules of all of them apply to an item of the slice.
+  layers?: SliceLayer[];
+  // Never stated in a schema: the `match` of earlier layers, where a later layer states
+  // another one. An item is in the slice when it matches all of them.
+  alsoMatch?: unknown[];
+  // Never stated in a schema: the nodes whose `min` / `max` are in effect — the address
+  // of the cardinality rule.
+  minBy?: SchemaNode;
+  maxBy?: SchemaNode;
 };
+type SliceLayer = { stated: SliceDef; schema?: FHIRSchemaElement; origin: SchemaNode };
 type Slicing = {
   rules?: string;
   ordered?: boolean;
@@ -2035,12 +2047,9 @@ type Slicing = {
 
 /**
  * Merge slicing blocks across schemaSet on the same array element.
- * - `slices`: union (last write wins on same slice name; profile typically
- *   adds new slices on top of the base). When the child slice has
- *   `sliceIsConstraining: true`, shallow-merge its fields onto the
- *   parent's slice instead of replacing — letting the child tighten an
- *   existing slice (e.g. add `max: 0`) while preserving the parent's
- *   match pattern and other fields.
+ * - `slices`: by name. A slice stated again under the same name is the same slice,
+ *   constrained further (`foldSlice`): what it is recognised by, its cardinality and
+ *   the rules of its schema add up along the chain.
  * - `rules`: take the tightest (closed > openAtEnd > open).
  * - `ordered`: any node claiming `true`.
  * Returns undefined if no node declared slicing.
@@ -2054,22 +2063,21 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
     if (!merged) merged = { slices: {}, origins: new Map(), declaredBy: o };
     const target = merged.slices as Record<string, SliceDef>;
     for (const [name, stated] of Object.entries(s.slices ?? {})) {
-      merged.origins?.set(name, o);
-      const def = withComputedMatch(ctx, schemaSet, o, name, stated);
       const existing = target[name];
-      if (existing && def.sliceIsConstraining === true) {
-        target[name] = { ...existing, ...def };
-      } else if (existing && isEmptyMatch(def.match) && !isEmptyMatch(existing.match)) {
-        // A re-declared slice that does not restate what it is recognised by keeps the
-        // inherited match.
-        target[name] = {
-          ...def,
-          match: existing.match,
-          ...(existing.byBinding ? { byBinding: true } : {}),
-        };
+      const def = withComputedMatch(ctx, schemaSet, o, name, stated);
+      const layer: SliceLayer = { stated, schema: def.schema, origin: o };
+      if (!existing) {
+        target[name] = { ...def, layers: [layer], minBy: o, maxBy: o };
+      } else if (sameSlice(ctx, existing, def, o)) {
+        target[name] = foldSlice(ctx, schemaSet, o, existing, def, layer);
       } else {
-        target[name] = def;
+        // Two slices that only share a name: profiles that are not related, each telling
+        // its slice apart by something else. One table of slices holds one of them; the
+        // other is listed as not checked.
+        noteNotChecked(ctx, addressOf('slicing', merged.origins?.get(name), undefined, name));
+        target[name] = { ...def, layers: [layer], minBy: o, maxBy: o };
       }
+      merged.origins?.set(name, o);
     }
     if (s.rules !== undefined) {
       if (
@@ -2083,6 +2091,108 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
   }
   if (merged) addResourceMatches(ctx, schemaSet, merged);
   return merged;
+}
+
+// Is `def`, stated by node `o`, a further statement of the slice already in the table?
+// Yes when the profile says so (`sliceIsConstraining`), when it is stated by a schema
+// that derives from one that stated the slice before, or when the two are recognised by
+// the same thing — one `match` is empty or contains the other (a profile constraining a
+// part of an extension its definition slices: the two schemas are not related by `base`).
+function sameSlice(ctx: Ctx, existing: SliceDef, def: SliceDef, o: SchemaNode): boolean {
+  if (def.sliceIsConstraining === true) return true;
+  if (isEmptyMatch(def.match) || isEmptyMatch(existing.match)) return true;
+  if (matchPattern(existing.match, def.match) || matchPattern(def.match, existing.match)) {
+    return true;
+  }
+  return (existing.layers ?? []).some((layer) => derivesFrom(ctx, o, layer.origin));
+}
+
+// Is the rule at node `o` written in the schema of `other`, or in one that derives from it?
+function derivesFrom(ctx: Ctx, o: SchemaNode, other: SchemaNode): boolean {
+  if (other.declared === undefined) return false;
+  if (o.declared === other.declared) return true;
+  let from = o.owner;
+  let url = from?.base;
+  for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
+    const schema = ctx.resolve(url, from);
+    if ((schema?.url ?? url) === other.declared) return true;
+    from = schema;
+    url = schema?.base;
+  }
+  return false;
+}
+
+// A slice stated again constrains the slice that is there:
+// - cardinality: the tightest of what is stated — the highest `min`, the lowest `max`.
+//   A profile can only tighten, so along `base` that is the derived value; and it does
+//   not depend on the order of two schemas that are not related (a profile constraining
+//   a part of an extension, and the definition of that extension);
+// - `match`: an item has to match what every statement says (`alsoMatch`). A statement
+//   that says nothing (a differential that does not repeat the pattern) changes nothing;
+// - the rules of the slice's schema: all of them apply — one layer per statement, each
+//   keeping the address of the schema it is written in.
+function foldSlice(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  o: SchemaNode,
+  existing: SliceDef,
+  def: SliceDef,
+  layer: SliceLayer,
+): SliceDef {
+  const layers = [...(existing.layers ?? []), layer];
+  const alsoMatch = [...(existing.alsoMatch ?? [])];
+  const restated = !isEmptyMatch(def.match);
+  if (restated && !isEmptyMatch(existing.match) && !deepEqual(existing.match, def.match)) {
+    alsoMatch.push(existing.match);
+  }
+  const { byBinding: _a, alsoMatch: _b, min: _c, max: _d, ...rest } = { ...existing, ...def };
+  const folded: SliceDef = {
+    ...rest,
+    match: restated ? def.match : existing.match,
+    schema: def.schema ?? existing.schema,
+    layers,
+  };
+  if (alsoMatch.length > 0) folded.alsoMatch = alsoMatch;
+  // Stated again with the same value: the rule is the later statement's, as its address.
+  const tighterMin = typeof def.min === 'number' && def.min >= (existing.min ?? -1);
+  const min = tighterMin ? def.min : existing.min;
+  if (min !== undefined) folded.min = min;
+  folded.minBy = tighterMin ? o : existing.minBy;
+  const tighterMax =
+    typeof def.max === 'number' && def.max <= (existing.max ?? Number.POSITIVE_INFINITY);
+  const max = tighterMax ? def.max : existing.max;
+  if (max !== undefined) folded.max = max;
+  folded.maxBy = tighterMax ? o : existing.maxBy;
+  // Told apart by a value set: judged over all the layers — a later one may state the
+  // value an earlier one left to a binding.
+  const discriminator = discriminatorOf(o) ?? inheritedPart(ctx, schemaSet, o, discriminatorOf);
+  const schemas = layers.flatMap((l) => (l.schema ? [l.schema] : []));
+  const byBinding = discriminator
+    ? toldApartByBinding(discriminator, schemas)
+    : existing.byBinding === true || def.byBinding === true;
+  if (byBinding) folded.byBinding = true;
+  return folded;
+}
+
+// The schemas of a slice, the base first, each with the node that states it.
+function sliceLayers(
+  def: SliceDef,
+  origin: SchemaNode | undefined,
+): Array<{ schema?: FHIRSchemaElement; origin: SchemaNode | undefined }> {
+  return def.layers ?? [{ schema: def.schema, origin }];
+}
+
+function withSliceSchemas(
+  schemaSet: SchemaNode[],
+  def: SliceDef,
+  origin: SchemaNode | undefined,
+  name: string,
+): SchemaNode[] {
+  let out = schemaSet;
+  for (const layer of sliceLayers(def, origin)) {
+    out = withSliceSchema(out, layer.schema, layer.origin, name);
+  }
+  return out;
 }
 
 type Discriminator = Array<{ type?: string; path: string }>;
@@ -2110,14 +2220,15 @@ function withComputedMatch(
     const match = buildSliceMatch(discriminator, def.schema as Record<string, unknown>);
     if (!isEmptyMatch(match)) out = { ...def, match };
   }
-  return toldApartByBinding(discriminator, def.schema) ? { ...out, byBinding: true } : out;
+  return toldApartByBinding(discriminator, [def.schema]) ? { ...out, byBinding: true } : out;
 }
 
 // One of the discriminators points at an element for which the slice states no fixed or
 // pattern value, only a required binding: the item belongs to the slice when its code is
 // in that value set. That is a question for a terminology server, so the values of the
 // other discriminators do not decide it — an item that has them may still be outside.
-function toldApartByBinding(discriminator: Discriminator, sliceSchema: FHIRSchemaElement): boolean {
+// `schemas`: every statement of the slice (one, or the layers of a re-declared slice).
+function toldApartByBinding(discriminator: Discriminator, schemas: FHIRSchemaElement[]): boolean {
   for (const entry of discriminator) {
     if (entry.type !== 'value' && entry.type !== 'pattern') continue;
     const parts = entry.path
@@ -2125,11 +2236,16 @@ function toldApartByBinding(discriminator: Discriminator, sliceSchema: FHIRSchem
       .map((part) => part.trim())
       .filter((part) => part !== '' && part !== '$this');
     if (parts.some((part) => part.includes('('))) continue;
-    if (!isEmptyMatch(buildSliceMatch([entry], sliceSchema as Record<string, unknown>))) continue;
-    let node: FHIRSchemaElement | undefined = sliceSchema;
-    for (const part of parts) node = node?.elements?.[part];
-    const binding = node === undefined ? undefined : bindingOf({ el: node } as SchemaNode);
-    if (binding?.strength === 'required' && binding.valueSet) return true;
+    const valued = schemas.some(
+      (schema) => !isEmptyMatch(buildSliceMatch([entry], schema as Record<string, unknown>)),
+    );
+    if (valued) continue;
+    for (const schema of schemas) {
+      let node: FHIRSchemaElement | undefined = schema;
+      for (const part of parts) node = node?.elements?.[part];
+      const binding = node === undefined ? undefined : bindingOf({ el: node } as SchemaNode);
+      if (binding?.strength === 'required' && binding.valueSet) return true;
+    }
   }
   return false;
 }
@@ -2168,8 +2284,14 @@ function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing)
   const found = new Map<string, ResourceAlternative[]>();
   for (const [name, def] of Object.entries(slices)) {
     if (name === '@default' || !isEmptyMatch(def.match)) continue;
-    const alternatives = resourceAlternatives(ctx, def.schema, at, owner, by === 'profile');
-    if (alternatives) found.set(name, alternatives);
+    // The latest statement that names a type or a profile decides.
+    const schemas = sliceLayers(def, undefined).map((layer) => layer.schema);
+    for (const schema of schemas.reverse()) {
+      const alternatives = resourceAlternatives(ctx, schema, at, owner, by === 'profile');
+      if (!alternatives) continue;
+      found.set(name, alternatives);
+      break;
+    }
   }
   const named = new Map<string, number>();
   for (const alternatives of found.values()) {
@@ -2289,7 +2411,8 @@ async function classifyItem(
     }
     const effective = effectiveMatch(def, name, ofExtensions);
     if (effective === undefined) continue;
-    if (matchPattern(effective, item)) out.push(name);
+    if (!matchPattern(effective, item)) continue;
+    if ((def.alsoMatch ?? []).every((match) => matchPattern(match, item))) out.push(name);
   }
   return out;
 }
@@ -2320,8 +2443,11 @@ function effectiveMatch(
   // The url conventions hold for extensions only. Any other slice with no match is one
   // the validator cannot tell apart from the other items (see `unrecognisable` below).
   if (!ofExtensions) return undefined;
-  const url = (def.schema as { url?: unknown } | undefined)?.url;
-  if (typeof url === 'string') return { url };
+  // A profile may re-declare the slice without the url: the nearest statement that has it.
+  for (const layer of sliceLayers(def, undefined).reverse()) {
+    const url = (layer.schema as { url?: unknown } | undefined)?.url;
+    if (typeof url === 'string') return { url };
+  }
   if (sliceName) return { url: sliceName };
   return undefined;
 }
@@ -2399,12 +2525,7 @@ async function walkArrayItems(
         counts.set('@default', (counts.get('@default') ?? 0) + 1);
         await walk(
           ctx,
-          withSliceSchema(
-            itemSchemas,
-            defaultSlice.schema,
-            slicing.origins?.get('@default'),
-            '@default',
-          ),
+          withSliceSchemas(itemSchemas, defaultSlice, slicing.origins?.get('@default'), '@default'),
           item,
           [...path, i],
         );
@@ -2459,19 +2580,19 @@ async function walkArrayItems(
       }
     }
 
-    await walk(ctx, withSliceSchema(itemSchemas, slice.schema, origin, name), item, [...path, i]);
+    await walk(ctx, withSliceSchemas(itemSchemas, slice, origin, name), item, [...path, i]);
   }
 
   // Per-slice cardinality
   for (const [name, slice] of Object.entries(slicing.slices ?? {})) {
     if (unrecognisable.has(name)) continue;
     const count = counts.get(name) ?? 0;
-    const rule = addressOf('slicing', slicing.origins?.get(name), undefined, name);
+    const origin = slicing.origins?.get(name);
     if (typeof slice.min === 'number' && count < slice.min) {
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,
-        rule,
+        rule: addressOf('slicing', slice.minBy ?? origin, undefined, name),
         expected: { slice: name, min: slice.min },
         got: count,
       });
@@ -2480,7 +2601,7 @@ async function walkArrayItems(
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,
-        rule,
+        rule: addressOf('slicing', slice.maxBy ?? origin, undefined, name),
         expected: { slice: name, max: slice.max },
         got: count,
       });
@@ -2522,7 +2643,7 @@ function checkAbsentSlices(
         addIssue(ctx, {
           code: FS.SLICE_CARDINALITY,
           path: [...path, key],
-          rule: addressOf('slicing', slicing?.origins?.get(name), undefined, name),
+          rule: addressOf('slicing', slice.minBy ?? slicing?.origins?.get(name), undefined, name),
           expected: { slice: name, min: slice.min },
           got: 0,
         });

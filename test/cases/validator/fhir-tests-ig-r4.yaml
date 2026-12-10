@@ -208,10 +208,10 @@ tests:
   - kbv.mio.diga@1.0.0-festlegung
   skip: true
   _skipReason: >-
-    Two findings of ours, none of Java's. (1) fs701: the base the profile pins, KBV_PR_Base_Observation_Body_Weight|1.2.1, is not loaded (the package
-    kbv.basis holds 1.2.0); a pinned version that is not loaded is an error by design. (2) Three FALSE fs902 on code.coding.N._display.extension: the
-    profile re-declares an extension slice without its url, and a re-declared slice replaces the definition of the base slice instead of adding to it
-    (FHIR-39). Java: 1 error — code.coding[1].version differs from the fixed value 2.71.
+    The base the profile pins, KBV_PR_Base_Observation_Body_Weight|1.2.1, is not loaded (the package kbv.basis holds 1.2.0): fs701, a pinned version
+    that is not loaded is an error by design. Three fs902 on code.coding.N._display.extension follow from it: the profile states the extension slices
+    again without their url, and the url is in the base that is missing. With the base given as 1.2.1 the only error is Java's — fs205
+    code.coding.1.version, fixed 2.71 (test/unit/redeclared-slices.test.ts).
 - desc: fhir-tests/obs-de-notx
   schemas: []
   data:
@@ -286,9 +286,9 @@ tests:
   - kbv.mio.diga@1.0.0-festlegung
   skip: true
   _skipReason: >-
-    As obs-de: fs701 for the pinned base KBV_PR_Base_Observation_Body_Weight|1.2.1 (1.2.0 is loaded) and three FALSE fs902 on
-    code.coding.N._display.extension, from a re-declared slice replacing the base slice (FHIR-39). Java: 1 error — code.coding[1].version differs from the
-    fixed value 2.71.
+    As obs-de: fs701 for the pinned base KBV_PR_Base_Observation_Body_Weight|1.2.1 (1.2.0 is loaded), and three fs902 on
+    code.coding.N._display.extension that follow from the missing base. With the base given as 1.2.1 the only error is Java's — fs205
+    code.coding.1.version, fixed 2.71.
 - desc: fhir-tests/med-example
   schemas: []
   data:
