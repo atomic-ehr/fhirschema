@@ -147,6 +147,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `bun run official-suite` runs every case of the official validator suite
+  (fhir-test-cases, `validator/manifest.json`) and compares the verdict with the recorded
+  answer of the Java validator. At `bde5d079`: 1425 runs compared, the verdict agrees in
+  956 (67 %), the number of errors in 855. docs/official-test-suite.md.
+- Fixed: with FHIRPath on, a validation never ended when the registry answered the name
+  of a type with a schema derived from that type (a profile declared `specialization`).
 - `validate(…, { resolveReference })` — the resource a reference points to, for
   `resolve()` in invariants. The default engine finds contained resources and entries of
   the same Bundle by itself and asks this function for the rest

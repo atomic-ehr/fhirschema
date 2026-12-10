@@ -182,6 +182,25 @@ const SDF_24 =
 const SDF_25 =
   "element.where(type.code='CodeableConcept' and id.endsWith('.concept') and binding.exists() and id.substring(0,$this.length()-8) in %context.element.where(type.code='CodeableReference').id).exists().not()";
 
+// A registry may answer the NAME of a type with a schema derived from that type (a profile
+// declared `specialization`: `ad-practitioner-profile` of fhir-test-cases). The engine walks
+// `base` by the last segment of its url and has no guard against a cycle: the validation
+// never ended. Run in a process of its own so that a hang is a failed test, not a hung run
+// (test/support/base-cycle-probe.ts).
+describe('default engine: a type name answered with a schema derived from the type', () => {
+  it('the validation ends, and the invariant of the derived schema is evaluated', () => {
+    const probe = join(import.meta.dir, '..', 'support', 'base-cycle-probe.ts');
+    const run = Bun.spawnSync([process.execPath, probe], {
+      timeout: 20_000,
+      killSignal: 'SIGKILL',
+    });
+    expect({ exitCode: run.exitCode, out: run.stdout.toString().trim() }).toEqual({
+      exitCode: 0,
+      out: 'RESULT ["fs601 my-1"]',
+    });
+  }, 30_000);
+});
+
 describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
   const core = (name: string, more: Record<string, unknown>) =>
     ({ ...(type(name, more) as object), url: `${CORE}${name}`, version: '4.3.0' }) as never;

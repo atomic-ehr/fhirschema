@@ -1,0 +1,140 @@
+# The official validator test suite
+
+[github.com/FHIR/fhir-test-cases](https://github.com/FHIR/fhir-test-cases) is the
+suite the reference validators are tested with: `validator/manifest.json` lists the
+cases, `validator/outcomes/java/` holds what the Java validator answers for each.
+`scripts/official-suite.ts` runs every case through this validator and compares.
+
+- [Running it](#running-it)
+- [What is compared](#what-is-compared)
+- [Where we are](#where-we-are)
+- [What is not run](#what-is-not-run)
+- [What the runner does not do yet](#what-the-runner-does-not-do-yet)
+- [The other suite: `test/cases/validator`](#the-other-suite-testcasesvalidator)
+
+## Running it
+
+```bash
+git clone --depth 1 https://github.com/FHIR/fhir-test-cases ../fhir-test-cases
+bun run prepare-fixtures
+bun run official-suite --out /tmp/official.json
+```
+
+| Option | Meaning |
+|---|---|
+| `--root <dir>` | the checkout of fhir-test-cases; default `../fhir-test-cases` |
+| `--out <file>` | every run as JSON: ours and Java's error counts and messages |
+| `--only <name,…>` | only these cases |
+| `--skip <suite/version/name/run,…>` | leave these runs out |
+| `--progress <file>` | the run being started is appended here — tells which case hung |
+
+It prints the totals and the agreement per suite. It is a measurement, not a test:
+it never fails the build.
+
+## What is compared
+
+A manifest entry is one or two **runs**: the resource against its own type (`base`),
+and — when the entry has `profile` — against that profile (`profile`). Each run has
+its own recorded Java outcome.
+
+| Word | Meaning |
+|---|---|
+| **agree** | both sides say "no errors", or both say "errors" |
+| **match** | the number of errors is the same too |
+
+Errors are our issues of severity `error` against Java's `error` and `fatal`.
+Warnings are not compared. Messages and paths are not compared: an agreement says
+the verdict is the same, not that the reason is.
+
+## Where we are
+
+fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
+
+| | Runs |
+|---|---|
+| All | 1548 |
+| Not run | 113 |
+| No recorded Java outcome | 10 |
+| **Compared** | **1425** |
+| **Agree** | **956 — 67 %** |
+| Match | 855 — 60 % |
+| Both clean | 757 |
+| Both with errors | 199 (the same number in 98) |
+| We report an error, Java none | 26 |
+| Java reports an error, we none | 443 |
+
+By FHIR version: R4 635 of 942, R5 321 of 483.
+
+| Suite | Compared | Agree |
+|---|---|---|
+| profile | 406 | 284 |
+| general | 191 | 165 |
+| tx | 134 | 83 |
+| questionnaire | 117 | 42 |
+| tx-knowledge | 95 | 94 |
+| sd | 54 | 23 |
+| xhtml | 52 | 25 |
+| references | 47 | 33 |
+| bundle | 46 | 25 |
+| extensions | 44 | 28 |
+| matchetype | 41 | 40 |
+| measure | 34 | 22 |
+| fmt | 32 | 21 |
+| dsig | 23 | 20 |
+| cdshooks | 20 | 0 |
+| xver | 17 | 12 |
+| invariants | 15 | 11 |
+| package-versioning | 12 | 6 |
+| api | 11 | 5 |
+| security, shc | 7 each | 4, 3 |
+| logical, tx-advanced | 5 each | 2, 2 |
+| v2, cda, versions, scoring | 4, 3, 2, 1 | 3, 0, 2, 1 |
+
+**The 443 errors we do not report**, sorted by the text of Java's messages — a rough
+sort by pattern, not a reviewed one:
+
+| Kind | Runs |
+|---|---|
+| terminology: a code not in a value set, a wrong display, an unknown code system | about 114, and part of 26 mixed ones |
+| profile: slices, cardinality, fixed values | 78 |
+| other (20 of them the whole `cdshooks` suite: not FHIR resources) | 70 |
+| references and Bundle | 37 |
+| Questionnaire and QuestionnaireResponse | 24 |
+| StructureDefinition, CapabilityStatement checked as definitions | 21 |
+| narrative (xhtml) | about 17 |
+| format | 9 |
+| invariants | 4 |
+
+**The 26 errors only we report**: a pinned version of a package that is not loaded
+(`fs701`, 6 — the test packages `hl7.fhir.test.versions` have no fixtures), `dom-3`
+(8), an unknown property (3), and one each of nine others.
+
+## What is not run
+
+| Why | Runs |
+|---|---|
+| FHIR 3.0: no schemas of this version | 58 |
+| the profile of the case does not read as a StructureDefinition | 13 |
+| FHIR 4.3: no schemas of this version | 9 |
+| the file is not JSON or XML we parse (`.txt`, `.fml`, JSON with comments, a JWS, broken XML) | 33 |
+
+Packages some cases name that have no fixtures — those cases run without them:
+`hl7.fhir.uv.cqm` and `crmi` 1.0.0 (17 cases), `sql-on-fhir` 3.0.0-ballot (9),
+`davinci-pas` 2.1.0 (8), `hl7.fhir.test.versions` (12), `mcode` 1.0.0 (3),
+`hl7.fhir.uv.tools`, `swiss.mednet.fhir`, `us.core` 4.0.0 (2 each).
+
+## What the runner does not do yet
+
+- **Case settings are ignored**: `fetcher`, `validateReference`,
+  `assumeValidRestReferences`, `allowed-extension-domain`, `matchetype`, `logical`,
+  `no-tx` and the rest. A case that depends on one is run with our defaults.
+- **No terminology server.** Every case whose error is a terminology one is a miss.
+- **Our expected outcome is always Java's.** The suite also records Firely's.
+
+## The other suite: `test/cases/validator`
+
+`test/cases/validator/*.yaml` is this repository's own suite, and part of
+`bun run test`: each case states the issues we must report, by code and path. Many of
+its cases were imported from an older fhir-test-cases (`06c1488`, 974 cases) and
+reviewed by hand — `test/cases/imports/FHIR-TEST-CASES.md`. The official run above is
+the wider, unreviewed measure: every case of the current manifest, verdict only.

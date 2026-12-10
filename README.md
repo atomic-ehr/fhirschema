@@ -276,6 +276,7 @@ tasks/                ← task-tracking workflow
 | [CHANGELOG.md](CHANGELOG.md) | what changed, what breaks, what to do about it |
 | [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
 | [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
+| [docs/official-test-suite.md](docs/official-test-suite.md) | the official fhir-test-cases suite against the Java validator: how to run it, where we agree |
 | [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest; `createRegistry` |
 | [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
 | [docs/system-types.md](docs/system-types.md) | `System.String` and its siblings: in FHIR, in a schema, in the validator; the research, with links |

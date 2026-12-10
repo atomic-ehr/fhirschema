@@ -1,0 +1,302 @@
+// Runs the official validator test suite — github.com/FHIR/fhir-test-cases,
+// validator/manifest.json — and compares our answer with the recorded answer of the
+// Java validator, case by case. docs/official-test-suite.md has the numbers.
+//
+//   bun run official-suite [--root <fhir-test-cases>] [--out <file.json>] [--only <name,…>]
+//                          [--skip <suite/version/name/run,…>] [--progress <file>]
+//
+// A manifest entry is one or two runs: the resource against its own type ("base"), and —
+// when the entry has `profile` — against that profile ("profile"). Each run has an
+// expected outcome of the Java validator. A run AGREES when both sides say "no errors" or
+// both say "errors"; it MATCHES when the number of errors is the same too.
+
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
+import { translate, type ValidateContext, validate } from '../src/index';
+import { fhirXmlToJson } from '../test/support/fhir-xml';
+import { loadPackageFixtures, packageFixturesAvailable } from '../test/test-helpers';
+
+type Json = Record<string, unknown>;
+type Expected = string | { errorCount?: number; outcome?: Json; output?: string[] } | undefined;
+type ManifestTest = {
+  name: string;
+  file: string;
+  java?: Expected;
+  supporting?: string[];
+  profiles?: string[];
+  packages?: string[];
+  profile?: { source: string; supporting?: string[]; packages?: string[]; java?: Expected };
+  logical?: unknown;
+  matchetype?: unknown;
+  [key: string]: unknown;
+};
+type Manifest = {
+  suites: Array<{ name: string; suites: Array<{ version: string; tests: ManifestTest[] }> }>;
+};
+
+export type RunResult = {
+  suite: string;
+  version: string;
+  name: string;
+  run: 'base' | 'profile';
+  /** Why the run was not made, when it was not. */
+  notRun?: string;
+  /** Error counts; `java` is undefined when the manifest records no outcome. */
+  ours?: number;
+  java?: number;
+  oursIssues?: string[];
+  javaIssues?: string[];
+  /** Packages the entry names that we have no fixtures for. */
+  missingPackages?: string[];
+  ms?: number;
+};
+
+const args = process.argv.slice(2);
+const arg = (name: string) => {
+  const i = args.indexOf(name);
+  return i < 0 ? undefined : args[i + 1];
+};
+const ROOT = arg('--root') ?? join(import.meta.dir, '..', '..', 'fhir-test-cases');
+const DIR = join(ROOT, 'validator');
+const ONLY = arg('--only')?.split(',');
+// Each run is written here before it starts: the last line names a run that never ended.
+const PROGRESS = arg('--progress');
+const SKIP = new Set(arg('--skip')?.split(',') ?? []);
+
+// FHIR version of a suite → the fixtures of its core package.
+const CORE: Record<string, string> = { '4.0': 'hl7.fhir.r4.core', '5.0': 'hl7.fhir.r5.core' };
+
+const maps = new Map<string, Map<string, FHIRSchema>>();
+function packageMap(fixture: string): Map<string, FHIRSchema> {
+  let map = maps.get(fixture);
+  if (!map) {
+    map = indexSchemas(loadPackageFixtures(fixture));
+    maps.set(fixture, map);
+  }
+  return map;
+}
+
+// Definitions of types first, so that a profile or an extension named like a type does
+// not answer for the type.
+function indexSchemas(schemas: FHIRSchema[]): Map<string, FHIRSchema> {
+  const map = new Map<string, FHIRSchema>();
+  const put = (key: unknown, schema: FHIRSchema) => {
+    if (typeof key === 'string' && key.length > 0 && !map.has(key)) map.set(key, schema);
+  };
+  for (const s of schemas) if (s.derivation !== 'constraint' && s.name === s.type) put(s.type, s);
+  for (const s of schemas) if (s.derivation !== 'constraint') put(s.name, s);
+  for (const s of schemas) {
+    put(s.url, s);
+    if (s.url && s.version) put(`${s.url}|${s.version}`, s);
+  }
+  return map;
+}
+
+// `hl7.fhir.us.core#3.1.0`, `packages/hl7.fhir.test.verA#1.0.0.tgz`, `mimic/mimic-0.1.2.tgz`
+// → the name of a fixture directory, if there is one.
+function fixtureFor(pkg: string): string | undefined {
+  const base = pkg.split('/').pop()?.replace(/\.tgz$/, '') ?? pkg;
+  const [id, version] = base.includes('#') ? base.split('#') : [base.replace(/-(\d.*)$/, ''), /-(\d.*)$/.exec(base)?.[1]];
+  for (const candidate of [version ? `${id}@${version}` : id, id]) {
+    if (candidate && packageFixturesAvailable(candidate)) {
+      if (candidate === id && version) {
+        const pj = join(import.meta.dir, '..', 'test', 'fixtures', id, 'package.json');
+        const actual = existsSync(pj) ? (JSON.parse(readFileSync(pj, 'utf8')) as Json).version : undefined;
+        if (actual !== version) continue;
+      }
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function readResource(file: string, core: Map<string, FHIRSchema>): Json | string {
+  const path = join(DIR, file);
+  if (!existsSync(path)) return `file not found: ${file}`;
+  const text = readFileSync(path, 'utf8');
+  try {
+    if (file.endsWith('.json')) return JSON.parse(text) as Json;
+    if (file.endsWith('.xml')) return fhirXmlToJson(text, (ref) => core.get(ref)) as Json;
+  } catch (e) {
+    return `cannot parse ${file}: ${(e as Error).message.slice(0, 120)}`;
+  }
+  return `format not supported: .${file.split('.').pop()}`;
+}
+
+function expectedErrors(java: Expected): { count: number; issues: string[] } | undefined {
+  if (java === undefined) return undefined;
+  let outcome: Json | undefined;
+  if (typeof java === 'string') {
+    const path = join(DIR, 'outcomes', java);
+    if (!existsSync(path)) return undefined;
+    try {
+      outcome = JSON.parse(readFileSync(path, 'utf8')) as Json;
+    } catch {
+      return undefined;
+    }
+  } else if (java.outcome) {
+    outcome = java.outcome;
+  } else if (typeof java.errorCount === 'number') {
+    return { count: java.errorCount, issues: (java.output ?? []).filter((l) => /^(ERROR|FATAL)/i.test(l)) };
+  } else {
+    return undefined;
+  }
+  if (outcome.resourceType !== 'OperationOutcome') return undefined;
+  const issues = ((outcome.issue as Json[] | undefined) ?? [])
+    .filter((i) => i.severity === 'error' || i.severity === 'fatal')
+    .map((i) => {
+      const where = ((i.expression as string[] | undefined) ?? []).join(',');
+      const text = ((i.details as Json | undefined)?.text as string | undefined) ?? String(i.diagnostics ?? '');
+      return `${where} :: ${text}`;
+    });
+  return { count: issues.length, issues };
+}
+
+async function runOne(
+  suite: string,
+  version: string,
+  test: ManifestTest,
+  run: 'base' | 'profile',
+): Promise<RunResult> {
+  const result: RunResult = { suite, version, name: test.name, run };
+  const java = expectedErrors(run === 'base' ? test.java : test.profile?.java);
+  if (java) {
+    result.java = java.count;
+    result.javaIssues = java.issues;
+  }
+  const coreFixture = CORE[version];
+  if (!coreFixture || !packageFixturesAvailable(coreFixture)) {
+    result.notRun = `FHIR ${version}: no schemas of this version`;
+    return result;
+  }
+  if (test.logical !== undefined && run === 'base' && /\.(xml|json)$/.test(test.file) === false) {
+    result.notRun = 'format not supported';
+    return result;
+  }
+  const core = packageMap(coreFixture);
+  const data = readResource(test.file, core);
+  if (typeof data === 'string') {
+    result.notRun = data;
+    return result;
+  }
+
+  const layers: Map<string, FHIRSchema>[] = [];
+  const missing: string[] = [];
+  for (const pkg of [...(test.packages ?? []), ...((run === 'profile' && test.profile?.packages) || [])]) {
+    const fixture = fixtureFor(pkg);
+    if (fixture) layers.push(packageMap(fixture));
+    else missing.push(pkg);
+  }
+  if (missing.length > 0) result.missingPackages = missing;
+
+  const local: FHIRSchema[] = [];
+  const load = (file: string): FHIRSchema | undefined => {
+    const resource = readResource(file, core);
+    if (typeof resource === 'string' || resource.resourceType !== 'StructureDefinition') return undefined;
+    try {
+      const schema = translate(resource as unknown as StructureDefinition);
+      local.push(schema);
+      return schema;
+    } catch {
+      return undefined;
+    }
+  };
+  for (const file of [...(test.supporting ?? []), ...(test.profiles ?? [])]) load(file);
+  let profileUrl: string | undefined;
+  if (run === 'profile' && test.profile) {
+    for (const file of test.profile.supporting ?? []) load(file);
+    profileUrl = load(test.profile.source)?.url;
+    if (!profileUrl) {
+      result.notRun = `profile is not a StructureDefinition we can read: ${test.profile.source}`;
+      return result;
+    }
+  }
+  const overlay = indexSchemas(local);
+  const ctx: ValidateContext = {
+    resolve: (ref) => {
+      const own = overlay.get(ref);
+      if (own) return own;
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const found = layers[i]?.get(ref);
+        if (found) return found;
+      }
+      return core.get(ref);
+    },
+  };
+  const started = performance.now();
+  try {
+    const answer = await validate(ctx, profileUrl ? [profileUrl] : [], data);
+    const errors = answer.issues.filter((i) => (i.severity ?? 'error') === 'error');
+    result.ours = errors.length;
+    result.oursIssues = errors.map((i) => {
+      const key = (i.rule as { key?: string } | undefined)?.key;
+      return `${i.code}${key ? ` ${key}` : ''} @ ${i.path.join('.')}`;
+    });
+  } catch (e) {
+    result.notRun = `validate() threw: ${(e as Error).message.slice(0, 160)}`;
+  }
+  result.ms = Math.round(performance.now() - started);
+  return result;
+}
+
+export async function runOfficialSuite(): Promise<RunResult[]> {
+  const manifest = JSON.parse(readFileSync(join(DIR, 'manifest.json'), 'utf8')) as Manifest;
+  const out: RunResult[] = [];
+  for (const suite of manifest.suites) {
+    for (const group of suite.suites) {
+      for (const test of group.tests) {
+        if (ONLY && !ONLY.includes(test.name)) continue;
+        for (const run of test.profile ? (['base', 'profile'] as const) : (['base'] as const)) {
+          const id = `${suite.name}/${group.version}/${test.name}/${run}`;
+          if (SKIP.has(id)) {
+            out.push({ suite: suite.name, version: group.version, name: test.name, run, notRun: 'does not finish' });
+            continue;
+          }
+          if (PROGRESS) appendFileSync(PROGRESS, `${id}\n`);
+          const result = await runOne(suite.name, group.version, test, run);
+          if (PROGRESS) {
+            const mb = Math.round(process.memoryUsage().rss / 1e6);
+            appendFileSync(PROGRESS, `  ${result.ms ?? 0} ms, ${mb} MB${result.notRun ? `, not run: ${result.notRun}` : ''}\n`);
+          }
+          out.push(result);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function summarize(results: RunResult[]) {
+  const compared = results.filter((r) => r.notRun === undefined && r.java !== undefined);
+  const agree = compared.filter((r) => (r.ours ?? 0) > 0 === (r.java ?? 0) > 0);
+  const match = compared.filter((r) => r.ours === r.java);
+  return {
+    runs: results.length,
+    notRun: results.filter((r) => r.notRun !== undefined).length,
+    noJavaOutcome: results.filter((r) => r.notRun === undefined && r.java === undefined).length,
+    compared: compared.length,
+    agree: agree.length,
+    match: match.length,
+  };
+}
+
+if (import.meta.main) {
+  if (!existsSync(join(DIR, 'manifest.json'))) {
+    console.error(`no manifest at ${DIR} — clone github.com/FHIR/fhir-test-cases or pass --root`);
+    process.exit(2);
+  }
+  const results = await runOfficialSuite();
+  const out = arg('--out');
+  if (out) writeFileSync(out, JSON.stringify(results));
+  const total = summarize(results);
+  console.log(JSON.stringify(total));
+  const bySuite = new Map<string, RunResult[]>();
+  for (const r of results) bySuite.set(r.suite, [...(bySuite.get(r.suite) ?? []), r]);
+  for (const [suite, rows] of [...bySuite].sort((a, b) => b[1].length - a[1].length)) {
+    const s = summarize(rows);
+    console.log(
+      `${suite.padEnd(20)} runs ${String(s.runs).padStart(4)}  not run ${String(s.notRun).padStart(4)}  compared ${String(s.compared).padStart(4)}  agree ${String(s.agree).padStart(4)}  match ${String(s.match).padStart(4)}`,
+    );
+  }
+}
