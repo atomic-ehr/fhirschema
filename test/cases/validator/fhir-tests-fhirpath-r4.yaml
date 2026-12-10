@@ -20,12 +20,6 @@ tests:
         - prediction
         - 0
       expected: ras-2
-  skip: true
-  _skipReason: >-
-    FINDING: Java fails ras-2 (probability 101 > 100). The engine cannot evaluate `probability is decimal implies (probability as decimal) <= 100` —
-    its analyzer rejects it with "Operator '<=' cannot be applied to types decimal[] and Integer" — so we report fs602 (warning: not evaluated)
-    instead of fs601. That is a limit of the default engine (@atomic-ehr/fhirpath 0.1.6), not a verdict on the data. This case used to pass only
-    because the previous test engine also threw here and a throwing invariant was counted as violated.
 - desc: 'fhir-tests/hakan-se-nofetch: local reference (#id) with no contained resource → ref-1, plus fs301 medication[x] and fs108 authoredOn'
   schemas: []
   data:
@@ -227,3 +221,40 @@ tests:
       system: http://unitsofmeasure.org
       code: Cel
   valid: true
+- desc: 'fhir-tests/sdc-inv-1: an item with answerOption and an answerExpression → sdc-1 (SDC 4.0.0-ballot)'
+  schemas: []
+  data:
+    resourceType: Questionnaire
+    meta:
+      profile:
+      - http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire
+    url: http://hl7.org/a
+    status: active
+    item:
+    - linkId: '1'
+      type: decimal
+      item:
+      - linkId: '1.1'
+        extension:
+        - url: http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-answerExpression
+          valueExpression:
+            language: text/fhirpath
+            expression: 1 + 1
+        answerValueSet: http://hl7.org/a/1
+        type: decimal
+    - linkId: '2'
+      extension:
+      - url: http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-answerExpression
+        valueExpression:
+          language: text/fhirpath
+          expression: 1 + 1
+      answerValueSet: http://hl7.org/a/1
+      type: decimal
+  _usePackages:
+  - hl7.fhir.uv.sdc@4.0.0-ballot
+  issues:
+    - code: fs601
+      path:
+        - item
+        - 1
+      expected: sdc-1

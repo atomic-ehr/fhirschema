@@ -245,9 +245,3 @@ tests:
         - resource:
             resourceType: Patient
     valid: true
-    skip: true
-    _skipReason: >-
-      FINDING: a valid bundle is rejected with fs902 at [entry] (messageheader 1..1, found 0). The translator builds `match` only for value/pattern
-      discriminators; for `type` (and `profile`) it leaves `match: {}`, the validator then falls back to matching `{url: <sliceName>}`, nothing matches,
-      and the required slice is reported empty. The translator also drops the slice resource's `type.profile` (notifications-messageheader), so the
-      profile would not be applied either.

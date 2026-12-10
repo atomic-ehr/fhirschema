@@ -38,7 +38,7 @@ listed case by case under "Refresh 2026-12", and current totals are in
 | group-minimal | (default) | R5 | ✅ | minimal Group |
 | list-empty2 | (default) | R5 | ✅ | empty array → fs209 |
 | group-choice-bad1 | (default) | R5 | ✅ | bare `value` (no [x]) → fs201+fs301 |
-| list-minimal | (default) | R5 | ✅ | `fhir_comments` now tolerated (matches Java) |
+| list-minimal | (default) | R5 | ✅ | carries `fhir_comments` twice: two `fs201`, as the Java validator (7.0.10) reports. The `{ errorCount: 0 }` written in the manifest for this case is out of date |
 | bundle-good | (default) | R5 | ✅ | unblocked by inner-resource walk |
 | patient-lang1 | (default) | R5 | ✅ | xhtml-lang warning is out of scope; data is valid for us |
 | group-minimal-tiny | general | R5 | ✅ | minimal Group |
@@ -57,7 +57,7 @@ versions covered:
   line-pattern-card-test, resource-invalid-id-0, resource-invalid-eid-0/1,
   document-manifest, params-empty-r4, structureDefinition-11179-objectClass-R4,
   json-good, ai1, ai2, sd-device.
-- **R5** (12): custom-resource, list-wrong-order, list-xhtml-correct1/2,
+- **R5** (10): custom-resource, list-wrong-order,
   primitive-good-ws, patient-lang2/3, params-ws, unicode-control-chars-json,
   obs-vital-signs-mdc5, sd-slices-ms, obs-sampled-data.
 
@@ -94,7 +94,7 @@ default differs from FHIR JSON spec are skipped with reasons, not imported.
 | Scalar in 0..* field (e.g. `subject: {ref}` for `0..*`) | array required | accepts scalar | `fmt` module → "must be JSON Array" | spec-strict (fs203) |
 | Empty arrays (`field: []`) | not allowed | not allowed | always strict | spec-strict (fs303) |
 | Unknown profile in `meta.profile` | not specified | silent | `-strict` flag | permissive (matches Java); `options.strict: true` to opt in |
-| `fhir_comments` JSON5 extension | not valid FHIR JSON | accepts (filters out) | always permissive (Java treats as extension) | tolerated (matches Java; see DESIGN §15) |
+| `fhir_comments` JSON5 extension | not valid FHIR JSON | accepts (filters out) | "Unrecognized property" — an error (accepted only for DSTU2 or with `allow-comments`) | `fs201`, like any unknown property (DESIGN §15) |
 
 When Java permissive default would force us to either weaken our spec
 compliance or rewrite a test's data, we skip with an explicit comment
@@ -182,11 +182,11 @@ differently — the note says how.
 | bundle-with-contained | bundle | R4 | ⛔ N/A | — | — | narrative hyperlink resolution + terminology display |
 | ips-htmlrefs-backwards | bundle | R4 | ⛔ N/A | — | — | narrative-link resolution inside a Bundle — no fsNNN code. Side observation: we emit fs801 ×2 for narrativeLink valueUri (allowed: valueUrl), the same 2 errors Java reports; the other 2 Java errors are not expressible |
 | bundle-relative-ref-no-fullurl | bundle | R4 | ⛔ N/A | — | — | Bundle reference-resolution rules (relative reference vs fullUrl, entry without fullUrl) — no fsNNN code; we return no issue |
-| bundle-bad-empty | bundle | R5 | ⏸ skip | r5-bad | fs120 | FINDING: Java reports one problem (empty value) at Bundle.entry[0].fullUrl; we report it twice — fs120 and fs1003 (fullurl-not-absolute) at the same path. |
+| bundle-bad-empty | bundle | R5 | ✅ | r5-bad | fs120 | an empty `fullUrl` is reported once, as by Java |
 | pat-dob-ext | extensions | R4 | ⏸ skip | r4-bad | fs1101 | FINDING (by-design divergence): Java reports "The extension … could not be found so is not allowed here" as an ERROR; we emit fs1101 at the same path with severity WARNING (DESIGN §13 fs11xx). |
 | versioned-extension | extensions | R4 | ⏸ skip | r4-bad | fs206 + fs301 | FINDING: Java reports the extension URL with a version suffix (`…/patient-congregation\|4.0.0`) twice ("must not contain a version" + "Value is … but is fixed to …"); we only emit fs301 for the extension without url and nothing for the versioned url. |
 | maiden-name-extension | extensions | R4 | ⛔ N/A | — | — | extension context rule ("not allowed to be used at this point") — not implemented, no fsNNN code; we return no issue |
-| list-extension2 | extensions | R5 | ⏸ skip | r5-bad | fs201 + fs201 + fs201 + fs601(ext-1) | Same as list-extension1: fhir_comments is tolerated by us (Java: 2 errors). ext-1 needs FHIRPath, which this suite does not wire. We emit only fs201 for valueCodeX. (DESIGN §15 → "fhir_comments non-string entries") |
+| list-extension2 | extensions | R5 | ⏸ skip | r5-bad | fs201 + fs201 + fs201 + fs601(ext-1) | We report the three fs201 (`fhir_comments`, `_id.fhir_comments`, `valueCodeX`); Java adds ext-1 on that extension. ext-1 is off by default and cannot be turned on yet: the FHIRPath engine (0.2.0) returns nothing for `extension` on a complex value, so ext-1 fails on every complex extension. |
 | xml-bad-entities-json | fmt | R4 | ⛔ N/A | — | — | XHTML entity check; needs an XHTML parser |
 | json-empty-primitive-array | fmt | R4 | ✅ | r4-bad | fs209 | empty array of primitives (given: []) → fs209 |
 | json-empty-primitive-array-ext | fmt | R4 | ⏸ skip | r4-bad | fs209 | FINDING: Java reports "Array cannot be empty" (error) at Patient.name[0].given; an empty `_given` array is not checked by us — no issue. |
@@ -210,7 +210,7 @@ differently — the note says how.
 | structuremap-import-no-value | general | R4 | ✅ | r4-good | valid | StructureMap.import repetition with only an extension must not crash |
 | structuremap-dependent-input-no-mode | general | R4 | ⛔ N/A | — | — | 1 of 3 Java errors maps (fs301 group.input.mode, which we do emit); the other 2 are StructureMap semantic rules with no fsNNN code |
 | resource-invalid-eid-2 | general | R4 | ⛔ N/A | — | — | 1.2 MB input (element id longer than 1 MB) — too large to inline |
-| risk-assessment-probability-range | general | R4 | ⏸ skip | fhirpath-r4 | fs601(ras-2) | FINDING: Java fails ras-2; the default engine (@atomic-ehr/fhirpath) cannot evaluate the expression, so we report fs602 (warning: not evaluated) instead of fs601 ("Operator '<=' cannot be applied to types decimal[] and Integer") |
+| risk-assessment-probability-range | general | R4 | ✅ | fhirpath-r4 | fs601(ras-2) | the engine (0.2.0) evaluates ras-2: `fs601` at prediction.0, as Java |
 | contained-resource-duplicate | general | R4 | ⛔ N/A | — | — | duplicate id among contained resources — no fsNNN code, not implemented; we return no issue (and a false dom-3 with FHIRPath, see hakan-se-2) |
 | base64-ws-clean | general | R4 | ✅ | r4-good | valid | Attachment.data without whitespace |
 | base64-ws-linebreaks | general | R4 | ✅ | r4-good | valid | line-wrapped base64 (CRLF inside the value) is accepted; Java warns only |
@@ -259,8 +259,8 @@ differently — the note says how.
 | issue-2771-cm-valueset-only | general | R5 | ✅ | fhirpath-r5 | valid | dependsOn with only valueSet satisfies cmd-6 (valueSet is not a value[x] variant) |
 | parameters-no-name | general | R5 | ➖ duplicate | — | — | R5 twin of R4 parameters-no-name (same data, same check) |
 | encounter-period | invariants | R4 | ⏸ skip | fhirpath-r4 | fs601(per-1) | FINDING: Java fails per-1 (date vs dateTime of the same day have different precision, so `start <= end` is empty); the default engine (@atomic-ehr/fhirpath) evaluates it to true and we return no error |
-| fhirpath-bad | invariants | R5 | ⏸ skip | fhirpath-r5 | fs601(ctm-1) | FINDING: Java fails ctm-1; the default engine (@atomic-ehr/fhirpath) cannot evaluate the expression, so we report fs602 (warning: not evaluated) instead of fs601 ("Unknown function: resolve") |
-| fhirpath-null | invariants | R5 | ⏸ skip | fhirpath-r5 | fs601(ctm-1) | FINDING: Java fails ctm-1; the default engine (@atomic-ehr/fhirpath) cannot evaluate the expression, so we report fs602 (warning: not evaluated) instead of fs601 ("Unknown function: resolve") |
+| fhirpath-bad | invariants | R5 | ✅ | fhirpath-r5 | fs601(ctm-1) | `resolve()` finds nothing (no `resolveReference` given), `{} is Practitioner` is false: `fs601` at participant.0, as Java |
+| fhirpath-null | invariants | R5 | ✅ | fhirpath-r5 | fs601(ctm-1) | as fhirpath-bad |
 | bundle-document-versioned-references-bad | references | R4 | ⛔ N/A | — | — | Bundle versioned-reference resolution. Observed divergence, not imported: Java reports 3 errors (multiple matches / cannot find `_history/3`); we emit 2 fs1004 WARNINGS and no error. One of the three has no fsNNN code |
 | parameters-reference-bad | references | R4 | ⛔ N/A | — | — | needs `validateReference: CHECK_EXISTS_AND_TYPE` (reference fetching policy) |
 | hakan-se | references | R4 | ➖ duplicate | — | — | same file as hakan-se-nofetch (imported); differs only by `fetcher: standalone` |
@@ -293,11 +293,11 @@ Validator answers differently from the Java outcome:
   validator runs invariants on its default engine (`@atomic-ehr/fhirpath`,
   model = the schema resolver), `dom-3`, `eld-19` and `cmd-6` evaluate and
   `hakan-se-2`, `sd-xml-namespace`, `issue-2771-cm-valueset-first` pass. What
-  that engine cannot evaluate is reported as a warning: `resolve()` is not
-  implemented (`ctm-1`: `fhirpath-bad`, `fhirpath-null`) and its analyzer rejects
-  `(probability as decimal) <= 100` (`ras-2`: `risk-assessment-probability-range`).
-  Those three passed before only because the old test engine threw too and a
-  throw was counted as a violation.
+  that engine cannot evaluate is reported as a warning (`fs602`). Since engine
+  0.2.0 `ctm-1` (`fhirpath-bad`, `fhirpath-null`) and `ras-2`
+  (`risk-assessment-probability-range`) evaluate and fail as Java's do; what is
+  left is `spt-1` of `slice-instance` — the engine has neither `slice()` nor
+  `%profile`.
 - **Empty FHIRPath result = violation.** R4 `ref-1` yields empty for a
   Reference without `reference`. Case: `obs-temp`.
 - **Date/dateTime precision.** `per-1` compares a date with a dateTime of the
@@ -314,12 +314,12 @@ Validator answers differently from the Java outcome:
 - **Canonical ending in `|`** is accepted (`patient-ig-ig`): Java's rule is about
   `ImplementationGuide.dependsOn`, not about the type.
 - **Decimal lexical limits** are not checked on parsed numbers (`obs-decimal`).
-- **Empty `fullUrl`** is reported twice, fs120 + fs1003 (`bundle-bad-empty`).
 - **Unknown extension** is an error for Java, fs1101 warning for us
   (`pat-dob-ext`) — by design, DESIGN §13.
 
 Known gaps hit again: R4 `Resource.id` typing (`patient-id-bad-1/3 / R4`,
-`contained-resource-bad-id` — closed since), `fhir_comments` (`list-extension2`), terminology
+`contained-resource-bad-id` — closed since), ext-1 (`list-extension2`: the engine does not see
+`extension` on a complex value), terminology
 not wired (`synthea`).
 
 ## Blocked by feature gaps

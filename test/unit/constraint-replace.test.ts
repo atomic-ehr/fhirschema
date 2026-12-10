@@ -351,6 +351,7 @@ describe('DEFAULT_CONFIG.replace', () => {
       'bdl-8 Bundle|4.0.1 @entry',
       'per-1 Period|4.0.1',
       'per-1 Period|4.3.0',
+      'que-12 Questionnaire|4.0.1 @item',
       'per-1 Period|5.0.0',
       'per-1 Period|6.0.0-ballot4',
       'per-1 Period|6.0.0-snapshot1',
@@ -391,7 +392,7 @@ describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
       [],
       resource,
     );
-    const keys = ['ref-1', 'per-1', 'bdl-8', 'pd-1'];
+    const keys = ['ref-1', 'per-1', 'bdl-8', 'pd-1', 'que-12'];
     return {
       issues: result.issues
         .filter((i) => keys.includes(i.rule?.key ?? ''))
@@ -466,6 +467,29 @@ describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
       (await check(bundle({ fullUrl: 'http://example.org/Patient/1/_history/2' }))).issues,
     ).toEqual(['fs601 bdl-8 entry.0']);
     expect((await check(bundle({}), { replace: [] })).issues).toEqual(['fs601 bdl-8 entry.0']);
+  });
+
+  it('que-12: two enableWhen without enableBehavior is an error, as the invariant says in words', async () => {
+    const when = { question: 'q1', operator: 'exists', answerBoolean: true };
+    const questionnaire = (item: Record<string, unknown>) => ({
+      resourceType: 'Questionnaire',
+      status: 'draft',
+      item: [
+        { linkId: 'q1', type: 'boolean' },
+        { linkId: 'q2', type: 'string', ...item },
+      ],
+    });
+    // Published in R4 as `enableWhen.count() > 2`: two conditions passed.
+    expect((await check(questionnaire({ enableWhen: [when, when] }))).issues).toEqual([
+      'fs601 que-12 item.1',
+    ]);
+    expect(
+      (await check(questionnaire({ enableWhen: [when, when] }), { replace: [] })).issues,
+    ).toEqual([]);
+    expect((await check(questionnaire({ enableWhen: [when] }))).issues).toEqual([]);
+    expect(
+      (await check(questionnaire({ enableWhen: [when, when], enableBehavior: 'all' }))).issues,
+    ).toEqual([]);
   });
 
   it('pd-1 (US Core 5.0.1): two telecoms are valid; neither telecom nor endpoint is an error', async () => {

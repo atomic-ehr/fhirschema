@@ -234,9 +234,9 @@ tests:
         expected: ext-1
     skip: true
     _skipReason: >-
-      FINDING: an Extension with only `url` (no value[x], no nested extension) violates ext-1 (the rh test asserts it). ext-1 is in
-      DROPPED_CONSTRAINTS and there is no structural replacement for an extension whose URL has no definition, so we return no error (only fs1101
-      warnings).
+      An Extension with only `url` (no value[x], no nested extension) violates ext-1; the rh test asserts it. ext-1 is off by default and cannot be turned
+      on yet: the FHIRPath engine (0.2.0) returns nothing for `extension` on a complex value, so `extension.exists() != value.exists()` fails on every
+      complex extension — 51 false errors on 583 published examples. Reported to the engine.
   - desc: >-
       rh/invariant_validation_comprehensive_test::test_error_severity_invariant: contained resource with meta.versionId → dom-4 (plus dom-3: it is not
       referenced, and org-1 on the contained Organization)
@@ -316,11 +316,6 @@ tests:
           - item
           - 2
         expected: que-12
-    skip: true
-    _skipReason: >-
-      FINDING: rh and the Java validator (fhir-test-cases questionnaire-enableWhen-dw) report que-12 for two enableWhen. The expression published in R4
-      4.0.1 is `enableWhen.count() > 2 implies enableBehavior.exists()` (off by one against its own text "more than one"); we evaluate it as published
-      and return no error.
   - desc: 'rh/conformance_quick_wins_test::questionnaire_multiple_enable_when_accepts_enable_behavior: two enableWhen with enableBehavior → valid'
     schemas: []
     data:

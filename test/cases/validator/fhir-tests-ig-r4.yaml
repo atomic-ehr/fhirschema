@@ -49,8 +49,11 @@ tests:
         end: '2004-12-23T08:01:00+11:00'
   _usePackages:
   - hl7.fhir.us.core@3.1.0
-  skip: true
-  _skipReason: fs1001 not firing on Reference target check inside loaded profile chain; needs investigation. (DESIGN §15)
+  issues:
+  - code: fs1001
+    path:
+    - subject
+    - reference
 - desc: fhir-tests/us-docref.json
   schemas: []
   data:
@@ -204,8 +207,11 @@ tests:
   - de.gevko.emdaf@1.2.0
   - kbv.mio.diga@1.0.0-festlegung
   skip: true
-  _skipReason: fs206 not firing on profile-defined fixed value in nested Observation.component; checkFixed misses profile-loaded context. (DESIGN
-    §15)
+  _skipReason: >-
+    Two findings of ours, none of Java's. (1) fs701: the base the profile pins, KBV_PR_Base_Observation_Body_Weight|1.2.1, is not loaded (the package
+    kbv.basis holds 1.2.0); a pinned version that is not loaded is an error by design. (2) Three FALSE fs902 on code.coding.N._display.extension: the
+    profile re-declares an extension slice without its url, and a re-declared slice replaces the definition of the base slice instead of adding to it
+    (FHIR-39). Java: 1 error — code.coding[1].version differs from the fixed value 2.71.
 - desc: fhir-tests/obs-de-notx
   schemas: []
   data:
@@ -279,7 +285,10 @@ tests:
   - de.gevko.emdaf@1.2.0
   - kbv.mio.diga@1.0.0-festlegung
   skip: true
-  _skipReason: Same as obs-de + fs1001 not firing on Reference target check. (DESIGN §15)
+  _skipReason: >-
+    As obs-de: fs701 for the pinned base KBV_PR_Base_Observation_Body_Weight|1.2.1 (1.2.0 is loaded) and three FALSE fs902 on
+    code.coding.N._display.extension, from a re-declared slice replacing the base slice (FHIR-39). Java: 1 error — code.coding[1].version differs from the
+    fixed value 2.71.
 - desc: fhir-tests/med-example
   schemas: []
   data:
@@ -337,7 +346,10 @@ tests:
   - basisprofil.de@0.2.40
   - de.basisprofil.r4@1.0.0
   skip: true
-  _skipReason: 'Combination: missing fs206 + surprise fs101 (number-as-code permissive coercion). (DESIGN §15 → permissive coercion)'
+  _skipReason: >-
+    We agree with Java on its one error (fs1003 at entry.0.fullUrl: "Medication/12345" is not absolute) and add two fs101 at
+    entry.0.resource.ingredient.N.itemCodeableConcept.coding.0.code: a JSON number where a code is expected, which Java accepts. Strict by design: a JSON
+    number is not a string (DESIGN §15, permissive coercion).
 - desc: fhir-tests/profile-compliesWith
   schemas: []
   data:
@@ -4335,10 +4347,11 @@ tests:
       reference: Patient/12345
   _usePackages:
   - de.medizininformatikinitiative.kerndatensatz.diagnose@1.0.4
-  skip: true
-  _skipReason: 'unmappable Java messages outs=["ERROR: Unknown code ''A54.4† M73.04*'' in the CodeSystem ''http://fhir.de/CodeSystem/dimdi/icd-10-gm''
-    version ''2020''", ''WARNING: Constraint failed: icd-5: \''Wenn die Diagnosesicherheit "G (Gesichert)" verwendet wird, dann muss clinicalStatus
-    auf "active" und verificationStatus auf "confirmed" gesetzt werden.\''''] (DESIGN §15)'
+  # Java reports this error and two about an unknown ICD-10-GM code; the suite has no terminology engine.
+  issues:
+  - code: fs301
+    path:
+    - recordedDate
 - desc: fhir-tests/no.gastronet
   schemas: []
   data:
@@ -4692,9 +4705,9 @@ tests:
   _usePackages:
   - colonoscopyreport.no@0.7.4
   skip: true
-  _skipReason: 'unmappable Java messages outs=[''INFORMATION: Reference to draft CodeSystem http://ehelse.no/fhir/CodeSystem/colonoscopy-model-specific-codes'',
-    "ERROR: Unknown code ''10821000202101'' in the CodeSystem ''http://snomed.info/sct'' version ''http://snomed.info/sct/900000000000207008/version/20250201''
-    (International Edition)"] (DESIGN §15)'
+  _skipReason: >-
+    Not comparable. We report 6 errors (fs701 x 2 — pinned profile versions that are not loaded, fs1006, …); Java reports 18, mostly terminology. The
+    suite runs without a terminology engine.
 - desc: fhir-tests/no.gastronet.message-limit
   schemas: []
   data:
@@ -5046,7 +5059,9 @@ tests:
           value: '46372864397'
         name: Test Clinic
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Not comparable. The Java outcome exists (R4.no.gastronet.message-limit-base.json): 18 errors, mostly terminology. We report fs101 at
+    entry.11.resource.identifier.0.value: a JSON number where a string is expected. The suite runs without a terminology engine.
 - desc: fhir-tests/mimic
   schemas: []
   data:
@@ -5088,9 +5103,9 @@ tests:
   _usePackages:
   - mimic@0.1.2
   skip: true
-  _skipReason: 'unmappable Java messages outs=["WARNING: A definition for CodeSystem ''http://fhir.mimic.mit.edu/CodeSystem/admission-class''
-    could not be found, so the code cannot be validated", "WARNING: A definition for CodeSystem ''http://fhir.mimic.mit.edu/CodeSystem/admission-type''
-    could not be found, so the code cannot be validated"] (DESIGN §15)'
+  _skipReason: >-
+    Not comparable. We report fs701: the profile us-core-encounter is not loaded with the case. Java reports 2 terminology errors. The suite runs without
+    a terminology engine.
 - desc: fhir-tests/bundle-urn
   schemas: []
   data:
@@ -5256,9 +5271,9 @@ tests:
   _usePackages:
   - hl7.fhir.uv.ips@1.1.0
   skip: true
-  _skipReason: 'unmappable Java messages outs=["INFORMATION: The URL value ''#jFE6f3a0zoZFHfj5'' might be wrong because it appears to point to
-    an internal target, but there is no matching target", "INFORMATION: The URL value ''#wOHXO3dHsmGHTjyu'' might be wrong because it appears
-    to point to an internal target, but there is no matching target"] (DESIGN §15)'
+  _skipReason: >-
+    Not comparable. We report fs101 on postalCode: a JSON number where a string is expected, which Java accepts. Java reports 11 errors — narrative links
+    that are not found and references that do not resolve inside the Bundle. The content of the narrative (xhtml) is not checked here.
 - desc: fhir-tests/ips-htmlrefs-forwards
   schemas: []
   data:
@@ -5429,10 +5444,9 @@ tests:
   _usePackages:
   - hl7.fhir.us.core@3.1.1
   skip: true
-  _skipReason: 'unmappable Java messages outs=["ERROR: Constraint failed: txt-1: ''The narrative SHALL contain only the basic html formatting
-    elements and attributes described in chapters 7-11 (except section 4 of chapter 9) and 15 of the HTML 4.0 standard, <a> elements (either name
-    or href), images and internally contained style attributes''", "ERROR: Invalid attribute name in the XHTML (''idref'' on ''tr'')"] (DESIGN
-    §15)'
+  _skipReason: >-
+    Java reports 4 errors about the narrative: txt-1 and an xhtml attribute. The content of the narrative (xhtml) is not checked here. txt-1 is skipped by
+    default: the FHIRPath engine has no htmlChecks(). We report nothing.
 - desc: fhir-tests/ips-link
   schemas: []
   data:
@@ -5794,8 +5808,9 @@ tests:
   _usePackages:
   - hl7.fhir.uv.ips@1.1.0
   skip: true
-  _skipReason: 'unmappable Java messages outs=["ERROR: The html id ''AAA1234XJ'' was not found in the xhtml", "ERROR: The target of the textLink
-    data reference ''#AAA1234XJ'' was not found in the resource"] (DESIGN §15)'
+  _skipReason: >-
+    Java reports 4 errors: html ids that links in the narrative point to are not found. The content of the narrative (xhtml) is not checked here. We
+    report nothing.
 - desc: fhir-tests/scoring-test
   schemas: []
   data:
@@ -5982,44 +5997,5 @@ tests:
   _usePackages:
   - hl7.fhir.us.core@8.0.0
   skip: true
-  _skipReason: 'unmappable Java messages outs=[''ERROR: Cannot process resource http://cts.nlm.nih.gov/fhir/ValueSet/2.16.840.1.114222.4.11.877|20240606
-    at "exclude[0].filter" due to the presence of the modifier extension vsacOpModifier'', ''ERROR: The code provided (urn:oid:2.16.840.1.113883.6.238#2184-0)
-    was not found in the value set \''Detailed Ethnicity Including Absence Reasons\'' (http://cts.nlm.nih.gov/fhir/ValueSet/2.16.840.1.113883.4.642.40.2.48.1|20250419),
-    and a code from this value set is required: Cannot process resource http://cts.nlm.nih.gov/fhir/ValueSet/2.16.840.1.114222.4.11.877|20240606
-    at "exclude[0].filter" due to the presence of the modifier extension vsacOpModifier''] (DESIGN §15)'
-- desc: fhir-tests/sdc-inv-1
-  schemas: []
-  data:
-    resourceType: Questionnaire
-    meta:
-      profile:
-      - http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire
-    url: http://hl7.org/a
-    status: active
-    item:
-    - linkId: '1'
-      type: decimal
-      item:
-      - linkId: '1.1'
-        extension:
-        - url: http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-answerExpression
-          valueExpression:
-            language: text/fhirpath
-            expression: 1 + 1
-        answerValueSet: http://hl7.org/a/1
-        type: decimal
-    - linkId: '2'
-      extension:
-      - url: http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-answerExpression
-        valueExpression:
-          language: text/fhirpath
-          expression: 1 + 1
-      answerValueSet: http://hl7.org/a/1
-      type: decimal
-  _usePackages:
-  - hl7.fhir.uv.sdc@4.0.0-ballot
-  skip: true
-  _skipReason: 'unmappable Java messages outs=["ERROR: Constraint failed: sdc-1: ''An item cannot have an answerExpression if answerOption or
-    answerValueSet is already present.'' (defined in http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnairecommon)", "INFORMATION: This
-    element does not match any known slice defined in the profile http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire|4.0.0 (this
-    may not be a problem, but you should check that it''s not intended to match a slice)"] (DESIGN §15)'
+  _skipReason: >-
+    Needs a terminology engine: the 4 errors Java reports are all about codes. We report nothing. The suite runs without a terminology engine.

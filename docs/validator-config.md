@@ -240,6 +240,7 @@ package US Core depends on (5.1.0) and with the latest one.
 | `ref-1` | `Reference` 4.0.1, 4.3.0 | the reference has no `reference` (only `display` or `identifier`) | `reference.exists() implies (…)` — the text of R5 |
 | `bdl-8` | `Bundle` 4.0.1, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies …` — the text of R4B |
 | `per-1` | `Period` 4.0.1, 4.3.0 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (start <= end)` |
+| `que-12` | `Questionnaire` 4.0.1, at `item` | an item has exactly two `enableWhen` and no `enableBehavior`: the text says `enableWhen.count() > 2`, the definition of `enableBehavior` says "when there is more than one" — the error is missed | `enableWhen.count() > 1 implies enableBehavior.exists()` — the text of R4B, R5 and R6 |
 | `per-1` | `Period` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent; or one is a date and the other a date-time of the same day (boundaries of different precision: `<=` is empty) | `… or (start.lowBoundary() <= end.highBoundary()).allTrue()` — an empty comparison is "cannot tell", not a violation |
 | `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
 | `sdf-24`, `sdf-25` | `StructureDefinition` 4.3.0, at `snapshot` | never empty — the engine refuses it: `$this.length()` where `$this` is an ElementDefinition (`fs602`, a warning, on every StructureDefinition) | `… path.substring(0,$this.path.length()-10) in …` — the text of R5 |
@@ -248,7 +249,7 @@ package US Core depends on (5.1.0) and with the latest one.
 | `mdd-1` | `MedicationDispense` 6.0.0-ballot4, 6.0.0-snapshot1 | `whenHandedOver` or `whenPrepared` is absent — an error on every such dispense | `whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared` — the text of R5 |
 | `eld-16`, `eld-19`, `eld-20` | `ElementDefinition` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | never empty — the engine refuses it: the regular expression has escapes that mean nothing (`\/`, `\:`, `\@`, `\.` inside a class), an error in Unicode mode (`fs602`, a warning, on every StructureDefinition) | the same regular expressions without those escapes; `eld-19` / `eld-20` of 4.0.1, published without `^…$`, get the anchors of the later versions |
 
-`ref-1`, `bdl-8`, `pd-1`, `sdf-24`, `sdf-25` and `mdd-1` take the text another
+`ref-1`, `bdl-8`, `pd-1`, `que-12`, `sdf-24`, `sdf-25` and `mdd-1` take the text another
 version of the same specification published. `per-1`, `exp-2` and `ratrng-2` are
 not fixed in any version: the HL7 Java validator passes them because its
 `hasValue()` answers false for nothing, where the FHIRPath text says empty.

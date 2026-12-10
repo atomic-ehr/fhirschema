@@ -1159,9 +1159,6 @@ async function walkObject(
   // Iterate over data keys (data-driven traversal).
   for (const key of Object.keys(obj)) {
     if (atRoot && key === 'resourceType') continue;
-    // Non-standard JSON5 metadata field emitted by some FHIR producers
-    // (e.g. Graham's test suite). Silently tolerated like Java validator.
-    if (key === 'fhir_comments') continue;
 
     const isShadow = key.startsWith('_') && key.length > 1;
     const baseKey = isShadow ? key.slice(1) : key;
@@ -1298,8 +1295,13 @@ function dataTypesOf(schemaSet: SchemaNode[]): Set<string> {
   return out;
 }
 
-// Bundle integrity + every entry's `fullUrl` must be an absolute URL (or a
-// `urn:` form). Runs once at the Bundle root.
+// An absolute URI: a scheme, a colon, and something after it — `http://…`, `urn:uuid:…`,
+// `uin:uuid:…`. The scheme is in lower case and the rest has no whitespace, as the
+// reference validator reads it (`Utilities.isAbsoluteUrl`).
+const ABSOLUTE_URI = /^[a-z][a-z0-9+.-]*:\S+$/;
+
+// Bundle integrity + every entry's `fullUrl` must be an absolute URI. Runs once at the
+// Bundle root. An empty `fullUrl` is a wrong uri already (fs120): not reported twice.
 function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | number)[]): void {
   if (ruleOff(ctx, { rule: 'bundle' })) return;
   checkBundleIntegrity(ctx, obj, path);
@@ -1307,8 +1309,8 @@ function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | nu
   const entries = Array.isArray(obj.entry) ? obj.entry : [];
   for (let i = 0; i < entries.length; i++) {
     const fullUrl = (entries[i] as { fullUrl?: unknown } | null)?.fullUrl;
-    if (typeof fullUrl !== 'string') continue;
-    if (!fullUrl.startsWith('urn:') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(fullUrl)) {
+    if (typeof fullUrl !== 'string' || fullUrl === '') continue;
+    if (!ABSOLUTE_URI.test(fullUrl)) {
       addIssue(ctx, {
         code: FS.FULLURL_NOT_ABSOLUTE,
         path: [...path, 'entry', i, 'fullUrl'],

@@ -22,10 +22,9 @@ tests:
       system: http://unitsofmeasure.org
       value: 18
   skip: true
-  _skipReason: 'unmappable Java outs=["WARNING: A definition for CodeSystem ''http://example.org'' could not be found, so the code cannot be validated",
-    "ERROR: The code provided (http://unitsofmeasure.org#m) was not found in the value set ''Common UCUM Codes for Age'' (http://hl7.org/fhir/ValueSet/age-units|4.0.1),
-    and a code from this value set is required: The provided code ''http://unitsofmeasure.org#m'' was not found in the value set ''http://hl7.org/fhir/ValueSet/age-units|4.0.1''"]
-    (DESIGN §15)'
+  _skipReason: >-
+    Needs a terminology engine: the one error Java reports is a code that is not in the required value set (age-units). We report nothing. The suite runs
+    without a terminology engine.
   _profileRun:
     skip: true
     _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.value.ofType(Quantity): The code provided (http://unitsofmeasure.org#m) was not found in the value set ''Common UCUM Codes for Age'' (ht'
@@ -421,7 +420,10 @@ tests:
   valid: true
   _profileRun:
     skip: true
-    _skipReason: 'we report nothing; not investigated (fixedContactPoint on a slice of Practitioner.telecom). Java: Practitioner.telecom[0].system: The element system is present in the instance but not allowed in the applicable fixed value specified in profi'
+    _skipReason: >-
+      The value that tells the slice apart is written as `fixed` on the slice itself, not on the element the discriminator names. Such a slice is not
+      recognized (it is listed in notChecked); 0 of 4870 StructureDefinitions in the cached packages are written this way. Java: 2 errors ("element is
+      present in the instance but not allowed in the applicable fixed value").
 - desc: fhir-tests/sdoh-type-slice
   schemas: []
   _loadProfile:
@@ -451,11 +453,9 @@ tests:
         display: Often true
       text: Often true
   skip: true
-  _skipReason: 'unmappable Java outs=["INFORMATION: The URL value ''#9mEtDcPhOj7HjaHj'' might be wrong because it appears to point to an internal
-    target, but there is no matching target", "ERROR: Wrong Display Name ''Within the past 12 months the food we bought just didn''t last and
-    we didn''t have money to get more [U.S. FSS]'' for http://loinc.org#88123-5. Valid display is one of 2 choices: ''Within the past 12 months
-    the food we bought just didn''t last and we didn''t have money to get more'' (en-US) or ''Within the past 12 months the food we bought just
-    didn''t last and we didn''t have money to get more'' (en-US) (for the language(s) ''en-US'')"] (DESIGN §15)'
+  _skipReason: >-
+    Needs a terminology engine: the one error Java reports is a wrong display name for a code. We report nothing. The suite runs without a terminology
+    engine.
   _profileRun:
     skip: true
     _skipReason: 'needs a terminology engine that knows the value sets loaded with the case; the suite runs without one. Java: Observation.code.coding[0].display: Wrong Display Name ''Within the past 12 months the food we bought just didn''t last and we didn''t have money to '
@@ -1294,10 +1294,9 @@ tests:
           use: work
           rank: 1
   skip: true
-  _skipReason: 'unmappable Java outs=["WARNING: None of the codings provided are in the value set ''IdentifierType'' (http://hl7.org/fhir/ValueSet/identifier-type|4.0.1),
-    and a coding should come from this value set unless it has no suitable code (note that the validator cannot judge what is suitable) (codes
-    = http://terminology.hl7.org/CodeSystem/v2-0203#RI)", "ERROR: Hyperlink ''#Organization_01c31a2f-321d-4c6e-8349-206af8a88088'' at ''div/p/a''
-    for ''See above (Organization/01c31a2f-321d-4c6e-8349-206af8a88088)'' does not resolve"] (DESIGN §15)'
+  _skipReason: >-
+    Not comparable. We report fs101 at entry.3.resource.address.0.postalCode: a JSON number where a string is expected, which Java accepts. Java reports
+    68 errors — links in the narrative and terminology; neither is checked here.
 - desc: fhir-tests/valueset-import-legacy-test
   schemas: []
   _loadProfile:
@@ -1351,8 +1350,9 @@ tests:
       lotNumber: '84735612'
       expirationDate: '2025-07-26'
   skip: true
-  _skipReason: 'Java reports an error for an extension whose definition is not loaded (is-extemp); we report
-    a warning, fs1101. The second Java error is a SNOMED code: terminology.'
+  _skipReason: >-
+    Java reports 2 errors: an extension whose definition is not loaded (an error for Java, the warning fs1101 for us — by design) and an unknown SNOMED
+    code (terminology). We report no error.
 - desc: fhir-tests/bundle-invariant
   schemas: []
   _loadProfile:
@@ -1477,7 +1477,9 @@ tests:
   valid: true
   _profileRun:
     skip: true
-    _skipReason: 'we report fs301 at meta.lastUpdated, Java two errors at Organization.endpoint[0]; not investigated. Java: Bundle.entry[0].resource/*Organization/examplelabs*/.endpoint[0]: Unable to resolve the profile reference ''http://hl7.org/fhir/smart-app-launch/Struct'
+    _skipReason: >-
+      Not resolved. We report fs301 at meta.lastUpdated; Java reports 2 errors at Organization.endpoint[0] (the profile of the reference target is not
+      loaded). Which of the two is right for this case has not been worked out.
 - desc: fhir-tests/res-inv-example-bad
   schemas: []
   _loadProfile:
@@ -1598,8 +1600,9 @@ tests:
         type:
         - code: string
   skip: true
-  _skipReason: Profile defines fixed value on Extension.url; our checkFixed runs but doesn't catch it in the profile-on-extension context. Needs
-    investigation. (DESIGN §15)
+  _skipReason: >-
+    Java reports 1 error while validating the StructureDefinition itself: the fixed value of Extension.url differs from the one in the base profile. A
+    profile is not compared with its base here. We report nothing.
 - desc: fhir-tests/ext-derived-circle
   schemas: []
   _loadProfile:
@@ -1893,8 +1896,9 @@ tests:
               value: 0123456789
             display: New Health Plan
   skip: true
-  _skipReason: Identifier.value typed as string in FHIR; Java reference validator accepts JSON numbers (string-from-number coercion). We are strict.
-    (see DESIGN §15 → "Permissive JSON shape")
+  _skipReason: >-
+    We report 2 x fs101 on identifier.value: a JSON number where a string is expected. Java accepts it (no errors). Strict by design: a JSON number is not
+    a string (DESIGN §15, permissive coercion).
 - desc: fhir-tests/ab-list-slicing
   schemas: []
   _loadProfile:
@@ -1932,8 +1936,8 @@ tests:
     - item:
         reference: '#MyAppointmentExample'
   skip: true
-  _skipReason: 'unmappable Java outs=["ERROR: Hyperlink ''#hcListExample/MyAppointmentExample'' at ''div/table/tr/td/a'' for ''Appointment: status
-    = proposed'' does not resolve"] (DESIGN §15)'
+  _skipReason: >-
+    Java reports 1 error: a reference in the narrative that does not resolve. The content of the narrative (xhtml) is not checked here. We report nothing.
 - desc: fhir-tests/type-slicing-multiple
   schemas: []
   _loadProfile:
@@ -2126,10 +2130,9 @@ tests:
       documentation: Test target profile
       type: Reference
   skip: true
-  _skipReason: 'unmappable Java outs=["WARNING: The ''in'' profile http://hl7.org/fhir/test/StructureDefinition/op-def-in-profile|2.1.0 defines
-    a parameter ''in'' but this is not in the parameters list in the operation definition", "ERROR: The parameter ''questionnaire'' has a value
-    for ''min'' of ''1'' in the ''in'' profile 1 that is different to ''0'' which is the value in the parameter definition in the operation definition"]
-    (DESIGN §15)'
+  _skipReason: >-
+    Java reports 6 errors from comparing the parameters of the OperationDefinition with the profile it names. There is no such check here. We report
+    nothing.
 - desc: fhir-tests/opdef2-params
   schemas: []
   _loadProfile:
@@ -2271,8 +2274,7 @@ tests:
     instance: true
     inputProfile: http://hl7.org/fhir/uv/sdc/StructureDefinition/parameters-opdef2-params-in
     outputProfile: http://hl7.org/fhir/uv/sdc/StructureDefinition/parameters-opdef2-params-out
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
 - desc: fhir-tests/cc-pattern-system-only
   schemas: []
   _loadProfile:
@@ -2296,8 +2298,7 @@ tests:
         patternCodeableConcept:
           coding:
           - system: https://gematik.de/fhir/isik/CodeSystem/TestCodeSystem
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
 - desc: fhir-tests/standards-status-x-r4
   schemas: []
   _loadProfile:
@@ -2383,8 +2384,7 @@ tests:
           text: SARS-CoV-2 RNA Resp Ql NAA+probe
         device:
           reference: '#contained-device'
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
 - desc: fhir-tests/pat-fixed-date
   schemas: []
   _loadProfile:
@@ -2393,8 +2393,7 @@ tests:
     resourceType: Patient
     id: test-pass-fixed-date-top-level
     birthDate: '2024-01-01'
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
   _profileRun:
     valid: true
 - desc: fhir-tests/pat-minvalue-date
@@ -2508,8 +2507,9 @@ tests:
     content:
       contentType: image/jpeg
       data: SGVsbG8gV29ybGQ=
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
+  _profileRun:
+    valid: true
 - desc: fhir-tests/media-mime-type-notx
   schemas: []
   _loadProfile:
@@ -2521,5 +2521,6 @@ tests:
     content:
       contentType: image/jpeg
       data: SGVsbG8gV29ybGQ=
-  skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  valid: true
+  _profileRun:
+    valid: true

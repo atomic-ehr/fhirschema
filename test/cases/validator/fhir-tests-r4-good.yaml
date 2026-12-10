@@ -895,7 +895,9 @@ tests:
           value: GOLD
   valid: true
   skip: true
-  _skipReason: 'Investigation pending: Java accepts identifier.value as number; we emit fs101 (expected string). (DESIGN §15 (TODO: triage))'
+  _skipReason: >-
+    We report fs101: a JSON number where a string is expected (identifier.value). Java accepts it (no errors). Strict by design: a JSON number is not a
+    string (DESIGN §15, permissive coercion).
 - desc: fhir-tests/bundle-id-1
   schemas: []
   data:
@@ -1137,9 +1139,6 @@ tests:
           reference: Patient/example
         effectiveDateTime: '2024-06-01'
   valid: true
-  skip: true
-  _skipReason: Bundle.entry.fullUrl typo `uin:uuid:` (vs `urn:uuid:`) in upstream Graham data. Our fs1003 is correct; Java seemingly tolerates
-    the typo. (DESIGN §15 → fs1003 absolute-URL rule)
 - desc: fhir-tests/ref-policy-default-apply-r5
   schemas: []
   data:
@@ -1206,8 +1205,6 @@ tests:
           reference: Patient/example
         effectiveDateTime: '2024-06-01'
   valid: true
-  skip: true
-  _skipReason: Same Graham data typo `uin:uuid:`. (DESIGN §15 → fs1003 absolute-URL rule)
 - desc: fhir-tests/standards-status-r4
   schemas: []
   data:

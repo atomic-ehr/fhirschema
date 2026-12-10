@@ -132,6 +132,10 @@ export interface ConstraintReplacement {
  *   a Quantity is empty. The comparison of the boundaries is kept as published.
  * - `mdd-1` (R6): a MedicationDispense without both dates. The text R5 has.
  *
+ * One whose published text does not say what its own description says:
+ * - `que-12` (R4): "if there are more than one enableWhen, enableBehavior must be
+ *   specified" is written `enableWhen.count() > 2`. The text R4B has (`> 1`).
+ *
  * And those the engine refuses to evaluate at all:
  * - `sdf-24`, `sdf-25` (R4B): `$this.length()` where `$this` is an ElementDefinition, not
  *   a string. The text R5 has (`$this.path.length()`).
@@ -192,6 +196,13 @@ export const DEFAULT_CONFIG: {
       schema: [`${CORE}Period|4.0.1`, `${CORE}Period|4.3.0`],
       key: 'per-1',
       expression: `${NO_START_OR_END} or (start <= end)`,
+    },
+    {
+      rule: 'constraint',
+      schema: `${CORE}Questionnaire|4.0.1`,
+      path: 'item',
+      key: 'que-12',
+      expression: 'enableWhen.count() > 1 implies enableBehavior.exists()',
     },
     {
       rule: 'constraint',

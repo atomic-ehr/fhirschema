@@ -20,38 +20,6 @@ tests:
     mode: changes
     status: current
   valid: true
-- desc: fhir-tests/list-xhtml-correct1
-  schemas: []
-  data:
-    resourceType: List
-    fhir_comments:
-    - ' this is all valid '
-    id: val1
-    _id:
-      fhir_comments:
-      - ' another comment '
-    text:
-      status: generated
-      div: "<div xmlns=\"http://www.w3.org/1999/xhtml\">\n      <p>This is some narrative</p>\n    </div>"
-    status: current
-    mode: changes
-  valid: true
-- desc: fhir-tests/list-xhtml-correct2
-  schemas: []
-  data:
-    resourceType: List
-    fhir_comments:
-    - ' this is all valid '
-    id: val1
-    _id:
-      fhir_comments:
-      - ' another comment '
-    text:
-      status: generated
-      div: "<n:div xmlns:n=\"http://www.w3.org/1999/xhtml\">\n      <n:p>This is some narrative</n:p>\n    </n:div>"
-    status: current
-    mode: changes
-  valid: true
 - desc: fhir-tests/primitive-good-ws
   schemas: []
   data:
@@ -841,8 +809,10 @@ tests:
         reference: Practitioner/2
   valid: true
   skip: true
-  _skipReason: Reference target type narrowed via FHIRPath %context on profile; we only honor literal refers[]. (DESIGN §15 → "Reference resolution
-    semantics")
+  _skipReason: >-
+    Java: no errors. We report fs1001 at participant.0.onBehalfOf.reference ("Practitioner/2" where the target is Organization): the type written in a
+    reference is always checked here, by Java only with assumeValidRestReferences. With FHIRPath on, ctm-1 would fail too: resolve() finds nothing unless
+    the caller gives `resolveReference`; the Java test suite feeds it practitioner-1.json.
 - desc: fhir-tests/ext-ctxt-resource-good
   schemas: []
   data:
@@ -1064,8 +1034,7 @@ tests:
         subject:
           reference: Patient/example
         effectiveDateTime: '2024-06-01'
-  skip: true
-  _skipReason: Graham data typo `uin:uuid:` (should be urn:uuid:); our fs1003 correctly catches it but Java tolerates. (DESIGN §15 → fs1003)
+  valid: true
 - desc: fhir-tests/ref-policy-default-r4
   schemas: []
   data:
@@ -1132,9 +1101,6 @@ tests:
           reference: Patient/example
         effectiveDateTime: '2024-06-01'
   valid: true
-  skip: true
-  _skipReason: Bundle.entry.fullUrl typo `uin:uuid:` (vs `urn:uuid:`) in upstream Graham data. Our fs1003 is correct; Java seemingly tolerates
-    the typo. (DESIGN §15 → fs1003 absolute-URL rule)
 - desc: fhir-tests/standards-status-r5
   schemas: []
   data:

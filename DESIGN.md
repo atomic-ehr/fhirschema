@@ -1801,7 +1801,7 @@ Notes:
 |--------|------------------------|----------|-------------------------------------------------------------------|
 | fs1001 | invalid-reference-type | error    | Reference targets a resource type a list of targets (`refers`) does not allow; one issue per list broken (§5.10) |
 | fs1002 | unresolved-reference   | warning  | Reference target could not be resolved                            |
-| fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URL or `urn:` reference |
+| fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URI: a scheme in lower case, `:`, and something after it with no whitespace (`http://…`, `urn:uuid:…`, `uin:uuid:…`) — as the reference validator reads it. An empty `fullUrl` is `fs120` only |
 | fs1004 | bundle-ref-ambiguous   | warning  | Relative reference matches multiple Bundle entries by type+id     |
 | fs1005 | bundle-ref-fullurl-mismatch | —   | An entry matches the reference by type+id but its `fullUrl` does not. **Declared, not emitted yet** |
 | fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Once per target and validation. Rule `reference-target` (§5.10) |
@@ -1954,12 +1954,14 @@ priority order:
   (see [test/cases/imports/FHIR-TEST-CASES.md](test/cases/imports/FHIR-TEST-CASES.md) →
   "Java permissive defaults").
 
-- **`fhir_comments` non-string entries.** We tolerate `fhir_comments` as
-  a meta-key everywhere (matches Java's default behavior). But Java has
-  a strict mode that fires `fs201` when `fhir_comments` contains
-  non-string entries (e.g. `[true]`) or appears as an extension URL value.
-  We are uniformly permissive — Graham bad-cases `list-extension1`,
-  `list-extension2`, `comments-4` end up silent here.
+- **`fhir_comments` is an unknown element.** FHIR JSON has no such property
+  (it was a DSTU2 device). It is reported as `fs201` like any other unknown
+  property, whatever it holds and wherever it stands — next to a primitive too
+  (`_id.fhir_comments`). The reference validator (7.0.10, run on R4 and R5)
+  does the same: "Unrecognized property 'fhir_comments'"; it accepts the
+  property only for DSTU2 or with `allow-comments`. There is no setting that
+  accepts it alone: `skip: [{ rule: 'unknown-element' }]` switches every
+  unknown element off.
 
 - **Reference resolution semantics (refers vs FHIRPath %context).** Some
   Graham tests (`fhirpath-good`) expect a Reference to be valid because

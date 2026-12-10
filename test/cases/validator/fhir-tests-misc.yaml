@@ -76,11 +76,11 @@ tests:
       - { code: fs201, path: [characteristic, 0, value] }
       - { code: fs301, path: [characteristic, 0, value] }
 
-  # `fhir_comments` is a non-standard JSON5 extension that some FHIR
-  # producers emit. The reference Java validator silently strips it before
-  # validation; we tolerate it the same way (no fs201) — both at the
-  # resource root and inside any nested object (e.g. `_id.fhir_comments`).
-  - desc: 'fhir-tests/list-minimal: List with fhir_comments (non-standard JSON5)'
+  # `fhir_comments` is a DSTU2 leftover, not a FHIR property since STU3: an unknown
+  # property like any other (fs201), at the resource root and inside `_id`. The
+  # reference Java validator (7.0.10, run) says "Unrecognized property 'fhir_comments'"
+  # twice; the `errorCount: 0` written into the manifest for this case is out of date.
+  - desc: 'fhir-tests/list-minimal: fhir_comments is an unknown property (Java 7.0.10: 2 errors)'
     schemas: []
     data:
       resourceType: List
@@ -90,7 +90,11 @@ tests:
         fhir_comments: [' another comment ']
       status: current
       mode: changes
-    valid: true
+    issues:
+      - code: fs201
+        path: [fhir_comments]
+      - code: fs201
+        path: [_id, fhir_comments]
 
   # ─── unblocked by inner-resource walk ────────────────────────────────
   - desc: 'fhir-tests/bundle-good: Bundle with two Patient entries (refs by fullUrl)'

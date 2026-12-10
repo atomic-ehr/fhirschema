@@ -35,9 +35,12 @@ tests:
     mode: changes
   issues:
   - code: fs201
+    path:
+    - fhir_comments
   - code: fs201
-  skip: true
-  _skipReason: 'Same as comments-4: fhir_comments tolerated by us, Java strict-mode fs201 missing. (DESIGN §15 → "fhir_comments non-string entries")'
+    path:
+    - _id
+    - fhir_comments
 - desc: 'fhir-tests/patient-ig-ig: canonical ending in "|" (ImplementationGuide.dependsOn.uri) → fs105'
   schemas: []
   data:
@@ -100,10 +103,6 @@ tests:
         - entry
         - 0
         - fullUrl
-  skip: true
-  _skipReason: >-
-    FINDING: Java reports one problem (empty value) at Bundle.entry[0].fullUrl; we report it twice — fs120 and fs1003 (fullurl-not-absolute) at the
-    same path.
 - desc: 'fhir-tests/list-extension2: unknown valueCodeX in an extension → fs201 + ext-1; fhir_comments ×2 → fs201 (Java)'
   schemas: []
   data:
@@ -133,8 +132,9 @@ tests:
       expected: ext-1
   skip: true
   _skipReason: >-
-    Same as list-extension1: fhir_comments is tolerated by us (Java: 2 errors). ext-1 needs FHIRPath, which this suite does not wire. We emit only
-    fs201 for valueCodeX. (DESIGN §15 → "fhir_comments non-string entries")
+    We report three fs201 (fhir_comments, _id.fhir_comments, _status.extension.0.valueCodeX); Java reports a fourth error on that extension, ext-1. ext-1
+    is off by default and cannot be turned on yet: the FHIRPath engine (0.2.0) returns nothing for `extension` on a complex value, so `extension.exists()
+    != value.exists()` fails on every complex extension — 51 false errors on 583 published examples. Reported to the engine.
 - desc: 'fhir-tests/obs-decimal: decimals outside the 18-digit / exponent limits → fs109 ×3'
   schemas: []
   data:
@@ -221,3 +221,49 @@ tests:
   _skipReason: >-
     FINDING: Java rejects 1000000000000000000, 1.000000000000000000E-24 and -1.000000000000000000E+245 against the decimal regex (max 18 digits,
     bounded exponent); we validate the parsed JSON number, where the lexical form is gone, and return no issue.
+- desc: 'fhir-tests/list-xhtml-correct1: fhir_comments is an unknown property (Java 7.0.10: 2 errors; the manifest still says errorCount 0)'
+  schemas: []
+  data:
+    resourceType: List
+    fhir_comments:
+    - ' this is all valid '
+    id: val1
+    _id:
+      fhir_comments:
+      - ' another comment '
+    text:
+      status: generated
+      div: "<div xmlns=\"http://www.w3.org/1999/xhtml\">\n      <p>This is some narrative</p>\n    </div>"
+    status: current
+    mode: changes
+  issues:
+  - code: fs201
+    path:
+    - fhir_comments
+  - code: fs201
+    path:
+    - _id
+    - fhir_comments
+- desc: 'fhir-tests/list-xhtml-correct2: fhir_comments is an unknown property (Java 7.0.10: 2 errors; the manifest still says errorCount 0)'
+  schemas: []
+  data:
+    resourceType: List
+    fhir_comments:
+    - ' this is all valid '
+    id: val1
+    _id:
+      fhir_comments:
+      - ' another comment '
+    text:
+      status: generated
+      div: "<n:div xmlns:n=\"http://www.w3.org/1999/xhtml\">\n      <n:p>This is some narrative</n:p>\n    </n:div>"
+    status: current
+    mode: changes
+  issues:
+  - code: fs201
+    path:
+    - fhir_comments
+  - code: fs201
+    path:
+    - _id
+    - fhir_comments

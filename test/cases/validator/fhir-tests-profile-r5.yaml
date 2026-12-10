@@ -367,7 +367,9 @@ tests:
   valid: true
   _profileRun:
     skip: true
-    _skipReason: 'the invariant spt-1 the profile puts on a slice of Patient.telecom is not reported, with FHIRPath on either; not investigated. Java: Patient.telecom[2]: Constraint failed: spt-1: ''Phone numbers must have a use'''
+    _skipReason: >-
+      The invariant spt-1 of the profile is `slice(%profile, 'phone').all(use.exists())`. The FHIRPath engine has neither slice() nor %profile, so we report
+      fs602 (a warning: the invariant was not evaluated) where Java reports the error.
 - desc: fhir-tests/additional-bindings-observation-1
   schemas: []
   _loadProfile:
@@ -481,7 +483,9 @@ tests:
         min: 2
         max: '3'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-card-loosen-min
   schemas: []
   _loadProfile:
@@ -510,7 +514,10 @@ tests:
         min: 0
         max: '*'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-card-loosen-min-base' because: The min v".
 - desc: fhir-tests/cw-card-widen-max
   schemas: []
   _loadProfile:
@@ -539,7 +546,10 @@ tests:
         min: 0
         max: '5'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-card-widen-max-base' because: The max va".
 - desc: fhir-tests/cw-card-narrow-to-required
   schemas: []
   _loadProfile:
@@ -568,7 +578,9 @@ tests:
         min: 1
         max: '1'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-card-prohibit-allowed
   schemas: []
   _loadProfile:
@@ -596,7 +608,9 @@ tests:
         path: Patient.telecom
         max: '0'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-card-prohibit-required
   schemas: []
   _loadProfile:
@@ -624,7 +638,10 @@ tests:
         path: Patient.name
         max: '0'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-card-prohibit-required-base' because: Th".
 - desc: fhir-tests/cw-constraint-additional
   schemas: []
   _loadProfile:
@@ -657,7 +674,9 @@ tests:
           human: Must have a family name
           expression: family.exists()
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-constraint-missing
   schemas: []
   _loadProfile:
@@ -685,7 +704,10 @@ tests:
         path: Patient.name
         min: 1
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-constraint-missing-base' because: The co".
 - desc: fhir-tests/cw-constraint-stricter
   schemas: []
   _loadProfile:
@@ -722,7 +744,9 @@ tests:
           human: Name must have family
           expression: family.exists()
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-binding-subset
   schemas: []
   _loadProfile:
@@ -765,7 +789,9 @@ tests:
           strength: required
           valueSet: '#vs-gender-subset'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-binding-superset
   schemas: []
   _loadProfile:
@@ -810,7 +836,10 @@ tests:
           strength: required
           valueSet: '#vs-gender-big'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-binding-superset-base' because: The valu".
 - desc: fhir-tests/cw-binding-strength-weaker
   schemas: []
   _loadProfile:
@@ -855,7 +884,10 @@ tests:
           strength: extensible
           valueSet: '#vs-marital'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-binding-strength-weaker-base' because: T".
 - desc: fhir-tests/cw-binding-strength-stronger
   schemas: []
   _loadProfile:
@@ -900,7 +932,9 @@ tests:
           strength: required
           valueSet: '#vs-marital2'
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-fixed-value-valid
   schemas: []
   _loadProfile:
@@ -929,7 +963,9 @@ tests:
         min: 1
         fixedCode: male
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-fixed-matches-pattern
   schemas: []
   _loadProfile:
@@ -960,7 +996,9 @@ tests:
           - system: http://terminology.hl7.org/CodeSystem/v3-MaritalStatus
             code: M
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-fixed-conflicts-pattern
   schemas: []
   _loadProfile:
@@ -991,7 +1029,10 @@ tests:
           - system: http://terminology.hl7.org/CodeSystem/v3-MaritalStatus
             code: S
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-fixed-conflicts-pattern-base' because: T".
 - desc: fhir-tests/cw-pattern-narrower
   schemas: []
   _loadProfile:
@@ -1022,7 +1063,9 @@ tests:
           - system: http://terminology.hl7.org/CodeSystem/v3-MaritalStatus
             code: M
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-pattern-broader
   schemas: []
   _loadProfile:
@@ -1053,7 +1096,10 @@ tests:
           - system: http://terminology.hl7.org/CodeSystem/v3-MaritalStatus
             code: M
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-pattern-broader-base' because: The patte".
 - desc: fhir-tests/cw-slice-adds
   schemas: []
   _loadProfile:
@@ -1093,7 +1139,9 @@ tests:
         patternIdentifier:
           system: http://hospital.example.org/mrn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-slice-open-vs-closed
   schemas: []
   _loadProfile:
@@ -1133,7 +1181,10 @@ tests:
         patternIdentifier:
           system: http://hospital.example.org/mrn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-slice-open-vs-closed-base' because: Mism".
 - desc: fhir-tests/cw-slice-missing-required
   schemas: []
   _loadProfile:
@@ -1174,7 +1225,10 @@ tests:
         path: Patient.identifier.system
         patternUri: http://hl7.org/fhir/sid/us-ssn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-slice-missing-required-base' because: Mi".
 - desc: fhir-tests/cw-slice-compatible
   schemas: []
   _loadProfile:
@@ -1223,7 +1277,9 @@ tests:
         path: Patient.identifier.system
         patternUri: http://hl7.org/fhir/sid/us-ssn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no outcome file for this case.
 - desc: fhir-tests/cw-slice-closed-valid
   schemas: []
   _loadProfile:
@@ -1264,7 +1320,10 @@ tests:
         path: Patient.identifier.system
         patternUri: http://hospital.example.org/mrn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-slice-closed-valid-base' because: Mismat".
 - desc: fhir-tests/cw-slice-extra-in-closed
   schemas: []
   _loadProfile:
@@ -1312,7 +1371,10 @@ tests:
         path: Patient.identifier.system
         patternUri: http://example.org/drivers-license
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-slice-extra-in-closed-base' because: Mis".
 - desc: fhir-tests/cw-slice-tighten-card
   schemas: []
   _loadProfile:
@@ -1353,7 +1415,9 @@ tests:
         path: Patient.identifier.system
         patternUri: http://hospital.example.org/mrn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: no errors.
 - desc: fhir-tests/cw-slice-loosen-card
   schemas: []
   _loadProfile:
@@ -1393,4 +1457,7 @@ tests:
         path: Patient.identifier.system
         patternUri: http://hospital.example.org/mrn
   skip: true
-  _skipReason: no java outcome (DESIGN §15)
+  _skipReason: >-
+    Profile comparison: the case validates a StructureDefinition that claims to comply with another profile (the `compliesWith` check). There is no such
+    function here. Java: 1 error(s), e.g. "This profile does not comply with claimed profile
+    'http://hl7.org/fhir/test/StructureDefinition/complies-with-slice-loosen-card-base' because: The min".

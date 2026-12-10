@@ -148,11 +148,13 @@ tests:
     - true
   issues:
   - code: fs201
-  skip: true
-  _skipReason: fhir_comments uniformly tolerated (matches Java default); Java strict-mode fs201 on non-string entries is not implemented. (DESIGN
-    §15 → "fhir_comments non-string entries")
+    path:
+    - fhir_comments
 - desc: fhir-tests/ai6
   schemas: []
+  _loadProfile:
+  - ai7.json
+  - ai8.json
   data:
     resourceType: Patient
     id: example
@@ -169,9 +171,8 @@ tests:
     birthDate: '1980-01-01'
   issues:
   - code: fs301
-  skip: true
-  _skipReason: 'Profile-loading case mis-classified into candidate bucket: references unloaded `http://example.org/other-patient-profile` via
-    meta.profile. Belongs in profile-loading import. (see test/cases/imports/FHIR-TEST-CASES.md "Importable today")'
+    path:
+    - identifier
 - desc: fhir-tests/ai7
   schemas: []
   data:
