@@ -731,24 +731,36 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
     const range = (value: unknown, settings?: ValidateSettings) =>
       found(map, ['ratrng-2'], ingredient(value), settings);
 
-    it('ratrng-2 as published: an error on every RatioRange', async () => {
+    it('ratrng-2 as published: an error on a RatioRange with one numerator', async () => {
       const error = [`fs601 error ratrng-2 ${RANGE}`];
-      expect(await range({ lowNumerator: mg(1), highNumerator: mg(2) }, PUBLISHED)).toEqual(error);
       expect(await range({ lowNumerator: mg(1) }, PUBLISHED)).toEqual(error);
+      expect(await range({ highNumerator: mg(2) }, PUBLISHED)).toEqual(error);
+      expect(await range({ denominator: mg(1) }, PUBLISHED)).toEqual(error);
+      // With both numerators the published text works.
+      expect(await range({ lowNumerator: mg(1), highNumerator: mg(2) }, PUBLISHED)).toEqual([]);
     });
 
     it('ratrng-2: a RatioRange with one numerator or with both passes', async () => {
       expect(await range({ lowNumerator: mg(1), highNumerator: mg(2) })).toEqual([]);
+      expect(await range({ lowNumerator: mg(2), highNumerator: mg(2) })).toEqual([]);
       expect(await range({ lowNumerator: mg(1) })).toEqual([]);
       expect(await range({ highNumerator: mg(2) })).toEqual([]);
       expect(await range({ denominator: mg(1) })).toEqual([]);
     });
 
-    // The comparison is kept as published — `lowBoundary() <= highBoundary()` — and the
-    // engine answers nothing for `highBoundary()` of a Quantity, so nothing fails it.
-    // When that changes, 5 … 2 becomes an error and this test says so.
-    it('ratrng-2 cannot fail yet: low above high passes', async () => {
-      expect(await range({ lowNumerator: mg(5), highNumerator: mg(2) })).toEqual([]);
+    // The comparison is kept as published — `lowBoundary() <= highBoundary()`. It needs
+    // the boundaries of a Quantity, which the engine has since 0.2.1.
+    it('ratrng-2: low above high is an error, units are converted', async () => {
+      const error = [`fs601 error ratrng-2 ${RANGE}`];
+      const g = (value: number) => ({ ...mg(value), unit: 'g', code: 'g' });
+      expect(await range({ lowNumerator: mg(5), highNumerator: mg(2) })).toEqual(error);
+      expect(await range({ lowNumerator: g(1), highNumerator: mg(2) })).toEqual(error);
+      expect(await range({ lowNumerator: mg(1), highNumerator: g(2) })).toEqual([]);
+    });
+
+    it('ratrng-2: numerators that cannot be compared are not a violation', async () => {
+      const mL = { ...mg(2), unit: 'mL', code: 'mL' };
+      expect(await range({ lowNumerator: mg(1), highNumerator: mL })).toEqual([]);
     });
   },
 );

@@ -297,10 +297,15 @@ export function loadProfileSchema(relPath: string): FHIRSchema | undefined {
  * `name === type` — otherwise it's a profile whose type-key would shadow
  * the real base (e.g. an Observation profile would otherwise register under
  * "Observation" and outrank the base).
+ *
+ * Definitions of types go first: a profile or an extension that happens to be
+ * named like a type (R4 has an extension named `FamilyMemberHistory`) must not
+ * answer for the type.
  */
 export function buildResolverMap(schemas: FHIRSchema[]): Map<string, FHIRSchema> {
   const map = new Map<string, FHIRSchema>();
-  for (const s of schemas) {
+  const constrains = (s: FHIRSchema) => s.derivation === 'constraint';
+  for (const s of [...schemas.filter((s) => !constrains(s)), ...schemas.filter(constrains)]) {
     const keys = [s.url, s.name];
     if (s.name === s.type) keys.push(s.type);
     for (const k of keys) {

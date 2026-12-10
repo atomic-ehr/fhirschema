@@ -206,8 +206,11 @@ DEFAULT_CONFIG = {
 }
 ```
 
-`ele-1` and `ext-1` restate JSON-shape rules the walk enforces in code, and FHIR
-inherits them into every element, so each would cost a FHIRPath call per node.
+`ele-1` restates a JSON-shape rule the walk enforces in code, and FHIR inherits
+it into every element, so it would cost a FHIRPath call per node.
+`ext-1` (an extension has a value or nested extensions, not both) is off
+because the default engine fails it on a correct extension whose value is
+given only as `_value[x]` — see [Known gaps](#limits).
 `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, which the default
 FHIRPath engine does not have: evaluated, each is an `fs602` warning on every
 resource with a narrative. The XHTML of a narrative is not checked.
@@ -245,7 +248,7 @@ package US Core depends on (5.1.0) and with the latest one.
 | `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
 | `sdf-24`, `sdf-25` | `StructureDefinition` 4.3.0, at `snapshot` | never empty — the engine refuses it: `$this.length()` where `$this` is an ElementDefinition (`fs602`, a warning, on every StructureDefinition) | `… path.substring(0,$this.path.length()-10) in …` — the text of R5 |
 | `exp-2` | `Expression` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | the expression has no `name`: `hasValue()` of nothing is empty — an error on every such Expression. With a name the engine refuses the text: its regular expression escapes `_` (`fs602`) | `name.where(hasValue()).empty() or name.matches('[A-Za-z][A-Za-z0-9_]{0,63}')` |
-| `ratrng-2` | `RatioRange` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | always: `hasValue()` of a Quantity is empty — an error on every RatioRange | `lowNumerator.empty() or highNumerator.empty() or (lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()` |
+| `ratrng-2` | `RatioRange` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | with one numerator or none: `hasValue()` of a Quantity is empty — an error on every such RatioRange | `lowNumerator.empty() or highNumerator.empty() or (lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()` |
 | `mdd-1` | `MedicationDispense` 6.0.0-ballot4, 6.0.0-snapshot1 | `whenHandedOver` or `whenPrepared` is absent — an error on every such dispense | `whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared` — the text of R5 |
 | `eld-16`, `eld-19`, `eld-20` | `ElementDefinition` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | never empty — the engine refuses it: the regular expression has escapes that mean nothing (`\/`, `\:`, `\@`, `\.` inside a class), an error in Unicode mode (`fs602`, a warning, on every StructureDefinition) | the same regular expressions without those escapes; `eld-19` / `eld-20` of 4.0.1, published without `^…$`, get the anchors of the later versions |
 
@@ -262,7 +265,7 @@ What the replacements were checked against:
 | `eld-16`, `eld-19`, `eld-20` | 13239 distinct element paths and 706 slice names of the 3176 StructureDefinitions in 17 packages: no violation. Against the Java validator (R4, R5): a path with a comma — `eld-19` error and `eld-20` warning; `Patient.Name` — `eld-20` warning; a path step of 70 characters — `eld-19`, in R5 also `eld-20`; a slice name with a space or a dot — `eld-16` error. The same here |
 | `exp-2` | Java: `???` is an error; `1abc` and `a b c` pass (the published expression has no `^…$`, a part of the name is enough). The same here |
 | `mdd-1` | Java (R6): no dates, one date, dates in order — valid; reversed — error. The same here |
-| `ratrng-2` | Java (R5): one numerator, both, `5 mg … 2 mg` — no error in any. The same here, and for the same reason it **cannot fail**: the engine answers nothing for `highBoundary()` of a Quantity, so the comparison is unknown. A simple `lowNumerator <= highNumerator` would catch `5 mg … 2 mg`, and would also call `2.4 mg … 2 mg` an error, which the published boundaries allow |
+| `ratrng-2` | Java (R5): one numerator, both, `5 mg … 2 mg` — no error in any. Here one numerator and both pass too, and `5 mg … 2 mg` is `fs601` — **a difference from Java**: since engine 0.2.1 the boundaries of a Quantity are computed, so the comparison the invariant states is made (units are converted: `1 g … 2 mg` is an error; `mg` against `mL` cannot be compared and is not a violation) |
 
 `per-1` on dates of different precision, measured against the Java validator
 (6.x, 20 periods):
@@ -553,6 +556,16 @@ What this configuration cannot express:
   `ValidateOptions` to not load it at all.
 
 Known gaps in what is reported:
+
+- **`ext-1` is off by default.** An extension with neither a value nor nested
+  extensions, or with both, passes when its definition is not loaded (with the
+  definition the shape is checked: `fs301` / `fs207`). Turned on
+  (`skip` without `ext-1`), the invariant reports it — and also reports a
+  correct extension whose value is only `_valueString: { extension: […] }`: the
+  engine (0.2.1) answers `value.exists()` with false there, where the Java
+  validator accepts the extension. None in the 583 published examples or in
+  fhir-test-cases, but a false error on valid data is not a default.
+  `test/unit/extension-in-invariants.test.ts`.
 
 - `notChecked` lists what the configuration skipped, and what the validator
   cannot check: the profiles of a type that were not applied, a slice it cannot

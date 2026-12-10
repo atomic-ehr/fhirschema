@@ -104,9 +104,12 @@ export interface ConstraintReplacement {
  * caller's list REPLACES the default one — spread it to keep the defaults:
  * `skip: [...DEFAULT_CONFIG.skip, ...mine]`.
  *
- * `ele-1` and `ext-1` restate JSON-shape requirements the walk enforces in
- * code, and FHIR inherits them into every element, so evaluating them costs a
- * FHIRPath call per node.
+ * `ele-1` restates a JSON-shape requirement the walk enforces in code, and FHIR
+ * inherits it into every element, so evaluating it costs a FHIRPath call per node.
+ *
+ * `ext-1` (a value or nested extensions, not both) is off because the default engine
+ * fails it on a correct extension whose value is given only as `_value[x]`:
+ * `value.exists()` is false there. test/unit/extension-in-invariants.test.ts.
  *
  * `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, a function the
  * default FHIRPath engine does not have: evaluated, each would be an `fs602`
@@ -128,8 +131,9 @@ export interface ConstraintReplacement {
  *
  * - `exp-2` (R5, R6): an Expression with no `name` — `hasValue()` of nothing again. With
  *   a name the engine refused the text: its regular expression escapes `_`.
- * - `ratrng-2` (R5, R6): a RatioRange with one numerator, or with both — `hasValue()` of
- *   a Quantity is empty. The comparison of the boundaries is kept as published.
+ * - `ratrng-2` (R5, R6): a RatioRange with one numerator — `hasValue()` of a Quantity is
+ *   empty. The comparison of the boundaries is kept as published; numerators that cannot
+ *   be compared (mg against mL) are unknown, not a violation (`allTrue()`).
  * - `mdd-1` (R6): a MedicationDispense without both dates. The text R5 has.
  *
  * One whose published text does not say what its own description says:

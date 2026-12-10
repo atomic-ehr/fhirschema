@@ -182,7 +182,7 @@ git clone https://github.com/atomic-ehr/fhirschema
 bun install
 ```
 
-The FHIRPath engine is the npm package `@atomic-ehr/fhirpath` (`0.2.0`), the same one an
+The FHIRPath engine is the npm package `@atomic-ehr/fhirpath` (`0.2.1`), the same one an
 installed `@atomic-ehr/fhirschema` uses.
 
 ```bash

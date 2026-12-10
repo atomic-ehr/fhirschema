@@ -875,9 +875,11 @@ Decisions:
 - **Skipping saves the work** where the work is expensive: FHIRPath, the
   terminology call, the reference resolver and the Bundle pass are not run.
 - `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1',
-  'txt-1', 'txt-2'] }, { rule: 'system-value' }]`. `ele-1` and `ext-1` restate
-  JSON-shape rules the walk enforces in code (§6.1), and FHIR inherits them
-  into every element. `txt-1` and `txt-2` (on `Narrative.div`) call
+  'txt-1', 'txt-2'] }, { rule: 'system-value' }]`. `ele-1` restates a
+  JSON-shape rule the walk enforces in code (§6.1), and FHIR inherits it into
+  every element. `ext-1` is off because the default engine fails it on a
+  correct extension whose value is given only as `_value[x]`
+  (docs/validator-config.md, Known gaps). `txt-1` and `txt-2` (on `Narrative.div`) call
   `htmlChecks()`, which the default engine does not have.
   `system-value` (`fs403`) is off because implementations accept what it
   reports ([docs/system-types.md](docs/system-types.md)).
