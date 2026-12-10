@@ -1543,6 +1543,22 @@ rules in the base slice (mCODE 21, PDex 4, US Core 6.1.0 / 7.0.0 / 8.0.0-ballot
 resources of fhir-test-cases the findings are the same as before — no example
 breaks a rule of a base slice. Tests: `test/unit/redeclared-slices.test.ts`.
 
+Compared with the Java validator (run, 7.0.10, `-tx n/a`), the same resource
+against the base profile and against the profile that states the slice again:
+
+| Case | Java | Here |
+|---|---|---|
+| SHC vaccination AD / DM, two CVX codings (slice `cvx`, max 1) | an error in both | `fs902` in both |
+| genomics-reporting Variant / mCODE GenomicVariant, component `genomic-hgvs` without `value[x]` | an error in both | `fs301` in both |
+| KBV_PR_Base_Organization 1.2.0, BSNR identifier without `display` | an error | `fs301` |
+| EMDAF_PR_Organization_Praxis, the same identifier | depends on the base it picks: none with KBV.Basis 1.1.3 (the dependency of the package, which has no such rule), an error in the snapshot it builds over 1.2.0 | the same two answers: none through `createRegistry` with the dependency 1.1.3, `fs301` over 1.2.0 |
+
+Two differences in what is reported, not in what is found: Java names the
+derived profile as the source of an inherited rule (it reads its snapshot),
+here the rule is addressed to the schema it is written in; and a missing
+`Identifier.value` required both by the type profile and by the slice is two
+messages in Java and one `fs301` here.
+
 ### 10.6 Implicit IR defaults
 
 The FHIR R4 SD spec makes `slicing.rules` cardinality 1..1. Our IR is

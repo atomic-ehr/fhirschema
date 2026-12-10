@@ -357,6 +357,10 @@ describe.skipIf(!kbvReady)('on real packages: KBV base profiles and what derives
   // KBV_PR_Base_Organization: an identifier of type BSNR needs type.coding.display and
   // (through the identifier-bsnr profile) a value. EMDAF_PR_Organization_Praxis states
   // the slice again, to make it mandatory and must-support.
+  //
+  // The base here is kbv.basis 1.2.0, the one version in the fixtures. The EMDAF package
+  // itself depends on KBV.Basis 1.1.3, where `display` is not required yet: with that base
+  // (a registry of packages) neither the Java validator nor this one reports it.
   const bsnr = {
     type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'BSNR' }] },
     system: 'https://fhir.kbv.de/NamingSystem/KBV_NS_Base_BSNR',
