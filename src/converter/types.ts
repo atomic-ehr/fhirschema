@@ -507,6 +507,9 @@ export type FHIRSchemaElement = {
   isModifierReason?: string;
   isSummary?: boolean;
   elementReference?: string[];
+  // `<profile url>#<element id>` (the FHIR extension `contentReferenceProfile`): the value
+  // is validated against that element of that profile as well.
+  elementReferenceProfile?: string;
   slicing?: FhirSchemaSlicing;
   extensions?: Record<string, FHIRSchemaElement>;
   required?: string[];

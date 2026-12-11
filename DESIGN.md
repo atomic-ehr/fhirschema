@@ -199,6 +199,7 @@ function translate(sd):
 | `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, additional?, extension? }` | the whole binding, in both modes, in the R6 shape whatever the FHIR version of the source: every further value set is an entry of `additional` — R4 `maxValueSet` is `{ purpose: 'maximum' }`, `minValueSet` is `{ purpose: 'minimum' }`, the tools `additional-binding` extension is an entry with the same fields. Any other extension stays under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9). In a merge the profile's binding replaces the base's, except that a missing value set and the `additional` entries of the base are inherited — an entry is overridden by one with the same `key`, never withdrawn |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
 | `contentReference: "#X.y"`, `"url#X.y"` | `elementReference: [url, "elements", "y"]` | the url named before `#`; for the local form — the definition of the type, also in a profile (§3.9) |
+| extension `contentReferenceProfile` on a row, value `url#X.y` | `elementReferenceProfile: "url#X.y"` | the value as written; the validator holds the element to that element of that profile as well (§3.9, §5.15) |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
 
 ### 3.5 Primitives
@@ -292,6 +293,13 @@ the address of a definition, then the way to the element in it.
 A profile that restates such a row does not become the target itself. The nested element
 holds what the **type** says; what the profile puts on the outer element stays on the
 outer element (§5.15).
+
+A profile that does want its rules on the nested element says so with the extension
+`http://hl7.org/fhir/StructureDefinition/contentReferenceProfile` on the row, value
+`<profile url>#<element id>`. It becomes `elementReferenceProfile`, the value as
+written — also a value that is not `url#id`: the validator reports that (`fs703`), the
+converter does not refuse the profile. `valueUri`, `valueCanonical` and `valueString`
+are read. The reverse writes the extension back with `valueUri`.
 
 The validator resolves at validation time: the element takes the content of the target
 and keeps its own cardinality and invariants (§5.15).
@@ -416,6 +424,7 @@ interface FHIRSchemaElement {
   // references
   refers?: { profile: string; mustSupport?: boolean }[]  // Reference targets, in the order of the source
   elementReference?: string[]     // navigation path to another element def
+  elementReferenceProfile?: string // '<profile url>#<element id>': held to that element too (§5.15)
 
   // polymorphism
   choiceOf?: string               // 'value' for valueString
@@ -918,8 +927,8 @@ Decisions:
 
 To support this each SchemaNode knows its address: `declared` (schema url) and
 `at` (path inside it), extended on every step down — child key, slice
-(`:name`), `elementReference` (the referenced place), type (a new schema, path
-starts over).
+(`:name`), `elementReference` and `elementReferenceProfile` (the referenced place),
+type (a new schema, path starts over).
 
 `constraint.suppress` inside a schema is a different thing: it is the
 profile's own data, not a setting, and keeps working as before.
@@ -940,7 +949,7 @@ fs501 name.0.use   rule: binding, HumanName, use
 
 Steps: `root` (with `via`: argument, additionalProfiles, resourceType,
 meta.profile, extension, built-in), `base`, `element`, `type`, `typeProfile`,
-`slice`, `elementReference`.
+`slice`, `elementReference`, `elementReferenceProfile`.
 
 Decisions:
 
@@ -1338,13 +1347,60 @@ a row: `shareablecodesystem` (R4, R4B, R5), `artifactassessment-content`,
 profile without the row — the three shapes above for each): the same verdict in all.
 Tests: `test/unit/content-reference-in-profile.test.ts`.
 
-**Not done.** The extension `contentReferenceProfile` on such a row —
-`…/StructureDefinition/contentReferenceProfile`, value `<profile url>#<element id>` —
-asks for the opposite: validate the nested element against the named element of a
-profile too. Java does it; we do not read the extension, so those rules are not
-applied and nothing says so. In the official suite: 5 runs of
-`content-reference-profile` where only Java reports an error, and 8 where it reports
-a broken reference in the profile itself.
+#### `elementReferenceProfile`: held to an element of a profile as well
+
+The extension `contentReferenceProfile` on a row (§3.9) asks for the opposite: validate
+the element against the named element of a profile **as well**. It is how a profile
+carries a rule to every depth — the nested row names the outer element of the same
+profile, whose nested row names it again:
+
+```
+Composition.section.title    1..1
+Composition.section.section  held to  <this profile>#Composition.section
+```
+
+The node of such a row becomes up to three: the content of the `elementReference`
+target, what the row states itself, and the content of the named element — as the named
+profile **and every schema it is based on** state it, each at its own address.
+
+| Profile | Data | Result |
+|---|---|---|
+| `title` 1..1 on `section`; `section.section` held to `…#Composition.section` | a section without `title` at depth 2 and at depth 3 | `fs301` on each |
+| another profile holds its `section.section` to that element and adds `entry` 0..0 on the row | an `entry` at depth 2 and at depth 3 | `fs207` at depth 2 only: what a row states itself holds where the row is |
+| the named element is `0..1` at its own place | two nested sections | fine: the value keeps its own place |
+| the named element is sliced, with a required slice | a nested list without a member of that slice | fine: slices divide the list at the element's own place |
+| the reference names a slice, `…#Composition.section:main` | any nested section | the rules of that slice hold on it; it is not matched against the slice first |
+| two profiles hold their rows to each other | — | every rule once; a definition is in the set once, which ends the cycle |
+
+**A reference that leads nowhere** is a fault of the profile. It is reported on the data
+it left unjudged: `fs703`, an error, on the first value of the row, **once per
+validation for each such row**; rule `profile`, the key is the value as written.
+
+| Value | `fs703` says |
+|---|---|
+| `Composition.section`, `#Composition.section`, `…/p#` | not `<profile url>#<element id>` |
+| `…/missing#Composition.section`, or a version that is not loaded | the profile is not found |
+| `…/p#Composition.nope`, `…/p#Composition.section:nope` | the profile has no such element |
+
+What the row states itself still holds, and nothing is said while the element is absent.
+The profile that names itself (with or without its version) is not looked up.
+
+**Not followed, and listed in `notChecked`** (`{ rule: 'profile', key }`): an id that
+names the root of a profile, and an id through a choice (`…value[x]…`).
+
+**Compared with the Java validator** (7.0.10): the 23 runs of `content-reference-profile`
+in the official suite that validate an instance — the same number of errors in 21 — and
+11 resources made for it (a version in the reference, the cardinality and the slices of
+the named element, a named slice, the base definition as the target, a rule of the row
+itself): the same errors in all. The two runs that differ are not about this:
+`composition-empty-reason-with-entry` — an invariant of the type that the profile
+restates fails twice with us, once in Java, which evaluates one expression once for one
+value; `bundle-alternative-guides` — the entry may conform to one of two profiles, which
+is not applied (§5.3). Tests: `test/unit/element-reference-profile.test.ts`.
+
+**Not done.** Java also reports a broken value when the profile itself is validated as
+a StructureDefinition (7 `sd-*` runs of the suite). We validate a profile as any other
+resource.
 
 ---
 
@@ -2173,6 +2229,7 @@ fs504.
 |-------|-------------------|-------------|
 | fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it and the issue is an error in every mode |
 | fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
+| fs703 | element-profile-not-resolved | `elementReferenceProfile` of a schema element leads nowhere: not `url#id`, the profile is not found, the profile has no such element. On the first value of the row, once per validation for each row (§5.15) |
 
 ### fs8xx — Choice types
 

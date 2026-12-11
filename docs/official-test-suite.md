@@ -57,33 +57,33 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **1045 — 70 %** |
-| Match | 932 — 63 % |
+| **Agree** | **1050 — 71 %** |
+| Match | 938 — 63 % |
 | Both clean | 794 |
-| Both with errors | 251 (the same number in 138) |
+| Both with errors | 256 (the same number in 144) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 430 |
+| Java reports an error, we none | 425 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1299 | 911 | 377 | 11 |
-| against the profile of the case (`profile`) | 190 | 134 | 53 | 3 |
+| the resource against its type (`base`) | 1299 | 912 | 376 | 11 |
+| against the profile of the case (`profile`) | 190 | 138 | 49 | 3 |
 
 **Until this run the numbers for `profile` runs were wrong, and the runner was at
 fault**: it handed `validate()` the url of the profile where a schema is expected, so
 the profile was never applied — 184 of the 190 runs gave the findings of the `base`
-run. 96 of them agreed then; 134 do now.
+run. 96 of them agreed then; 138 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
 | R4 (4.0) | 942 | 670 |
-| R5 (5.0) | 483 | 331 |
+| R5 (5.0) | 483 | 336 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 427 | 325 |
+| profile | 427 | 331 |
 | general | 204 | 182 |
 | tx | 136 | 87 |
 | questionnaire | 122 | 46 |
@@ -157,6 +157,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | fixtures for cqm, crmi, davinci-pas, mcode 1.0.0, US Core 4.0.0, dental-data-exchange, sql-on-fhir | the cases that name them run against them |
 | a resource slot a profile narrows to several types is not read as a choice (DESIGN.md §9.5) | `profile-parameters-complex` agrees now: 3 false `fs301` gone. No other run changed |
 | a `contentReference` a profile restates leads to the definition of the type, not to the profile (DESIGN.md §5.15) | no run changed: no case of the suite has such a profile without the extension below |
+| the extension `contentReferenceProfile` is read: the element is held to the named element of a profile as well, and a value that leads nowhere is `fs703` (DESIGN.md §5.15) | 5 more runs agree: `questionnaire-missing-text`, `composition-missing-title`, `cyclic-missing-title`, `unresolvable-references` of `content-reference-profile`, and `sdc-instance-bad`, whose profile uses the extension. `cyclic-missing-title-with-entry` now has the same number of errors. No other run changed |
 
 ## What is not run
 
@@ -201,10 +202,10 @@ It does not:
 | `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
 | `validateContains` | 2 | checks contained resources, or ignores them |
 
-- **The extension `contentReferenceProfile` is not read** (DESIGN.md §5.15). Of the 32
-  runs of `content-reference-profile`, 13 are misses for it: 5 where the rules of the
-  named profile element should hold on the nested element, 8 where Java reports a
-  reference of that extension that leads nowhere.
+- **A profile is validated as any other resource.** Java has checks of a
+  StructureDefinition of its own; 7 `sd-*` runs of `content-reference-profile` are
+  misses for one of them (a `contentReferenceProfile` that leads nowhere, reported on
+  the profile). We report it on the data the profile is applied to (`fs703`).
 - **No terminology server.** A binding to a value set that is not among the files of
   the case stays deferred ([deferred-checks.md](deferred-checks.md)), and the case is a
   miss.

@@ -320,6 +320,9 @@ interface Ctx {
   // call. A missing schema is a fault of the registry, not of one reference: it is
   // reported once per target, at the first reference it left unjudged.
   targetsNotResolved: Set<string>;
+  // Rows whose `elementReferenceProfile` leads nowhere, already reported (fs703) in this
+  // call: a fault of the profile, reported once, like a missing target schema.
+  elementProfilesNotResolved: Set<string>;
   // Rules the configuration skipped in this call. Like `notEvaluated`, shared
   // with inner-resource walks.
   notChecked: Map<string, NotChecked>;
@@ -600,6 +603,7 @@ export async function validate(
     fhirpath: undefined,
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
+    elementProfilesNotResolved: new Set(),
     notChecked: new Map(),
     replaced: new Map(),
     deferred: [],
@@ -1169,16 +1173,14 @@ async function walk(
 ): Promise<void> {
   if (schemaSet.length === 0) return;
 
-  // Resolve `elementReference`: an element-def may take its content from another
-  // element, `[schemaUrl, ...path]` (DESIGN.md §5.15). Cyclic refs work because
-  // resolution happens fresh on each walk-in.
-  let resolvedSchemas = schemaSet;
-  if (schemaSet.some((o) => (o.el as { elementReference?: unknown }).elementReference)) {
-    resolvedSchemas = [];
-    for (const o of schemaSet) {
-      for (const node of resolveElementReference(ctx, o)) addNode(resolvedSchemas, node);
-    }
-  }
+  // An element may take its content from another element (`elementReference`) and be
+  // held to an element of a profile as well (`elementReferenceProfile`): DESIGN.md §5.15.
+  // Cyclic references work because resolution happens fresh on each walk-in.
+  const resolvedSchemas = resolveElementReferences(
+    ctx,
+    schemaSet,
+    Array.isArray(input) ? [...path, 0] : path,
+  );
 
   const declaredArray = resolvedSchemas.some((o) => o.el.array === true);
   const self = typeNode(resolvedSchemas);
@@ -2128,13 +2130,104 @@ function addSharedChoiceRules(
 const contentOfTarget = new WeakMap<object, FHIRSchemaElement>();
 const ownOfReferrer = new WeakMap<object, FHIRSchemaElement>();
 
-function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode[] {
-  const ref = (o.el as { elementReference?: string[] }).elementReference;
-  if (!ref || ref.length === 0) return [o];
+type Referring = FHIRSchemaElement & {
+  elementReference?: string[];
+  elementReferenceProfile?: string;
+};
+
+function refersElsewhere(el: FHIRSchemaElement): boolean {
+  const { elementReference, elementReferenceProfile } = el as Referring;
+  return (
+    (elementReference !== undefined && elementReference.length > 0) ||
+    elementReferenceProfile !== undefined
+  );
+}
+
+// What an element holds, without its place: no `array`, `min`, `max`.
+function contentOf(target: object): FHIRSchemaElement {
+  let content = contentOfTarget.get(target);
+  if (!content) {
+    const { array: _array, min: _min, max: _max, ...rest } = target as FHIRSchemaElement;
+    content = rest as FHIRSchemaElement;
+    contentOfTarget.set(target, content);
+  }
+  return content;
+}
+
+// The same of an element of a profile a value is held to. Its slicing stays behind too:
+// slices divide the list at the element's own place, and the value is one item of
+// another list. (A reference that names a slice — `…#X.y:slice` — gets that slice.)
+const contentOfHeldTo = new WeakMap<object, FHIRSchemaElement>();
+
+function contentWithoutSlicing(target: object): FHIRSchemaElement {
+  let content = contentOfHeldTo.get(target);
+  if (!content) {
+    content = stripArrayAndSlicing(contentOf(target));
+    contentOfHeldTo.set(target, content);
+  }
+  return content;
+}
+
+// What an element states itself, without the references that were followed.
+function ownOf(el: FHIRSchemaElement): FHIRSchemaElement {
+  let own = ownOfReferrer.get(el);
+  if (!own) {
+    const {
+      elementReference: _reference,
+      elementReferenceProfile: _profile,
+      ...rest
+    } = el as Referring;
+    own = rest as FHIRSchemaElement;
+    ownOfReferrer.set(el, own);
+  }
+  return own;
+}
+
+// The set with every reference followed. For each node that refers elsewhere, in this
+// order: the content of the element it refers to, what it states itself, the content of
+// the element of a profile it is held to — and whatever those refer to in turn. A
+// definition is taken once, which is also what ends a cycle of references. `path`: the
+// value being validated, for a reference that cannot be followed; absent — say nothing.
+function resolveElementReferences(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  path?: (string | number)[],
+): SchemaNode[] {
+  if (!schemaSet.some((o) => refersElsewhere(o.el))) return schemaSet;
+  const out: SchemaNode[] = [];
+  // A node of the set keeps its place: it is never added as the mere content of itself.
+  const given = new Set(schemaSet.map((o) => o.def));
+  const followed = new Set<object>();
+  const add = (o: SchemaNode): void => {
+    if (!refersElsewhere(o.el)) {
+      addNode(out, o);
+      return;
+    }
+    const own = { ...o, el: ownOf(o.el) };
+    if (followed.has(o.def)) {
+      addNode(out, own);
+      return;
+    }
+    followed.add(o.def);
+    const target = elementReferenceTarget(ctx, o);
+    if (target && !given.has(target.def)) add(target);
+    addNode(out, own);
+    for (const node of elementProfileTargets(ctx, o, path)) {
+      if (!given.has(node.def)) add(node);
+    }
+  };
+  for (const o of schemaSet) add(o);
+  return out;
+}
+
+// `elementReference: [url, 'elements', 'item']` — the element `item` of that schema.
+function elementReferenceTarget(ctx: Ctx, o: SchemaNode): SchemaNode | undefined {
+  const ref = (o.el as Referring).elementReference;
+  if (!ref || ref.length === 0) return undefined;
   const [schemaUrl, ...segments] = ref;
-  if (!schemaUrl) return [o];
+  if (!schemaUrl) return undefined;
   const schema = ctx.resolve(schemaUrl, o.owner);
-  if (!schema) return [o];
+  if (!schema) return undefined;
   let cursor: unknown = schema;
   for (const seg of segments) {
     if (
@@ -2144,45 +2237,135 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode[] {
     ) {
       cursor = (cursor as Record<string, unknown>)[seg];
     } else {
-      return [o];
+      return undefined;
     }
   }
-  if (!cursor || typeof cursor !== 'object') return [o];
-
-  let content = contentOfTarget.get(cursor);
-  if (!content) {
-    const { array: _array, min: _min, max: _max, ...rest } = cursor as FHIRSchemaElement;
-    content = rest as FHIRSchemaElement;
-    contentOfTarget.set(cursor, content);
-  }
-  let own = ownOfReferrer.get(o.el);
-  if (!own) {
-    const { elementReference: _reference, ...rest } = o.el as FHIRSchemaElement & {
-      elementReference?: unknown;
-    };
-    own = rest as FHIRSchemaElement;
-    ownOfReferrer.set(o.el, own);
-  }
+  if (!cursor || typeof cursor !== 'object') return undefined;
 
   // `[url, 'elements', 'item', 'elements', 'code']` → place `item.code`.
   const at = segments.filter((_, i) => i % 2 === 1).join('.');
-  return [
-    {
-      el: content,
-      def: cursor,
+  return {
+    el: contentOf(cursor),
+    def: cursor,
+    origins: [
+      {
+        parent: o,
+        step: { step: 'elementReference', schema: schema.url ?? schemaUrl, path: at },
+      },
+    ],
+    source: o.source,
+    declared: schema.url,
+    at,
+    owner: schema,
+  };
+}
+
+// The element with this id (`Composition.section.section`, `Observation.component:Flow.code`)
+// in one schema: `undefined` when the schema says nothing about it.
+function elementById(schema: FHIRSchema, segments: string[]): object | undefined {
+  let cursor: FHIRSchemaElement | undefined = schema as unknown as FHIRSchemaElement;
+  for (const segment of segments) {
+    const colon = segment.indexOf(':');
+    const name = colon < 0 ? segment : segment.slice(0, colon);
+    const child: FHIRSchemaElement | undefined = cursor.elements?.[name];
+    if (!child || typeof child !== 'object') return undefined;
+    cursor = child;
+    if (colon >= 0) {
+      const sliced = child as { slicing?: { slices?: Record<string, SliceDef> } };
+      const slice: FHIRSchemaElement | undefined =
+        sliced.slicing?.slices?.[segment.slice(colon + 1)]?.schema;
+      if (!slice || typeof slice !== 'object') return undefined;
+      cursor = slice;
+    }
+  }
+  return cursor;
+}
+
+// `elementReferenceProfile: '<profile url>#<element id>'` (the FHIR extension
+// `contentReferenceProfile`): the value is validated against that element of that profile
+// as well — its content, as the profile and every schema it is based on state it. This is
+// how a profile carries a rule to every depth of a nested element (DESIGN.md §5.15).
+//
+// A value that leads nowhere is a fault of the profile, reported on the data it left
+// unjudged: fs703, once per validation for each such row.
+function elementProfileTargets(
+  ctx: Ctx,
+  o: SchemaNode,
+  path: (string | number)[] | undefined,
+): SchemaNode[] {
+  const value = (o.el as Referring).elementReferenceProfile;
+  if (value === undefined) return [];
+  // Addressed like every rule `profile`: by key — here the value as written.
+  const rule: RuleAddress = { rule: 'profile', key: value };
+  ruleNodes.set(rule, [o]);
+  if (isSkipped(ctx.config, rule)) {
+    if (path) noteNotChecked(ctx, rule);
+    return [];
+  }
+  const fail = (message: string): SchemaNode[] => {
+    const seen = `${o.declared ?? ''}\u0000${o.at ?? ''}\u0000${value}`;
+    if (!path || ctx.elementProfilesNotResolved.has(seen)) return [];
+    ctx.elementProfilesNotResolved.add(seen);
+    addIssue(ctx, {
+      code: FS.ELEMENT_PROFILE_NOT_RESOLVED,
+      path,
+      schema: o.source,
+      rule,
+      expected: value,
+      message,
+    });
+    return [];
+  };
+
+  const hash = value.indexOf('#');
+  if (hash <= 0 || hash === value.length - 1) {
+    return fail(`'${value}' is not an element of a profile: expected '<profile url>#<element id>'`);
+  }
+  const url = value.slice(0, hash);
+  const id = value.slice(hash + 1);
+  const profile =
+    o.owner && (url === o.owner.url || url === `${o.owner.url}|${o.owner.version}`)
+      ? o.owner
+      : ctx.resolve(url, o.owner);
+  if (!profile) return fail(`the profile ${url} is not found`);
+
+  // The id starts with the name of the type; the rest is the place.
+  const segments = id.split('.').slice(1);
+  if (segments.length === 0 || segments.some((segment) => segment.includes('[x]'))) {
+    // The root of a profile, or an element of a choice: not an element a schema
+    // addresses this way. Nothing is applied, and the result says so.
+    if (path) noteNotChecked(ctx, rule);
+    return [];
+  }
+  const chain: FHIRSchema[] = [];
+  for (let sch: FHIRSchema | undefined = profile; sch && !chain.includes(sch); ) {
+    chain.unshift(sch);
+    sch = sch.base ? ctx.resolve(sch.base, sch) : undefined;
+  }
+  const at = segments.join('.');
+  const nodes: SchemaNode[] = [];
+  for (const schema of chain) {
+    const target = elementById(schema, segments);
+    if (!target) continue;
+    nodes.push({
+      el: contentWithoutSlicing(target),
+      def: target,
       origins: [
         {
           parent: o,
-          step: { step: 'elementReference', schema: schema.url ?? schemaUrl, path: at },
+          step: { step: 'elementReferenceProfile', schema: schema.url ?? url, path: at },
         },
       ],
       source: o.source,
       declared: schema.url,
       at,
       owner: schema,
-    },
-    { ...o, el: own },
-  ];
+    });
+  }
+  if (nodes.length === 0) {
+    return fail(`the profile ${profile.url ?? url} has no element ${id}`);
+  }
+  return nodes;
 }
 
 function expandTypeSchemas(
@@ -2909,6 +3092,7 @@ async function conformsTo(
     replaced: new Map(),
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
+    elementProfilesNotResolved: new Set(),
     own: { refs: new Set() },
     resource,
     rootResource: container ?? resource,
@@ -3168,10 +3352,7 @@ function checkAbsentSlices(
       // An element a profile forbids has no slices to fill.
       excluded ??= collectStrings(schemaSet, (node) => node.el.excluded);
       if (excluded.has(key)) continue;
-      const nodes: SchemaNode[] = [];
-      for (const child of findChildSchemas(ctx, schemaSet, key)) {
-        for (const node of resolveElementReference(ctx, child)) addNode(nodes, node);
-      }
+      const nodes = resolveElementReferences(ctx, findChildSchemas(ctx, schemaSet, key));
       const slicing = mergeSlicing(ctx, nodes);
       for (const [name, slice] of Object.entries(slicing?.slices ?? {})) {
         if (name === '@default' || typeof slice.min !== 'number' || slice.min < 1) continue;

@@ -15,6 +15,10 @@ import type {
 } from './types.js';
 
 const DEFAULT_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-defaulttype';
+// `<profile url>#<element id>`: the element is validated against that element of that
+// profile as well (DESIGN.md §5.15).
+export const CONTENT_REFERENCE_PROFILE_EXT =
+  'http://hl7.org/fhir/StructureDefinition/contentReferenceProfile';
 
 // Helper types for internal processing
 interface ProcessingElement extends Record<string, unknown> {
@@ -465,6 +469,10 @@ export function transformElement(
       ? getExtension(element.extension, DEFAULT_TYPE_EXT)?.valueCanonical
       : undefined;
 
+  // Kept as written, also when it is not `url#id`: the validator reports that on the data.
+  const heldTo = getExtension(element.extension, CONTENT_REFERENCE_PROFILE_EXT);
+  const elementReferenceProfile = heldTo?.valueUri ?? heldTo?.valueCanonical ?? heldTo?.valueString;
+
   const sidecar = options?.mode === 'all' ? collectSidecar(element) : undefined;
   // Read before preprocessElement rebuilds the type entry of a Reference.
   const typeMustSupport = typeMustSupportOf(element.type?.[0]);
@@ -497,6 +505,9 @@ export function transformElement(
   );
   transformed = processPatterns(transformed);
   if (typeMustSupport !== undefined) transformed.typeMustSupport = typeMustSupport;
+  if (typeof elementReferenceProfile === 'string') {
+    transformed.elementReferenceProfile = elementReferenceProfile;
+  }
 
   if (defaultType && transformed.defaultType === undefined) {
     transformed.defaultType = defaultType;

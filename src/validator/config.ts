@@ -372,6 +372,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.INVARIANT_VIOLATED]: 'constraint',
   [FS.INVARIANT_NOT_EVALUATED]: 'constraint',
   [FS.PROFILE_NOT_FOUND]: 'profile',
+  [FS.ELEMENT_PROFILE_NOT_RESOLVED]: 'profile',
   [FS.INVALID_CHOICE_TYPE]: 'choice',
   [FS.MULTIPLE_CHOICE_VALUES]: 'choice',
   [FS.SLICE_NOT_MATCHED]: 'slicing',

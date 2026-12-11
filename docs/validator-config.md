@@ -189,7 +189,7 @@ Every issue code belongs to exactly one type.
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
-| `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical, as written: `…/p\|1.0.0` keeps its version) |
+| `profile` | fs701, fs703 | profile, base, type or profile of a type not found (fs701); an `elementReferenceProfile` that leads nowhere (fs703). Skipping the key of an `elementReferenceProfile` also keeps the rules it names from being applied | key (canonical, as written: `…/p\|1.0.0` keeps its version; for `elementReferenceProfile` the whole value, `…/p#Type.element`) |
 | `choice` | fs801, fs802 | `value[x]` variants; the types of a resource slot | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
@@ -343,7 +343,9 @@ published. Absent when there were none.
 - Two entries are there without any configuration: `{ rule: 'profile', key }`
   for a profile of a type the validator does not apply — one of several profiles
   on a type ("at least one of"), or a profile of a primitive type. See
-  DESIGN.md §5.3.
+  DESIGN.md §5.3. The same entry, with the whole value as the key, stands for an
+  `elementReferenceProfile` that names the root of a profile or goes through a
+  choice: it is not followed (DESIGN.md §5.15).
 - So is `{ rule: 'value-limit', schema, path }`: a `minValue[x]` /
   `maxValue[x]` is written there and could not be compared with the value — a
   year against a day of that year, a Quantity in a unit that cannot be

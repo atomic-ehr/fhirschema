@@ -175,7 +175,7 @@ and `package_version` fields.
 | The reference | Written in | `from` |
 |---|---|---|
 | `base` | a schema | that schema |
-| `type` of an element, `profiles`, `refers`, `elementReference` | a schema | that schema |
+| `type` of an element, `profiles`, `refers`, `elementReference`, the profile of `elementReferenceProfile` | a schema | that schema |
 | `resourceType`, `meta.profile` | data | none: `root`, else the latest |
 | `schemas[]`, `additionalProfiles` of `validate()` | the call | none |
 | an extension url | data | none; looked up as written |

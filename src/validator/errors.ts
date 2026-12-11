@@ -68,6 +68,9 @@ export const FS = {
 
   // fs7xx — profiles / schema refs
   PROFILE_NOT_FOUND: 'fs701',
+  // `elementReferenceProfile` of a schema element leads nowhere: not `url#id`, the
+  // profile is not found, the profile has no such element.
+  ELEMENT_PROFILE_NOT_RESOLVED: 'fs703',
 
   // fs8xx — choice types (value[x])
   INVALID_CHOICE_TYPE: 'fs801',

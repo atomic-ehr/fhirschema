@@ -25,7 +25,9 @@ export type SchemaStep =
   /** Into the schema of the slice the item matched. */
   | { step: 'slice'; name: string }
   /** The element is defined elsewhere (`elementReference`). */
-  | { step: 'elementReference'; schema: string; path: string };
+  | { step: 'elementReference'; schema: string; path: string }
+  /** The element is held to an element of a profile as well (`elementReferenceProfile`). */
+  | { step: 'elementReferenceProfile'; schema: string; path: string };
 
 export type SchemaPath = SchemaStep[];
 
@@ -56,5 +58,7 @@ function formatStep(s: SchemaStep): string {
       return `slice ${s.name}`;
     case 'elementReference':
       return `ref ${tail(s.schema)} ${s.path}`;
+    case 'elementReferenceProfile':
+      return `held to ${tail(s.schema)} ${s.path}`;
   }
 }

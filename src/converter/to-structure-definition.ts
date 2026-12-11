@@ -1,5 +1,6 @@
 import { bindingToFhir } from './binding.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
+import { CONTENT_REFERENCE_PROFILE_EXT } from './element-transformer.js';
 import {
   FHIR_TYPE_EXTENSION,
   fhirTypeOfSystemValue,
@@ -13,6 +14,7 @@ import type {
   FHIRSchemaElement,
   StructureDefinition,
   StructureDefinitionElement,
+  StructureDefinitionExtension,
 } from './types.js';
 
 interface ReverseConversionOptions {
@@ -390,6 +392,7 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
     isModifierReason,
     isSummary,
     elementReference,
+    elementReferenceProfile,
     slicing,
   } = element;
 
@@ -412,6 +415,7 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
       isModifierReason ||
       isSummary !== undefined ||
       (elementReference && elementReference.length > 0) ||
+      elementReferenceProfile !== undefined ||
       slicing ||
       // mode `all`: a row may state nothing but its documentation
       element.definition !== undefined ||
@@ -442,6 +446,7 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   if (element.isModifierReason) return true;
   if (element.isSummary === true) return true;
   if (element.elementReference && element.elementReference.length > 0) return true;
+  if (element.elementReferenceProfile !== undefined) return true;
   if (allowShortSignal && element.short && element.short !== 'Value of extension') return true;
 
   // If there are any passthrough fields beyond housekeeping/type markers, keep variant.
@@ -563,6 +568,18 @@ function buildBaseElement(
     }
   }
 
+  // Mode `all` keeps the extensions of the row verbatim (`fhir.extension`, restored
+  // below): the extension is written here only when it is not among them.
+  if (typeof source.elementReferenceProfile === 'string') {
+    const kept = (source.fhir?.extension as StructureDefinitionExtension[] | undefined) ?? [];
+    if (!kept.some((e) => e.url === CONTENT_REFERENCE_PROFILE_EXT)) {
+      (element as { extension?: StructureDefinitionExtension[] }).extension = [
+        { url: CONTENT_REFERENCE_PROFILE_EXT, valueUri: source.elementReferenceProfile },
+        ...kept,
+      ];
+    }
+  }
+
   Object.assign(element, buildPatternFields(source.pattern));
   Object.assign(element, buildFixedFields(source.fixed));
 
@@ -609,6 +626,7 @@ function buildBaseElement(
     'isModifierReason',
     'isSummary',
     'elementReference',
+    'elementReferenceProfile',
     'slicing',
     'extensions',
     'required',

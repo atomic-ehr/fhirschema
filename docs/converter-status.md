@@ -1993,5 +1993,10 @@ A reference that is not `…#X.y` — no `#`, or more than one — is refused, a
 
 - **The reverse conversion** writes the local form `#Type.path` whatever the source
   said (docs/reverse-converter-corner-cases.md §6).
-- **`contentReferenceProfile`** — the extension that does carry the rules of a profile
-  inward — is not read (DESIGN.md §5.15).
+
+### The extension `contentReferenceProfile` (`CONVERTER_VERSION` 22)
+
+The extension that does carry the rules of a profile inward is read: its value becomes
+`elementReferenceProfile` on the element, as written (DESIGN.md §3.9, §5.15). None of
+the definitions of the 17 measured packages has it — no schema of them changes; the
+profiles of the `content-reference-profile` cases of fhir-test-cases do.
