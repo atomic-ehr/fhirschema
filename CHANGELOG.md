@@ -216,6 +216,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   in `notChecked`. DESIGN.md §9.5. The Java validator gives the same answers on
   fhir-test-cases `profile-parameters-complex` and four changes of it. In the official
   suite that case agrees now (1045 of 1489 runs); no other run changed.
+- `bun run official-suite`: a case the manifest marks `"use-test": false` is not run and
+  not compared — the Java suite skips such a case, so the outcome recorded for it is
+  nobody's answer (17 cases, 20 runs; 9 of them were compared before). At fhir-test-cases
+  `bde5d079`: 1480 runs compared, the verdict agrees in 1052 (71 %); before, 1059 of 1489.
+  A correction of the measure: the validator did not change.
 - `bun run official-suite`: the runner applies the profile of a case (it used to pass a
   url where a schema is expected, so no profile run ever applied its profile — the
   published numbers for those runs were too low), loads the packages a case ships as a

@@ -54,39 +54,46 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | | Runs |
 |---|---|
 | All | 1548 |
-| Not run | 49 |
-| No recorded Java outcome | 10 |
-| **Compared** | **1489** |
-| **Agree** | **1059 — 71 %** |
-| Match | 945 — 63 % |
-| Both clean | 794 |
-| Both with errors | 265 (the same number in 151) |
+| Not run | 67 |
+| No recorded Java outcome | 1 |
+| **Compared** | **1480** |
+| **Agree** | **1052 — 71 %** |
+| Match | 939 — 63 % |
+| Both clean | 788 |
+| Both with errors | 264 (the same number in 151) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 416 |
+| Java reports an error, we none | 414 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1299 | 912 | 376 | 11 |
-| against the profile of the case (`profile`) | 190 | 147 | 40 | 3 |
+| the resource against its type (`base`) | 1291 | 905 | 375 | 11 |
+| against the profile of the case (`profile`) | 189 | 147 | 39 | 3 |
+
+**Cases the suite itself does not use are not compared.** 17 cases of the manifest
+carry `"use-test": false`; the Java suite returns before validating such a case, so the
+outcome recorded for it is nobody's answer. Until FHIR-62 the runner compared with it:
+9 runs, of which 7 agreed and 2 counted as misses (`AuditEvent-slice23-second`, both
+runs). They are listed under "not run" now — the numbers above went down by that much,
+and the validator did not change.
 
 **Until this run the numbers for `profile` runs were wrong, and the runner was at
 fault**: it handed `validate()` the url of the profile where a schema is expected, so
 the profile was never applied — 184 of the 190 runs gave the findings of the `base`
-run. 96 of them agreed then; 146 do now.
+run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 676 |
-| R5 (5.0) | 483 | 339 |
+| R4 (4.0) | 934 | 670 |
+| R5 (5.0) | 482 | 338 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 427 | 335 |
-| general | 204 | 182 |
+| profile | 422 | 337 |
+| general | 203 | 181 |
 | tx | 136 | 87 |
-| questionnaire | 122 | 46 |
+| questionnaire | 119 | 43 |
 | tx-knowledge | 95 | 94 |
 | sd | 57 | 24 |
 | extensions | 54 | 34 |
@@ -169,10 +176,10 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | Why | Runs |
 |---|---|
 | the file is not JSON or XML we parse (JSON with comments, broken JSON or XML on purpose, CDA) | 25 |
+| the case is marked `"use-test": false`: the Java suite does not run it | 20 |
 | the profile of the case does not read as a StructureDefinition | 14 |
-| `.txt`, `.fml`, `.ndjson`, `.jwt` | 8 |
+| `.txt`, `.fml`, `.ndjson`, `.jwt` | 7 |
 | FHIR 1.4: no schemas of this version | 1 |
-| the file of the case is not in the suite | 1 |
 
 Packages some cases name that have no fixtures — those cases run without them:
 `hl7.fhir.uv.tools` (2 cases; named without a version), `hl7.fhir.uv.xver-r5.r4`

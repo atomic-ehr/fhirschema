@@ -47,6 +47,8 @@ type Manifest = {
   suites: Array<{ name: string; suites: Array<{ version: string; tests: ManifestTest[] }> }>;
 };
 
+const NOT_USED = 'the suite itself does not use this case (use-test: false)';
+
 export type RunResult = {
   suite: string;
   version: string;
@@ -250,6 +252,12 @@ async function runOne(
   if (java) {
     result.java = java.count;
     result.javaIssues = java.issues;
+  }
+  // The Java suite does not run such a case (ValidationTests: `use-test` false returns
+  // before anything is validated), so the outcome recorded for it is nobody's answer.
+  if (test['use-test'] === false) {
+    result.notRun = NOT_USED;
+    return result;
   }
   const coreFixture = CORE[version];
   if (!coreFixture || !packageFixturesAvailable(coreFixture)) {
