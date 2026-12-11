@@ -290,13 +290,17 @@ describe('validate: a profile of the type', () => {
     expect(r.valid).toBe(false);
   });
 
-  it('several profiles ("at least one of") are not applied, and the result says so', async () => {
+  // The whole behaviour: test/unit/type-profile-choice.test.ts.
+  it('several profiles mean "at least one of": the ones the value conforms to apply', async () => {
     const profiles = [SQ, 'http://test/Positive'];
-    const r = await check({ type: 'Quantity', profiles }, { comparator: '<' });
-    expect(r.issues).toEqual([]);
-    expect(r.notChecked).toEqual([
-      { rule: 'profile', key: SQ, count: 1 },
-      { rule: 'profile', key: 'http://test/Positive', count: 1 },
+    const fits = await check({ type: 'Quantity', profiles }, { value: 1, comparator: '<' });
+    expect(fits.issues).toEqual([]);
+    expect(fits.notChecked).toEqual([]);
+    const none = await check({ type: 'Quantity', profiles }, { comparator: '<' });
+    expect(none.issues).toEqual([
+      'fs704/error amount',
+      'fs207/error amount.comparator',
+      'fs301/error amount.value',
     ]);
   });
 });

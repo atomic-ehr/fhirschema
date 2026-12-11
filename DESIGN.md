@@ -801,14 +801,54 @@ walkObject(obj, overlays, path):
   `strict`. The node is validated by its type either way. A profile pinned to
   a version while another version is loaded is an **error** in both modes
   (§5.1).
-- Several profiles mean "at least one of them". That needs a trial validation
-  per candidate, which the walk does not do (§15): none is applied, and each is
-  listed in `result.notChecked` as `{ rule: 'profile', key }`.
+- Several profiles mean "at least one of them" — see below.
 - A profile of a **primitive** type is not applied either (a primitive value is
   checked in code, without a node set) and is listed the same way — unless it is
   the type's own definition, which adds nothing.
 - The rules a profile brings are addressed like any other: written in the
   profile's schema, so `skip` / `severity` select them by that schema.
+
+**Several profiles of the type: at least one.**
+`amount: { type: 'Quantity', profiles: ['…/SimpleQuantity', '…/Positive'] }` — the
+value has to conform to one of them at least. Which ones it conforms to is found by
+walking the value on the side: once with none of the candidates, once with each. A
+candidate **fits** when it brings no error of its own — no error that is not there
+without it (the same code, at the same place, of the same rule).
+
+| The value | Result |
+|---|---|
+| fits one | that profile is applied, like a single one; the other brings nothing, not even a warning |
+| fits several | all of them are applied |
+| fits none | `fs704` at the value — rule `profile`, addressed by the element that lists the profiles; `expected` is the list — followed by the errors each candidate brought |
+| has an error no candidate brings (a wrong date inside) | that error, once; it does not count against any candidate |
+| is one of a list | each value is judged by itself |
+
+- A candidate whose schema is **not found** is `fs701` as for a single profile (a
+  warning, an error with `strict`), for each value. The value may conform to it, so
+  `fs704` is not claimed; the candidates that are found and fit are still applied.
+- A candidate of **another resource type** than the resource in the slot is left aside.
+- The trials collect nothing into the result: deferred checks, `notChecked` and the
+  engine's "not evaluated" come from the real walk only, once.
+- A list inside a candidate (a profile that itself allows several profiles further
+  down) is decided inside the trial of that candidate.
+- **Settings.** `skip: [{ rule: 'profile' }]`, or the address of the element
+  (`{ rule: 'profile', schema, path }` — it has to name an element with several
+  profiles), turns the choice off: no trial is made, none is applied, each candidate is
+  listed in `result.notChecked` as `{ rule: 'profile', key }`. Skipping one candidate by
+  its canonical (`key`) leaves it untried, and `fs704` is not claimed. With `fs704`
+  lowered by `severity` it comes alone, without the findings of the candidates.
+- **Cost.** A value under N candidates is walked N + 2 times. In the 17 measured
+  packages one element has several profiles on a type (SDC
+  `Parameters.parameter:in.resource`).
+
+**Compared with the Java validator** (7.0.10, run on 13 resources: a datatype and a
+resource in a Bundle entry — fits one, both, none, two values, absent): the same
+verdict where both speak of the profiles. Java differs in four places: for a value that
+fits several it adds a warning "Found multiple matching profiles"; with an error no
+candidate brings it says "unable to find a match" as well and repeats that error for
+every candidate; a candidate that is not found is an error there, with "unable to find
+a match"; and a resource of another type in the slot is reported as a type that is not
+valid, where we say `fs704`. Tests: `test/unit/type-profile-choice.test.ts`.
 
 ### 5.4 "Tightest" semantics across overlays
 
@@ -1395,8 +1435,9 @@ the named element, a named slice, the base definition as the target, a rule of t
 itself): the same errors in all. The two runs that differ are not about this:
 `composition-empty-reason-with-entry` — an invariant of the type that the profile
 restates fails twice with us, once in Java, which evaluates one expression once for one
-value; `bundle-alternative-guides` — the entry may conform to one of two profiles, which
-is not applied (§5.3). Tests: `test/unit/element-reference-profile.test.ts`.
+value; `bundle-alternative-guides` — the entry conforms to neither of two profiles:
+Java reports that twice and the missing title once per profile, we report `fs704` and
+the title once (§5.3). Tests: `test/unit/element-reference-profile.test.ts`.
 
 **Not done.** Java also reports a broken value when the profile itself is validated as
 a StructureDefinition (7 `sd-*` runs of the suite). We validate a profile as any other
@@ -2272,6 +2313,7 @@ fs504.
 | fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it and the issue is an error in every mode |
 | fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
 | fs703 | element-profile-not-resolved | `elementReferenceProfile` of a schema element leads nowhere: not `url#id`, the profile is not found, the profile has no such element. On the first value of the row, once per validation for each row (§5.15) |
+| fs704 | no-profile-matched | The element allows several profiles of its type and the value conforms to none. At the value; `expected` lists the profiles; followed by what each of them found (§5.3). In an OperationOutcome: `structure` |
 
 ### fs8xx — Choice types
 
@@ -2434,11 +2476,6 @@ priority order:
   gap instead of a false `fs902`. Recognising the `resolve()` ones needs the
   target of the reference; the binding ones need the terminology engine asked
   while slices are matched.
-- **"At least one of several profiles" of a type is not checked** (§5.3). The
-  operation it needs — "does this node conform to profile X", validating into a
-  separate issue list — exists for resource slices (`conformsTo`, §10.1) and is
-  not used here yet. In 17 packages one element has several profiles on a type
-  (SDC `Parameters.parameter:in.resource`).
 - **A profile of a primitive type is not applied** (§5.3).
 - **Permissive JSON shape (Java parity).** The HL7 Java reference
   validator is permissive by default on certain JSON-shape questions

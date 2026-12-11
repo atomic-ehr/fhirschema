@@ -162,6 +162,18 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- An element that allows **several profiles of its type** (`profiles` with more than one
+  entry) is checked: the value has to conform to at least one. The profiles it conforms
+  to are applied like a single one; a value that conforms to none is the new `fs704`, an
+  error at the value (rule `profile`, addressed by the element that lists them,
+  `expected` — the list), followed by the errors each profile brought. An error no
+  profile brings (a wrong date inside) is reported once and counts against none. A
+  profile that is not found is `fs701` as before, and `fs704` is then not claimed.
+  Before, none of the profiles was applied and each was listed in `result.notChecked`;
+  that still happens when the rule is skipped — `{ rule: 'profile' }`, or by the address
+  of the element, `{ rule: 'profile', schema, path }`, which the rule `profile` now
+  takes. Compared with the Java validator 7.0.10 on 13 resources: the same verdict where
+  both speak of the profiles; four differences are listed in DESIGN.md §5.3.
 - A profile can hold a nested element to an element of a profile — its own or another
   one — with the extension `contentReferenceProfile`: a title required of
   `Composition.section` and of every section inside it. The schema keeps the value as
@@ -359,9 +371,9 @@ Version 11 and the validator change that came with it remove the last of this ki
 - `ctx.settings.metaProfiles: false` — do not apply `meta.profile`.
 - A profile of an element's type (`profiles` in the schema) is applied: its schema joins
   the set at that node. Not resolved: `fs701`, a warning (an error with `strict`), and
-  the node is still validated by its type. Several profiles on one type ("at least one
-  of") and a profile of a primitive type are not applied; each is listed in
-  `result.notChecked` as `{ rule: 'profile', key }`.
+  the node is still validated by its type. A profile of a primitive type is not applied and is listed in
+  `result.notChecked` as `{ rule: 'profile', key }`. (Several profiles on one type: see
+  the first entry of this list.)
 - `issue.schemaPaths` has a new step, `typeProfile`, printed `profile SimpleQuantity`.
 - A slot that holds a resource, sliced by `type`, is recognised by the resource type of
   the item (`Bundle.entry` sliced by `resource`).

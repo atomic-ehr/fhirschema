@@ -189,7 +189,7 @@ Every issue code belongs to exactly one type.
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
-| `profile` | fs701, fs703 | profile, base, type or profile of a type not found (fs701); an `elementReferenceProfile` that leads nowhere (fs703). Skipping the key of an `elementReferenceProfile` also keeps the rules it names from being applied | key (canonical, as written: `…/p\|1.0.0` keeps its version; for `elementReferenceProfile` the whole value, `…/p#Type.element`) |
+| `profile` | fs701, fs703, fs704 | profile, base, type or profile of a type not found (fs701); an `elementReferenceProfile` that leads nowhere (fs703); a value that conforms to none of the several profiles its element allows (fs704 — addressed by schema and path, the element that lists them; skipping it turns the choice off, see DESIGN.md §5.3). Skipping the key of an `elementReferenceProfile` also keeps the rules it names from being applied | key (canonical, as written: `…/p\|1.0.0` keeps its version; for `elementReferenceProfile` the whole value, `…/p#Type.element`) |
 | `choice` | fs801, fs802 | `value[x]` variants; the types of a resource slot | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
@@ -340,10 +340,10 @@ published. Absent when there were none.
 - The count means "times the rule was passed over" for the rules whose work is
   skipped, and "issues not reported" for the cheap ones (last row of the table
   in [`skip`](#skip)).
-- Two entries are there without any configuration: `{ rule: 'profile', key }`
-  for a profile of a type the validator does not apply — one of several profiles
-  on a type ("at least one of"), or a profile of a primitive type. See
-  DESIGN.md §5.3. The same entry, with the whole value as the key, stands for an
+- One entry is there without any configuration: `{ rule: 'profile', key }`
+  for a profile of a primitive type, which the validator does not apply. See
+  DESIGN.md §5.3. The candidates of an element with several profiles on its type
+  are listed the same way when the choice between them is skipped. The same entry, with the whole value as the key, stands for an
   `elementReferenceProfile` that names the root of a profile or goes through a
   choice: it is not followed (DESIGN.md §5.15).
 - `{ rule: 'required', schema, path }` without any `skip`: the profile requires a

@@ -1357,6 +1357,9 @@ async function walkObject(
   data: unknown,
   path: (string | number)[],
   atRoot: boolean,
+  // Which of several profiles of the type to apply, when that is already decided: the
+  // trial walks of `chooseTypeProfiles`.
+  decided?: ProfileChoice,
 ): Promise<void> {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) {
     // A non-object always fails here — including at root. (Previously root
@@ -1384,7 +1387,8 @@ async function walkObject(
 
   // Expand schemaSet through `type` references: e.g. element typed `HumanName`
   // pulls in HumanName's elements as additional schemaSet at this scope.
-  let expanded = expandTypeSchemas(ctx, schemaSet, path);
+  const choice = decided ?? (await chooseTypeProfiles(ctx, schemaSet, obj, path, atRoot));
+  let expanded = expandTypeSchemas(ctx, schemaSet, path, choice);
 
   // Corner-case dispatch by current data type (e.g. Extension URL deref).
   for (const t of dataTypesOf(expanded)) {
@@ -2375,6 +2379,7 @@ function expandTypeSchemas(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   path: (string | number)[],
+  choice?: ProfileChoice,
 ): SchemaNode[] {
   const out: SchemaNode[] = [...schemaSet];
   for (const o of schemaSet) {
@@ -2400,13 +2405,10 @@ function expandTypeSchemas(
     const step: SchemaStep = { step: 'type', schema: sch.url ?? type };
     collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
   }
-  addTypeProfiles(ctx, schemaSet, out, path);
+  addTypeProfiles(ctx, schemaSet, out, path, choice);
   return out;
 }
 
-// A primitive value is validated in code, without a node set, so a profile of a primitive
-// type is not applied. The result says so — unless the "profile" is the type's own
-// definition (logical models write `code` with profile `…/StructureDefinition/code`).
 // ─── children only a profile names ───────────────────────────────────────────
 
 // A profile constrains the elements its type has; it cannot add one. A row that names a
@@ -2480,6 +2482,158 @@ function withoutUndefinedChildren(ctx: Ctx, schemaSet: SchemaNode[]): SchemaNode
   return out ?? schemaSet;
 }
 
+// ─── one of several profiles of a type ───────────────────────────────────────
+
+// An element may allow several profiles of its type (`profiles` with more than one
+// entry, from several `ElementDefinition.type.profile`): the value has to conform to at
+// least one of them. Which ones it conforms to is found by walking the value on the
+// side — once without any of them, once with each — and comparing: a candidate the
+// value conforms to brings no error of its own. Those candidates are then applied in
+// the walk like a single profile. When there is none, that is fs704 at the value,
+// followed by what each candidate found. DESIGN.md §5.3.
+//
+// By the definition of the element that lists the profiles → the schemas to apply.
+type ProfileChoice = Map<object, FHIRSchema[]>;
+
+// What makes two findings the same one: the place, the rule and the code. The code is
+// there to err on the side of counting a finding as the candidate's own.
+const issueKey = (issue: ValidationIssue): string =>
+  [
+    issue.code,
+    issue.path.join('\u0001'),
+    issue.rule?.rule ?? '',
+    issue.rule?.schema ?? '',
+    issue.rule?.path ?? '',
+    issue.rule?.key ?? '',
+  ].join('\u0000');
+
+async function trialErrors(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  obj: Record<string, unknown>,
+  path: (string | number)[],
+  atRoot: boolean,
+  decided: ProfileChoice,
+): Promise<ValidationIssue[]> {
+  const trial: Ctx = {
+    ...ctx,
+    issues: [],
+    deferred: [],
+    notChecked: new Map(),
+    replaced: new Map(),
+    notEvaluated: new Set(),
+    targetsNotResolved: new Set(),
+    elementProfilesNotResolved: new Set(),
+    own: { refs: new Set() },
+  };
+  await walkObject(trial, schemaSet, obj, path, atRoot, decided);
+  // What the trial deferred (bindings, targets elsewhere) is not part of the verdict:
+  // the walk asks no engine, and the choice has to be made now.
+  return trial.issues.filter((issue) => (issue.severity ?? 'error') === 'error');
+}
+
+async function chooseTypeProfiles(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  obj: Record<string, unknown>,
+  path: (string | number)[],
+  atRoot: boolean,
+): Promise<ProfileChoice | undefined> {
+  const lists = schemaSet.filter((o) => o.el.profiles !== undefined && o.el.profiles.length > 1);
+  if (lists.length === 0) return undefined;
+
+  const choice: ProfileChoice = new Map();
+  // A list without an entry is not applied: the walk with no candidate at all.
+  const none: ProfileChoice = new Map();
+  let without: Set<string> | undefined;
+
+  for (const o of lists) {
+    const rule = addressOf('profile', o);
+    // Skipped: no candidate is applied, and addTypeProfiles lists them as not checked.
+    if (isSkipped(ctx.config, rule)) continue;
+
+    const canonicals = o.el.profiles as string[];
+    const candidates: FHIRSchema[] = [];
+    let unresolved = false;
+    for (const canonical of canonicals) {
+      const missing: RuleAddress = { rule: 'profile', key: canonical };
+      // A candidate skipped by its canonical is not tried: the value may conform to it.
+      if (ruleOff(ctx, missing)) {
+        unresolved = true;
+        continue;
+      }
+      const sch = ctx.resolve(canonical, o.owner);
+      if (sch) {
+        candidates.push(sch);
+        continue;
+      }
+      // Like a single profile that is not found: a missing part of the schemas.
+      unresolved = true;
+      ruleNodes.set(missing, [o]);
+      const what = notFound(ctx, canonical, o.owner);
+      addIssue(ctx, {
+        code: FS.PROFILE_NOT_FOUND,
+        severity: ctx.opts.strict === true || what.got !== undefined ? 'error' : 'warning',
+        path,
+        schema: o.source,
+        rule: missing,
+        ...what,
+      });
+    }
+
+    if (candidates.length > 0 && without === undefined) {
+      without = new Set((await trialErrors(ctx, schemaSet, obj, path, atRoot, none)).map(issueKey));
+    }
+    const conforming: FHIRSchema[] = [];
+    // By issueKey: one rule broken at one place is one finding, whichever candidates
+    // led to it — it is kept once, with the schema paths of each.
+    const found = new Map<string, ValidationIssue>();
+    for (const sch of candidates) {
+      // A profile of another resource type says nothing about this resource.
+      if (typeof obj.resourceType === 'string' && sch.type !== obj.resourceType) continue;
+      const decided: ProfileChoice = new Map(none);
+      decided.set(o.def, [sch]);
+      const own = (await trialErrors(ctx, schemaSet, obj, path, atRoot, decided)).filter(
+        (issue) => !without?.has(issueKey(issue)),
+      );
+      if (own.length === 0) {
+        conforming.push(sch);
+        continue;
+      }
+      for (const issue of own) {
+        const key = issueKey(issue);
+        const known = found.get(key);
+        if (!known) {
+          found.set(key, issue);
+          continue;
+        }
+        // The routes of two candidates never coincide: each goes through its own profile.
+        known.schemaPaths = [...(known.schemaPaths ?? []), ...(issue.schemaPaths ?? [])];
+      }
+    }
+    choice.set(o.def, conforming);
+    // It may conform to the one whose schema is not found.
+    if (conforming.length > 0 || unresolved) continue;
+
+    const before = ctx.issues.length;
+    addIssue(ctx, {
+      code: FS.NO_PROFILE_MATCHED,
+      path,
+      schema: o.source,
+      rule,
+      expected: canonicals,
+    });
+    // Why: what each candidate found, once. Pushed directly — skip and severity were
+    // applied in the trial. Left out when fs704 itself is not an error any more.
+    const reported = ctx.issues[before];
+    if (reported && (reported.severity ?? 'error') === 'error') ctx.issues.push(...found.values());
+  }
+  return choice;
+}
+
+// A primitive value is validated in code, without a node set, so a profile of a primitive
+// type is not applied. The result says so — unless the "profile" is the type's own
+// definition (logical models write `code` with profile `…/StructureDefinition/code`).
 function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: string): void {
   for (const o of schemaSet) {
     for (const canonical of o.el.profiles ?? []) {
@@ -2498,14 +2652,24 @@ function addTypeProfiles(
   schemaSet: SchemaNode[],
   out: SchemaNode[],
   path: (string | number)[],
+  choice?: ProfileChoice,
 ): void {
   for (const o of schemaSet) {
     const profiles = o.el.profiles;
     if (!profiles || profiles.length === 0) continue;
     if (profiles.length > 1) {
-      // Several profiles mean "at least one of them": that takes a trial validation per
-      // candidate, which the walk does not do. None is applied, and the result says so.
-      for (const canonical of profiles) noteNotChecked(ctx, { rule: 'profile', key: canonical });
+      // Several profiles mean "at least one of them" (`chooseTypeProfiles`): the ones
+      // the value conforms to are applied. Where no choice was made — the rule is
+      // skipped — none is, and the result says so.
+      const taken = choice?.get(o.def);
+      if (!taken) {
+        for (const canonical of profiles) noteNotChecked(ctx, { rule: 'profile', key: canonical });
+        continue;
+      }
+      for (const sch of taken) {
+        const step: SchemaStep = { step: 'typeProfile', schema: sch.url ?? '' };
+        collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
+      }
       continue;
     }
     const canonical = profiles[0];

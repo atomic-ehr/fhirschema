@@ -1216,7 +1216,7 @@ in the six packages, 60 of them `Quantity` with `SimpleQuantity`) was dropped by
 | `translate()` | writes `profiles`; on a `value[x]` row each profile goes to the variant of its own type; a Reference keeps both `profiles` and `refers` |
 | `toStructureDefinition()` | writes it back to `type[].profile` |
 | `mergeFHIRSchema` | `profiles` follows `type`: a layer that restates the type without profiles drops the inherited ones. `us-core-medicationdispense` re-types `MedicationDispense.quantity` as a plain `Quantity`, and its shipped snapshot has no `SimpleQuantity` (the one such row in the six packages) |
-| validator | the profile's schema joins the set at that node; a missing profile is `fs701` as a warning (error with `strict`) and the node is still validated by its type; several profiles on one type, and a profile of a primitive type, are not applied and are listed in `result.notChecked` |
+| validator | the profile's schema joins the set at that node; a missing profile is `fs701` as a warning (error with `strict`) and the node is still validated by its type; of several profiles on one type the ones the value conforms to are applied, and a value that conforms to none is `fs704` (DESIGN.md §5.3); a profile of a primitive type is not applied and is listed in `result.notChecked` |
 
 Measured, before (`871ef78`) -> after:
 
@@ -1250,10 +1250,11 @@ Checked by mutation: undoing each of the changes fails a test.
 
 Not done:
 
-- **"At least one of several profiles"** is not checked: it needs an operation "does this
-  node conform to profile X" with its own issue list. In the 17 packages of
-  `.cache/ig-packages` one element out of 355 typed with a profile has several (SDC 3.0.0,
-  `Parameters.parameter:in.resource`).
+- ~~"At least one of several profiles" is not checked~~ — done later: the value is
+  walked on the side with each candidate, the ones it conforms to are applied, none is
+  `fs704` (DESIGN.md §5.3, `test/unit/type-profile-choice.test.ts`). In the 17 packages
+  of `.cache/ig-packages` one element out of 355 typed with a profile has several (SDC
+  3.0.0, `Parameters.parameter:in.resource`).
 - **A profile of a primitive type** is not applied (a primitive value is checked in code).
   In the fixtures the 20 such elements all name the type's own definition (a German
   logical model writes `code` with profile `…/StructureDefinition/code`), which adds

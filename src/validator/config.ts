@@ -373,6 +373,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.INVARIANT_NOT_EVALUATED]: 'constraint',
   [FS.PROFILE_NOT_FOUND]: 'profile',
   [FS.ELEMENT_PROFILE_NOT_RESOLVED]: 'profile',
+  [FS.NO_PROFILE_MATCHED]: 'profile',
   [FS.INVALID_CHOICE_TYPE]: 'choice',
   [FS.MULTIPLE_CHOICE_VALUES]: 'choice',
   [FS.SLICE_NOT_MATCHED]: 'slicing',
@@ -448,7 +449,8 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   'system-value': ['schema', 'path'],
   binding: ['schema', 'path'],
   constraint: ['schema', 'path', 'key'],
-  profile: ['key'],
+  // fs704 is written on the element that lists the profiles; the rest names a canonical.
+  profile: ['schema', 'path', 'key'],
   choice: ['schema', 'path'],
   slicing: ['schema', 'path', 'key'],
   reference: ['schema', 'path'],
@@ -793,6 +795,7 @@ type Node = {
   required?: string[];
   excluded?: string[];
   choices?: string[];
+  profiles?: string[];
   refers?: unknown[];
   binding?: { valueSet?: string; strength?: string };
   constraint?: Record<string, unknown>;
@@ -831,6 +834,9 @@ function hasRule(rule: RuleType, node: Node, key: string | undefined): boolean |
       return Array.isArray(node.refers) && node.refers.length > 0;
     case 'choice':
       return Array.isArray(node.choices);
+    case 'profile':
+      // With a schema the address is the element that allows several profiles (fs704).
+      return Array.isArray(node.profiles) && node.profiles.length > 1;
     default:
       return undefined;
   }
