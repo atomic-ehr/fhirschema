@@ -57,25 +57,35 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **1001 — 67 %** |
-| Match | 897 — 60 % |
-| Both clean | 792 |
-| Both with errors | 209 (the same number in 105) |
-| We report an error, Java none | 16 |
-| Java reports an error, we none | 472 |
+| **Agree** | **1044 — 70 %** |
+| Match | 931 — 63 % |
+| Both clean | 793 |
+| Both with errors | 251 (the same number in 138) |
+| We report an error, Java none | 15 |
+| Java reports an error, we none | 430 |
+
+| Run | Compared | Agree | We miss | Only we report |
+|---|---|---|---|---|
+| the resource against its type (`base`) | 1299 | 911 | 377 | 11 |
+| against the profile of the case (`profile`) | 190 | 133 | 53 | 4 |
+
+**Until this run the numbers for `profile` runs were wrong, and the runner was at
+fault**: it handed `validate()` the url of the profile where a schema is expected, so
+the profile was never applied — 184 of the 190 runs gave the findings of the `base`
+run. 96 of them agreed then; 133 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 637 |
-| R5 (5.0) | 483 | 321 |
-| STU3 (3.0) | 55 | 35 |
+| R4 (4.0) | 942 | 669 |
+| R5 (5.0) | 483 | 331 |
+| STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 427 | 293 |
-| general | 204 | 178 |
-| tx | 136 | 86 |
+| profile | 427 | 325 |
+| general | 204 | 182 |
+| tx | 136 | 87 |
 | questionnaire | 122 | 46 |
 | tx-knowledge | 95 | 94 |
 | sd | 57 | 24 |
@@ -90,7 +100,7 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | cdshooks | 20 | 0 |
 | xver | 17 | 13 |
 | invariants | 15 | 11 |
-| package-versioning | 12 | 6 |
+| package-versioning | 12 | 12 |
 | api | 11 | 5 |
 | security, shc | 7 each | 4, 3 |
 | logical, tx-advanced | 5 each | 2, 2 |
@@ -116,16 +126,17 @@ The 20 of STU3: terminology and displays 10, extensions (a version in the url, t
 context, an unknown extension as an error) 4, slices of a profile 2, definitions 2,
 Questionnaire and a document Bundle 1 each. R4B: 1.
 
-**The 16 errors only we report** — none in STU3 or R4B:
+**The 15 errors only we report** — none in STU3 or R4B:
 
 | Runs | Why | Whose |
 |---|---|---|
-| 6 `package-versioning-*` (`fs701`) | the local test packages `hl7.fhir.test.versions` are not loaded | the runner |
-| `viewdefinition-profile-definition-derived` (`fs201`) | no fixtures for `hl7.fhir.uv.sql-on-fhir` | the runner |
-| `fhirpath-good`, `matchetype-pattern-1`, `contained-resource-bad-id-ignore` | the case runs with a setting the runner ignores (a fetcher for `resolve()`, `matchetype`, `validateContains: IGNORE`) | the runner |
-| `narrative-binary`, `narrative-binary-bad` (`fs104`) | `data` is `MEKH....SD/Z`. Java counts letters, digits and `/ = +`, passes over anything else and asks only for a multiple of four: dots, `=` in the middle, `T===` are valid there. We hold to RFC 4648 | on purpose |
+| `fhirpath-good`, `matchetype-pattern-1`, `contained-resource-bad-id-ignore`, `type-ref-unchecked` | the case runs with a setting the runner does not have: a fetcher for `resolve()`, `matchetype`, `validateContains: IGNORE`; and Java checks the type in the text of a relative reference only with `assumeValidRestReferences`, we always do (`fs1001`) | the runner / a setting |
+| `narrative-binary`, `narrative-binary-bad` (`fs104`) | `data` is `MEKH....SD/Z`. Java counts letters, digits and `/ = +`, passes over anything else and asks only for a multiple of four. We hold base64 to RFC 4648 | on purpose |
 | `ext-target-version-specific-media-r5` (`fs1006`) | a target profile that does not exist in this FHIR version: an error by decision | on purpose |
-| `custom-resource` (`fs201`) | the definition of the new resource type comes as a snapshot only, with no differential — the one such definition of the 277 in the suite. The converter reads the differential, never the snapshot | a limit |
+| `custom-resource` (`fs201`) | the definition of the new resource type comes as a snapshot only, with no differential — the one such definition of the 277 in the suite. The converter reads the differential | a limit |
+| `multi-profile-same-resource` (`fs1006`) | the target profiles of the reference are `#pract1` / `#pract2` — profiles contained in the profile itself. Such a target is not found | a limit |
+| `viewdefinition-profile-definition` (base), `-derived` (base and profile) (`fs201`) | a resource of an additional type (package sql-on-fhir, built on R6) names its definition in a property `resourceDefinition`; we do not know that property | a limit |
+| `profile-parameters-complex` (`fs301`) | a profile narrows `Parameters.parameter.part.resource` to three resource types; the converter reads several types as a choice, and the required `resource` is then reported missing | ours — open |
 | `v2-structure` (`Structure-profile-2`) | the FHIRPath engine evaluates the argument of a function from the focus of the function, not from `$this`: `path.substring(path.indexOf('.')+1)` is empty | the engine |
 | `bundle-resolve-deep` | an invariant of a Bundle profile that resolves `#id` written in an entry (DESIGN.md §5.13) | the engine, fixed in its next release |
 
@@ -142,6 +153,9 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | a required binding with no value but a cross-version extension is a warning | `xver-valueset-4_5` agrees now |
 | the test XML reader takes the prefix off a prefixed XHTML narrative (`<n:div>`) | `list-xhtml-correct2` agrees now |
 | the engine reads `extension` on a complex value | `primitive-good` lost 16 false `inv-1` errors — and with them an agreement that was a coincidence: Java reports 3 errors there, we none |
+| **the runner applies the profile of the case** (it passed a url where a schema is expected) | 37 more `profile` runs agree; 4 became errors only we report (see the table above) |
+| the runner loads the packages a case ships as a file, their dependencies by `package-map`, and answers bindings from the ValueSets of the case | all 12 `package-versioning` runs agree, in the number of errors too (6 of them were a false `fs701`, 6 a coincidence) |
+| fixtures for cqm, crmi, davinci-pas, mcode 1.0.0, US Core 4.0.0, dental-data-exchange, sql-on-fhir | the cases that name them run against them |
 
 ## What is not run
 
@@ -154,18 +168,41 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | the file of the case is not in the suite | 1 |
 
 Packages some cases name that have no fixtures — those cases run without them:
-`hl7.fhir.uv.cqm` and `crmi` 1.0.0 (17 cases), `sql-on-fhir` 3.0.0-ballot (9),
-`davinci-pas` 2.1.0 (8), `hl7.fhir.test.versions` (12), `mcode` 1.0.0 (3),
-`hl7.fhir.uv.tools`, `swiss.mednet.fhir`, `us.core` 4.0.0 (2 each).
+`hl7.fhir.uv.tools` (2 cases; named without a version), `hl7.fhir.uv.xver-r5.r4`
+0.1.0 (2), `us.nlm.vsac` 0.7.0 (1). Dependencies of the packages that are loaded are
+mostly not: the extensions and terminology packages (`hl7.fhir.uv.extensions.r4`,
+`hl7.terminology.r4`), `hl7.fhir.uv.cql`, and the US Core releases davinci-pas builds
+on. A run lists them in `missingDependencies`.
 
-## What the runner does not do yet
+## What the runner does, and does not do yet
 
-- **Case settings are ignored**: `fetcher`, `validateReference`,
-  `assumeValidRestReferences`, `allowed-extension-domain`, `matchetype`, `logical`,
-  `no-tx` and the rest. A case that depends on one is run with our defaults.
-- **No terminology server.** Every case whose error is a terminology one is a miss.
-  The validator defers those checks ([deferred-checks.md](deferred-checks.md));
-  the runner gives it no engine to answer them.
+It does:
+
+- load the packages of a case — from fixtures, or from the `.tgz` the case ships in
+  the suite, with the dependencies its `package.json` names (found through the
+  `package-map` of the case, or among the fixtures);
+- apply the profile of the case in the `profile` run;
+- answer the deferred bindings from the ValueSets and CodeSystems of the case itself —
+  its `supporting` files and its shipped packages — and from nothing else
+  (`test/support/local-terminology.ts`: a value set that is whole code systems or lists
+  of codes; anything else stays unanswered);
+- read a `supporting5` file with the R5 schemas;
+- leave out a finding whose invariant key the case names in `suppress`.
+
+It does not:
+
+| Setting of a case | Cases | What Java does with it |
+|---|---|---|
+| `fetcher` | 80 | fetches what a reference points at — from the network, or from a file of the suite |
+| `matchetype` | 39 | reads the resource as a pattern with wildcards |
+| `logical` | 27 | a third run, with its own packages and its own expected outcome |
+| `validateReference` | 26 | follows a reference and checks that the target exists, has the right type, or is valid |
+| `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
+| `validateContains` | 2 | checks contained resources, or ignores them |
+
+- **No terminology server.** A binding to a value set that is not among the files of
+  the case stays deferred ([deferred-checks.md](deferred-checks.md)), and the case is a
+  miss.
 - **Our expected outcome is always Java's.** The suite also records Firely's.
 
 ## The other suite: `test/cases/validator`

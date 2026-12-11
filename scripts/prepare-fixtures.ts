@@ -110,6 +110,21 @@ const PACKAGES: Pkg[] = [
     url: 'https://packages.simplifier.net/colonoscopyreport.no/0.7.4' },
   { id: 'mimic', version: '0.1.2',
     localTgz: '../fhir-test-cases/validator/mimic/mimic-0.1.2.tgz' },
+  // Packages the cases of the official validator suite name (docs/official-test-suite.md).
+  { id: 'hl7.fhir.uv.crmi', version: '1.0.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.uv.crmi/1.0.0' },
+  { id: 'hl7.fhir.uv.cqm', version: '1.0.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.uv.cqm/1.0.0' },
+  { id: 'hl7.fhir.us.davinci-pas', version: '2.1.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.us.davinci-pas/2.1.0' },
+  { id: 'hl7.fhir.us.mcode', version: '1.0.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.us.mcode/1.0.0' },
+  { id: 'hl7.fhir.us.core', version: '4.0.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.us.core/4.0.0' },
+  { id: 'hl7.fhir.us.dental-data-exchange', version: '1.0.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.us.dental-data-exchange/1.0.0' },
+  { id: 'hl7.fhir.uv.sql-on-fhir', version: '3.0.0-ballot',
+    url: 'https://packages2.fhir.org/packages/hl7.fhir.uv.sql-on-fhir/3.0.0-ballot' },
 ];
 
 /**

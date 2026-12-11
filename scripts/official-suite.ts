@@ -11,11 +11,22 @@
 // expected outcome of the Java validator. A run AGREES when both sides say "no errors" or
 // both say "errors"; it MATCHES when the number of errors is the same too.
 
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
-import { translate, type ValidateContext, validate } from '../src/index';
+import { resolveDeferred, translate, type ValidateContext, validate } from '../src/index';
 import { fhirXmlToJson } from '../test/support/fhir-xml';
+import { localTerminology } from '../test/support/local-terminology';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test/test-helpers';
 
 type Json = Record<string, unknown>;
@@ -50,6 +61,8 @@ export type RunResult = {
   javaIssues?: string[];
   /** Packages the entry names that we have no fixtures for. */
   missingPackages?: string[];
+  /** Packages a loaded package depends on that we have no fixtures for. */
+  missingDependencies?: string[];
   ms?: number;
 };
 
@@ -116,6 +129,72 @@ function fixtureFor(pkg: string): string | undefined {
     }
   }
   return undefined;
+}
+
+const FIXTURES = join(import.meta.dir, '..', 'test', 'fixtures');
+// The core package is the bottom layer of every run already.
+const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.core$/;
+
+const dependenciesOf = (packageJson: Json | undefined): string[] =>
+  Object.entries((packageJson?.dependencies as Record<string, string> | undefined) ?? {})
+    .filter(([name]) => !CORE_PACKAGE.test(name))
+    .map(([name, version]) => `${name}#${version}`);
+
+function fixtureDependencies(fixture: string): string[] {
+  const path = join(FIXTURES, fixture, 'package.json');
+  return existsSync(path) ? dependenciesOf(JSON.parse(readFileSync(path, 'utf8')) as Json) : [];
+}
+
+// A package the suite ships as a file (`packages/hl7.fhir.test.verA#1.0.0.tgz`): its
+// StructureDefinitions as schemas, its ValueSets and CodeSystems for the terminology of
+// the case, and what its package.json says it depends on.
+type ShippedPackage = {
+  schemas: Map<string, FHIRSchema>;
+  terminology: Json[];
+  dependencies: string[];
+};
+let unpackedAt: string | undefined;
+const shipped = new Map<string, ShippedPackage | undefined>();
+function shippedPackage(file: string): ShippedPackage | undefined {
+  if (shipped.has(file)) return shipped.get(file);
+  shipped.set(file, undefined);
+  const tgz = join(DIR, file);
+  if (!existsSync(tgz)) return undefined;
+  unpackedAt ??= mkdtempSync(join(tmpdir(), 'official-suite-'));
+  const dir = join(unpackedAt, String(shipped.size));
+  mkdirSync(dir, { recursive: true });
+  if (Bun.spawnSync(['tar', 'xzf', tgz, '-C', dir]).exitCode !== 0) return undefined;
+  const root = join(dir, 'package');
+  if (!existsSync(root)) return undefined;
+  const schemas: FHIRSchema[] = [];
+  const terminology: Json[] = [];
+  let packageJson: Json | undefined;
+  for (const name of readdirSync(root).sort()) {
+    if (!name.endsWith('.json')) continue;
+    let resource: Json;
+    try {
+      resource = JSON.parse(readFileSync(join(root, name), 'utf8')) as Json;
+    } catch {
+      continue;
+    }
+    if (name === 'package.json') packageJson = resource;
+    else if (resource.resourceType === 'ValueSet' || resource.resourceType === 'CodeSystem') {
+      terminology.push(resource);
+    } else if (resource.resourceType === 'StructureDefinition') {
+      try {
+        schemas.push(translate(resource as unknown as StructureDefinition));
+      } catch {
+        // a definition the converter refuses is not part of the layer
+      }
+    }
+  }
+  const found = {
+    schemas: indexSchemas(schemas),
+    terminology,
+    dependencies: dependenciesOf(packageJson),
+  };
+  shipped.set(file, found);
+  return found;
 }
 
 function readResource(file: string, core: Map<string, FHIRSchema>): Json | string {
@@ -188,19 +267,50 @@ async function runOne(
     return result;
   }
 
+  // The packages of the case, each after what it depends on: a later layer wins. A
+  // package named as a file — or one `package-map` points to a file for — is read from
+  // the suite; any other is a fixture, if we have it.
   const layers: Map<string, FHIRSchema>[] = [];
+  const packageTerminology: Json[] = [];
   const missing: string[] = [];
-  for (const pkg of [...(test.packages ?? []), ...((run === 'profile' && test.profile?.packages) || [])]) {
+  const missingDependencies: string[] = [];
+  const files = (test['package-map'] ?? {}) as Record<string, string>;
+  const added = new Set<string>();
+  const add = (pkg: string, asDependency: boolean): void => {
+    if (added.has(pkg)) return;
+    added.add(pkg);
+    const file = pkg.endsWith('.tgz') ? pkg : files[pkg];
+    const fromSuite = file === undefined ? undefined : shippedPackage(file);
+    if (fromSuite) {
+      for (const dependency of fromSuite.dependencies) add(dependency, true);
+      layers.push(fromSuite.schemas);
+      packageTerminology.unshift(...fromSuite.terminology);
+      return;
+    }
     const fixture = fixtureFor(pkg);
-    if (fixture) layers.push(packageMap(fixture));
-    else missing.push(pkg);
+    if (!fixture) {
+      (asDependency ? missingDependencies : missing).push(pkg);
+      return;
+    }
+    for (const dependency of fixtureDependencies(fixture)) add(dependency, true);
+    layers.push(packageMap(fixture));
+  };
+  for (const pkg of [...(test.packages ?? []), ...((run === 'profile' && test.profile?.packages) || [])]) {
+    add(pkg, false);
   }
   if (missing.length > 0) result.missingPackages = missing;
+  if (missingDependencies.length > 0) result.missingDependencies = missingDependencies;
 
   const local: FHIRSchema[] = [];
-  const load = (file: string): FHIRSchema | undefined => {
-    const resource = readResource(file, core);
-    if (typeof resource === 'string' || resource.resourceType !== 'StructureDefinition') return undefined;
+  // The value sets and code systems the case brings: the only terminology there is.
+  const ownTerminology: Json[] = [];
+  const load = (file: string, readWith = core): FHIRSchema | undefined => {
+    const resource = readResource(file, readWith);
+    if (typeof resource === 'string') return undefined;
+    if (resource.resourceType === 'ValueSet' || resource.resourceType === 'CodeSystem') {
+      ownTerminology.push(resource);
+    }
+    if (resource.resourceType !== 'StructureDefinition') return undefined;
     try {
       const schema = translate(resource as unknown as StructureDefinition);
       local.push(schema);
@@ -210,11 +320,16 @@ async function runOne(
     }
   };
   for (const file of [...(test.supporting ?? []), ...(test.profiles ?? [])]) load(file);
-  let profileUrl: string | undefined;
+  // `supporting5`: definitions written in R5 whatever the version of the case.
+  const r5 = CORE['5.0'];
+  if (r5 && packageFixturesAvailable(r5)) {
+    for (const file of (test.supporting5 as string[] | undefined) ?? []) load(file, packageMap(r5));
+  }
+  let profile: FHIRSchema | undefined;
   if (run === 'profile' && test.profile) {
     for (const file of test.profile.supporting ?? []) load(file);
-    profileUrl = load(test.profile.source)?.url;
-    if (!profileUrl) {
+    profile = load(test.profile.source);
+    if (!profile) {
       result.notRun = `profile is not a StructureDefinition we can read: ${test.profile.source}`;
       return result;
     }
@@ -233,11 +348,28 @@ async function runOne(
   };
   const started = performance.now();
   try {
-    const answer = await validate(ctx, profileUrl ? [profileUrl] : [], data);
-    const errors = answer.issues.filter((i) => (i.severity ?? 'error') === 'error');
+    let answer = await validate(ctx, profile ? [profile] : [], data);
+    // Bindings are answered from the value sets of the case alone — no terminology
+    // server. A value set the case does not bring stays unanswered.
+    const terminology = [...ownTerminology, ...packageTerminology];
+    if (terminology.length > 0 && (answer.deferred?.length ?? 0) > 0) {
+      answer = await resolveDeferred(answer, {
+        terminology: localTerminology(terminology),
+        resolve: ctx.resolve,
+      });
+    }
+    // `suppress`: findings the case tells the validator not to count. Java matches them
+    // by message text; ours are matched by the key of the invariant (`eld-20`).
+    const suppressed = new Set((test.suppress as string[] | undefined) ?? []);
+    const keyOf = (i: { rule?: unknown }) => (i.rule as { key?: string } | undefined)?.key;
+    const errors = answer.issues.filter((i) => {
+      if ((i.severity ?? 'error') !== 'error') return false;
+      const key = keyOf(i);
+      return !(key !== undefined && suppressed.has(key));
+    });
     result.ours = errors.length;
     result.oursIssues = errors.map((i) => {
-      const key = (i.rule as { key?: string } | undefined)?.key;
+      const key = keyOf(i);
       return `${i.code}${key ? ` ${key}` : ''} @ ${i.path.join('.')}`;
     });
   } catch (e) {
@@ -295,6 +427,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   const results = await runOfficialSuite();
+  if (unpackedAt) rmSync(unpackedAt, { recursive: true, force: true });
   const out = arg('--out');
   if (out) writeFileSync(out, JSON.stringify(results));
   const total = summarize(results);

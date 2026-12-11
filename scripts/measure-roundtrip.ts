@@ -95,7 +95,7 @@ function measure(
   const fieldKinds = new Tally();
   const fixpointCauses = new Tally();
   const failures: string[] = [];
-  const context = mode === 'preserveSource' ? { mode: 'all' } : undefined;
+  const context = mode === 'preserveSource' ? ({ mode: 'all' } as const) : undefined;
 
   for (const sd of sds) {
     const source = sd.differential?.element;

@@ -159,6 +159,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `bun run official-suite`: the runner applies the profile of a case (it used to pass a
+  url where a schema is expected, so no profile run ever applied its profile — the
+  published numbers for those runs were too low), loads the packages a case ships as a
+  file with their dependencies, and answers bindings from the ValueSets of the case. At
+  fhir-test-cases `bde5d079`: the verdict agrees in 1044 of 1489 runs (70 %), was 1001.
+  `scripts/` is type-checked now (`tsconfig.scripts.json`, part of `bun run typecheck`).
 - A required binding on an element that has extensions only (`fs501`) is a warning, not
   an error, when one of them is a cross-version extension
   (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`): the code is there, in the

@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'bun:test';
+import { localTerminology } from '../support/local-terminology';
+
+// The terminology engine the official-suite runner uses: it knows the value sets a case
+// brings, and says "in" / "not in" only when the value set leaves no doubt.
+
+const VS = 'http://example.org/ValueSet/';
+const A = 'http://example.org/a';
+const B = 'http://example.org/b';
+const valueSet = (name: string, compose: unknown, version?: string) => ({
+  resourceType: 'ValueSet',
+  url: `${VS}${name}`,
+  ...(version ? { version } : {}),
+  compose,
+});
+const ask = (resources: unknown[], name: string, value: unknown) =>
+  localTerminology(resources as never).validateCode(`${VS}${name}`, value, {
+    strength: 'required',
+  });
+
+describe('localTerminology', () => {
+  const whole = valueSet('whole', { include: [{ system: A }] });
+  const listed = valueSet('listed', {
+    include: [{ system: A, concept: [{ code: 'x' }, { code: 'y' }] }],
+  });
+
+  it('a whole system: its codings are in, a coding of another system is not', () => {
+    expect(ask([whole], 'whole', { system: A, code: 'anything' })).toBe('in');
+    expect(ask([whole], 'whole', { system: B, code: 'x' })).toBe('not-in');
+  });
+
+  it('a list of concepts: in the list or not', () => {
+    expect(ask([listed], 'listed', { system: A, code: 'x' })).toBe('in');
+    expect(ask([listed], 'listed', { system: A, code: 'z' })).toBe('not-in');
+    expect(ask([listed], 'listed', { system: B, code: 'x' })).toBe('not-in');
+  });
+
+  it('a whole system with its CodeSystem given complete is the concepts of it, nested ones too', () => {
+    const codeSystem = {
+      resourceType: 'CodeSystem',
+      url: A,
+      content: 'complete',
+      concept: [{ code: 'top', concept: [{ code: 'child' }] }],
+    };
+    expect(ask([whole, codeSystem], 'whole', { system: A, code: 'child' })).toBe('in');
+    expect(ask([whole, codeSystem], 'whole', { system: A, code: 'nope' })).toBe('not-in');
+    // Not complete: any code of the system, as without it.
+    const fragment = { ...codeSystem, content: 'fragment' };
+    expect(ask([whole, fragment], 'whole', { system: A, code: 'nope' })).toBe('in');
+  });
+
+  it('a code system that is not case sensitive is compared without case', () => {
+    const loose = { resourceType: 'CodeSystem', url: A, content: 'complete', caseSensitive: false };
+    expect(ask([listed, loose], 'listed', { system: A, code: 'X' })).toBe('in');
+    expect(ask([listed], 'listed', { system: A, code: 'X' })).toBe('not-in');
+  });
+
+  it('a bare code: in a list — in; every system a list and none has it — not in', () => {
+    expect(ask([listed], 'listed', 'x')).toBe('in');
+    expect(ask([listed], 'listed', 'z')).toBe('not-in');
+    // A whole system could hold any code.
+    expect(ask([whole], 'whole', 'z')).toBe('unknown');
+  });
+
+  it('a CodeableConcept is in when one coding is, out when all are out', () => {
+    const cc = (...codings: unknown[]) => ({ coding: codings });
+    expect(ask([listed], 'listed', cc({ system: B, code: 'q' }, { system: A, code: 'y' }))).toBe(
+      'in',
+    );
+    expect(ask([listed], 'listed', cc({ system: B, code: 'q' }, { system: A, code: 'z' }))).toBe(
+      'not-in',
+    );
+    expect(ask([listed], 'listed', cc())).toBe('unknown');
+    expect(ask([listed], 'listed', { text: 'words only' })).toBe('unknown');
+    // A coding that names no system cannot be judged.
+    expect(ask([listed], 'listed', cc({ code: 'z' }))).toBe('unknown');
+  });
+
+  it('what it cannot decide is unknown: a filter, an import, an exclude, no compose', () => {
+    const cases = {
+      filter: {
+        include: [{ system: A, filter: [{ property: 'concept', op: 'is-a', value: 'x' }] }],
+      },
+      imported: { include: [{ valueSet: [`${VS}whole`] }] },
+      exclude: { include: [{ system: A }], exclude: [{ system: A, concept: [{ code: 'x' }] }] },
+    };
+    for (const [name, compose] of Object.entries(cases)) {
+      expect(ask([valueSet(name, compose)], name, { system: B, code: 'x' })).toBe('unknown');
+    }
+    expect(ask([{ resourceType: 'ValueSet', url: `${VS}bare` }], 'bare', 'x')).toBe('unknown');
+    expect(ask([], 'missing', 'x')).toBe('unknown');
+  });
+
+  it('several includes of one system add up', () => {
+    const both = valueSet('both', {
+      include: [
+        { system: A, concept: [{ code: 'x' }] },
+        { system: A, concept: [{ code: 'y' }] },
+        { system: B },
+      ],
+    });
+    expect(ask([both], 'both', { system: A, code: 'y' })).toBe('in');
+    expect(ask([both], 'both', { system: A, code: 'z' })).toBe('not-in');
+    expect(ask([both], 'both', { system: B, code: 'z' })).toBe('in');
+  });
+
+  it('the first resource with a url wins; a pinned version is that version or unknown', () => {
+    const one = valueSet('v', { include: [{ system: A }] }, '1.0.0');
+    const two = valueSet('v', { include: [{ system: B }] }, '2.0.0');
+    const engine = localTerminology([one, two] as never);
+    const value = { system: B, code: 'x' };
+    const options = { strength: 'required' };
+    expect(engine.validateCode(`${VS}v`, value, options)).toBe('not-in');
+    expect(engine.validateCode(`${VS}v|2.0.0`, value, options)).toBe('in');
+    expect(engine.validateCode(`${VS}v|3.0.0`, value, options)).toBe('unknown');
+  });
+});
