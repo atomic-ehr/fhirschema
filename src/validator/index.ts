@@ -23,6 +23,16 @@ import {
 } from './deferred.js';
 import { base64Bytes, base64Size, packBase64, sha1, toBase64 } from './attachment.js';
 import { FS, type FSCode } from './errors.js';
+import {
+  contextsAsUsed,
+  contextText,
+  hasVersionRange,
+  inVersionRange,
+  isFreePlace,
+  isInterface,
+  versionRangeText,
+  withoutChoiceMark,
+} from './extension-context.js';
 import type { AtomicFhirpath } from './fhirpath-atomic.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
@@ -366,6 +376,11 @@ interface Ctx {
   currentResourceType?: string;
   // The moment of this validation: what a limit counted from now is counted from.
   now: number;
+  // The schema nodes each object was walked with, and — for the `_field` half of a
+  // primitive element — the nodes of that element: what the element that carries an
+  // extension is (`checkExtensionContext`). One for the whole validation.
+  nodesOf: WeakMap<object, SchemaNode[]>;
+  shadowOf: WeakMap<object, SchemaNode[]>;
 }
 
 type ResourceState = {
@@ -620,6 +635,8 @@ export async function validate(
     rootResource: data,
     currentResourceType: resourceTypeOf(data),
     now: (options?.now ?? new Date()).getTime(),
+    nodesOf: new WeakMap(),
+    shadowOf: new WeakMap(),
   };
   if (!Number.isFinite(session.now))
     throw new Error('fhirschema validator: options.now is not a date');
@@ -1392,11 +1409,12 @@ async function walkObject(
   // pulls in HumanName's elements as additional schemaSet at this scope.
   const choice = decided ?? (await chooseTypeProfiles(ctx, schemaSet, obj, path, atRoot));
   let expanded = expandTypeSchemas(ctx, schemaSet, path, choice);
+  ctx.nodesOf.set(obj, expanded);
 
   // Corner-case dispatch by current data type (e.g. Extension URL deref).
   for (const t of dataTypesOf(expanded)) {
     const handler = DATATYPE_HANDLERS[t];
-    if (handler) expanded = handler(ctx, expanded, obj, path);
+    if (handler) expanded = await handler(ctx, expanded, obj, path);
   }
 
   // A profile cannot add an element: what only profiles name here is not one.
@@ -1598,7 +1616,7 @@ const DATATYPE_HANDLERS: Record<
     expanded: SchemaNode[],
     obj: Record<string, unknown>,
     path: (string | number)[],
-  ) => SchemaNode[]
+  ) => SchemaNode[] | Promise<SchemaNode[]>
 > = {
   Attachment: handleAttachment,
   Extension: handleExtension,
@@ -1780,12 +1798,12 @@ function isNameOfResource(ctx: Ctx, name: string): boolean {
 // (so e.g. us-core-race sub-extensions validate). Short bare URLs (sub-extension
 // names like "species") are NOT resolved — they collide with the resolver's
 // `name` index and would deref to unrelated canonicals.
-function handleExtension(
+async function handleExtension(
   ctx: Ctx,
   expanded: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
-): SchemaNode[] {
+): Promise<SchemaNode[]> {
   if (typeof obj.url !== 'string' || !obj.url.includes('://')) return expanded;
   // The `extension` rule is addressed by the extension's url. Skipped: the
   // definition is not looked up and only the base Extension shape is checked.
@@ -1813,9 +1831,275 @@ function handleExtension(
     addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity: 'warning', path, rule, got: obj.url });
     return expanded;
   }
+  await checkExtensionContext(ctx, extSchema, obj, path, rule);
   const out = [...expanded];
   addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
   return out;
+}
+
+// ─── where an extension may be used ──────────────────────────────────────────
+
+// The definition of an extension says where it may stand (`context`), under which
+// condition (`contextInvariant`) and, sometimes, for which versions of FHIR. Checked for
+// every extension whose definition is found. DESIGN.md §5.18.
+//
+//  - fs1105: the definition is for other versions of FHIR than the one of the resource;
+//  - fs1103: no context allows the element the extension stands on;
+//  - fs1104: a context does, but a `contextInvariant` is not true there.
+//
+// All three are at the extension, rule `extension`, key — its url; warnings for a
+// cross-version extension. What cannot be judged is not an error: the rule is listed as
+// not checked (`unjudged` below says when).
+async function checkExtensionContext(
+  ctx: Ctx,
+  definition: FHIRSchema,
+  extension: Record<string, unknown>,
+  path: (string | number)[],
+  rule: RuleAddress,
+): Promise<void> {
+  const stated = definition.context;
+  if (!stated || stated.length === 0) return;
+  const slot = path[path.length - 2];
+  if (slot !== 'extension' && slot !== 'modifierExtension') return;
+  const hostPath = path.slice(0, -2);
+  const host = valueAt(ctx.resource, hostPath);
+  if (host === null || typeof host !== 'object') return;
+  const lastKey = [...hostPath].reverse().find((segment) => typeof segment === 'string');
+  const inShadow = typeof lastKey === 'string' && lastKey.startsWith('_');
+  const nodes = (inShadow ? ctx.shadowOf : ctx.nodesOf).get(host);
+  // The element was not walked with a schema: what it is is not known.
+  if (!nodes) return noteNotChecked(ctx, rule);
+
+  const url = extension.url as string;
+  const severity: IssueSeverity | undefined = CROSS_VERSION_EXTENSION.test(url)
+    ? 'warning'
+    : undefined;
+  const places = placesOf(ctx, hostPath, nodes);
+  if ([...places].some(isFreePlace)) return;
+
+  const version = fhirVersionOf(ctx);
+  let unjudged = false;
+  if (hasVersionRange(definition)) {
+    // Which version this is is not known: the range is not judged, wherever the
+    // extension stands.
+    if (version === undefined) noteNotChecked(ctx, rule);
+    else if (!inVersionRange(version, definition)) {
+      addIssue(ctx, {
+        code: FS.EXTENSION_FHIR_VERSION,
+        ...(severity && { severity }),
+        path,
+        rule,
+        expected: versionRangeText(definition),
+        got: version,
+        message: `the extension is defined for FHIR ${versionRangeText(definition)}, the resource is FHIR ${version}`,
+      });
+    }
+  }
+
+  let allowed = false;
+  const inForce: string[] = [];
+  for (const context of contextsAsUsed(url, stated, version)) {
+    if (hasVersionRange(context)) {
+      // Which version this is is not known: the context may or may not be in force.
+      if (version === undefined) {
+        unjudged = true;
+        continue;
+      }
+      if (!inVersionRange(version, context)) continue;
+    }
+    inForce.push(contextText(context));
+    const verdict = await contextAllows(ctx, context, host, hostPath, places, inShadow);
+    if (verdict === true) {
+      allowed = true;
+      break;
+    }
+    if (verdict === undefined) unjudged = true;
+  }
+
+  if (!allowed) {
+    if (unjudged) return noteNotChecked(ctx, rule);
+    addIssue(ctx, {
+      code: FS.EXTENSION_NOT_ALLOWED_HERE,
+      ...(severity && { severity }),
+      path,
+      rule,
+      expected: inForce,
+      got: [...places].sort(),
+    });
+    return;
+  }
+
+  for (const expression of definition.contextInvariant ?? []) {
+    // The engine is given the element as the focus: a primitive element has no object
+    // to give. `%extension` is not a variable every engine knows.
+    if (!ctx.fhirpath || inShadow || expression.includes('%extension')) {
+      noteNotChecked(ctx, rule);
+      continue;
+    }
+    let result: unknown[];
+    try {
+      result = await ctx.fhirpath.evaluate(
+        expression,
+        host,
+        {
+          resource: ctx.resource,
+          rootResource: ctx.rootResource ?? ctx.resource,
+          context: host,
+        },
+        fhirpathNodeOf(ctx, nodes),
+      );
+    } catch {
+      noteNotChecked(ctx, rule);
+      continue;
+    }
+    if (isFHIRPathTruthy(result)) continue;
+    addIssue(ctx, {
+      code: FS.EXTENSION_CONTEXT_INVARIANT,
+      ...(severity && { severity }),
+      path,
+      rule,
+      expected: expression,
+    });
+    return;
+  }
+}
+
+// Does this context allow the element? `undefined` — it cannot be told.
+async function contextAllows(
+  ctx: Ctx,
+  context: { type: string; expression: string },
+  host: object,
+  hostPath: (string | number)[],
+  places: Set<string>,
+  inShadow: boolean,
+): Promise<boolean | undefined> {
+  if (context.type === 'extension') {
+    // On the extension with that url, or on the value of one.
+    const key = hostPath[hostPath.length - 1];
+    const ofValue = typeof key === 'string' && /^_?value[A-Z]/.test(key);
+    const holder = ofValue ? valueAt(ctx.resource, hostPath.slice(0, -1)) : host;
+    return (holder as { url?: unknown } | null)?.url === context.expression;
+  }
+
+  if (context.type === 'fhirpath') {
+    // The elements the expression selects in the resource; the element has to be one of
+    // them.
+    if (!ctx.fhirpath) return undefined;
+    let selected: unknown[];
+    try {
+      selected = await ctx.fhirpath.evaluate(
+        context.expression,
+        ctx.resource,
+        {
+          resource: ctx.resource,
+          rootResource: ctx.rootResource ?? ctx.resource,
+          context: ctx.resource,
+        },
+        typeof ctx.currentResourceType === 'string' ? { type: ctx.currentResourceType } : undefined,
+      );
+    } catch {
+      return undefined;
+    }
+    const objects = selected.filter((v) => v !== null && typeof v === 'object');
+    // A primitive element comes back as its bare value: it cannot be told from another
+    // element with the same value. Among objects only, it is not there.
+    if (inShadow) return objects.length === selected.length ? false : undefined;
+    if (objects.includes(host)) return true;
+    // An expression that selects values, not elements (`type = 'composed-of'`), is a
+    // condition: it does not say where.
+    return objects.length === selected.length ? false : undefined;
+  }
+
+  if (context.type !== 'element') return undefined;
+  let expression = context.expression;
+  const hash = expression.indexOf('#');
+  if (hash >= 0) {
+    // `profile#Path`: only where the resource conforms to the profile — not judged,
+    // unless the "profile" is the definition of the resource type itself.
+    const profile = expression.slice(0, hash);
+    if (profile !== `${HL7_STRUCTURE}${ctx.currentResourceType ?? ''}`) return undefined;
+    expression = expression.slice(hash + 1);
+  }
+  if (expression === 'Element' || expression === 'Any' || expression === 'Base') return true;
+  if (expression === 'Resource' && host === ctx.resource) return true;
+  if (places.has(withoutChoiceMark(expression))) return true;
+  const first = expression.split('.')[0] as string;
+  // Is the resource one of an interface, is a type the registry does not have this type:
+  // neither can be told. A primitive type is known without a schema.
+  if (isInterface(first)) return undefined;
+  if (!isPrimitiveType(first) && !ctx.resolve(first)) return undefined;
+  return false;
+}
+
+const HL7_STRUCTURE = 'http://hl7.org/fhir/StructureDefinition/';
+
+// What the element at `hostPath` is, in the words a context uses: its path from the
+// resource type (`Patient.name.family`), its place in every schema it was walked with
+// (`HumanName.family`, `DomainResource.text`) and its types (`string`, `HumanName`). A
+// variant of a choice is there under both names: `Observation.valueQuantity` and
+// `Observation.value`.
+function placesOf(ctx: Ctx, hostPath: (string | number)[], nodes: SchemaNode[]): Set<string> {
+  const places = new Set<string>();
+  const strip = (at: string): string =>
+    at
+      .split('.')
+      .map((segment) => segment.split(':')[0] as string)
+      .join('.');
+  for (const o of nodes) {
+    const type = fhirTypeOf(o.el);
+    if (typeof type === 'string') places.add(type);
+    const of = o.owner?.type;
+    if (typeof of !== 'string' || o.at === undefined) continue;
+    const at = strip(o.at);
+    places.add(at ? `${of}.${at}` : of);
+    const choice = o.el.choiceOf;
+    if (at && typeof choice === 'string') {
+      const parent = at.includes('.') ? `${at.slice(0, at.lastIndexOf('.'))}.` : '';
+      places.add(`${of}.${parent}${choice}`);
+    }
+  }
+
+  // The path in the data, from the type of the resource.
+  const type = ctx.currentResourceType;
+  if (typeof type !== 'string') return places;
+  let written = type;
+  let named = type;
+  let holder: unknown = ctx.resource;
+  for (const segment of hostPath) {
+    if (holder === null || typeof holder !== 'object') return places;
+    if (typeof segment === 'string') {
+      const key = segment.startsWith('_') ? segment.slice(1) : segment;
+      let choice: string | undefined;
+      for (const o of ctx.nodesOf.get(holder) ?? []) {
+        const of = o.el.elements?.[key]?.choiceOf;
+        if (typeof of === 'string') choice = of;
+      }
+      written += `.${key}`;
+      named += `.${choice ?? key}`;
+    }
+    holder = (holder as Record<string | number, unknown>)[segment];
+  }
+  places.add(written);
+  places.add(named);
+  return places;
+}
+
+// The version of FHIR the resource is written in: the version of the definition of its
+// type, when that is a definition of the core.
+function fhirVersionOf(ctx: Ctx): string | undefined {
+  const type = ctx.currentResourceType;
+  if (typeof type !== 'string') return undefined;
+  const version = ctx.resolve(`${HL7_STRUCTURE}${type}`)?.version;
+  return typeof version === 'string' && /^\d+\.\d+/.test(version) ? version : undefined;
+}
+
+function valueAt(root: unknown, path: (string | number)[]): unknown {
+  let value = root;
+  for (const segment of path) {
+    if (value === null || typeof value !== 'object') return undefined;
+    value = (value as Record<string | number, unknown>)[segment];
+  }
+  return value;
 }
 
 // Inline SchemaNode describing the Element complex type: `{id?, extension?[]}`.
@@ -2038,6 +2322,7 @@ async function walkShadow(
   // Walking into the Element shape requires the Extension type to be resolvable
   // (R4 loaded). Otherwise shape-check only.
   if (ctx.resolve('Extension') === undefined) return;
+  ctx.shadowOf.set(payload, schemaSet);
   await walkObject(ctx, shadowSchemas(schemaSet), payload, pair.shadowPath, false);
 }
 

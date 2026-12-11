@@ -2128,3 +2128,35 @@ does it (`document-structure`, with `document-section-library`).
 
 The validator: DESIGN.md §5.3, "An entry that names an element", and §10.1 for a slice.
 
+## 30. Change: where an extension may be used is kept in the header (`CONVERTER_VERSION = 27`)
+
+`StructureDefinition.context` and `contextInvariant` of an extension definition were kept
+only in mode `all`, verbatim under `fhir`; the validator had nothing to read. They are
+header fields of the schema now, in both modes and in one shape for every FHIR version.
+
+| Definition | Schema header |
+| --- | --- |
+| `context: [{ type: 'element', expression: 'Patient.name' }]` | the same |
+| STU3: `contextType: 'resource'` (or `'datatype'`), `context: ['Patient']` | `context: [{ type: 'element', expression: 'Patient' }]` |
+| STU3: `contextType: 'extension'`, `context: ['<url>']` | `context: [{ type: 'extension', expression: '<url>' }]` |
+| STU3: `context: ['*']` | `context: [{ type: 'element', expression: 'Element' }]` |
+| `contextInvariant: ['%resource.is(Questionnaire)']` | the same |
+| the extension `version-specific-use` on the definition (`startFhirVersion`, `endFhirVersion`) | `startFhirVersion`, `endFhirVersion` |
+| the same extension on one `context` entry | the two fields on that entry; other extensions of the entry stay under its `extension` |
+
+`toStructureDefinition()` writes them back: the current shape, or `contextType` and
+strings for a definition of STU3 (`extension` when every context is one, else
+`resource`; `Element` goes back to `*` — STU3 cannot tell `resource` from `datatype` any
+more, both read the same). `fhir.context` and `fhir.contextInvariant` are gone from mode
+`all`.
+
+Measured: all 1578 extension definitions of the 17 cached packages have a `context` —
+their schemas get the field; no other schema changes. The roundtrip case "the context of
+an extension definition" (`test/cases/roundtrip/header.yaml`) passes and is no longer a
+known gap.
+
+Not carried back: the other extensions of a definition (only `version-specific-use` is
+read from them), as before. In mode `all` the keys of a `context` entry may come back in
+another order.
+
+The validator: DESIGN.md §5.18.

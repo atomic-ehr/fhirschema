@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 26. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 27. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -27,6 +27,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | A reference to an entry of a Bundle that several entries answer | `fs1004`, a warning, whenever two entries had that type and id — also when the reference resolved to one of them | `fs1004`, an **error**, only when the reference resolves to several entries (one `fullUrl`, several versions, no version in the reference); `Type/id/_history/v` picks the entry whose `meta.versionId` is `v` | give such a reference a version |
 | A relative reference that resolves to no entry of the Bundle while entries of that type and id are there | nothing | `fs1005`, a warning, one per reference | — |
 | A `fullUrl` that reads as the address of a resource on a REST server (`http(s)://…/<resource type>/<id>`) while the entry holds another resource, or one without an id | nothing | the new `fs1008`, an error at `entry.N.fullUrl`, rule `bundle`, as in the Java validator ("looks like a RESTful server URL, so it must end with the correct type and id"). Two published examples of US Core 6.1.0 have such an entry | make the `fullUrl` the address of the resource (or a `urn:uuid:`); `skip` or lower the rule `bundle` to keep the old behaviour |
+| An extension used where its definition does not allow it (`patient-mothersMaidenName` on `Patient.contact.name`), where a `contextInvariant` of the definition is not true, or in a resource of a FHIR version the definition is not for | nothing: `context` was not read | the new `fs1103`, `fs1104`, `fs1105` — errors at the extension, rule `extension`, key — its url; warnings for a cross-version extension. What cannot be judged (an interface, a profile, an STU3 resource and a version range, an expression on a primitive element) is listed in `notChecked`. No change on the 583 published examples of US Core and mCODE. DESIGN.md §5.18 | move the extension, or `skip` / `severity` the rule `extension` by the url of the extension |
 | An attachment whose `size` or `hash` is not that of its `data` (`size: 100` over 14 bytes; a hash of something else) | nothing | the new `fs215` at `size` and `fs216` at `hash`, errors, rule `attachment` — the 22nd rule type. Whitespace in `data` is not counted; content behind `url` is not fetched. DESIGN.md §5.17 | fix the data; or `skip: [{ rule: 'attachment' }]`, or `severity` |
 | `%rootResource` of an invariant on a resource carried by a Bundle or by `Parameters` | the outermost resource — the Bundle | the resource itself; for a contained resource, the resource it is directly in (FHIR: "the container resource"; the Java validator the same). `ref-1` no longer fails on `#id` to a resource contained in an entry. `resolve()` still finds the other entries. An invariant a profile writes ON `contained` / `entry.resource` gets the outer resource as `%resource` and `%rootResource` | an invariant of yours that relied on `%rootResource` being the Bundle: write it on the Bundle |
 | `dom-3` (a contained resource nobody refers to) | evaluated as FHIRPath: reported at the root of the resource; a reference from the narrative (`<img src="#b1"/>`), from a `canonical` in a nested resource or from the extension of a primitive was not seen — a false `fs601` | checked in code, as the Java validator does: `fs601`, key `dom-3`, at `contained.N`; those references count. A resource with a contained resource that has no `id` gets `dom-3` on it | expect the issue at `contained.N`. `skip` / `severity` by the address of the invariant work as before; `replace` with an expression of your own brings the evaluation back |
@@ -67,7 +68,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 26)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 27)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -94,6 +95,7 @@ the package.
 | 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
+| 27 | `context` and `contextInvariant` of an extension definition; the extension `version-specific-use` on the definition or on one context | mode `all` only, verbatim under `fhir`; the version range dropped | header fields in both modes: `context: [{ type, expression, startFhirVersion?, endFhirVersion? }]`, `contextInvariant`, `startFhirVersion`, `endFhirVersion`. The STU3 form (`contextType` + strings, `*`) is brought to the same shape; `toStructureDefinition()` writes each version its own. All 1578 extension definitions of the 17 measured packages get the field |
 | 24 | the extension `minLength` on a row (`valueInteger`) | dropped | `minLength: n` on the element, next to `maxLength`; `toStructureDefinition()` writes the extension back. No definition of the 17 measured packages has the extension on a row, so their schemas do not change |
 | 26 | the extension `elementdefinition-profile-element` on an entry of `type.profile` (in `_profile`): the element of the profile a backbone element is built like | dropped: `profiles: ['…/library']` | the entry names the element, `profiles: ['…/library#Composition.section:codeA']`; `toStructureDefinition()` writes `profile` and `_profile` back. In the 17 measured packages: `example-composition` of the core (R4, R4B, R5, R6), three slices each |
 | 25 | `mustHaveValue` / `valueAlternatives` stated with the cross-version extensions (a definition before R5) | dropped; the R5 fields passed through | the fields `mustHaveValue`, `valueAlternatives` of the element in every version; `toStructureDefinition()` writes the fields for R5 and later and the extensions otherwise. No definition of the 17 measured packages states either |
@@ -168,6 +170,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **Where an extension may be used.** The `context` of its definition — an element by
+  path, by type or by its place in a type (`Patient.name`, `HumanName`,
+  `HumanName.family`, `Observation.value[x]`), another extension, a FHIRPath
+  expression — its `contextInvariant` and the FHIR versions it is for are checked for
+  every extension whose definition is found: `fs1103`, `fs1104`, `fs1105`. Compared
+  with the Java validator on 300 resources: the same verdict in 295, a different one
+  in none, 5 not judged. DESIGN.md §5.18.
 - **An element built like an element of another profile** (`profiles:
   ['…/library#Composition.section:codeA']`, the FHIR extension `profile-element`): the
   value is held to what that element holds in the named profile and its bases — not to

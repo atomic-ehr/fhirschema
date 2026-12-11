@@ -161,7 +161,6 @@ tests:
             maxLength: 1048576
 
   - desc: the context of an extension definition
-    knownGap: context is lost
     sd:
       url: http://test/ext/flag
       name: Flag

@@ -115,6 +115,12 @@ export const FS = {
   // fs11xx — extensions
   UNKNOWN_EXTENSION: 'fs1101',
   MODIFIER_EXTENSION_NOT_UNDERSTOOD: 'fs1102',
+  // The definition of the extension does not allow it at this element (`context`).
+  EXTENSION_NOT_ALLOWED_HERE: 'fs1103',
+  // … allows it here only under a condition that does not hold (`contextInvariant`).
+  EXTENSION_CONTEXT_INVARIANT: 'fs1104',
+  // … is for other versions of FHIR than the one of the resource.
+  EXTENSION_FHIR_VERSION: 'fs1105',
 } as const;
 
 export type FSCode = (typeof FS)[keyof typeof FS];

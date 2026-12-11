@@ -1,4 +1,5 @@
 import { bindingToFhir, majorVersion } from './binding.js';
+import { contextToFhir } from './extension-context.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
 import {
   CONTENT_REFERENCE_PROFILE_EXT,
@@ -1137,6 +1138,7 @@ export function toStructureDefinition(
     package_name: schema.package_name,
     package_version: schema.package_version,
     package_id: schema.package_id,
+    ...contextToFhir(schema, fhirVersion),
     differential: {
       element: differential,
     },

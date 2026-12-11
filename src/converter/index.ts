@@ -7,6 +7,7 @@ import {
   isChoiceElement,
 } from './choice-handler.js';
 import { transformElement } from './element-transformer.js';
+import { contextToSchema } from './extension-context.js';
 import { withCurrentShapes } from './legacy-shapes.js';
 import { enrichPath, parsePath } from './path-parser.js';
 import type {
@@ -66,6 +67,9 @@ function buildSchemaHeader(
   // Then abstract if true
   if (structureDefinition.abstract) header.abstract = structureDefinition.abstract;
 
+  // An extension definition: where the extension may be used.
+  Object.assign(header, contextToSchema(structureDefinition));
+
   // Set class (computed field)
   header.class = computeSchemaClass(structureDefinition);
 
@@ -101,8 +105,6 @@ const SD_SIDECAR_FIELDS = [
   'keyword',
   'fhirVersion',
   'mapping',
-  'context',
-  'contextInvariant',
   'identifier',
 ] as const;
 
@@ -279,7 +281,7 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 26;
+export const CONVERTER_VERSION = 27;
 
 export function translate(
   structureDefinition: StructureDefinition,

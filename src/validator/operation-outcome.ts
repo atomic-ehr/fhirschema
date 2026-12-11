@@ -36,6 +36,7 @@ const ISSUE_TYPE_BY_FAMILY: Record<number, string> = {
 const ISSUE_TYPE_BY_CODE: Record<string, string> = {
   fs704: 'structure', // the value conforms to none of the profiles — not a missing schema
   fs1006: 'not-found', // the schema of a reference target is not found — like fs701
+  fs1105: 'business-rule', // the extension is for other versions of FHIR
 };
 
 function issueTypeFor(code: string): string {

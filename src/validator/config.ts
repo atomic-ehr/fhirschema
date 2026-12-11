@@ -398,6 +398,9 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.ATTACHMENT_HASH_MISMATCH]: 'attachment',
   [FS.UNKNOWN_EXTENSION]: 'extension',
   [FS.MODIFIER_EXTENSION_NOT_UNDERSTOOD]: 'extension',
+  [FS.EXTENSION_NOT_ALLOWED_HERE]: 'extension',
+  [FS.EXTENSION_CONTEXT_INVARIANT]: 'extension',
+  [FS.EXTENSION_FHIR_VERSION]: 'extension',
 };
 
 /** The rule type an issue code belongs to. Every `fs…` code has exactly one. */

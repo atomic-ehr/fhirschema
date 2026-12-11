@@ -346,6 +346,12 @@ export interface StructureDefinition {
   package_version?: string;
   package_id?: string;
   extension?: StructureDefinitionExtension[];
+  // Of an extension definition: where it may be used. STU3 writes `contextType` once and
+  // `context` as strings.
+  // biome-ignore lint/suspicious/noExplicitAny: an entry as published, in either shape
+  context?: any[];
+  contextType?: string;
+  contextInvariant?: string[];
   snapshot?: {
     element: StructureDefinitionElement[];
   };
@@ -550,6 +556,18 @@ export interface PackageMeta {
   version: string;
 }
 
+// One place an extension may be used in.
+export interface FHIRSchemaExtensionContext {
+  // `element` — a path (`Patient.name`, `HumanName`, `Element`); `extension` — the url of
+  // the extension it may be used inside; `fhirpath` — an expression that selects the places.
+  type: string;
+  expression: string;
+  // The FHIR versions this context is for; absent — every version.
+  startFhirVersion?: string;
+  endFhirVersion?: string;
+  extension?: StructureDefinitionExtension[];
+}
+
 export interface FHIRSchema {
   url: string;
   version?: string;
@@ -560,6 +578,13 @@ export interface FHIRSchema {
   regex?: string;
   base?: string;
   abstract?: boolean;
+  // An extension definition: where the extension may be used (`StructureDefinition.context`),
+  // what has to hold there (`contextInvariant`), and the FHIR versions the definition is
+  // for (`version-specific-use`). DESIGN.md §5.18.
+  context?: FHIRSchemaExtensionContext[];
+  contextInvariant?: string[];
+  startFhirVersion?: string;
+  endFhirVersion?: string;
   class: string;
   description?: string;
   package_name?: string;
@@ -567,7 +592,7 @@ export interface FHIRSchema {
   package_id?: string;
   package_meta?: PackageMeta;
   // Mode `all`: StructureDefinition metadata with no field of its own (title, date,
-  // publisher, context, …).
+  // publisher, …).
   fhir?: Record<string, unknown>;
   // A primitive type: its `value` row — a system type, with its regex and limits.
   value?: FHIRSchemaElement;

@@ -8,8 +8,13 @@
 //   binding.valueSetReference { reference }, binding.valueSetUri
 //                                                         → binding.valueSet
 //
+// And one thing of the definition of an extension (extension-context.ts):
+//
+//   contextType + context: ['Patient.name']               → context: [{ type, expression }]
+//
 // A definition already in the current shape is returned as it is — the same object.
 
+import { currentContext } from './extension-context.js';
 import type { StructureDefinition, StructureDefinitionElement } from './types.js';
 
 type Row = StructureDefinitionElement;
@@ -23,7 +28,8 @@ type LegacyBinding = NonNullable<Row['binding']> & {
   valueSetReference?: { reference?: unknown } & Record<string, unknown>;
 };
 
-export function withCurrentShapes(definition: StructureDefinition): StructureDefinition {
+export function withCurrentShapes(source: StructureDefinition): StructureDefinition {
+  const definition = currentContext(source);
   const rows = definition.differential?.element;
   if (!Array.isArray(rows)) return definition;
   let changed = false;

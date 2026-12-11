@@ -131,6 +131,9 @@ function translate(sd: StructureDefinition, ctx?: ConversionContext): FHIRSchema
 | `kind` | `kind` | `resource` \| `complex-type` \| `primitive-type` \| `logical` |
 | `derivation` | `derivation` | `specialization` \| `constraint` |
 | `abstract` | `abstract` | only if true |
+| `context` (an extension definition) | `context: [{ type, expression }]` | STU3 `contextType` + strings are brought to this shape; `*` is `Element`. §5.18 |
+| `contextInvariant` | `contextInvariant: [expression]` | |
+| the extension `version-specific-use` on the definition | `startFhirVersion`, `endFhirVersion` | on one `context` entry: the same two fields on that entry |
 | package fields | passthrough | |
 
 The output also gets a computed `class`:
@@ -280,6 +283,10 @@ A slice on the `extension` element is *additionally* materialised as a
 convenience map `extensions: { [sliceName]: FHIRSchemaElement }` on the parent
 of the `extension` element; each entry carries the extension's `url`. The full
 slicing block is preserved, and it is what the validator reads. See §10.2.
+
+The definition of an extension keeps where it may be used — `context`,
+`contextInvariant`, the FHIR versions it is for — in the header (§3.2); the validator
+checks an extension against them (§5.18).
 
 ### 3.9 Content references
 
@@ -1632,6 +1639,110 @@ on an attachment — the extension `maxSize` — is not read.
 
 Tests: `test/unit/attachment-content.test.ts`.
 
+### 5.18 Where an extension may be used
+
+The definition of an extension says where the extension may stand
+(`StructureDefinition.context`), what has to hold there (`contextInvariant`) and,
+sometimes, which versions of FHIR it is for (the extension `version-specific-use` on the
+definition or on one context). translate() keeps all three in the header of the schema
+(§3.2); the validator checks them for **every extension whose definition is found** —
+in `extension` and `modifierExtension`, on an element, on a primitive (`_field`), inside
+another extension, in a contained resource and in an entry of a Bundle.
+
+| Finding | Code |
+|---|---|
+| the definition is for other versions of FHIR than the one of the resource | **fs1105**, `expected: '4.0 – 4.3'`, `got: '5.0.0'` |
+| no context in force allows the element the extension stands on | **fs1103**, `expected` — the contexts (`'element Patient.name'`), `got` — what the element is |
+| a context allows it, and a `contextInvariant` is not true there | **fs1104**, `expected` — the expression |
+
+All three are at the extension (`name.0.extension.0`), rule `extension`, key — the url
+of the extension: `skip` and `severity` by that key work as for `fs1101`. For a
+cross-version extension (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) they
+are warnings. A definition without `context` is not checked; an extension whose
+definition is not found is `fs1101`, as before.
+
+**What the element is.** A context names an element the way a definition does, so the
+element is known under several names at once:
+
+| `Patient.name[0].family` is | because |
+|---|---|
+| `Patient.name.family` | its path in the resource, without indexes |
+| `HumanName.family` | its place in the schema of the type it was walked with |
+| `string` | its type |
+
+A variant of a choice is there under both names — `Observation.valueQuantity` and
+`Observation.value` — and a context written `Observation.value[x]` is compared without
+the `[x]`. Slices are not part of a place. A nested element defined by reference is the
+element it refers to: `Questionnaire.item.item.item` is `Questionnaire.item`.
+
+**The three kinds of context.**
+
+| Context | Allows |
+|---|---|
+| `element` `Element`, `Any`, `Base` | every element |
+| `element` `Resource` | a resource itself, not an element inside it |
+| `element` anything else | the element that is known under that name |
+| `extension` `<url>` | the extension with that url, or its `value[x]` |
+| `fhirpath` `<expression>` | the elements the expression selects in the resource |
+
+**The FHIR version** of a resource is the `version` of the definition of its type
+(`Patient` of R4 core: `4.0.1`); major and minor are compared. A context with a range
+that does not include the version is as if it were not there, and is not listed in
+`expected`.
+
+**Any extension may stand** on `ElementDefinition.example.value[x]`, `pattern[x]` and
+`fixed[x]`: that value is data of another place. Only on the value itself — an extension
+deeper inside it is checked like any other, as in the Java validator.
+
+**Four definitions of the core are read the way they are used**, like in the Java
+validator: `structuredefinition-fhir-type` on `ElementDefinition.type`; `regex` on
+`ElementDefinition.type` too; `structuredefinition-normative-version` on any element;
+`capabilitystatement-expectation` and `capabilitystatement-prohibited` on any element
+before FHIR 4.6.
+
+**A `contextInvariant`** is evaluated with the element as the focus and `%resource` as
+the resource; each one has to be true, and the first that is not is reported. It is not
+evaluated where no context allows the element.
+
+**What cannot be judged is not an error.** The rule is then listed in `notChecked`
+(`{ rule: 'extension', key: <url> }`) and nothing is reported:
+
+- the version of FHIR is not known and a range depends on it — the schemas of STU3 carry
+  no `version`;
+- a context names an interface (`CanonicalResource`, `MetadataResource`), a type the
+  registry does not have, or `profile#Path` with a profile other than the definition of
+  the resource type;
+- a `fhirpath` context without an engine, with an expression the engine cannot
+  evaluate, with an expression that selects values and not elements, or for an
+  extension on a primitive element (the engine returns the bare value, which cannot be
+  told from another element with the same value);
+- a `contextInvariant` without an engine, on a primitive element, with `%extension` in
+  it, or one the engine cannot evaluate.
+
+When one context allows the element, what could not be judged about the others does not
+matter.
+
+**Measured.** In the 17 cached packages 1578 definitions of an extension, every one with
+a `context`: 3115 `element` contexts (52 with `[x]`), 4 `extension`, 4 `fhirpath`; 48
+definitions have a `contextInvariant`, 13 contexts a version range. On the 583 published
+examples of US Core and mCODE nothing changes. Of 1148 resources of fhir-test-cases two
+get an `fs1103` — `maiden-name.json` and `ext-example-nl-profile2.json`; the Java
+validator reports the same on both.
+
+**Compared with the Java validator** (7.0.10, by running it: 20 definitions — every kind
+of context, a choice, a type, a primitive type, `DomainResource`, `Resource`, two
+contexts, a `contextInvariant`, a version range on the definition and on a context — each
+at 15 places of an R4 resource, 300 resources): the same verdict in 295, a different one
+in none. In 5 we do not judge — a `contextInvariant` for an extension on a primitive
+element; Java skips it in four of them and reports it in one.
+
+**Not done.** A resource is not tested for an interface, nor for the profile of a
+`profile#Path` context. The version of FHIR of an STU3 resource is not known. A
+`fhirpath` context and a `contextInvariant` are not judged for an extension on a
+primitive element.
+
+Tests: `test/unit/extension-context.test.ts`.
+
 ---
 
 ## 6. Primitives
@@ -2438,7 +2549,7 @@ Codes follow `fsNNN`, grouped by range:
 | fs8xx  | Choice types           | Polymorphic `value[x]` elements                |
 | fs9xx  | Slicing                | Discriminator matching, slice cardinality      |
 | fs10xx | References             | Reference type; resolution (deferred, §12)     |
-| fs11xx | Extensions             | Unknown / modifier extensions                  |
+| fs11xx | Extensions             | Unknown / modifier extensions; where an extension may be used |
 
 ### fs1xx — Primitive
 
@@ -2600,6 +2711,9 @@ Notes:
 |--------|-----------------------------------|----------|-------------|
 | fs1101 | unknown-extension                 | warning  | Extension URL not recognised |
 | fs1102 | modifier-extension-not-understood | error    | `modifierExtension` must be understood |
+| fs1103 | extension-not-allowed-here        | error    | No `context` of the definition allows the element the extension stands on (§5.18). `expected` — the contexts in force, `got` — what the element is. A warning for a cross-version extension, like the two below |
+| fs1104 | extension-context-invariant       | error    | A `contextInvariant` of the definition is not true where the extension stands. `expected` — the expression |
+| fs1105 | extension-fhir-version            | error    | The definition is for other versions of FHIR than the one of the resource. `expected` — the range, `got` — the version |
 
 ### 13.1 Stability rules
 
@@ -2954,6 +3068,7 @@ expected outcome:
 | Reslicing (slicing inside slice.schema) | done | recursive walk handles it; hand-crafted (2) |
 | openAtEnd slicing (fs904) | done | hand-crafted (5) |
 | modifierExtension MU rule (fs1102) | done | hand-crafted (3) |
+| Where an extension may be used: `context`, `contextInvariant`, FHIR versions (fs1103–fs1105, §5.18) | done | `test/unit/extension-context.test.ts` (136); the Java validator run on 300 resources |
 | Configurable rules (`settings.skip` / `settings.severity`, §5.7) | done | `test/unit/validator-config.test.ts` (71) |
 | The FHIRPath engine is told the type of the value (§5.1, `fhirpath`) | done | `test/unit/fhirpath-node-type.test.ts` (13) |
 | Schema paths in issues (§5.8) | done | `test/unit/validator-schema-paths.test.ts` (31) |

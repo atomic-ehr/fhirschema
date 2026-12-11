@@ -1,6 +1,6 @@
 suite: 'primitive extensions on real R4 elements (aidbox L2261 partial)'
 # Cases that rely on real R4 extension fixtures (patient-birthTime,
-# humanname-own-prefix). The "invalid valueString in patient-birthTime"
+# humanname-own-prefix, rendering-xhtml). The "invalid valueString in patient-birthTime"
 # case (aidbox L2305) is intentionally NOT here — it requires _field
 # deep validation (planned feature D) to surface the fs801. Re-import
 # once D lands.
@@ -156,7 +156,7 @@ tests:
           _given:
             - id: test
               extension:
-                - url: http://hl7.org/fhir/StructureDefinition/humanname-own-prefix
+                - url: http://hl7.org/fhir/StructureDefinition/rendering-xhtml
                   valueString: VV
     valid: true
 
@@ -214,7 +214,7 @@ tests:
           - valueString
   - desc: >-
       aidbox/primitive-extensions-test/underscore property extension as object when primitive schema awaits array (L2546): known extension inside
-      _given[0] with a value type it does not allow (humanname-own-prefix takes valueString) → wrong choice type
+      _given[0] with a value type it does not allow (rendering-xhtml takes valueString) → wrong choice type
     schemas: []
     data:
       resourceType: Patient
@@ -222,7 +222,7 @@ tests:
         - given:
             - a
           _given:
-            - extension: [{url: http://hl7.org/fhir/StructureDefinition/humanname-own-prefix, valueCode: code}]
+            - extension: [{url: http://hl7.org/fhir/StructureDefinition/rendering-xhtml, valueCode: code}]
     issues:
       - code: fs801
         path:

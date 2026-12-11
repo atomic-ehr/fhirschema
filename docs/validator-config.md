@@ -114,7 +114,7 @@ What "not run" means for each type:
 | `required` | the element is not required by that schema |
 | `choice` | that schema's `choices` list does not narrow the allowed variants |
 | `excluded` | the element is an ordinary element again and is validated |
-| `extension` | the extension definition is not looked up; the element is still checked as a base `Extension` |
+| `extension` | the extension definition is not looked up — so where it may be used is not checked either; the element is still checked as a base `Extension` |
 | `bundle` | the Bundle integrity pass is not run |
 | `attachment` | the data of an attachment is not measured and not hashed |
 | `type`, `empty`, `value-limit`, `slicing`, `primitive-extension`, `unknown-element`, `profile` | the check is cheap and still runs; its issue is not reported |
@@ -197,7 +197,7 @@ Every issue code belongs to exactly one type.
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
 | `bundle` | fs1003–fs1005, fs1008, fs1202 | Bundle integrity: `fullUrl` (absolute; the address of the resource in the entry when it reads as one on a server), references between entries, the first entry of a document or message | — |
 | `attachment` | fs215, fs216 | `Attachment.size` and `Attachment.hash` against `Attachment.data` (DESIGN.md §5.17) | — |
-| `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |
+| `extension` | fs1101–fs1105 | extension definition, understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
 
 ## Default configuration
 
@@ -354,6 +354,10 @@ published. Absent when there were none.
   choice: it is not followed (DESIGN.md §5.15). So does an entry of `profiles` that
   names such an element, and a profile of a resource put on a backbone element
   without naming the element it means (DESIGN.md §5.3).
+- `{ rule: 'extension', key }` without any `skip`: where the extension may be used could
+  not be judged — the FHIR version is not known, a context names an interface, a
+  profile or a type that is not loaded, or an expression could not be evaluated for
+  this element. Nothing is reported for it. DESIGN.md §5.18.
 - `{ rule: 'required', schema, path }` without any `skip`: the profile requires a
   child its type does not have. The row is a mistake of the profile and is not
   applied (DESIGN.md §5.16).
