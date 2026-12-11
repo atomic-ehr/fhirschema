@@ -91,8 +91,9 @@ change them, do not mutate the old one.
 ```
 
 - A skipped rule is not run. For the expensive rules the work itself is not
-  done: FHIRPath is not called, the terminology service and the reference
-  resolver are not asked, the Bundle pass does not run.
+  done: FHIRPath is not called, a binding and a reference are not deferred
+  ([deferred-checks.md](deferred-checks.md)) — so the terminology service and
+  the reference resolver are not asked — the Bundle pass does not run.
 - `skip` is a set: the order of entries does not matter.
 - A rule written in several schemas of the set is several rules. `gender` is
   bound in both `Patient` and `us-core-patient`; skipping one leaves the other.
@@ -104,8 +105,8 @@ What "not run" means for each type:
 | Rule | Effect of skipping |
 |---|---|
 | `constraint` | the expression is not evaluated |
-| `binding` | the terminology service is not asked |
-| `reference` | the target type is not checked against that schema's list of targets; with every list of the element skipped the resolver is not asked |
+| `binding` | the check is not deferred: the terminology service is not asked |
+| `reference` | the target type is not checked against that schema's list of targets; with every list of the element skipped the reference is not deferred: the resolver is not asked |
 | `reference-target` | a list with a target whose schema is not found is not judged: no `fs1006` |
 | `format` | the lexical form is not checked; the JSON type (`type`) still is |
 | `pattern`, `fixed` | the comparison is not made |
@@ -571,7 +572,8 @@ Known gaps in what is reported:
   cannot check: the profiles of a type that were not applied, a slice it cannot
   tell apart, a limit it cannot compare, a rule written under the `value` of a
   primitive element (`item.required.value.extension:requiredExpression`). A
-  missing terminology engine or an unresolved value set is not reported there.
+  binding or a reference no engine was given for is not there: it is in
+  `deferred` ([deferred-checks.md](deferred-checks.md)).
 - A rule written in the built-in `Element` shape used for `_field` payloads has
   no schema address; its issues carry only the rule type.
 - `resolve()` in an invariant finds a contained resource and an entry of the same

@@ -129,6 +129,8 @@ Packages some cases name that have no fixtures — those cases run without them:
   `assumeValidRestReferences`, `allowed-extension-domain`, `matchetype`, `logical`,
   `no-tx` and the rest. A case that depends on one is run with our defaults.
 - **No terminology server.** Every case whose error is a terminology one is a miss.
+  The validator defers those checks ([deferred-checks.md](deferred-checks.md));
+  the runner gives it no engine to answer them.
 - **Our expected outcome is always Java's.** The suite also records Firely's.
 
 ## The other suite: `test/cases/validator`

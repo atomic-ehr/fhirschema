@@ -674,11 +674,15 @@ docs/canonical-versions.md.
 - `terminology?: TerminologyEvaluator` — pluggable value-set check.
   Returns `'in' | 'not-in' | 'unknown'`. fs50x emitted per binding
   strength (required→fs501 error; extensible→fs503 warning; preferred→
-  fs502 information; example→never).
+  fs502 information; example→never). Asked after the walk, each distinct
+  question once (§12); absent — the bindings are returned in
+  `result.deferred`.
 - `referenceResolver?: ReferenceResolver` — pluggable Reference target
   existence check. Returns `'resolved' | 'unresolved' | 'unknown'`.
-  fs1002 (warning) on `unresolved`. Fragment (`#x`) and `urn:` refs are
-  not passed to the resolver.
+  fs1002 (warning) on `unresolved`. Fragment (`#x`) and `urn:` refs and
+  references to an entry of the same Bundle are not passed to the resolver.
+  Asked after the walk (§12); absent — the references are returned in
+  `result.deferred`.
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
@@ -1657,25 +1661,48 @@ sub-walk (matches aidbox's non-strict default).
 
 ## 12. References and terminology (deferred)
 
-The pure validator does **not** make I/O calls. It surfaces work that
-requires external lookups:
+The walk makes no call outside the schemas and the resource. Two checks need
+one — is a code in a value set, does a referenced resource exist — so the walk
+only **collects** them:
 
 ```ts
-interface Deferred {
-  type: 'terminology' | 'reference'
-  path: (string | number)[]
-  // type === 'terminology':
-  code?: string; system?: string; valueSet?: string
-  strength?: 'required'|'extensible'|'preferred'|'example'
-  // type === 'reference':
-  reference?: string; targetProfiles?: string[]
-}
+type Deferred =
+  | { type: 'terminology'; path; value; valueType?; valueSet; strength;
+      schema?; rule: RuleAddress; severity? }
+  | { type: 'reference'; path; reference; targetProfiles?: string[][];
+      rule: RuleAddress; severity? }
 ```
 
-The caller batches and resolves these against a terminology service /
-reference resolver, then merges results back. This separation is from the
-prior implementation and remains in the design, though deferred plumbing is
-not yet wired into the current validator (§15).
+After the walk they are answered (`settle`, src/validator/deferred.ts):
+
+| Caller gives | Result |
+|---|---|
+| no engines | `result.deferred` lists every check; `issues` holds what the schemas alone tell |
+| `options.terminology` / `options.referenceResolver` | the checks of that kind are answered, their findings added to `issues`; the other kind stays in `deferred` |
+| `resolveDeferred(result \| results[], engines)` later | the same findings, for one result or many — a new result, the input untouched, `valid` counted again |
+
+Rules of the answering:
+
+- **One question once.** A code in a value set however many elements hold it, a
+  reference however many times it is written — across all the results given.
+- **One call for a batch.** An engine with `validateCodes(requests)` /
+  `resolveMany(references)` gets every distinct question in one call; without
+  it they are asked one at a time, in the order of the resource.
+- **`skip`, `severity`, `versions` are applied at collection.** A skipped rule
+  is not deferred (and is counted in `notChecked`); the level travels with the
+  check; the value set carries the version of the manifest.
+- **The walk keeps what it can tell itself**: the type of a referenced resource
+  against the allowed targets (`fs1001`, `fs1006`). A fragment, a URN and an
+  entry of the Bundle being validated are not deferred.
+- A contained resource and a Bundle entry defer with paths from the root.
+- A trial validation (a slice by profile on a resource slot, §10.1) answers its
+  own deferred checks with the engines of the call.
+
+A slice told apart only by a required binding needs the answer during the walk:
+it is not recognised and is listed in `notChecked` (§10.1).
+
+The shape follows Aidbox: effects collected by the walk, an interpreter after
+it, references checked in one query per batch. docs/deferred-checks.md.
 
 ---
 
@@ -1710,7 +1737,7 @@ Codes follow `fsNNN`, grouped by range:
 | fs7xx  | Profiles               | Inheritance, profile resolution                |
 | fs8xx  | Choice types           | Polymorphic `value[x]` elements                |
 | fs9xx  | Slicing                | Discriminator matching, slice cardinality      |
-| fs10xx | References             | Reference type, resolution (deferred)          |
+| fs10xx | References             | Reference type; resolution (deferred, §12)     |
 | fs11xx | Extensions             | Unknown / modifier extensions                  |
 
 ### fs1xx — Primitive
@@ -2210,8 +2237,8 @@ expected outcome:
 | FHIRPath constraints (fs601, fs602) — default engine `@atomic-ehr/fhirpath`, pluggable | done | hand-crafted (7) + aidbox `Patient.contact pat-1` + `Organization org-1` |
 | Top-level root constraints (translator gap) | done | unlocks R4 invariants on root (dom-*, org-*, etc.) |
 | Issue severity (`'error' \| 'warning' \| 'information'`) | done | constraints carry their declared severity; runner asserts only errors by default |
-| Terminology bindings (fs501/502/503) — pluggable | done | hand-crafted (7) |
-| Reference resolution (fs1002) — pluggable | done | hand-crafted (4); fragment/urn skipped |
+| Terminology bindings (fs501/502/503) — pluggable, deferred (§12) | done | hand-crafted (7); test/unit/deferred-checks.test.ts |
+| Reference resolution (fs1002) — pluggable, deferred (§12) | done | hand-crafted (4); fragment / urn / same-Bundle entry not asked |
 | Extension URL dereferencing (deep validation) | done | aidbox us-core-race invalid sub-extension now passes |
 | Reslicing (slicing inside slice.schema) | done | recursive walk handles it; hand-crafted (2) |
 | openAtEnd slicing (fs904) | done | hand-crafted (5) |

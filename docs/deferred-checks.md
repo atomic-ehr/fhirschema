@@ -1,0 +1,151 @@
+# Deferred checks: terminology and references
+
+Two kinds of check need something outside the schemas and the resource:
+
+- **a binding** — is this code in that value set? A terminology service knows.
+- **a reference** — does the referenced resource exist? A store of resources knows.
+
+The walk does not make them. It **collects** them, and they are answered after
+it: by the engines given to `validate()`, or later — for one result or for a
+thousand at once — by `resolveDeferred()`.
+
+- [Three ways to use it](#three-ways-to-use-it)
+- [What a deferred check holds](#what-a-deferred-check-holds)
+- [What is and is not deferred](#what-is-and-is-not-deferred)
+- [The engines](#the-engines)
+- [Findings](#findings)
+- [`skip`, `severity`, `versions`](#skip-severity-versions)
+- [Limits](#limits)
+
+Implementation: [`src/validator/deferred.ts`](../src/validator/deferred.ts).
+Tests: [`test/unit/deferred-checks.test.ts`](../test/unit/deferred-checks.test.ts).
+
+## Three ways to use it
+
+**1. No engines — get the list.**
+
+```ts
+const result = await validate(ctx, [], patient);
+result.issues;    // everything the schemas alone can tell
+result.deferred;  // what is left to ask: bindings and references
+```
+
+**2. Engines given to `validate()` — one call, as before.**
+
+```ts
+const result = await validate(ctx, [], patient, { terminology, referenceResolver });
+result.issues;    // …with fs501–fs504 and fs1002
+result.deferred;  // absent
+```
+
+**3. Validate now, ask later — one query for a whole batch.**
+
+```ts
+const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
+const done = await resolveDeferred(results, { terminology, referenceResolver });
+```
+
+`resolveDeferred` takes one result or a list and returns new ones: `issues`
+grows, `deferred` keeps only the checks no engine was given for, `valid` is
+counted again. The input is not changed. A result stored as JSON and read back
+is answered the same way.
+
+With a list, every distinct question is asked once **across all results**, and
+an engine that takes a batch is called once.
+
+## What a deferred check holds
+
+```ts
+// a binding
+{
+  type: 'terminology',
+  path: ['address', 0, 'state'],
+  value: 'ZZ',                      // as in the resource: a code, a Coding, a CodeableConcept
+  valueType: 'code',
+  valueSet: 'http://hl7.org/fhir/us/core/ValueSet/us-core-usps-state',
+  strength: 'extensible',           // required | extensible | preferred
+  schema: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient',
+  rule: { rule: 'binding', schema: '…/us-core-patient', path: 'address.state' },
+}
+
+// a reference
+{
+  type: 'reference',
+  path: ['subject', 'reference'],
+  reference: 'Patient/123',
+  targetProfiles: [['http://hl7.org/fhir/StructureDefinition/Patient', '…/Group']],
+  rule: { rule: 'reference', schema: '…/Observation', path: 'subject' },
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `path` | where in the resource, from its root — also for a contained resource and a Bundle entry |
+| `valueSet` | the bound value set, with the version `settings.versions` gives it |
+| `targetProfiles` | the targets the element allows, one list per schema that states one. Not checked by `resolveDeferred`: for a caller that reads the target and checks its profiles |
+| `rule` | the address of the rule, the same as on an issue |
+| `severity` | present when `settings.severity` changed the level of the rule |
+
+## What is and is not deferred
+
+| Check | Where it is made |
+|---|---|
+| a code against a `required`, `extensible` or `preferred` binding | deferred |
+| an `example` binding | never checked |
+| the referenced resource exists (`fs1002`) | deferred |
+| the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — the type is in the text of the reference |
+| a reference to a fragment (`#id`) or a URN | not deferred: nothing to look up |
+| a reference to an entry of the Bundle being validated (by `fullUrl` or `Type/id`) | not deferred: the target is here |
+| a slice told apart only by a required binding | not recognised; listed in `notChecked` (the answer would be needed during the walk) |
+
+## The engines
+
+```ts
+interface TerminologyEvaluator {
+  validateCode(valueSet, value, { type, strength }): TerminologyResult | Promise<…>;
+  validateCodes?(requests: CodeRequest[]): TerminologyResult[] | Promise<…>;
+}
+interface ReferenceResolver {
+  resolve(reference, { from }): ReferenceVerdict | Promise<…>;
+  resolveMany?(references: string[]): ReferenceVerdict[] | Promise<…>;
+}
+```
+
+- The same question is asked **once**: a code in a value set however many
+  elements hold it, a reference however many times it is written.
+- `validateCodes` / `resolveMany` are optional. When an engine has one, it gets
+  every distinct question in **one call** and answers in the same order; an
+  answer of another length throws. Without it the questions are asked one at a
+  time, in the order of the resource.
+
+## Findings
+
+| Answer | Finding |
+|---|---|
+| `'not-in'`, `required` | `fs501`, error |
+| `'not-in'`, `extensible` | `fs503`, warning |
+| `'not-in'`, `preferred` | `fs502`, information |
+| `{ verdict: 'in', displayMismatch }` | `fs504`, error |
+| `'unresolved'` | `fs1002`, warning |
+| `'in'`, `'resolved'`, `'unknown'` | none |
+
+They are added after the issues of the walk, bindings first, then references.
+
+## `skip`, `severity`, `versions`
+
+Applied when a check is **collected**, so they work the same in all three ways:
+
+- a rule in `skip` is not deferred, and is counted in `notChecked`;
+- the level `severity` gives a rule travels with the check and is the level of
+  its finding;
+- `versions` names the version of the value set that is asked.
+
+## Limits
+
+- `valid` of a result with `deferred` checks says nothing about them.
+- `resolveDeferred` does not read the target of a reference: whether it conforms
+  to a target **profile** is the caller's to check, with `targetProfiles`.
+- A slice by profile on a resource slot (`Bundle.entry`) makes a trial validation
+  of each entry; the engines of the call answer the trial's own deferred checks.
+  With no engines a trial passes on what the schemas alone tell.
+- A `CodeableReference` and a `canonical` are not deferred as references.

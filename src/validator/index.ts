@@ -14,6 +14,13 @@ import {
   ruleOfCode,
   type ValidatorConfig,
 } from './config.js';
+import {
+  type CodeRequest,
+  type Deferred,
+  type DeferredEngines,
+  type DeferredReference,
+  settle,
+} from './deferred.js';
 import { FS, type FSCode } from './errors.js';
 import type { AtomicFhirpath } from './fhirpath-atomic.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
@@ -37,6 +44,13 @@ export type {
   ValidatorConfig,
 } from './config.js';
 export { DEFAULT_CONFIG, RULE_TYPES, versionsFromParameters } from './config.js';
+export type {
+  CodeRequest,
+  Deferred,
+  DeferredBinding,
+  DeferredEngines,
+  DeferredReference,
+} from './deferred.js';
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
@@ -96,15 +110,17 @@ export interface ValidateOptions {
    */
   fhirpath?: FHIRPathEvaluator | false;
   /**
-   * Pluggable terminology validator for `binding.valueSet` checks. If
-   * absent, all bindings are silently skipped. May answer synchronously or
-   * with a Promise (a real terminology server).
+   * A terminology engine for `binding.valueSet` checks. The walk itself asks nothing: it
+   * collects the checks (`ValidationResult.deferred`), and with an engine given here they
+   * are answered right after the walk — each distinct question once. Without it they are
+   * returned in `result.deferred` for `resolveDeferred`. May answer with a Promise.
    */
   terminology?: TerminologyEvaluator;
   /**
-   * Pluggable reference resolver. Returns 'resolved' if target exists,
-   * 'unresolved' to emit `fs1002` (warning), 'unknown' to skip silently.
-   * Fragment (`#x`) and URN refs are not passed to the resolver.
+   * Says whether the target of a reference exists: 'resolved', 'unresolved' (`fs1002`,
+   * a warning) or 'unknown' (nothing). Asked after the walk, like `terminology`; without
+   * it the references are returned in `result.deferred`. A fragment (`#x`), a URN and a
+   * reference to an entry of the same Bundle are not asked about.
    */
   referenceResolver?: ReferenceResolver;
   /**
@@ -147,6 +163,11 @@ export interface ReferenceResolver {
     reference: string,
     ctx: { from: (string | number)[] },
   ): ReferenceVerdict | Promise<ReferenceVerdict>;
+  /**
+   * Optional: every distinct reference at once — one query instead of one per
+   * reference. Verdicts in the order of the references. Used instead of `resolve`.
+   */
+  resolveMany?(references: string[]): ReferenceVerdict[] | Promise<ReferenceVerdict[]>;
 }
 
 /**
@@ -184,6 +205,12 @@ export interface TerminologyEvaluator {
     value: unknown,
     ctx: { type?: string; strength: string },
   ): TerminologyResult | Promise<TerminologyResult>;
+  /**
+   * Optional: every distinct question at once — one call to the terminology server
+   * instead of one per code. Answers in the order of the requests. Used instead of
+   * `validateCode`.
+   */
+  validateCodes?(requests: CodeRequest[]): TerminologyResult[] | Promise<TerminologyResult[]>;
 }
 
 /**
@@ -253,6 +280,14 @@ export interface ValidationResult {
    * of the one in their schema, by address, with a count. Absent when there were none.
    */
   replaced?: Replaced[];
+  /**
+   * The checks that were not made because they need something outside the schemas and
+   * the resource, and no engine was given for them: a coded value against its value set
+   * (no `terminology`), a reference whose target may not exist (no `referenceResolver`).
+   * `resolveDeferred` answers them later. `valid` does not account for them. Absent when
+   * there are none.
+   */
+  deferred?: Deferred[];
 }
 
 // Input schema may carry `base` (canonical) or `additionalProfiles` to combine.
@@ -293,6 +328,12 @@ interface Ctx {
   notChecked: Map<string, NotChecked>;
   // Invariants evaluated with a replaced expression in this call. Shared like `notChecked`.
   replaced: Map<string, Replaced>;
+  // Checks that need a terminology service or a store of resources: collected by the
+  // walk, answered after it (`settleDeferred`). Paths are relative to `resource`, like
+  // those of `issues`, and are re-pathed the same way when an inner walk ends.
+  deferred: Deferred[];
+  // What a reference can point to inside the root Bundle: built on first use.
+  bundleTargets: { set?: Set<string> };
   issues: ValidationIssue[];
   resource: unknown;
   rootResource: unknown;
@@ -528,6 +569,8 @@ export async function validate(
     targetsNotResolved: new Set(),
     notChecked: new Map(),
     replaced: new Map(),
+    deferred: [],
+    bundleTargets: {},
     issues: [],
     resource: data,
     rootResource: data,
@@ -538,6 +581,7 @@ export async function validate(
     throw new Error('fhirschema validator: options.now is not a date');
 
   await runValidation(session, schemas, data);
+  const deferred = await settleDeferred(session);
 
   // Normalize severity: default 'error' if not set by emit site.
   for (const i of session.issues) {
@@ -550,7 +594,77 @@ export async function validate(
   };
   if (session.notChecked.size > 0) result.notChecked = [...session.notChecked.values()];
   if (session.replaced.size > 0) result.replaced = [...session.replaced.values()];
+  if (deferred.length > 0) result.deferred = deferred;
   return result;
+}
+
+// Answers what the walk deferred with the engines of this call; returns what is left —
+// the checks of a type no engine was given for.
+async function settleDeferred(ctx: Ctx): Promise<Deferred[]> {
+  const engines: DeferredEngines = {
+    terminology: ctx.opts.terminology,
+    referenceResolver: ctx.opts.referenceResolver,
+  };
+  if (ctx.deferred.length === 0) return ctx.deferred;
+  if (!engines.terminology && !engines.referenceResolver) return ctx.deferred;
+  const { found, left } = await settle(ctx.deferred, engines);
+  for (const { item, issues } of found) {
+    for (const issue of issues) ctx.issues.push(withSchemaPaths(issue, item));
+  }
+  return left;
+}
+
+// `skip` and `severity` were applied when the check was collected; what is left of
+// `addIssue` is why the rule applied here.
+function withSchemaPaths(issue: ValidationIssue, item: Deferred): ValidationIssue {
+  const nodes = ruleNodes.get(item.rule);
+  if (nodes) attachSchemaPaths(issue, nodes);
+  return issue;
+}
+
+/**
+ * Answers the deferred checks of a result — or of many results at once — with the
+ * engines given, and returns the result(s) with the findings added: `issues` grows,
+ * `deferred` keeps only the checks no engine was given for, `valid` is counted again.
+ * The input is not changed.
+ *
+ * With many results every distinct question is still asked once, and an engine that
+ * takes a batch (`validateCodes`, `resolveMany`) is called once for all of them: validate
+ * a thousand resources first, then ask the terminology server and the database once.
+ */
+export async function resolveDeferred(
+  result: ValidationResult,
+  engines: DeferredEngines,
+): Promise<ValidationResult>;
+export async function resolveDeferred(
+  results: ValidationResult[],
+  engines: DeferredEngines,
+): Promise<ValidationResult[]>;
+export async function resolveDeferred(
+  input: ValidationResult | ValidationResult[],
+  engines: DeferredEngines,
+): Promise<ValidationResult | ValidationResult[]> {
+  const results = Array.isArray(input) ? input : [input];
+  const owner = new Map<Deferred, number>();
+  results.forEach((result, i) => {
+    for (const item of result.deferred ?? []) owner.set(item, i);
+  });
+  const { found, left } = await settle([...owner.keys()], engines);
+  const out = results.map((result): ValidationResult => {
+    const { deferred: _deferred, ...rest } = result;
+    return { ...rest, issues: [...result.issues] };
+  });
+  for (const { item, issues } of found) {
+    const target = out[owner.get(item) as number] as ValidationResult;
+    for (const issue of issues) target.issues.push(withSchemaPaths(issue, item));
+  }
+  for (const item of left) {
+    const target = out[owner.get(item) as number] as ValidationResult;
+    if (target.deferred) target.deferred.push(item);
+    else target.deferred = [item];
+  }
+  for (const result of out) result.valid = result.issues.every((i) => i.severity !== 'error');
+  return Array.isArray(input) ? out : (out[0] as ValidationResult);
 }
 
 // The default engine is built once per schema resolver: its type model is that
@@ -607,6 +721,7 @@ async function tryInnerResource(
   const innerCtx: Ctx = {
     ...ctx,
     issues: [],
+    deferred: [],
     resource: obj,
     currentResourceType: obj.resourceType,
   };
@@ -616,6 +731,9 @@ async function tryInnerResource(
   // applied inside the inner resource.
   for (const i of innerCtx.issues) {
     ctx.issues.push({ ...i, path: [...path, ...i.path] });
+  }
+  for (const d of innerCtx.deferred) {
+    ctx.deferred.push({ ...d, path: [...path, ...d.path] });
   }
   return true;
 }
@@ -974,10 +1092,8 @@ async function walk(
   checkFixed(ctx, resolvedSchemas, value, path);
   checkValueConstraints(ctx, resolvedSchemas, value, path);
 
-  // Terminology bindings (fs5xx). Pluggable; skipped if no engine wired.
-  if (ctx.opts.terminology) {
-    await checkBindings(ctx, resolvedSchemas, value, path);
-  }
+  // Terminology bindings (fs5xx): collected here, answered after the walk.
+  deferBindings(ctx, resolvedSchemas, value, path);
 
   // primitive / null / object
   const type = pickType(resolvedSchemas);
@@ -2379,6 +2495,7 @@ async function conformsTo(
   const trial: Ctx = {
     ...ctx,
     issues: [],
+    deferred: [],
     notChecked: new Map(),
     replaced: new Map(),
     notEvaluated: new Set(),
@@ -2389,6 +2506,9 @@ async function conformsTo(
   const schemaSet: SchemaNode[] = [];
   addSchemas(trial, profile, profile.url, schemaSet, 'argument');
   await walkObject(trial, schemaSet, resource, [], true);
+  // With the engines of this call, what the trial deferred is part of the verdict; a
+  // check no engine can answer is not, here as anywhere.
+  await settleDeferred(trial);
   return trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
 }
 
@@ -2988,8 +3108,8 @@ function isFHIRPathTruthy(result: unknown[]): boolean {
  * schema of a target is not found. Skips fragment (`#x`) and URN references —
  * their target type is opaque without resolution.
  *
- * Deferred follow-up (DESIGN §12): `fs1002` unresolved-reference would
- * require actually fetching the target. Out of scope for the pure validator.
+ * Whether the target EXISTS (`fs1002`) only a store of resources can tell: that check is
+ * deferred (DESIGN §12) — collected here, answered after the walk.
  */
 async function checkReferenceTarget(
   ctx: Ctx,
@@ -2997,7 +3117,6 @@ async function checkReferenceTarget(
   obj: Record<string, unknown>,
   path: (string | number)[],
 ): Promise<void> {
-  const resolver = ctx.opts.referenceResolver;
   const ref = obj.reference;
   if (typeof ref !== 'string') return;
 
@@ -3006,7 +3125,7 @@ async function checkReferenceTarget(
   // asked either.
   const declaring = schemaSet.filter((o) => (o.el.refers ?? []).length > 0);
   const active = declaring.filter((o) => !ruleOff(ctx, addressOf('reference', o)));
-  if (declaring.length > 0 ? active.length === 0 : !resolver) return;
+  if (declaring.length > 0 && active.length === 0) return;
   const rule = addressOf('reference', active[0]);
   if (active.length > 1) ruleNodes.set(rule, active);
   if (active.length === 0 && ruleOff(ctx, rule)) return;
@@ -3019,19 +3138,52 @@ async function checkReferenceTarget(
     for (const o of active) checkTargetList(ctx, o, targetType, [...path, 'reference']);
   }
 
-  // fs1002 — resolver-side existence check. Fragment / URN skipped.
-  if (resolver && !ref.startsWith('#') && !ref.startsWith('urn:')) {
-    const verdict = await resolver.resolve(ref, { from: [...path, 'reference'] });
-    if (verdict === 'unresolved') {
-      addIssue(ctx, {
-        code: FS.UNRESOLVED_REFERENCE,
-        severity: 'warning',
-        path: [...path, 'reference'],
-        rule,
-        got: ref,
-      });
+  // fs1002 — does the target exist? Deferred: only a store of resources can tell. Not
+  // asked for a fragment or a URN, nor for an entry of the same Bundle — that one is here.
+  if (ref.startsWith('#') || ref.startsWith('urn:') || inRootBundle(ctx, ref)) return;
+  const item: DeferredReference = {
+    type: 'reference',
+    path: [...path, 'reference'],
+    reference: ref,
+    rule,
+  };
+  if (active.length > 0) {
+    item.targetProfiles = active.map((o) => (o.el.refers ?? []).map((target) => target.profile));
+  }
+  const level = levelFor(ctx.config, rule);
+  if (level) item.severity = level;
+  ctx.deferred.push(item);
+}
+
+const TYPE_AND_ID = /(?:^|\/)([A-Z][A-Za-z]+\/[A-Za-z0-9\-.]+)(?:\/_history\/.+)?$/;
+
+// Is the reference to a resource carried by the Bundle being validated? An entry is found
+// by its `fullUrl` or by the `Type/id` of its resource.
+function inRootBundle(ctx: Ctx, ref: string): boolean {
+  let targets = ctx.bundleTargets.set;
+  if (!targets) {
+    targets = new Set();
+    ctx.bundleTargets.set = targets;
+    const root = ctx.rootResource as { resourceType?: unknown; entry?: unknown } | null;
+    if (root && typeof root === 'object' && root.resourceType === 'Bundle') {
+      for (const entry of Array.isArray(root.entry) ? root.entry : []) {
+        if (entry === null || typeof entry !== 'object') continue;
+        if (typeof entry.fullUrl === 'string') targets.add(entry.fullUrl);
+        const resource = entry.resource;
+        if (
+          resource &&
+          typeof resource.resourceType === 'string' &&
+          typeof resource.id === 'string'
+        ) {
+          targets.add(`${resource.resourceType}/${resource.id}`);
+        }
+      }
     }
   }
+  if (targets.size === 0) return false;
+  if (targets.has(ref)) return true;
+  const typeAndId = TYPE_AND_ID.exec(ref)?.[1];
+  return typeAndId !== undefined && targets.has(typeAndId);
 }
 
 // One list of targets (`refers` of one schema node) against the type of the referenced
@@ -3123,78 +3275,36 @@ function effectiveBinding(ctx: Ctx, schemaSet: SchemaNode[], o: SchemaNode): Bin
   return valueSet === undefined ? own : { ...own, valueSet };
 }
 
-async function checkBindings(
+function deferBindings(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   value: unknown,
   path: (string | number)[],
-): Promise<void> {
-  const engine = ctx.opts.terminology;
-  if (!engine) return;
+): void {
   for (const o of schemaSet) {
     const b = effectiveBinding(ctx, schemaSet, o);
     if (!b?.valueSet || !b.strength) continue;
-    // The manifest (`settings.versions`) may say which version of the value set is meant.
-    const valueSet = pinned(ctx.config.versions, b.valueSet).ref;
-    if (b.strength === 'example') continue; // examples never validated
+    // Examples are never validated; a strength that is none of the four says nothing.
+    if (b.strength !== 'required' && b.strength !== 'extensible' && b.strength !== 'preferred') {
+      continue;
+    }
     const rule = addressOf('binding', o);
-    if (ruleOff(ctx, rule)) continue; // before the terminology call
-    const type = fhirTypeOf(o.el) ?? pickType(schemaSet);
-    const raw = await engine.validateCode(valueSet, value, {
-      type,
+    if (ruleOff(ctx, rule)) continue;
+    const item: Deferred = {
+      type: 'terminology',
+      path,
+      value,
+      // The manifest (`settings.versions`) may say which version of the value set is meant.
+      valueSet: pinned(ctx.config.versions, b.valueSet).ref,
       strength: b.strength,
-    });
-    const result = typeof raw === 'string' ? { verdict: raw } : raw;
-    const verdict = result.verdict;
-
-    // Display-name verification (fs504). Fires when the code IS in the
-    // value set but the provided Coding.display doesn't match any
-    // canonical display in the CodeSystem. Always error severity
-    // (matches Java reference validator default).
-    if (verdict === 'in' && 'displayMismatch' in result && result.displayMismatch) {
-      addIssue(ctx, {
-        code: FS.INVALID_DISPLAY,
-        severity: 'error',
-        path,
-        schema: o.source,
-        rule,
-        expected: result.displayMismatch.canonical,
-        got: result.displayMismatch.provided,
-      });
-    }
-
-    if (verdict !== 'not-in') continue; // 'in' and 'unknown' don't fire
-    if (b.strength === 'required') {
-      addIssue(ctx, {
-        code: FS.INVALID_CODE_FOR_BINDING,
-        severity: 'error',
-        path,
-        schema: o.source,
-        rule,
-        expected: valueSet,
-        got: value,
-      });
-    } else if (b.strength === 'extensible') {
-      addIssue(ctx, {
-        code: FS.CODE_NOT_IN_EXTENSIBLE,
-        severity: 'warning',
-        path,
-        schema: o.source,
-        rule,
-        expected: valueSet,
-        got: value,
-      });
-    } else if (b.strength === 'preferred') {
-      addIssue(ctx, {
-        code: FS.CODE_NOT_IN_PREFERRED,
-        severity: 'information',
-        path,
-        schema: o.source,
-        rule,
-        expected: valueSet,
-        got: value,
-      });
-    }
+      rule,
+    };
+    const valueType = fhirTypeOf(o.el) ?? pickType(schemaSet);
+    if (valueType) item.valueType = valueType;
+    if (o.source) item.schema = o.source;
+    const level = levelFor(ctx.config, rule);
+    if (level) item.severity = level;
+    ctx.deferred.push(item);
   }
 }
 

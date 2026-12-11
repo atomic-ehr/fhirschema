@@ -239,17 +239,18 @@ const profiled = (more: Record<string, unknown> = {}) =>
 describe('issue.rule — the address of the broken rule', () => {
   it('names the schema the rule is written in and the place inside it', async () => {
     const r = await run(thing({ code: 'zzz', low: 'x', when: 'nope', note: 'too long' }));
+    // A binding is answered after the walk: its issue comes after the others.
     expect(r.issues).toEqual([
-      'fs501 error code',
       'fs102 error low',
       'fs107 error when',
       'fs210 error note',
+      'fs501 error code',
     ]);
     expect(r.rules).toEqual([
-      { rule: 'binding', schema: THING, path: 'code' },
       { rule: 'type', schema: THING, path: 'low' },
       { rule: 'format', schema: THING, path: 'when' },
       { rule: 'value-limit', schema: THING, path: 'note' },
+      { rule: 'binding', schema: THING, path: 'code' },
     ]);
   });
 
@@ -479,7 +480,8 @@ describe('skip — the rule is not run', () => {
         { rule: 'binding', schema: THING, path: 'code' },
         { rule: 'binding', schema: PROFILE, path: 'code' },
       ]);
-      expect(before.asked).toHaveLength(2);
+      // …and the terminology engine is asked once: it is the same question twice.
+      expect(before.asked).toHaveLength(1);
 
       const after = await run(profiled({ code: 'zzz' }), {
         settings: { skip: [{ rule: 'binding', schema: PROFILE }] },
@@ -1039,13 +1041,14 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
       'fs601 warning (root) <- constraint DomainResource dom-6',
       'fs601 error (root) <- constraint us-core-patient us-core-6',
       'fs301 error identifier <- required us-core-patient identifier',
-      'fs501 error gender <- binding Patient gender',
-      'fs501 error gender <- binding us-core-patient gender',
       'fs107 error birthDate <- format Patient birthDate',
-      'fs503 warning maritalStatus <- binding Patient maritalStatus',
-      'fs503 warning address.0.state <- binding us-core-patient address.state',
       'fs1001 error generalPractitioner.0.reference <- reference Patient generalPractitioner',
       'fs201 error nickname <- unknown-element',
+      // bindings are answered after the walk
+      'fs501 error gender <- binding Patient gender',
+      'fs501 error gender <- binding us-core-patient gender',
+      'fs503 warning maritalStatus <- binding Patient maritalStatus',
+      'fs503 warning address.0.state <- binding us-core-patient address.state',
     ]);
     expect(r.asked).toHaveLength(5);
     expect(r.notChecked).toEqual([
@@ -1080,9 +1083,9 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
     expect(r.issues).toEqual([
       'fs601 warning (root) <- constraint us-core-patient us-core-6',
       'fs301 error identifier <- required us-core-patient identifier',
-      'fs501 error gender <- binding Patient gender',
       'fs107 error birthDate <- format Patient birthDate',
       'fs201 warning nickname <- unknown-element',
+      'fs501 error gender <- binding Patient gender',
     ]);
     expect(r.asked).toHaveLength(2);
   });

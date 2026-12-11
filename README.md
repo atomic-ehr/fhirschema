@@ -105,8 +105,20 @@ value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`).
 Bundle; pass `{ resolveReference: ({ reference }) => resource }` to give it
 anything else. An
 invariant written on an element of a primitive type is evaluated on the value
-itself (`{ type: 'dateTime' }`). The terminology and reference-resolver hooks
-may answer with a Promise.
+itself (`{ type: 'dateTime' }`).
+
+A binding (is the code in the value set?) and a reference (does the target
+exist?) are not checked by the walk: it collects them. Give
+`{ terminology, referenceResolver }` to `validate` and they are answered after
+it; give none and they come back in `result.deferred`, to be answered later —
+for a whole batch with one query:
+
+```ts
+const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
+const done = await resolveDeferred(results, { terminology, referenceResolver });
+```
+
+See [docs/deferred-checks.md](docs/deferred-checks.md).
 
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
 a `base`, in a reference target). `resolve` is asked for it as written; a
@@ -276,6 +288,7 @@ tasks/                ← task-tracking workflow
 | [CHANGELOG.md](CHANGELOG.md) | what changed, what breaks, what to do about it |
 | [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
 | [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
+| [docs/deferred-checks.md](docs/deferred-checks.md) | bindings and references: collected by the walk, answered after it — `result.deferred`, `resolveDeferred` |
 | [docs/official-test-suite.md](docs/official-test-suite.md) | the official fhir-test-cases suite against the Java validator: how to run it, where we agree |
 | [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest; `createRegistry` |
 | [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |

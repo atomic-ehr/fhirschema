@@ -63,6 +63,7 @@ export type {
   NotChecked,
   Replaced,
   ReferenceResolver,
+  ReferenceVerdict,
   ResolveReference,
   ResolveReferenceRequest,
   RuleAddress,
@@ -74,6 +75,8 @@ export type {
   SeverityLevel,
   SeverityOverride,
   TerminologyEvaluator,
+  TerminologyResult,
+  TerminologyVerdict,
   ValidateContext,
   ValidateOptions,
   ValidateSettings,
@@ -81,11 +84,21 @@ export type {
   ValidationResult,
   ValidatorConfig,
 } from './validator/index.js';
+// Checks that need a terminology service or a store of resources are collected by the
+// walk (`ValidationResult.deferred`) and answered afterwards: docs/deferred-checks.md.
+export type {
+  CodeRequest,
+  Deferred,
+  DeferredBinding,
+  DeferredEngines,
+  DeferredReference,
+} from './validator/deferred.js';
 // Validator (single-pass, data-driven, snapshot-less)
 export {
   DEFAULT_CONFIG,
   formatSchemaPath,
   RULE_TYPES,
+  resolveDeferred,
   validate,
   versionsFromParameters,
 } from './validator/index.js';

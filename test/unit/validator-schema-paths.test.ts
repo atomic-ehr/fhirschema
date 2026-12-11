@@ -322,8 +322,9 @@ describe('a schema reached by several routes is one node', () => {
     ]);
     // Evaluated once each, although Thing and Resource are reached twice.
     expect(r.ran).toEqual(['lbl-1', 'prof-1', 'res-1', 'thing-1']);
-    // One terminology call per binding: Thing.code, ThingProfile.code, Label.kind.
-    expect(r.asked).toEqual(['urn:vs:letters', 'urn:vs:letters', 'urn:vs:kinds']);
+    // Three bindings — Thing.code, ThingProfile.code, Label.kind — and two questions:
+    // the first two ask the same thing.
+    expect(r.asked).toEqual(['urn:vs:letters', 'urn:vs:kinds']);
   });
 
   it('paths multiply along the base chain', async () => {

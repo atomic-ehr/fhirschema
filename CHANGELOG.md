@@ -19,6 +19,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| Bindings and `fs1002` | checked during the walk: the terminology engine was called once per binding, in the order of the resource; with no engine a binding was passed over in silence | collected by the walk and answered after it (docs/deferred-checks.md). Their findings come **after** the other issues; the same code in the same value set is asked **once**; with no engine the checks are listed in `result.deferred`; a reference to an entry of the same Bundle is not asked | Do not rely on the position of `fs5xx` / `fs1002` among the issues, nor on one engine call per element. Read `result.deferred` if you gave no engine |
 | A slice stated again in a derived profile (mCODE `GenomicVariant.component:genomic-hgvs` over genomics-reporting `Variant`; 33 such slices with rules in the 17 cached packages) | the later statement replaced the slice: the rules the base wrote in it — `required`, child elements, patterns, bindings, `max` — were not applied; an extension slice repeated without its url was reported missing (`fs902`) though present | the same slice, constrained further: the rules of every statement apply, each with the address of its own schema; `min` / `max` are the tightest stated; an item has to match every `match` stated. Two unrelated slices that share a name: the earlier one is in `notChecked` | data that breaks a rule of a base slice now gets its error. DESIGN.md §10.5 |
 | The default FHIRPath engine | `@atomic-ehr/fhirpath` 0.1.6 | 0.2.1. `extension` on a complex value is found (`rat-1` passes a Ratio that holds only an extension, `us-core-6` a name that holds only a data-absent-reason — both failed); the boundaries of a Quantity are computed (`ratrng-2`). One non-Boolean operand of `and` / `or` / `xor` / `implies` is true (`us-core-13` no longer fails on correct data). Several items where one is expected is an error of the engine: the invariant is reported as not evaluated (`fs602`), not as violated. On 583 published examples (US Core 6.1.0, 8.0.0-ballot, mCODE 4.0.0): 44 `fs602` warnings gone (`vs-1`, `ctm-1`, `provenance-1` are evaluated now), no new issue | nothing; an engine of your own is not affected |
 | A slice with `min ≥ 1` on an array that is not in the data (`Observation.category:lab`, no `category`) | not checked: the count ran only when the array was there | `fs902` at the place of the array, `got: 0` — also next to `fs301` when the element itself is required | add the item, or `skip: [{ rule: 'slicing', schema, path, key }]` |
@@ -147,6 +148,16 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **Deferred checks.** A binding and the existence of a referenced resource are no
+  longer checked during the walk: it collects them. `result.deferred` lists them when no
+  engine is given; `options.terminology` / `options.referenceResolver` answer them after
+  the walk; `resolveDeferred(result | results[], engines)` answers them later, for one
+  result or a whole batch. Each distinct question is asked once, and an engine with
+  `validateCodes` / `resolveMany` gets them all in one call. A reference to an entry of
+  the Bundle being validated is not asked. New exports: `resolveDeferred`, `Deferred`,
+  `DeferredBinding`, `DeferredReference`, `DeferredEngines`, `CodeRequest`,
+  `TerminologyResult`, `TerminologyVerdict`, `ReferenceVerdict`.
+  docs/deferred-checks.md, DESIGN.md §12.
 - `bun run official-suite` runs every case of the official validator suite
   (fhir-test-cases, `validator/manifest.json`) and compares the verdict with the recorded
   answer of the Java validator. At `bde5d079`: 1425 runs compared, the verdict agrees in
