@@ -106,6 +106,8 @@ is your `ctx.resolve`, so nothing is downloaded. Pass `{ fhirpath: false }` to
 skip invariants, or `{ fhirpath: myEngine }` to use another engine: it is called
 as `evaluate(expression, value, variables, node)`, where `node` says what the
 value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`).
+`%rootResource` is the resource that contains `%resource` — the same one unless
+it is in `contained`; a Bundle is not the root of its entries.
 `resolve()` in an invariant finds contained resources and entries of the same
 Bundle; pass `{ resolveReference: ({ reference }) => resource }` to give it
 anything else. An

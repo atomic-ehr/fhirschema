@@ -624,8 +624,8 @@ docs/canonical-versions.md.
   (`onTrace`). `FHIRPATH_TRACE` set by the caller to anything but `false`
   turns the engine's own printing on. The environment is not written to.
 
-  `resolve()` finds, by itself, a contained resource (`#id`), the container
-  (`#`) and an entry of the Bundle the resource is in. For any other reference
+  `resolve()` finds a contained resource (`#id`), the container (`#`) and an
+  entry of a Bundle around the resource (§5.13). For any other reference
   the engine asks the host: `validate(…, { resolveReference })`, a function
   from `{ reference?, identifier?, item, resource, rootResource }` to the target
   resource (or a Promise of it); `undefined`, `null` or an exception mean "not
@@ -1168,6 +1168,52 @@ an orphan only (base → nothing, `r1` → `#p1`): Java reports both, we report 
 — `p1` is "referred to from elsewhere in the resource", which is what the
 invariant asks. Java itself is not consistent there: in a chain of three it
 reports the first two and not the third.
+
+### 5.13 `%resource` and `%rootResource`
+
+An invariant is evaluated with three variables. `%context` is the value the
+invariant is written on. The other two depend on where the resource sits:
+
+| The resource being validated | `%resource` | `%rootResource` |
+|---|---|---|
+| on its own | itself | itself |
+| an entry of a Bundle, a parameter of `Parameters` | itself | itself — the Bundle is **not** its root |
+| in `contained` | itself | the resource it is directly in |
+| in `contained` of an entry | itself | that entry's resource |
+
+`%rootResource` is "the container resource for the resource identified by
+`%resource`" (FHIR, fhirpath.html): a DomainResource that contains another one. A
+Bundle carries its entries, it does not contain them. So `ref-1` on `#p1` in an
+entry looks for `p1` in the `contained` of that entry — with the Bundle as the root
+every such reference failed it.
+
+**An invariant written on the place of a resource** — a profile's
+`Patient.contained` or `Bundle.entry.resource` — belongs to the resource around:
+
+| Written on | `%context` | `%resource` | `%rootResource` |
+|---|---|---|---|
+| `Patient.contained` | the contained resource | the Patient | the Patient |
+| `Bundle.entry.resource` | the entry's resource | the Bundle | the Bundle |
+| under the place (`Patient.contained.name`) | the value | the contained resource | the Patient |
+| the type or a profile of the carried resource itself | it | it | as in the first table |
+
+**`resolve()` still finds the other entries.** The engine looks in
+`%rootResource`, which is no longer the Bundle, so the validator answers first for
+it (`resolveWithin`): the Bundles around the resource, the nearest first — the one
+entry with that `fullUrl`, else the one resource of that type and id, whatever the
+base of its `fullUrl`; two candidates mean neither. Then the caller's
+`resolveReference`. (A reference *validated* against a list of targets is
+stricter — §5.10: by `fullUrl` only.)
+
+Compared with the Java validator (7.0.10, run on 22 resources: a resource on its
+own, in an entry, in `Parameters`, in a Bundle inside a Bundle, contained in a
+contained one; `resolve()` from an entry by relative reference with the same and
+with another base, by urn, absolute, to a contained resource; invariants written
+on the place): the same errors in 21. The one that differs: an invariant of a
+profile of the **Bundle** that resolves `#p1` written in an entry
+(`entry.resource.ofType(Observation).all(subject.resolve().exists())`) — Java
+finds the resource contained in that entry, the engine looks for `#id` in
+`%rootResource` only, which there is the Bundle.
 
 ---
 

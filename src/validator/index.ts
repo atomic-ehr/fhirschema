@@ -134,7 +134,11 @@ export interface ResolveReferenceRequest {
   identifier?: unknown;
   /** The value `resolve()` was called on: the Reference, or the string. */
   item: unknown;
-  /** `%resource` and `%rootResource` of the invariant. */
+  /**
+   * `%resource` and `%rootResource` of the invariant: the resource the value is in, and
+   * the resource that contains that one — the same resource unless it is in `contained`.
+   * A Bundle around them is neither.
+   */
   resource: unknown;
   rootResource: unknown;
 }
@@ -292,9 +296,9 @@ export type InputSchema = FHIRSchema & { additionalProfiles?: string[] };
 // ValidateContext); the rest is mutable session state that accumulates as we
 // descend. `opts` are the per-call options.
 //
-//   resource      — the resource currently being walked (%resource / %context)
-//   rootResource  — the outermost resource (%rootResource), preserved through
-//                   inner-resource walks
+//   resource      — the resource currently being walked (%resource)
+//   rootResource  — the resource that CONTAINS it (%rootResource): itself, unless it is
+//                   in `contained`. An entry of a Bundle is its own root (§5.13).
 interface Ctx {
   // Version-aware (`versionAware` below): every lookup of a schema goes through it.
   // `from`: the schema the reference is written in (`SchemaNode.owner`).
@@ -326,11 +330,21 @@ interface Ctx {
   // those of `issues`, and are re-pathed the same way when an inner walk ends.
   deferred: Deferred[];
   // What a reference can point to inside the root Bundle — the entries by `fullUrl`:
-  // built on first use.
-  bundleTargets: { index?: BundleIndex };
+  // built on first use. `root` is what `validate` was given.
+  bundleTargets: { root: unknown; index?: BundleIndex };
+  // The Bundles around the resource being walked, the nearest first, and the same list
+  // for every resource walked inside another one: where `resolve()` of an invariant
+  // looks for an entry (`resolveWithin`).
+  bundles: object[];
+  bundlesOf: WeakMap<object, object[]>;
   // The resource that CONTAINS the one being walked, when that one is in `contained`:
   // where its `#id` references point.
   container?: unknown;
+  // The place the resource being walked sits in (`Patient.contained`, `Bundle.entry.resource`):
+  // the schema nodes of that place, and the resource the place belongs to. An invariant
+  // written ON the place is the outer resource's — its `%resource` and `%rootResource`
+  // are the outer ones; `%context` is the resource in the place. DESIGN.md §5.13.
+  slot?: { nodes: Set<SchemaNode>; resource: unknown; rootResource: unknown };
   // Does this resource conform to that profile? Answered once per validation; a question
   // that is being answered (a cycle of references) counts as yes.
   conformance: WeakMap<object, Map<string, boolean | 'asking'>>;
@@ -583,13 +597,15 @@ export async function validate(
     settings: ctx.settings ?? {},
     config,
     opts: options ?? {},
-    fhirpath: await fhirpathFor(ctx, options),
+    fhirpath: undefined,
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
     notChecked: new Map(),
     replaced: new Map(),
     deferred: [],
-    bundleTargets: {},
+    bundleTargets: { root: data },
+    bundles: [],
+    bundlesOf: new WeakMap(),
     conformance: new WeakMap(),
     own: { refs: new Set() },
     refsOf: new WeakMap(),
@@ -601,6 +617,7 @@ export async function validate(
   };
   if (!Number.isFinite(session.now))
     throw new Error('fhirschema validator: options.now is not a date');
+  session.fhirpath = await fhirpathFor(ctx, options, session.bundlesOf);
 
   await runValidation(session, schemas, data);
   const deferred = session.deferred;
@@ -695,6 +712,7 @@ const defaultEngines = new WeakMap<ValidateContext['resolve'], Promise<AtomicFhi
 async function fhirpathFor(
   ctx: ValidateContext,
   options: ValidateOptions | undefined,
+  bundlesOf: WeakMap<object, object[]>,
 ): Promise<FHIRPathEvaluator | undefined> {
   if (options?.fhirpath === false) return undefined;
   if (options?.fhirpath) return options.fhirpath;
@@ -703,10 +721,61 @@ async function fhirpathFor(
     engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(ctx.resolve));
     defaultEngines.set(ctx.resolve, engine);
   }
-  // The source of referenced resources may differ from one validation to the next: it
-  // is given to the shared engine, not built into it.
-  const resolveReference = options?.resolveReference;
-  return resolveReference ? (await engine).withReferences(resolveReference) : engine;
+  // The source of referenced resources differs from one validation to the next: it is
+  // given to the shared engine, not built into it.
+  return (await engine).withReferences(resolveWithin(bundlesOf, options?.resolveReference));
+}
+
+// What `resolve()` of an invariant finds beyond the resource itself. The engine looks in
+// `%rootResource` — its `contained`, its entries when it is a Bundle — and asks this for
+// the rest. An entry of a Bundle is its own `%rootResource`, so the Bundles around it are
+// searched here, the nearest first; then the caller's `resolveReference`.
+function resolveWithin(
+  bundlesOf: WeakMap<object, object[]>,
+  external: ResolveReference | undefined,
+): ResolveReference {
+  const around = (resource: unknown): object[] | undefined =>
+    resource !== null && typeof resource === 'object' ? bundlesOf.get(resource) : undefined;
+  return (request) => {
+    if (typeof request.reference === 'string') {
+      for (const bundle of around(request.rootResource) ?? around(request.resource) ?? []) {
+        const found = entryForResolve(bundle, request.reference);
+        if (found) return found;
+      }
+    }
+    return external?.(request);
+  };
+}
+
+// The entry `resolve()` means, read the way the engine reads its own Bundle: the one
+// entry with that `fullUrl`, else the one resource of that type and id — whatever the
+// base of its `fullUrl`. (A reference VALIDATED against a list of targets is stricter:
+// `bundleEntry`, §5.10. The Java validator has the same two readings.)
+type ResolveIndex = { byFullUrl: Map<string, object | null>; byTypeId: Map<string, object | null> };
+const resolveIndexes = new WeakMap<object, ResolveIndex>();
+const TYPE_AND_ID = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
+
+function entryForResolve(bundle: object, reference: string): object | undefined {
+  let index = resolveIndexes.get(bundle);
+  if (!index) {
+    index = { byFullUrl: new Map(), byTypeId: new Map() };
+    resolveIndexes.set(bundle, index);
+    // Two entries under one key: the key means neither.
+    const put = (map: Map<string, object | null>, key: string, resource: object) =>
+      map.set(key, map.has(key) ? null : resource);
+    const entries = (bundle as { entry?: unknown }).entry;
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      const resource = entry !== null && typeof entry === 'object' ? entry.resource : undefined;
+      if (resource === null || typeof resource !== 'object' || Array.isArray(resource)) continue;
+      if (typeof entry.fullUrl === 'string') put(index.byFullUrl, entry.fullUrl, resource);
+      if (typeof resource.resourceType === 'string' && typeof resource.id === 'string') {
+        put(index.byTypeId, `${resource.resourceType}/${resource.id}`, resource);
+      }
+    }
+  }
+  const byFullUrl = index.byFullUrl.get(reference);
+  if (byFullUrl) return byFullUrl;
+  return TYPE_AND_ID.test(reference) ? (index.byTypeId.get(reference) ?? undefined) : undefined;
 }
 
 // Collect the SchemaSet and walk, into the given session. Reused for inner
@@ -806,16 +875,25 @@ async function tryInnerResource(
   if (!type || !isResourceType(ctx, type, owner)) return false;
   if (!ctx.resolve(obj.resourceType)) return false;
 
+  // A contained resource is rooted in its container — the resource it is directly in,
+  // also when that one is contained itself (dom-2 forbids that; the Java validator roots
+  // it the same way). A resource carried any other way (an entry of a Bundle, a
+  // parameter) is its own root.
+  const container = path[0] === 'contained' ? ctx.resource : undefined;
   const innerCtx: Ctx = {
     ...ctx,
     issues: [],
     deferred: [],
     own: { refs: new Set() },
     resource: obj,
+    rootResource: container ?? obj,
     currentResourceType: obj.resourceType,
-    container: path[0] === 'contained' ? (ctx.container ?? ctx.resource) : undefined,
+    container,
+    bundles: bundlesAround(ctx),
+    slot: { nodes: new Set(schemaSet), resource: ctx.resource, rootResource: ctx.rootResource },
   };
   ctx.refsOf.set(obj, innerCtx.own.refs);
+  ctx.bundlesOf.set(obj, innerCtx.bundles);
   const innerOverlays = collectSchemaSet(innerCtx, [], obj);
   await walkResource(innerCtx, [...schemaSet, ...innerOverlays], obj);
   // Pushed directly, not through addIssue: skip / severity were already
@@ -827,6 +905,14 @@ async function tryInnerResource(
     ctx.deferred.push({ ...d, path: [...path, ...d.path] });
   }
   return true;
+}
+
+// The Bundles around a resource carried by the one being walked.
+function bundlesAround(ctx: Ctx): object[] {
+  const holder = ctx.resource as { resourceType?: unknown } | null;
+  return holder !== null && typeof holder === 'object' && holder.resourceType === 'Bundle'
+    ? [holder, ...ctx.bundles]
+    : ctx.bundles;
 }
 
 // Whether `type` is (or descends from) the FHIR `Resource` meta-type.
@@ -2629,6 +2715,21 @@ async function conformsTo(
   // Being answered further up: two resources that require each other's profile.
   if (known !== undefined) return known === 'asking' ? true : known;
   asked.set(profile.url, 'asking');
+  // Rooted like the same resource in the walk: in its container when it is one of the
+  // contained resources at hand, in itself otherwise.
+  const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
+  const container =
+    holder !== null &&
+    typeof holder === 'object' &&
+    Array.isArray(holder.contained) &&
+    holder.contained.includes(resource)
+      ? holder
+      : undefined;
+  let bundles = ctx.bundlesOf.get(resource);
+  if (!bundles) {
+    bundles = container ? ctx.bundles : bundlesAround(ctx);
+    ctx.bundlesOf.set(resource, bundles);
+  }
   const trial: Ctx = {
     ...ctx,
     issues: [],
@@ -2639,6 +2740,10 @@ async function conformsTo(
     targetsNotResolved: new Set(),
     own: { refs: new Set() },
     resource,
+    rootResource: container ?? resource,
+    container,
+    bundles,
+    slot: undefined,
     currentResourceType: resource.resourceType as string,
   };
   const schemaSet: SchemaNode[] = [];
@@ -3165,18 +3270,18 @@ async function checkConstraints(
       if (replacement !== undefined) count(ctx.replaced, rule);
       let result: unknown[];
       try {
-        // FHIR FHIRPath env vars: %resource (containing resource),
-        // %rootResource (outermost — e.g. Bundle for Bundle.entry), %context
-        // (current node being validated). Constraints like dom-3 reference
-        // %resource explicitly.
+        // %resource — the resource the value is in; %rootResource — the resource that
+        // contains that one (itself, unless it is in `contained`); %context — the value.
+        // An invariant written on the PLACE of a resource belongs to the resource around.
+        const outer = ctx.slot?.nodes.has(o) ? ctx.slot : undefined;
+        const resource = outer ? outer.resource : (ctx.resource ?? obj);
+        const rootResource = outer
+          ? (outer.rootResource ?? outer.resource)
+          : (ctx.rootResource ?? ctx.resource ?? obj);
         result = await engine.evaluate(
           expression,
           obj,
-          {
-            resource: ctx.resource ?? obj,
-            rootResource: ctx.rootResource ?? ctx.resource ?? obj,
-            context: obj,
-          },
+          { resource, rootResource, context: obj },
           node,
         );
       } catch (e) {
@@ -3328,7 +3433,7 @@ function bundleIndex(ctx: Ctx): BundleIndex {
   if (index) return index;
   index = { byFullUrl: new Map(), fullUrlOf: new WeakMap() };
   ctx.bundleTargets.index = index;
-  const root = ctx.rootResource as { resourceType?: unknown; entry?: unknown } | null;
+  const root = ctx.bundleTargets.root as { resourceType?: unknown; entry?: unknown } | null;
   if (!root || typeof root !== 'object' || root.resourceType !== 'Bundle') return index;
   for (const entry of Array.isArray(root.entry) ? root.entry : []) {
     if (entry === null || typeof entry !== 'object' || typeof entry.fullUrl !== 'string') continue;

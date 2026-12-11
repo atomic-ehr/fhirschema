@@ -603,5 +603,11 @@ Known gaps in what is reported:
   Bundle. Any other target takes `validate(…, { resolveReference })`; without it
   the invariant is decided as if the reference pointed to nothing
   (us-core `provenance-1` passes whatever `agent.who` is).
+- An invariant of a profile of a **Bundle** that resolves `#id` written in an entry
+  (`entry.resource.all(subject.resolve().exists())`) does not find the resource
+  contained in that entry: the engine looks for `#id` in `%rootResource`, which for
+  an invariant of the Bundle is the Bundle. The Java validator finds it. The same
+  reference resolved by an invariant of the entry's own resource is found
+  (DESIGN.md §5.13).
 - An issue names the rule it broke, not the route to it. For that, see
   `issue.schemaPaths` — [validator-schema-paths.md](validator-schema-paths.md).
