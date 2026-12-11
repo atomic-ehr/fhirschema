@@ -1169,13 +1169,15 @@ async function walk(
 ): Promise<void> {
   if (schemaSet.length === 0) return;
 
-  // Resolve `elementReference`: an element-def may point to another schema's
-  // element via `[schemaUrl, ...path]`. The reference is fully substituted —
-  // cyclic refs work because resolution happens fresh on each walk-in.
+  // Resolve `elementReference`: an element-def may take its content from another
+  // element, `[schemaUrl, ...path]` (DESIGN.md §5.15). Cyclic refs work because
+  // resolution happens fresh on each walk-in.
   let resolvedSchemas = schemaSet;
   if (schemaSet.some((o) => (o.el as { elementReference?: unknown }).elementReference)) {
     resolvedSchemas = [];
-    for (const o of schemaSet) addNode(resolvedSchemas, resolveElementReference(ctx, o));
+    for (const o of schemaSet) {
+      for (const node of resolveElementReference(ctx, o)) addNode(resolvedSchemas, node);
+    }
   }
 
   const declaredArray = resolvedSchemas.some((o) => o.el.array === true);
@@ -2077,13 +2079,26 @@ function addSharedChoiceRules(
   }
 }
 
-function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
+// An element with `elementReference` (FHIR `contentReference`) has the CONTENT of another
+// element and its own place: `Consent.provision.provision` is a list of what
+// `Consent.provision` is one of. So the node becomes two (DESIGN.md §5.15):
+//
+//   - the content of the target — its type, children and invariants, at the target's
+//     address — without the target's cardinality, which is about the target's own place;
+//   - what the element states itself — `array`, `min`, `max`, its own invariants — at
+//     its own address.
+//
+// The content comes first: it is the node the type of the value is read from.
+const contentOfTarget = new WeakMap<object, FHIRSchemaElement>();
+const ownOfReferrer = new WeakMap<object, FHIRSchemaElement>();
+
+function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode[] {
   const ref = (o.el as { elementReference?: string[] }).elementReference;
-  if (!ref || ref.length === 0) return o;
+  if (!ref || ref.length === 0) return [o];
   const [schemaUrl, ...segments] = ref;
-  if (!schemaUrl) return o;
+  if (!schemaUrl) return [o];
   const schema = ctx.resolve(schemaUrl, o.owner);
-  if (!schema) return o;
+  if (!schema) return [o];
   let cursor: unknown = schema;
   for (const seg of segments) {
     if (
@@ -2093,23 +2108,45 @@ function resolveElementReference(ctx: Ctx, o: SchemaNode): SchemaNode {
     ) {
       cursor = (cursor as Record<string, unknown>)[seg];
     } else {
-      return o;
+      return [o];
     }
   }
-  if (!cursor || typeof cursor !== 'object') return o;
+  if (!cursor || typeof cursor !== 'object') return [o];
+
+  let content = contentOfTarget.get(cursor);
+  if (!content) {
+    const { array: _array, min: _min, max: _max, ...rest } = cursor as FHIRSchemaElement;
+    content = rest as FHIRSchemaElement;
+    contentOfTarget.set(cursor, content);
+  }
+  let own = ownOfReferrer.get(o.el);
+  if (!own) {
+    const { elementReference: _reference, ...rest } = o.el as FHIRSchemaElement & {
+      elementReference?: unknown;
+    };
+    own = rest as FHIRSchemaElement;
+    ownOfReferrer.set(o.el, own);
+  }
+
   // `[url, 'elements', 'item', 'elements', 'code']` → place `item.code`.
   const at = segments.filter((_, i) => i % 2 === 1).join('.');
-  return {
-    el: cursor as FHIRSchemaElement,
-    def: cursor,
-    origins: [
-      { parent: o, step: { step: 'elementReference', schema: schema.url ?? schemaUrl, path: at } },
-    ],
-    source: o.source,
-    declared: schema.url,
-    at,
-    owner: schema,
-  };
+  return [
+    {
+      el: content,
+      def: cursor,
+      origins: [
+        {
+          parent: o,
+          step: { step: 'elementReference', schema: schema.url ?? schemaUrl, path: at },
+        },
+      ],
+      source: o.source,
+      declared: schema.url,
+      at,
+      owner: schema,
+    },
+    { ...o, el: own },
+  ];
 }
 
 function expandTypeSchemas(
@@ -2998,8 +3035,8 @@ function checkAbsentSlices(
       excluded ??= collectStrings(schemaSet, (node) => node.el.excluded);
       if (excluded.has(key)) continue;
       const nodes: SchemaNode[] = [];
-      for (const node of findChildSchemas(ctx, schemaSet, key)) {
-        addNode(nodes, resolveElementReference(ctx, node));
+      for (const child of findChildSchemas(ctx, schemaSet, key)) {
+        for (const node of resolveElementReference(ctx, child)) addNode(nodes, node);
       }
       const slicing = mergeSlicing(ctx, nodes);
       for (const [name, slice] of Object.entries(slicing?.slices ?? {})) {

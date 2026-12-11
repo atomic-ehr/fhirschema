@@ -280,7 +280,8 @@ slicing block is preserved, and it is what the validator reads. See §10.2.
 ### 3.9 Content references
 
 `contentReference: "#Bundle.entry"` becomes `elementReference: ["Bundle","elements","entry"]`.
-The validator resolves at validation time.
+The validator resolves at validation time: the element takes the content of the target
+and keeps its own cardinality and invariants (§5.15).
 
 ### 3.10 What the translator does NOT do
 
@@ -1263,6 +1264,44 @@ not:
 
 `resolve()` in an invariant is another matter and is more lenient (§5.13): it also
 finds the one resource of that type and id whatever its base.
+
+### 5.15 `elementReference`: the content of another element
+
+An element with `elementReference` (FHIR `contentReference`) says "what I hold is
+defined over there": `Consent.provision.provision` holds what `Consent.provision`
+holds. It borrows the **content**, not the place. `Consent.provision` is one
+provision; `Consent.provision.provision` is a list of them.
+
+So when the walk reaches such an element, its node becomes two:
+
+| Node | Carries | Addressed to |
+|---|---|---|
+| the content of the target | type, children, `required`, bindings, invariants | the target (`Consent`, path `provision`) |
+| what the element states itself | `array`, `min`, `max`, its own invariants | the element (`Consent`, path `provision.provision`) |
+
+The target's own `array`, `min` and `max` are left behind: they say how many of the
+target there may be at the target's place.
+
+| Data | Result |
+|---|---|
+| `Consent.provision.provision: [ {…} ]` | fine: the element is a list |
+| `Consent.provision.provision: {…}` | `fs203`, expected an array |
+| `ExampleScenario…operation.request: {…}` (target `instance.containedInstance` is a list) | fine: the element is one value |
+| `ExampleScenario…operation.request: [ {…} ]` | `fs203`, expected one value |
+| `TestScript.test.action.operation` without a url | `fs601` twice: `tst-7` of the target (`setup.action.operation`) and its own `tst-8` |
+
+A reference that leads nowhere gives the element no content; what it states itself
+still holds.
+
+Before, the element was replaced by its target as a whole: the target's cardinality
+was applied (a false `fs203` on every nested `Consent.provision`), and the element's
+own invariants were never evaluated. Of the 233 such elements in the core packages of
+STU3 – R5, 23 differ from their target in being a list, 12 have invariants of their
+own, 10 a `min` of their own.
+
+**Compared with the Java validator** (7.0.10, run on 11 resources: TestScript,
+ExampleScenario and Consent, each right and wrong): the same findings on the points
+above. Tests: `test/unit/element-reference.test.ts`.
 
 ---
 
