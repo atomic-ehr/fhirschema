@@ -296,10 +296,14 @@ describe('an entry of the same Bundle', () => {
     });
 
     it('the base is that of the fullUrl, whatever the id of the resource', async () => {
+      // The fullUrl names another id than the resource has: that is fs1008, by itself.
       expect(
         (await outcome(from('http://e.org/fhir/Thing/zzz', 'http://e.org/fhir/Thing/t', bare)))
           .issues,
-      ).toEqual([FAILS('entry.0.resource.owner.reference', 'Thing/t')]);
+      ).toEqual([
+        'fs1008 error entry.0.fullUrl expected "Thing/a" got "http://e.org/fhir/Thing/zzz"',
+        FAILS('entry.0.resource.owner.reference', 'Thing/t'),
+      ]);
     });
 
     it('an entry under another base is another resource: the target is elsewhere', async () => {
@@ -353,8 +357,12 @@ describe('an entry of the same Bundle', () => {
           id: 't',
         }),
       );
+      // An Other under the address of a Thing is fs1008 as well.
       expect(r).toEqual({
-        issues: ['fs1001 error entry.0.resource.owner.reference expected ["Thing"] got "Other"'],
+        issues: [
+          'fs1008 error entry.1.fullUrl expected "Other/t" got "http://e.org/fhir/Thing/t"',
+          'fs1001 error entry.0.resource.owner.reference expected ["Thing"] got "Other"',
+        ],
         deferred: [],
       });
     });

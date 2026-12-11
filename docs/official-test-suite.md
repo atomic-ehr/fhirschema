@@ -57,17 +57,17 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1055 — 71 %** |
-| Match | 942 — 64 % |
+| **Agree** | **1064 — 72 %** |
+| Match | 947 — 64 % |
 | Both clean | 788 |
-| Both with errors | 267 (the same number in 154) |
+| Both with errors | 276 (the same number in 159) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 411 |
+| Java reports an error, we none | 402 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 905 | 375 | 11 |
-| against the profile of the case (`profile`) | 189 | 150 | 36 | 3 |
+| the resource against its type (`base`) | 1291 | 913 | 367 | 11 |
+| against the profile of the case (`profile`) | 189 | 151 | 35 | 3 |
 
 **Cases the suite itself does not use are not compared.** 17 cases of the manifest
 carry `"use-test": false`; the Java suite returns before validating such a case, so the
@@ -83,14 +83,14 @@ run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 934 | 673 |
-| R5 (5.0) | 482 | 338 |
+| R4 (4.0) | 934 | 679 |
+| R5 (5.0) | 482 | 341 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 422 | 338 |
+| profile | 422 | 343 |
 | general | 203 | 181 |
 | tx | 136 | 87 |
 | questionnaire | 119 | 43 |
@@ -98,8 +98,8 @@ run. 96 of them agreed then; 147 of 189 do now.
 | sd | 57 | 24 |
 | extensions | 54 | 34 |
 | xhtml | 52 | 26 |
-| bundle | 51 | 27 |
-| references | 48 | 36 |
+| bundle | 51 | 30 |
+| references | 48 | 39 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
 | measure | 34 | 22 |
@@ -172,6 +172,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | the extension `minLength` on a row of a profile is kept and checked: a shorter value is `fs214` (DESIGN.md §5.11) | 1 more `profile` run agrees, with the same number of errors as Java: `patient-min-length` |
 | `mustHaveValue` and `valueAlternatives` are read (in R4 from the cross-version extensions) and checked on an element without a value: `fs404`, `fs405` (DESIGN.md §7) | 2 more `profile` runs agree, with the same number of errors as Java: `patient-value-present-bad`, `patient-value-alternative-bad` |
 | an entry of `type.profile` with the extension `profile-element` names one element of the profile: the value is held to that element, and a slice built like it is recognised by what it fixes (DESIGN.md §5.3) | 1 more `profile` run agrees, with the same number of errors as Java: `document-bad-bad-sections` |
+| a `fullUrl` that reads as the address of a resource on a server has to end with the type and id of the resource in the entry: `fs1008` (DESIGN.md §5.14) | 9 more runs agree: `bundle-with-contained`, `document-css`, `entry-resource-bad1`, `bundle-ihe-good`, `azatadha/example-params-1` (both runs) and three of `relative_reference_to_fullUrl.*`. In four of them Java reports more than that one error (a display, a narrative link, an entry out of reach of the Composition), so the number of errors differs |
 
 ## What is not run
 

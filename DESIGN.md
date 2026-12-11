@@ -1402,11 +1402,38 @@ not:
 |---|---|
 | "each entry in a Bundle must have a fullUrl", "Relative Reference appears inside Bundle whose entry is missing a fullUrl" | an entry without `fullUrl` |
 | "Entries matching fullURL … should declare meta/versionId" | a reference with a version to an entry that states none |
-| "fullUrl … must end with the correct type and id" | a REST `fullUrl` that does not match its resource |
 | "Can't find … in the bundle" | a section entry of a document Bundle |
 
 `resolve()` in an invariant is another matter and is more lenient (§5.13): it also
 finds the one resource of that type and id whatever its base.
+
+#### A `fullUrl` that is the address of a resource on a server
+
+A `fullUrl` may be any absolute URI. One that reads as the address of a resource on a
+REST server has to be the address of the resource in the entry:
+
+| `fullUrl`, the entry holds `Patient/pat2` | Finding |
+|---|---|
+| `http://acme.com/fhir/Patient/pat2` | none |
+| `http://acme.com/fhir/Patient/pat1`, `…/Organization/pat2`, `…/Patient/xpat2` | **fs1008**: it has to end with `/Patient/pat2` |
+| `http://acme.com/fhir/Patient/pat2/_history/3` | **fs1008** as well: it does not end with the type and id (and `bdl-8` forbids a version there) |
+| any of them, and the resource has no `id` | **fs1008**: the resource has no id |
+| `urn:uuid:…`, `http://acme.com/things/pat1`, `…/Patient/pat1?x=1`, `…/Patient/pat_1` | none: not such an address |
+
+"Reads as" is the test of the reference validator: the whole value is
+`http(s)://` + any base + `<name of a resource type>/<id>`, with or without
+`/_history/<version>`; an id is 1–64 of `A-Z a-z 0-9 - .`. The name is one the
+registry knows as a resource type — a datatype, a profile, a word are not. `Resource`
+counts where it has a base, from R5 on. The issue is at `entry.N.fullUrl`, rule
+`bundle`; `expected` is `Type/id` of the resource. Every Bundle is checked: an entry
+of another Bundle, a parameter, a contained one.
+
+Compared with the Java validator (7.0.10, run on 45 Bundles made for it on R4 and
+three on R5): the same entries reported in all. Two published examples of US Core
+6.1.0 have such an entry — `Bundle-docref-example-2` (`…/discharge-summary789`, the
+resource is `discharge`) and `Bundle-66c8856b-…` (`…/Endpoint/Endpoint-71`, the
+resource is `71`); Java reports both. Tests:
+`test/unit/bundle-fullurl-of-resource.test.ts`.
 
 ### 5.15 `elementReference`: the content of another element
 
@@ -2516,6 +2543,7 @@ Notes:
 | fs1004 | bundle-ref-ambiguous   | error    | A reference resolves, by the rules of Bundle, to several entries: one `fullUrl`, several versions, and the reference names none (§5.14) |
 | fs1005 | bundle-ref-fullurl-mismatch | warning | A relative reference resolves to no entry, yet entries of that type and id are there under a `fullUrl` it does not reach; one per reference (§5.14) |
 | fs1007 | reference-target-profile | error | The referenced resource is of an allowed type, but the list of targets allows that type only through profiles and it conforms to none of them (a target at hand), or claims none of them (a target the resolver described) (§5.10) |
+| fs1008 | fullurl-not-of-resource | error | `Bundle.entry.fullUrl` reads as the address of a resource on a REST server (`http(s)://…/<resource type>/<id>`) and does not end with the type and id of the resource in the entry, or that resource has no id. Rule `bundle` (§5.14) |
 | fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Once per target and validation. Rule `reference-target` (§5.10) |
 
 ### fs12xx — Bundle integrity

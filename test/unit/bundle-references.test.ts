@@ -170,13 +170,14 @@ describe.skipIf(!available)('a relative reference that resolves to no entry: fs1
     expect(await run(data)).toEqual([]);
   });
 
-  it('a fullUrl that itself names a version is found as it is written (Java: nothing)', async () => {
-    // bdl-8 forbids such a fullUrl; the reference to it is not the thing to report.
+  it('a fullUrl that itself names a version is found as it is written', async () => {
+    // bdl-8 forbids such a fullUrl, and it does not end with the type and id (fs1008,
+    // Java says both); the reference to it is not the thing to report.
     const data = bundle(observation(`${A}Observation/o1`, 'Patient/1/_history/2'), {
       fullUrl: `${A}Patient/1/_history/2`,
       resource: { resourceType: 'Patient', id: '1', meta: { versionId: '2' } },
     });
-    expect(await run(data)).toEqual([]);
+    expect(await run(data)).toEqual(['error fs1008 entry.1.fullUrl']);
     expect(await deferredReferences(data)).toEqual([]);
   });
 
@@ -252,7 +253,8 @@ describe.skipIf(!available)('a reference that resolves to several entries: fs100
 
   it('several entries: none of them is the target at hand — its type is not judged', async () => {
     // The first entry under that fullUrl is an Organization. Which of the two is meant is
-    // not known: fs1004 says so, and nothing is said about the type of either.
+    // not known: fs1004 says so, and nothing is said about the type of either. That the
+    // Organization sits under the address of a Patient is its own finding (fs1008).
     const data = bundle(
       observation(`${A}Observation/o1`, 'Patient/1'),
       {
@@ -261,7 +263,7 @@ describe.skipIf(!available)('a reference that resolves to several entries: fs100
       },
       patient(`${A}Patient/1`, '2'),
     );
-    expect(await run(data)).toEqual([`error fs1004 ${SUBJECT}`]);
+    expect(await run(data)).toEqual([`error fs1004 ${SUBJECT}`, 'error fs1008 entry.1.fullUrl']);
   });
 
   it('several entries: the reference is in the Bundle — it is not deferred', async () => {

@@ -147,6 +147,8 @@ async function run(profile: unknown, contained: unknown[], refs: unknown[], opti
   const schemas = registry(profile, options.drop);
   const box = {
     resourceType: 'Box',
+    // In a Bundle the entry is `…/Box/1`: the resource is that one.
+    ...(options.bundle ? { id: '1' } : {}),
     meta: { profile: [P] },
     ...(contained.length > 0 ? { contained } : {}),
     entry: [

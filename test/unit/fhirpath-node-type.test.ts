@@ -280,6 +280,7 @@ describe.skipIf(!REAL)('on the published definitions (per-1)', () => {
       entry: [{ fullUrl, resource: { resourceType: 'Patient', id: '1' } }],
     });
     expect(await errors(r4, bundle('http://x.org/Patient/1/_history/2'))).toEqual([
+      'fs1008 entry.0.fullUrl Patient/1',
       'fs601 entry.0 bdl-8',
     ]);
     expect(await errors(r4, bundle('http://x.org/Patient/1'))).toEqual([]);

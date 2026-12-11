@@ -1640,7 +1640,67 @@ function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | nu
         got: fullUrl,
       });
     }
+    checkRestFullUrl(ctx, entries[i], fullUrl, [...path, 'entry', i, 'fullUrl']);
   }
+}
+
+// A `fullUrl` that reads as the address of a resource on a REST server —
+// `http(s)://…/<resource type>/<id>`, with or without `/_history/<version>` — has to be
+// the address of the resource in the entry: it ends with that resource's type and id.
+// The shape is the one the reference validator tests (`BaseValidator.URI_REGEX_XVER`):
+// the whole value has to fit, so a query, a trailing slash, an id with `_` or longer
+// than 64 characters make it some other address, about which nothing is said.
+// DESIGN.md §5.14.
+const REST_FULL_URL =
+  /^https?:\/\/(?:[A-Za-z0-9\\.:%$_-]*\/)*([A-Za-z0-9]+)\/[A-Za-z0-9.-]{1,64}(?:\/_history\/[A-Za-z0-9.-]{1,64})?$/;
+
+function checkRestFullUrl(
+  ctx: Ctx,
+  entry: unknown,
+  fullUrl: string,
+  path: (string | number)[],
+): void {
+  const resource = (entry as { resource?: unknown } | null)?.resource;
+  const type = resourceTypeOf(resource);
+  if (type === undefined) return;
+  const named = REST_FULL_URL.exec(fullUrl)?.[1];
+  if (named === undefined || !isNameOfResource(ctx, named)) return;
+  const id = (resource as { id?: unknown }).id;
+  // An id that is not a string is reported as that; an empty one is no id (fs120).
+  if (id !== undefined && typeof id !== 'string') return;
+  if (id === undefined || id === '') {
+    addIssue(ctx, {
+      code: FS.FULLURL_NOT_OF_RESOURCE,
+      path,
+      expected: `${type}/<id>`,
+      got: fullUrl,
+      message: `fullUrl is the address of a resource on a server, but the ${type} in the entry has no id`,
+    });
+    return;
+  }
+  const end = `/${type}/${id}`;
+  if (fullUrl.endsWith(end)) return;
+  addIssue(ctx, {
+    code: FS.FULLURL_NOT_OF_RESOURCE,
+    path,
+    expected: end.slice(1),
+    got: fullUrl,
+    message: `fullUrl is the address of a resource on a server, so it has to end with ${end}`,
+  });
+}
+
+// The name of a resource type, as a server uses it in an address: the registry knows a
+// resource of this type by this name (a profile has a name of its own, and its type is
+// another). `Resource` is one only where it has a base — from R5 on — as in the
+// reference validator.
+function isNameOfResource(ctx: Ctx, name: string): boolean {
+  const schema = ctx.resolve(name);
+  return (
+    schema !== undefined &&
+    schema.kind === 'resource' &&
+    schema.type === name &&
+    schema.base !== undefined
+  );
 }
 
 // Extension URL dereferencing: when this scope is an Extension carrying an

@@ -388,6 +388,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.REFERENCE_TARGET_PROFILE]: 'reference',
   [FS.REFERENCE_TARGET_NOT_RESOLVED]: 'reference-target',
   [FS.FULLURL_NOT_ABSOLUTE]: 'bundle',
+  [FS.FULLURL_NOT_OF_RESOURCE]: 'bundle',
   [FS.BUNDLE_REFERENCE_AMBIGUOUS]: 'bundle',
   [FS.BUNDLE_REFERENCE_FULLURL_MISMATCH]: 'bundle',
   [FS.BUNDLE_DUPLICATE_ID]: 'bundle',

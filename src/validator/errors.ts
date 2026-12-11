@@ -101,6 +101,9 @@ export const FS = {
   BUNDLE_REFERENCE_FULLURL_MISMATCH: 'fs1005',
   REFERENCE_TARGET_NOT_RESOLVED: 'fs1006',
   REFERENCE_TARGET_PROFILE: 'fs1007',
+  // A `fullUrl` that reads as the address of a resource on a REST server, and the
+  // resource in the entry is not that one.
+  FULLURL_NOT_OF_RESOURCE: 'fs1008',
 
   // fs12xx — Bundle integrity
   BUNDLE_DUPLICATE_ID: 'fs1201',

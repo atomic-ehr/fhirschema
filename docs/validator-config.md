@@ -194,7 +194,7 @@ Every issue code belongs to exactly one type.
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
-| `bundle` | fs1003–fs1005, fs1202 | Bundle integrity: `fullUrl`, references between entries, the first entry of a document or message | — |
+| `bundle` | fs1003–fs1005, fs1008, fs1202 | Bundle integrity: `fullUrl` (absolute; the address of the resource in the entry when it reads as one on a server), references between entries, the first entry of a document or message | — |
 | `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |
 
 ## Default configuration
@@ -230,7 +230,11 @@ implementations do — [system-types.md](system-types.md).
 violation. On 583 published examples of US Core and mCODE they were false
 errors in 98 resources.
 
-One of the 583 still has an error, and it is a real one: `Patient-example` of
+Three of the 583 still have an error, and each is a real one. Two Bundles of US Core
+6.1.0 carry an entry whose `fullUrl` is not the address of its resource (`fs1008`):
+`Bundle-docref-example-2` (`…/DocumentReference/discharge-summary789`, the resource
+is `discharge`) and `Bundle-66c8856b-…` (`…/Endpoint/Endpoint-71`, the resource is
+`71`) — the Java validator reports both. The third is `Patient-example` of
 US Core 8.0.0-ballot. Its `patient-sexParameterForClinicalUse` extension carries
 the `supportingInfo` part as nested extensions (`_datatype`, `concept`,
 `reference` — the R5 type CodeableReference written the cross-version way),

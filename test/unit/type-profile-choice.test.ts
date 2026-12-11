@@ -596,11 +596,11 @@ describe.skipIf(!REAL)('several profiles of a type: on R4 core, as compared with
     return result.issues.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`);
   };
   const patient = (address: object[]) => ({ resourceType: 'Patient', id: 'p', address });
-  const bundle = (resource: object) => ({
+  const bundle = (resource: { resourceType: string }) => ({
     resourceType: 'Bundle',
     id: 'b',
     type: 'collection',
-    entry: [{ fullUrl: 'http://e.org/Patient/1', resource }],
+    entry: [{ fullUrl: `http://e.org/${resource.resourceType}/1`, resource }],
   });
 
   it('translate() keeps the several profiles next to the type', () => {

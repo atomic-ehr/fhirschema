@@ -379,6 +379,11 @@ tests:
       - code: fs601
         path: []
         expected: bdl-7
+      - code: fs1008
+        path:
+          - entry
+          - 1
+          - fullUrl
       - code: fs1202
         path:
           - entry
