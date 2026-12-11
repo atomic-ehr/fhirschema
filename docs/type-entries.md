@@ -22,7 +22,7 @@ are 7547 of them:
 | extensions `fhir-type`, `regex` (system types) | 23, 19 | `fhirType`, `regex` — [system-types.md](system-types.md) |
 | extension `structuredefinition-hierarchy` | 8 | not carried |
 | `aggregation` | 2 | not carried |
-| extension `profile-element` in `_profile` | 3 | not carried |
+| extension `profile-element` in `_profile` — which element of the profile is meant | 3 | the entry of `profiles` is `<profile>#<element id>` |
 
 ## `refers`: the targets of a reference
 
@@ -110,14 +110,13 @@ package has one: every element with a marked type is a `value[x]`.
 - `typeMustSupport` → the extension on the type entry of the `value[x]` row, once. The
   variant's own row, when there is one, repeats the type without it.
 
-On the six packages, in mode `all`: 6358 of 6391 rows with a type come back with the type
-entry as written (was 5980 with the sort, 6208 without it). The 33 left:
+On the six packages, in mode `all`: 6361 of 6391 rows with a type come back with the type
+entry as written (was 5980 with the sort, 6208 without it). The 30 left:
 
 | rows | what |
 | ---: | --- |
 | 19 | a prohibited element (`max: 0`) that states its type: a schema keeps the prohibition as a name in `excluded`, not the element |
 | 8 | `structuredefinition-hierarchy` |
-| 3 | `profile-element` in `_profile` |
 | 2 | `aggregation` |
 | 1 | `Media.device`, the repeated target |
 
@@ -161,13 +160,46 @@ A schema whose `refers` holds strings was made by an older converter: `validate(
 `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one, instead of skipping the check.
 
+## `profiles`: one element of a profile
+
+A backbone element has no type of its own to profile. A row can still say "this element
+is built like that element of that profile": `type.profile` names the profile and the
+extension `elementdefinition-profile-element` on that entry, in the parallel `_profile`,
+names the element by its id. A library of sections is written once this way and used by
+many document profiles.
+
+```json
+"type": [{
+  "code": "BackboneElement",
+  "profile": ["http://hl7.org/fhir/StructureDefinition/example-section-library"],
+  "_profile": [{ "extension": [{
+    "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-profile-element",
+    "valueString": "Composition.section:procedure" }] }]
+}]
+```
+
+```json
+{ "type": "BackboneElement",
+  "profiles": ["http://hl7.org/fhir/StructureDefinition/example-section-library#Composition.section:procedure"] }
+```
+
+- The id is joined to the canonical with `#`, each entry with its own. An entry without
+  the extension, with an empty id or with a value that is not a string stays the profile
+  alone; a canonical that already has a fragment is left as written.
+- `toStructureDefinition()` splits the entry at the `#` and writes `_profile` only when an
+  entry names an element (`null` where one does not).
+- What the validator does with it: DESIGN.md §5.3, "An entry that names an element".
+
+In the 17 measured packages: 15 entries, all of them the `example-composition` profile of
+the core (R4, R4B, R5, the two R6 builds). The R4 one names
+`…/document-section-library`, which the R4 package does not ship.
+
 ## Not carried yet
 
 | what | where | meaning |
 | --- | --- | --- |
 | `structuredefinition-hierarchy` | base definitions only: R4 8, R4B 8, R5 29, the two R6 builds 46 entries; `true` 76, `false` 15 | a reference to the same resource type must be a strict hierarchy |
 | `aggregation` | 2 entries, both CDex (`Task.for`: `contained`) | the referenced resource must be contained / referenced / in the same Bundle |
-| `profile-element` in `_profile` | 15 entries in 17 packages (3 in R4, a `DocumentStructure` example) | which element of the profile applies, when a backbone element is profiled |
 | a mark in `_profile` (a profile of the type) | none in 17 packages | the extension allows it |
 | the type of a prohibited element | 19 rows | no meaning for data |
 

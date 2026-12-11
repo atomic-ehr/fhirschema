@@ -3,6 +3,7 @@ import { BINDABLE_TYPES } from './choice-handler.js';
 import {
   CONTENT_REFERENCE_PROFILE_EXT,
   MIN_LENGTH_EXT,
+  PROFILE_ELEMENT_EXT,
   MUST_HAVE_VALUE_EXT,
   VALUE_ALTERNATIVES_EXT,
 } from './element-transformer.js';
@@ -340,9 +341,7 @@ function typeEntriesOf(
     const referenceType: NonNullable<StructureDefinitionElement['type']>[number] = {
       code: 'Reference',
     };
-    if (source.profiles && source.profiles.length > 0) {
-      referenceType.profile = source.profiles;
-    }
+    writeProfiles(referenceType, source.profiles);
     writeTargets(referenceType, source.refers);
     return [referenceType];
   }
@@ -355,14 +354,33 @@ function typeEntriesOf(
   const typeEntry: NonNullable<StructureDefinitionElement['type']>[number] = {
     code: source.type as string,
   };
-  if (source.profiles && source.profiles.length > 0) {
-    typeEntry.profile = source.profiles;
-  }
+  writeProfiles(typeEntry, source.profiles);
   writeTargets(typeEntry, source.refers);
   return [typeEntry];
 }
 
 type TypeEntry = NonNullable<StructureDefinitionElement['type']>[number];
+
+// `profiles` -> `profile`; an entry that names an element (`<profile>#<id>`) -> the
+// profile, and the id in the extension `profile-element` of the parallel `_profile`
+// (written only when an entry names one; `null` where one does not).
+function writeProfiles(entry: TypeEntry, profiles: FHIRSchemaElement['profiles']): void {
+  if (!profiles || profiles.length === 0) return;
+  const parts = profiles.map((profile) => {
+    const hash = profile.indexOf('#');
+    return hash > 0 && hash < profile.length - 1
+      ? { profile: profile.slice(0, hash), id: profile.slice(hash + 1) }
+      : { profile };
+  });
+  entry.profile = parts.map((part) => part.profile);
+  if (parts.some((part) => part.id !== undefined)) {
+    entry._profile = parts.map((part) =>
+      part.id === undefined
+        ? null
+        : { extension: [{ url: PROFILE_ELEMENT_EXT, valueString: part.id }] },
+    );
+  }
+}
 
 // `refers` -> `targetProfile`, and the marks of the targets -> the parallel
 // `_targetProfile` (written only when a target is marked; `null` where one is not).

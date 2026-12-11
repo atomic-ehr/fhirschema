@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 24. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 26. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -65,7 +65,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 24)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 26)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -93,6 +93,7 @@ the package.
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
 | 24 | the extension `minLength` on a row (`valueInteger`) | dropped | `minLength: n` on the element, next to `maxLength`; `toStructureDefinition()` writes the extension back. No definition of the 17 measured packages has the extension on a row, so their schemas do not change |
+| 26 | the extension `elementdefinition-profile-element` on an entry of `type.profile` (in `_profile`): the element of the profile a backbone element is built like | dropped: `profiles: ['…/library']` | the entry names the element, `profiles: ['…/library#Composition.section:codeA']`; `toStructureDefinition()` writes `profile` and `_profile` back. In the 17 measured packages: `example-composition` of the core (R4, R4B, R5, R6), three slices each |
 | 25 | `mustHaveValue` / `valueAlternatives` stated with the cross-version extensions (a definition before R5) | dropped; the R5 fields passed through | the fields `mustHaveValue`, `valueAlternatives` of the element in every version; `toStructureDefinition()` writes the fields for R5 and later and the extensions otherwise. No definition of the 17 measured packages states either |
 | 23 | a slice that states its value as a whole while the discriminator points inside it (`Practitioner.telecom:home` with `fixedContactPoint: { use: 'home' }`, discriminator `value: use`) | `match: {}` — the slice was not recognised: no item was counted for it, its rules were not applied, and the validator listed it in `notChecked` | `match: { use: 'home' }`. `patternX` the same. No slice of the 35 fixture packages (3082 slices) is written this way: their schemas do not change |
 | 22 | the extension `contentReferenceProfile` on a row of a profile (value `<profile url>#<element id>`) | dropped | `elementReferenceProfile: '<profile url>#<element id>'` on the element, the value as written. No definition of the 17 measured packages has the extension |
@@ -165,6 +166,16 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **An element built like an element of another profile** (`profiles:
+  ['…/library#Composition.section:codeA']`, the FHIR extension `profile-element`): the
+  value is held to what that element holds in the named profile and its bases — not to
+  its cardinality or slicing — and a slice that states nothing itself is recognised by
+  what the element fixes. Before, such a slice was never recognised and its rules never
+  applied (`notChecked`). An entry whose profile has no such element is `fs703`; a
+  profile of a resource on a backbone element without an element named is not applied
+  and listed in `notChecked`. Issues carry the address in the library and the schema
+  path `… → profile library section:codeA` (step `typeProfile` with `path`).
+  DESIGN.md §5.3.
 - **`mustHaveValue` and `valueAlternatives`** — what a definition asks of a primitive
   element that has extensions and no value: a value all the same (`fs404`), or one of
   the listed extensions (`fs405`). Rule `primitive-extension`, addressed by the

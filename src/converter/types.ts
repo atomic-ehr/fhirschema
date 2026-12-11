@@ -279,6 +279,8 @@ export interface StructureDefinitionElement {
   type?: Array<{
     code: string;
     profile?: string[];
+    // Extensions of the items of `profile`, by position (`null` — none).
+    _profile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
     targetProfile?: string[];
     // Extensions of the items of `targetProfile`, by position (`null` — none).
     _targetProfile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
@@ -445,6 +447,9 @@ export type FHIRSchemaElement = {
   // Profiles of the type the value must conform to (ElementDefinition.type.profile):
   // `type: 'Quantity', profiles: ['…/SimpleQuantity']`. Several mean "at least one of
   // them". An extension keeps its definition in `url`, not here.
+  // `…/library#Composition.section:codeA` — one element of the profile, by its id (the
+  // FHIR extension `elementdefinition-profile-element`): how an element without a type of
+  // its own (a backbone element) is said to be built like an element of another profile.
   profiles?: string[];
   array?: boolean;
   min?: number;

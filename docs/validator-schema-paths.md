@@ -73,7 +73,7 @@ us-core-patient (meta.profile) → base Patient → name → type HumanName → 
 | `base` | `schema` | to the schema's `base` | `base DomainResource` |
 | `element` | `name` | into `elements.<name>` | `name` |
 | `type` | `schema` | to the schema of the element's `type` | `type HumanName` |
-| `typeProfile` | `schema` | to a profile of the element's type (`profiles`) | `profile SimpleQuantity` |
+| `typeProfile` | `schema`, `path`? | to a profile of the element's type (`profiles`); with `path` — to that element of the profile (an entry `<profile>#<element id>`), and `schema` is the schema that states it: the profile named or one it is based on | `profile SimpleQuantity`, `profile example-section-library section:procedure` |
 | `slice` | `name` | into the schema of the slice the item matched | `slice FlowRate` |
 | `elementReference` | `schema`, `path` | the element is defined elsewhere (`Questionnaire.item.item` → `item`) | `ref Questionnaire item` |
 | `elementReferenceProfile` | `schema`, `path` | the element is held to an element of a profile as well (`section.section` → `section` of the profile) | `held to reusable-section section` |

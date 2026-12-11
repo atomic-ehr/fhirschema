@@ -22,6 +22,8 @@ export const CONTENT_REFERENCE_PROFILE_EXT =
 // The least number of characters of a primitive value: `maxLength` has a field of its own
 // in ElementDefinition, the minimum is this extension.
 export const MIN_LENGTH_EXT = 'http://hl7.org/fhir/StructureDefinition/minLength';
+export const PROFILE_ELEMENT_EXT =
+  'http://hl7.org/fhir/StructureDefinition/elementdefinition-profile-element';
 // `mustHaveValue` and `valueAlternatives` are fields of an R5 ElementDefinition. A
 // definition written in an earlier version states them with the cross-version extensions.
 const R5_ELEMENT_DEFINITION =
@@ -36,6 +38,7 @@ interface ProcessingElement extends Record<string, unknown> {
     | Array<{
         code: string;
         profile?: string[];
+        _profile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
         targetProfile?: string[];
         _targetProfile?: Array<{ extension?: StructureDefinitionExtension[] } | null>;
         extension?: StructureDefinitionExtension[];
@@ -160,7 +163,13 @@ function preprocessElement(element: StructureDefinitionElement): StructureDefini
     return {
       ...element,
       // `targetProfile` becomes `refers`; a profile of the type itself stays on the type.
-      type: [{ code: firstType.code, ...(firstType.profile && { profile: firstType.profile }) }],
+      type: [
+        {
+          code: firstType.code,
+          ...(firstType.profile && { profile: firstType.profile }),
+          ...(firstType._profile && { _profile: firstType._profile }),
+        },
+      ],
       ...(refers && { refers }),
     };
   }
@@ -274,7 +283,15 @@ function buildElementTypeProfiles(element: ProcessingElement): ProcessingElement
   if (firstType.code === 'Extension') return element;
   const profiles = firstType.profile;
   if (!Array.isArray(profiles) || profiles.length === 0) return element;
-  return { ...element, profiles: [...profiles] };
+  // The extension `profile-element` on an entry names ONE element of that profile, by its
+  // id: the value is that element, not the whole profile. Kept as `<profile>#<id>`.
+  const named = profiles.map((profile, at) => {
+    const id = getExtension(firstType._profile?.[at]?.extension, PROFILE_ELEMENT_EXT)?.valueString;
+    return typeof id === 'string' && id !== '' && !profile.includes('#')
+      ? `${profile}#${id}`
+      : profile;
+  });
+  return { ...element, profiles: named };
 }
 
 function buildElementExtension(element: ProcessingElement): ProcessingElement {

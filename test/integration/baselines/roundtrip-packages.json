@@ -3,8 +3,8 @@
     "definitions": 651,
     "lostRows": 28,
     "extraRows": 54,
-    "fieldDistance": 706,
-    "detailDistance": 816,
+    "fieldDistance": 703,
+    "detailDistance": 813,
     "rowsDiffer": [
       "DiagnosticReport-geneticsAnalysis",
       "DiagnosticReport-geneticsReferences",

@@ -187,6 +187,7 @@ function translate(sd):
 | `type[0].code` | `type` | first-type fast path; multi-type → choice expansion (§3.6) |
 | `type[0].code` = `http://hl7.org/fhirpath/System.X` | `type: 'System.X'`, `fhirType?`, `regex?` | a FHIRPath system type — a bare value with no `id` / `extension` — stays the type. `fhirType` is the FHIR type from the `structuredefinition-fhir-type` extension, written only when it is not the obvious one (`Extension.url`: `uri`); `null` when the source has no such extension. The validator checks the value as that FHIR type. [docs/system-types.md](docs/system-types.md) |
 | `type[0].profile` (type other than Extension) | `profiles: [canonical, ...]` | profiles of the type the value must conform to; `type` keeps naming the FHIR type. On a `value[x]` row each profile goes to the variant of its own type. An Extension's profile is its definition and is kept as `url` (§3.8) |
+| extension `elementdefinition-profile-element` on an entry of `type[0].profile` (in `_profile`, by position; `valueString` = an element id) | the entry of `profiles` becomes `"<profile>#<element id>"` | the value is built like that ONE element of the profile — how a backbone element is profiled (a library of sections). The reverse splits the entry at the `#` and writes `_profile` (§5.3) |
 | `min > 0` | parent's `required[]` adds name | required is hoisted to parent (JSON-schema style); any min, not only 1 — an array with `min: 2` is both `required` and `min: 2` |
 | `max === '*'` or `max > 1` | `array: true` | scalar otherwise |
 | `min > 0 && array` | `min: N` | array-cardinality |
@@ -807,6 +808,8 @@ walkObject(obj, overlays, path):
   a version while another version is loaded is an **error** in both modes
   (§5.1).
 - Several profiles mean "at least one of them" — see below.
+- An entry may name one element of a profile, `<profile>#<element id>` — see
+  "An entry that names an element" below.
 - A profile of a **primitive** type is not applied either (a primitive value is
   checked in code, without a node set) and is listed the same way — unless it is
   the type's own definition, which adds nothing.
@@ -854,6 +857,52 @@ candidate brings it says "unable to find a match" as well and repeats that error
 every candidate; a candidate that is not found is an error there, with "unable to find
 a match"; and a resource of another type in the slot is reported as a type that is not
 valid, where we say `fs704`. Tests: `test/unit/type-profile-choice.test.ts`.
+
+**An entry that names an element.**
+`section: { type: 'BackboneElement', profiles: ['…/section-library#Composition.section:codeA'] }`
+— from the FHIR extension `elementdefinition-profile-element` (§3.4). A backbone element
+has no type of its own to profile, so the row says which element of which profile it is
+built like. The value is not a resource of that profile: only that element applies.
+
+- **What applies** is what the element holds, as the named profile and every schema it is
+  based on state it, the base first — children, required and prohibited children, fixed
+  and pattern values, bindings, invariants. Its **place** does not come along: the
+  cardinality and the slicing of the named element are about where it sits in its own
+  profile. A slice can be named (`…:codeA`), and then the rules of the slice apply. What
+  the row states itself holds next to it.
+- A rule that comes this way is addressed where it is written — the schema that states
+  it, at the place of the named element (`{ rule: 'required', schema: '…/section-library',
+  path: 'section:codeA.focus' }`) — and the schema path says how it was reached:
+  `… → section → slice one → profile section-library section:codeA`.
+- **A slice built like an element** usually states nothing itself, so it has no value to
+  be recognised by. It is recognised by what the named element fixes at the path of the
+  discriminator — the latest statement of the element that has such a value decides
+  (§10.1). A slice that states a value of its own is recognised by that one.
+- **Several entries** are "at least one of them", as above: each is tried, whatever the
+  value calls itself, and `expected` of `fs704` lists the entries as written.
+
+| The entry | Result |
+|---|---|
+| the profile is not found | `fs701` with the **profile** as the key — a warning, an error with `strict` — on every value, as for a profile without an element |
+| the profile has no such element | `fs703`, an error, with the **whole entry** as the key, on the first value, once per validation for each such row — a fault of the schema, like an `elementReferenceProfile` that leads nowhere (§5.15) |
+| the id goes through a choice (`…#Thing.value[x]`) or names the root (`…#Thing`) | not applied; `notChecked` lists `{ rule: 'profile', key }` with the whole entry |
+| a profile of a **resource** on a `BackboneElement` / `Element`, no element named | not applied, listed the same way: it does not say which element is meant. A profile of the type itself (`kind` other than `resource`) is applied as before |
+| a `#` at either end (`…/p#`, `#Thing.node`) | names no element: the entry is a canonical as written |
+
+`skip` / `severity` by `{ rule: 'profile', key }` take the whole entry. Skipping the
+profile alone does not skip an entry that names an element of it.
+
+**Compared with the Java validator** (7.0.10, run on 56 pairs — 4 profiles of a
+Composition, 14 documents: a slice and a plain element built like a slice or like a
+plain element of a library, with rules of their own, sections that fit, lack what the
+library requires, are missing, are of no slice): the same errors in all, and in
+fhir-test-cases `document-good`, `document-bad-no-sections`, `document-bad-bad-sections`.
+Not compared, because Java builds no snapshot for such a profile and refuses it: the
+extension on a nested element whose parent has no row, an entry that names an element
+the profile does not have, a profile of a resource without an element named. Where
+they differ: a profile that is not found is an error there ("Unknown profile") and a
+warning here; of two entries with the extension Java applies the first only, we take
+"at least one". Tests: `test/unit/profile-element.test.ts`.
 
 ### 5.4 "Tightest" semantics across overlays
 
@@ -1925,6 +1974,7 @@ Where `match` comes from, by discriminator:
 | `type`, alone, on a slot that holds a resource (`Bundle.entry` by `resource`, `contained` by `$this`) | no `match`: the item belongs to the slice when its `resourceType` is a type the slice's schema names. A slice may name several (`resource` of type Practitioner \| PractitionerRole). Only when no type is named by two slices. Done by the validator (it needs `ctx.resolve` to know the type is a resource) |
 | `profile`, alone, on a slot that holds a resource | no `match`: the item belongs to the slice when it is of the type and **conforms to a profile** the slice names — see below. A slice that names a type and no profile is recognised by the type. A profile that is not loaded leaves the slice unrecognised |
 | an extension slice | `{ url }` from the slice's schema, else the slice name |
+| `value` / `pattern`, and the slice states nothing but ONE entry of `profiles` that names an element (`…/library#Composition.section:codeA`) | computed by the validator from what that element fixes at the path, in the latest schema of the profile's chain that states such a value (§5.3). Two entries, an entry without an element, the root of a profile: none — the slice is listed as not checked |
 | `value` / `pattern` at an element for which the slice states no value, only a **required binding** | none, whatever the other discriminators give: the item is in the slice when its code is in the value set, and that is not asked here. (fhir-test-cases `patient-au-5`: `identifier` sliced by `system` and `type`; an identifier with the Medicare `system` and a `type` of another code system got the rules of the Medicare slice.) |
 | `type`, alone, through a reference: `item.resolve()`, `resolve()` | no `match`: the item belongs to the slice when the resource the reference **leads to** is of a type the slice allows as a target (`refers`) — see "The target of a reference" below |
 | `profile`, alone, through a reference | no `match`: … when the target conforms to a profile the slice allows as a target. A target written as a resource type is recognised by the type |
@@ -2424,7 +2474,7 @@ fs504.
 |-------|-------------------|-------------|
 | fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it and the issue is an error in every mode |
 | fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
-| fs703 | element-profile-not-resolved | `elementReferenceProfile` of a schema element leads nowhere: not `url#id`, the profile is not found, the profile has no such element. On the first value of the row, once per validation for each row (§5.15) |
+| fs703 | element-profile-not-resolved | `elementReferenceProfile` of a schema element leads nowhere: not `url#id`, the profile is not found, the profile has no such element (§5.15). Also an entry of `profiles` that names an element the profile does not have (§5.3; a profile that is not found is `fs701` there). On the first value of the row, once per validation for each row |
 | fs704 | no-profile-matched | The element allows several profiles of its type and the value conforms to none. At the value; `expected` lists the profiles; followed by what each of them found (§5.3). In an OperationOutcome: `structure` |
 
 ### fs8xx — Choice types

@@ -1862,7 +1862,8 @@ nothing new; it throws on a `refers` that holds strings.
 13 snapshot rows that were equal are not any more: rows of a single type of a choice in
 US Core 6.1.0, shipped without the mark of that type; US Core 8.0.0-ballot ships the same
 rows with it.
-Not carried yet: `hierarchy`, `aggregation`, `profile-element`.
+Not carried yet: `hierarchy`, `aggregation`. (`profile-element` is carried since
+`CONVERTER_VERSION` 26 — §29; with it 30 rows of 6391 are left, not 33.)
 
 ## 22. Change: a choice row and a row of its variant are one element (`CONVERTER_VERSION = 18`)
 
@@ -2098,3 +2099,32 @@ theirs changes. In fhir-test-cases two profiles do
 (`patient-profile-value-present`, `patient-profile-value-alternative`).
 
 The validator: DESIGN.md §7, "What a definition may ask of an element without a value".
+
+## 29. Change: `profile-element` names an element of the profile (`CONVERTER_VERSION = 26`)
+
+A row about an element without a type of its own (`Composition.section`, a
+BackboneElement) may say it is built like an element of another profile: `type.profile`
+names the profile, the extension `elementdefinition-profile-element` on that entry — in
+`_profile`, by position — names the element by its id. The converter dropped the
+extension, so the schema said "a BackboneElement that conforms to the profile of a
+Composition", which means nothing.
+
+| Row | Before | Now |
+| --- | --- | --- |
+| `profile: [lib]`, `_profile: [{ extension: profile-element = "Composition.section:codeA" }]` | `profiles: [lib]` | `profiles: ["lib#Composition.section:codeA"]` |
+| two entries, the second with the extension | `profiles: [a, lib]` | `profiles: [a, "lib#…"]` |
+| the extension with an empty id, or a value that is not a string | `profiles: [lib]` | the same |
+| a canonical that already has a `#` | as written | the same: nothing is added |
+| a Reference with `profile`, `_profile` and `targetProfile` | `_profile` lost | `profiles: ["ref#…"]` next to `refers` |
+
+`toStructureDefinition()` splits each entry at the `#` (not at either end of it) into
+`profile` and the extension in `_profile`; `_profile` is written only when an entry names
+an element, with `null` where one does not.
+
+Measured: in the 17 cached packages 5 schemas change — `example-composition` of the core
+in R4, R4B, R5 and the two R6 builds, three slices each. The roundtrip baseline of R4
+core: field distance 706 → 703, detail distance 816 → 813. In fhir-test-cases one profile
+does it (`document-structure`, with `document-section-library`).
+
+The validator: DESIGN.md §5.3, "An entry that names an element", and §10.1 for a slice.
+

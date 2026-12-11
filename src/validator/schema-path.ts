@@ -20,8 +20,8 @@ export type SchemaStep =
   | { step: 'element'; name: string }
   /** To the schema of the element's `type`. */
   | { step: 'type'; schema: string }
-  /** To a profile of the element's type (`profiles`). */
-  | { step: 'typeProfile'; schema: string }
+  /** To a profile of the element's type (`profiles`) — with `path`, to that element of it. */
+  | { step: 'typeProfile'; schema: string; path?: string }
   /** Into the schema of the slice the item matched. */
   | { step: 'slice'; name: string }
   /** The element is defined elsewhere (`elementReference`). */
@@ -53,7 +53,7 @@ function formatStep(s: SchemaStep): string {
     case 'type':
       return `type ${tail(s.schema)}`;
     case 'typeProfile':
-      return `profile ${tail(s.schema)}`;
+      return s.path ? `profile ${tail(s.schema)} ${s.path}` : `profile ${tail(s.schema)}`;
     case 'slice':
       return `slice ${s.name}`;
     case 'elementReference':
