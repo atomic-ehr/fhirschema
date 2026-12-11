@@ -186,7 +186,7 @@ differently — the note says how.
 | pat-dob-ext | extensions | R4 | ⏸ skip | r4-bad | fs1101 | FINDING (by-design divergence): Java reports "The extension … could not be found so is not allowed here" as an ERROR; we emit fs1101 at the same path with severity WARNING (DESIGN §13 fs11xx). |
 | versioned-extension | extensions | R4 | ⏸ skip | r4-bad | fs206 + fs301 | FINDING: Java reports the extension URL with a version suffix (`…/patient-congregation\|4.0.0`) twice ("must not contain a version" + "Value is … but is fixed to …"); we only emit fs301 for the extension without url and nothing for the versioned url. |
 | maiden-name-extension | extensions | R4 | ⛔ N/A | — | — | extension context rule ("not allowed to be used at this point") — not implemented, no fsNNN code; we return no issue |
-| list-extension2 | extensions | R5 | ⏸ skip | r5-bad | fs201 + fs201 + fs201 + fs601(ext-1) | We report the three fs201 (`fhir_comments`, `_id.fhir_comments`, `valueCodeX`); Java adds ext-1 on that extension. ext-1 is off by default and cannot be turned on yet: the FHIRPath engine (0.2.0) returns nothing for `extension` on a complex value, so ext-1 fails on every complex extension. |
+| list-extension2 | extensions | R5 | ✅ | fhirpath-r5 | fs201 + fs201 + fs201 + fs601(ext-1) | Three fs201 (`fhir_comments`, `_id.fhir_comments`, `valueCodeX`) and ext-1 on that extension, as Java. In the FHIRPath suite since ext-1 is evaluated (engine 0.2.2). |
 | xml-bad-entities-json | fmt | R4 | ⛔ N/A | — | — | XHTML entity check; needs an XHTML parser |
 | json-empty-primitive-array | fmt | R4 | ✅ | r4-bad | fs209 | empty array of primitives (given: []) → fs209 |
 | json-empty-primitive-array-ext | fmt | R4 | ⏸ skip | r4-bad | fs209 | FINDING: Java reports "Array cannot be empty" (error) at Patient.name[0].given; an empty `_given` array is not checked by us — no issue. |
@@ -318,8 +318,7 @@ Validator answers differently from the Java outcome:
   (`pat-dob-ext`) — by design, DESIGN §13.
 
 Known gaps hit again: R4 `Resource.id` typing (`patient-id-bad-1/3 / R4`,
-`contained-resource-bad-id` — closed since), ext-1 (`list-extension2`: the engine does not see
-`extension` on a complex value), terminology
+`contained-resource-bad-id` — closed since), ext-1 (`list-extension2` — closed since: engine 0.2.2), terminology
 not wired (`synthea`).
 
 ## Blocked by feature gaps

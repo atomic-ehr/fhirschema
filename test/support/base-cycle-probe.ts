@@ -1,6 +1,5 @@
 // Run in a process of its own by test/unit/fhirpath-default-engine.test.ts, with a
-// timeout: before the guard in src/validator/fhirpath-atomic.ts this validation never
-// ended. The registry answers the NAME of a type with a schema derived from that type —
+// timeout: with the FHIRPath engine before 0.2.2 this validation never ended. The registry answers the NAME of a type with a schema derived from that type —
 // a profile declared `specialization`, as `ad-practitioner-profile` of fhir-test-cases
 // is — and the FHIRPath engine walks `base` by the last segment of its url.
 import { validate } from '../../src/validator/index';

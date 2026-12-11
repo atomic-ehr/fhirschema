@@ -3006,7 +3006,7 @@ async function checkConstraints(
     for (const [key, c] of Object.entries(constraints)) {
       if (suppressed.has(key)) continue;
       if (!c?.expression) continue;
-      // `ele-1` / `ext-1` / `txt-1` / `txt-2` are skipped by DEFAULT_CONFIG (config.ts).
+      // `ele-1` / `txt-1` / `txt-2` are skipped by DEFAULT_CONFIG (config.ts).
       const rule = addressOf('constraint', o, undefined, key);
       if (ruleOff(ctx, rule)) continue;
       // `settings.replace`: another expression for this invariant of this version of

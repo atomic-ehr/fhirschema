@@ -878,12 +878,11 @@ Decisions:
   can be copied from a result into `skip`.
 - **Skipping saves the work** where the work is expensive: FHIRPath, the
   terminology call, the reference resolver and the Bundle pass are not run.
-- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'ext-1',
-  'txt-1', 'txt-2'] }, { rule: 'system-value' }]`. `ele-1` restates a
+- `DEFAULT_CONFIG.skip` is `[{ rule: 'constraint', key: ['ele-1', 'txt-1',
+  'txt-2'] }, { rule: 'system-value' }]`. `ele-1` restates a
   JSON-shape rule the walk enforces in code (§6.1), and FHIR inherits it into
-  every element. `ext-1` is off because the default engine fails it on a
-  correct extension whose value is given only as `_value[x]`
-  (docs/validator-config.md, Known gaps). `txt-1` and `txt-2` (on `Narrative.div`) call
+  every element. `ext-1` is evaluated: nothing else checks an extension whose
+  definition is not loaded. `txt-1` and `txt-2` (on `Narrative.div`) call
   `htmlChecks()`, which the default engine does not have.
   `system-value` (`fs403`) is off because implementations accept what it
   reports ([docs/system-types.md](docs/system-types.md)).
@@ -1130,9 +1129,9 @@ translator strips:
 - empty arrays (`[]`) → `fs209` (unexpected-empty-array); a too-few non-empty
   array (`length < min`) is `fs303`
 
-The invariants that encode this same rule (`ele-1`, `ext-1`) stay in the
-schema but are not evaluated: `DEFAULT_CONFIG` skips them (§5.7), which avoids
-double-firing and a FHIRPath call per node. See §14.
+The invariant that encodes this same rule (`ele-1`) stays in the schema but is
+not evaluated: `DEFAULT_CONFIG` skips it (§5.7), which avoids double-firing and
+a FHIRPath call per node. See §14.
 
 ### 6.2 Two-level validation
 
@@ -1941,8 +1940,8 @@ implementation.
    versions).
 7. **FHIR's "no empty values" rule is baked into the validator.** Empty
    strings (`""`), empty objects, and empty arrays with `min>0` all error.
-   The equivalent FHIRPath constraints (`ele-1`, `ext-1`) are skipped by the
-   default rules (§5.7), not stripped from the schema.
+   The equivalent FHIRPath constraint (`ele-1`) is skipped by the default
+   rules (§5.7), not stripped from the schema.
 8. **A primitive is one element.** `field` and `_field` are two JSON
    properties of one element and are walked as a pair (§7); `_field` on
    non-primitive errors as `fs401`.

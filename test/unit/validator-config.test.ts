@@ -341,28 +341,22 @@ describe('issue.rule — the address of the broken rule', () => {
 // ─── the default configuration ─────────────────────────────────────────────
 
 describe('default configuration', () => {
-  it('skips ele-1 and ext-1, and the result says so by address', async () => {
+  it('skips ele-1 — not ext-1 — and the result says so by address', async () => {
     const r = await run(thing());
-    expect(r.ran).toEqual(['dup-1', 'dup-1', 'res-1', 'thing-1']);
-    expect(r.notChecked).toEqual([
-      { rule: 'constraint', schema: THING, key: 'ele-1', count: 1 },
-      { rule: 'constraint', schema: THING, key: 'ext-1', count: 1 },
-    ]);
+    expect(r.ran).toEqual(['dup-1', 'dup-1', 'ext-1', 'res-1', 'thing-1']);
+    expect(r.notChecked).toEqual([{ rule: 'constraint', schema: THING, key: 'ele-1', count: 1 }]);
   });
 
   it('is exported, so a caller can see it and build on it', () => {
     // `replace` has tests of its own: constraint-replace.test.ts.
     expect({ skip: DEFAULT_CONFIG.skip, severity: DEFAULT_CONFIG.severity }).toEqual({
-      skip: [
-        { rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] },
-        { rule: 'system-value' },
-      ],
+      skip: [{ rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
       severity: [],
     });
     expect(Object.keys(DEFAULT_CONFIG)).toEqual(['skip', 'severity', 'replace']);
   });
 
-  it("a caller's skip list REPLACES the default one: ele-1 and ext-1 run again", async () => {
+  it("a caller's skip list REPLACES the default one: ele-1 runs again", async () => {
     const r = await run(thing(), { settings: { skip: [] } });
     expect(r.ran).toEqual(['dup-1', 'dup-1', 'ele-1', 'ext-1', 'res-1', 'thing-1']);
     expect('notChecked' in r.raw).toBe(false);
@@ -372,14 +366,14 @@ describe('default configuration', () => {
     const r = await run(thing(), {
       settings: { skip: [...DEFAULT_CONFIG.skip, { rule: 'constraint', key: 'thing-1' }] },
     });
-    expect(r.ran).toEqual(['dup-1', 'dup-1', 'res-1']);
+    expect(r.ran).toEqual(['dup-1', 'dup-1', 'ext-1', 'res-1']);
   });
 
   it('settings that set only `severity` keep the default skip list', async () => {
     const r = await run(thing(), {
       settings: { severity: [{ rule: 'unknown-element', level: 'warning' }] },
     });
-    expect(r.ran).toEqual(['dup-1', 'dup-1', 'res-1', 'thing-1']);
+    expect(r.ran).toEqual(['dup-1', 'dup-1', 'ext-1', 'res-1', 'thing-1']);
   });
 });
 

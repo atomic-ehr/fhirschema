@@ -30,8 +30,6 @@ export interface AtomicFhirpath extends FHIRPathEvaluator {
   withReferences(resolveReference: ResolveReference | undefined): FHIRPathEvaluator;
 }
 
-const lastSegment = (url: string): string => url.slice(url.lastIndexOf('/') + 1);
-
 export async function createAtomicFhirpath(
   resolve: Resolve,
   options?: { resolveReference?: ResolveReference },
@@ -64,17 +62,7 @@ export async function createAtomicFhirpath(
       // The engine asks for the type of an element that has none of its own
       // (`Questionnaire.item.item` is an `elementReference`) with `undefined`.
       if (typeof typeName !== 'string') return undefined;
-      const schema = resolve(typeName);
-      // The engine walks `base` by the last segment of its url, with no guard against a
-      // cycle. A registry that answers the name of a type with a schema DERIVED from that
-      // type (a profile declared `specialization`, type `Practitioner`, base
-      // `…/Practitioner`) would send it round forever: such a schema is not the type —
-      // the type is what its `base` names.
-      if (schema?.base && schema.base !== schema.url && lastSegment(schema.base) === typeName) {
-        const base = resolve(schema.base);
-        return base === schema ? undefined : base;
-      }
-      return schema;
+      return resolve(typeName);
     }
   }
 

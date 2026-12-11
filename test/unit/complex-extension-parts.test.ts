@@ -135,6 +135,6 @@ describe.skipIf(!available)('parts of a complex extension', () => {
       result.issues
         .filter((i) => i.severity === 'error')
         .map((i) => `${i.code} ${i.path.join('.')}`),
-    ).toEqual(['fs801 extension.0.valueString']);
+    ).toEqual(['fs601 extension.0', 'fs801 extension.0.valueString']); // ext-1 and the type
   });
 });

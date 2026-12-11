@@ -7,8 +7,8 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 // complex value answered nothing (only the extensions of a primitive were found), so
 // such an invariant failed — or could not fail — whatever the data said.
 //
-// `ext-1` itself (`extension.exists() != value.exists()`) stays off by default
-// (docs/validator-config.md); the last block turns it on to show what it does.
+// `ext-1` itself (`extension.exists() != value.exists()`) is evaluated by default since
+// engine 0.2.2, which sees a value given only as `_value[x]` (docs/validator-config.md).
 
 const CORE = 'http://hl7.org/fhir/StructureDefinition/';
 const DAR = { url: `${CORE}data-absent-reason`, valueCode: 'unknown' };
@@ -85,39 +85,72 @@ describe.skipIf(!US_CORE_8)('us-core-6 (US Core 8.0.0): a name or a data-absent-
   });
 });
 
-describe.skipIf(!R4)('ext-1, when it is turned on', () => {
+// Every answer below is the answer of the Java validator too (run on the same sixteen
+// resources, validator_cli 7.0.10, -version 4.0).
+describe.skipIf(!R4)('ext-1: on by default', () => {
   const core = R4 ? loadPackageFixtures('hl7.fhir.r4.core') : [];
-  // The default skip list without `ext-1`.
-  const WITH_EXT_1: ValidateSettings = {
-    skip: DEFAULT_CONFIG.skip.map((entry) =>
-      Array.isArray(entry.key) ? { ...entry, key: entry.key.filter((k) => k !== 'ext-1') } : entry,
-    ),
-  };
   const X = 'http://example.org/x';
   const part = { url: 'part', valueString: 'x' };
-  const ext1 = (extension: unknown) =>
-    byKey(core, { resourceType: 'Patient', extension: [extension] }, 'ext-1', WITH_EXT_1);
+  const patient = (data: Record<string, unknown>, settings?: ValidateSettings) =>
+    byKey(core, { resourceType: 'Patient', ...data }, 'ext-1', settings);
+  const ext1 = (extension: unknown) => patient({ extension: [extension] });
   const ERROR = ['fs601 error extension.0'];
 
-  it('is off by default: an extension with nothing in it passes', async () => {
-    expect(DEFAULT_CONFIG.skip[0]?.key).toContain('ext-1');
-    // (Not through `ext1`: an `undefined` argument would take its default settings.)
-    const data = { resourceType: 'Patient', extension: [{ url: X }] };
-    expect(await byKey(core, data, 'ext-1')).toEqual([]);
+  it('is not in the default skip list', () => {
+    expect(DEFAULT_CONFIG.skip.flatMap((entry) => entry.key ?? [])).not.toContain('ext-1');
   });
 
-  // The same answers as the Java validator (run): no value and no parts, or both.
   it('an extension needs a value or parts, not both', async () => {
     expect(await ext1({ url: X, valueString: 'a' })).toEqual([]);
     expect(await ext1({ url: X, valueBoolean: false })).toEqual([]);
+    expect(await ext1({ url: X, valueInteger: 0 })).toEqual([]);
     expect(await ext1({ url: X, valueCoding: { code: 'a' } })).toEqual([]);
     expect(await ext1({ url: X, extension: [part] })).toEqual([]);
     expect(await ext1({ url: X })).toEqual(ERROR);
     expect(await ext1({ url: X, valueString: 'a', extension: [part] })).toEqual(ERROR);
   });
 
+  it('a value given only as `_value[x]` is a value', async () => {
+    expect(await ext1({ url: X, _valueString: { extension: [DAR] } })).toEqual([]);
+    expect(await ext1({ url: X, _valueString: { id: 'a1' } })).toEqual([]);
+    expect(await ext1({ url: X, valueString: 'a', _valueString: { extension: [DAR] } })).toEqual(
+      [],
+    );
+    // …so with parts next to it, it is "both".
+    expect(await ext1({ url: X, _valueString: { extension: [DAR] }, extension: [part] })).toEqual(
+      ERROR,
+    );
+  });
+
+  it('wherever an extension is: a modifier, a datatype, a contained resource', async () => {
+    expect(await patient({ modifierExtension: [{ url: X }] })).toEqual([
+      'fs601 error modifierExtension.0',
+    ]);
+    expect(await patient({ name: [{ family: 'A', extension: [{ url: X }] }] })).toEqual([
+      'fs601 error name.0.extension.0',
+    ]);
+    const contained = {
+      resourceType: 'Organization',
+      id: 'o1',
+      name: 'N',
+      extension: [{ url: X }],
+    };
+    expect(
+      await patient({ contained: [contained], managingOrganization: { reference: '#o1' } }),
+    ).toEqual(['fs601 error contained.0.extension.0']);
+  });
+
+  it('can be switched off like any rule', async () => {
+    const settings = { skip: [...DEFAULT_CONFIG.skip, { rule: 'constraint', key: 'ext-1' }] };
+    expect(await patient({ extension: [{ url: X }] }, settings as ValidateSettings)).toEqual([]);
+  });
+
   it('a part of a complex extension is checked too', async () => {
     expect(await ext1({ url: X, extension: [{ url: 'part' }] })).toEqual([
+      'fs601 error extension.0.extension.0',
+    ]);
+    const both = { url: 'part', valueString: 'a', extension: [part] };
+    expect(await ext1({ url: X, extension: [both] })).toEqual([
       'fs601 error extension.0.extension.0',
     ]);
   });
@@ -132,18 +165,9 @@ describe.skipIf(!R4)('ext-1, when it is turned on', () => {
           _birthDate: { extension: [extension] },
         },
         'ext-1',
-        WITH_EXT_1,
       );
     expect(await onBirthDate(DAR)).toEqual([]);
     expect(await onBirthDate({ url: X })).toEqual(['fs601 error _birthDate.extension.0']);
-  });
-
-  // Why it is not on by default. A value that is only an extension of its own
-  // (`_valueString`, no `valueString`) is a value; the Java validator accepts it. The
-  // engine answers `value.exists()` with false there (`valueString.exists()` is true), so
-  // ext-1 fails. When the engine sees it, this turns into `[]` and ext-1 can go on.
-  it('cannot be on by default yet: a value given only as `_value[x]` fails it', async () => {
-    expect(await ext1({ url: X, _valueString: { extension: [DAR] } })).toEqual(ERROR);
   });
 });
 

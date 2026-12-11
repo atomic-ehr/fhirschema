@@ -201,7 +201,7 @@ Every issue code belongs to exactly one type.
 
 ```ts
 DEFAULT_CONFIG = {
-  skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
+  skip: [{ rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
   severity: [],
   replace: [ /* the table below */ ],
 }
@@ -209,9 +209,8 @@ DEFAULT_CONFIG = {
 
 `ele-1` restates a JSON-shape rule the walk enforces in code, and FHIR inherits
 it into every element, so it would cost a FHIRPath call per node.
-`ext-1` (an extension has a value or nested extensions, not both) is off
-because the default engine fails it on a correct extension whose value is
-given only as `_value[x]` — see [Known gaps](#limits).
+`ext-1` (an extension has a value or nested extensions, not both) is **not**
+skipped: nothing else checks an extension whose definition is not loaded.
 `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, which the default
 FHIRPath engine does not have: evaluated, each is an `fs602` warning on every
 resource with a narrative. The XHTML of a narrative is not checked.
@@ -220,7 +219,7 @@ implementations do — [system-types.md](system-types.md).
 
 - With no settings, the default configuration is in effect.
 - **A caller's list replaces the default list — it is not added to it.**
-  `skip: []` runs `ele-1` and `ext-1` on every node, and `txt-1` / `txt-2` on every
+  `skip: []` runs `ele-1` on every node, and `txt-1` / `txt-2` on every
   narrative.
 - To keep the defaults, spread them: `skip: [...DEFAULT_CONFIG.skip, …]`.
 - The lists are independent: settings that give only `severity` keep the
@@ -495,7 +494,7 @@ Drop one required element of a profile:
 No terminology, no references, no Bundle pass:
 
 ```json
-{ "skip": [{ "rule": "constraint", "key": ["ele-1", "ext-1", "txt-1", "txt-2"] }, { "rule": "binding" }, { "rule": "reference" }, { "rule": "bundle" }] }
+{ "skip": [{ "rule": "constraint", "key": ["ele-1", "txt-1", "txt-2"] }, { "rule": "binding" }, { "rule": "reference" }, { "rule": "bundle" }] }
 ```
 
 Unknown elements as warnings; one invariant as a warning:
@@ -527,7 +526,7 @@ and 5 terminology calls into 5 issues and 2 calls (see the "real schemas" tests)
 ```json
 {
   "skip": [
-    { "rule": "constraint", "key": ["ele-1", "ext-1", "txt-1", "txt-2"] },
+    { "rule": "constraint", "key": ["ele-1", "txt-1", "txt-2"] },
     { "rule": "constraint", "schema": "http://hl7.org/fhir/StructureDefinition/DomainResource", "key": "dom-6" },
     { "rule": "binding", "schema": "http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient" },
     { "rule": "binding", "schema": "http://hl7.org/fhir/StructureDefinition/Patient", "path": "maritalStatus" },
@@ -558,15 +557,14 @@ What this configuration cannot express:
 
 Known gaps in what is reported:
 
-- **`ext-1` is off by default.** An extension with neither a value nor nested
-  extensions, or with both, passes when its definition is not loaded (with the
-  definition the shape is checked: `fs301` / `fs207`). Turned on
-  (`skip` without `ext-1`), the invariant reports it — and also reports a
-  correct extension whose value is only `_valueString: { extension: […] }`: the
-  engine (0.2.1) answers `value.exists()` with false there, where the Java
-  validator accepts the extension. None in the 583 published examples or in
-  fhir-test-cases, but a false error on valid data is not a default.
-  `test/unit/extension-in-invariants.test.ts`.
+- **`ext-1` is evaluated on every extension** (one FHIRPath call each): an
+  extension with neither a value nor nested extensions, or with both, is
+  `fs601`. A value given only as `_valueString: { … }` is a value. Compared with
+  the Java validator on sixteen shapes (a modifier extension, an extension of a
+  primitive, of a datatype, in a contained resource, a part of a complex
+  extension): the same answer in all. With the definition of the extension
+  loaded the shape is reported as well (`fs301` / `fs207`), so such an
+  extension gets two errors. `test/unit/extension-in-invariants.test.ts`.
 
 - `notChecked` lists what the configuration skipped, and what the validator
   cannot check: the profiles of a type that were not applied, a slice it cannot

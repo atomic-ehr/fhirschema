@@ -103,3 +103,30 @@ tests:
     - code: fs601
       path: []
       expected: sdf-6
+- desc: 'fhir-tests/list-extension2: unknown valueCodeX in an extension → fs201 + ext-1; fhir_comments ×2 → fs201 (Java)'
+  schemas: []
+  data:
+    resourceType: List
+    fhir_comments:
+      - ' this is all valid '
+    id: val1
+    _id:
+      fhir_comments:
+        - ' another comment '
+    status: current
+    _status:
+      extension:
+        - url: http://acme.com/some_url
+          valueCodeX: code
+    mode: changes
+  issues:
+    - code: fs201
+    - code: fs201
+    - code: fs201
+      path:
+        - _status
+        - extension
+        - 0
+        - valueCodeX
+    - code: fs601
+      expected: ext-1

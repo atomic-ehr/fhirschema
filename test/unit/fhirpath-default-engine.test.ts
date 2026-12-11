@@ -184,8 +184,8 @@ const SDF_25 =
 
 // A registry may answer the NAME of a type with a schema derived from that type (a profile
 // declared `specialization`: `ad-practitioner-profile` of fhir-test-cases). The engine walks
-// `base` by the last segment of its url and has no guard against a cycle: the validation
-// never ended. Run in a process of its own so that a hang is a failed test, not a hung run
+// `base` by the last segment of its url; until 0.2.2 it had no guard against a cycle and the
+// validation never ended. Run in a process of its own so that a hang is a failed test, not a hung run
 // (test/support/base-cycle-probe.ts).
 describe('default engine: a type name answered with a schema derived from the type', () => {
   it('the validation ends, and the invariant of the derived schema is evaluated', () => {

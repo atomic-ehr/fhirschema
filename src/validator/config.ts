@@ -106,10 +106,8 @@ export interface ConstraintReplacement {
  *
  * `ele-1` restates a JSON-shape requirement the walk enforces in code, and FHIR
  * inherits it into every element, so evaluating it costs a FHIRPath call per node.
- *
- * `ext-1` (a value or nested extensions, not both) is off because the default engine
- * fails it on a correct extension whose value is given only as `_value[x]`:
- * `value.exists()` is false there. test/unit/extension-in-invariants.test.ts.
+ * (`ext-1` — a value or nested extensions, not both — IS evaluated: nothing else
+ * checks an extension that has no definition loaded.)
  *
  * `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, a function the
  * default FHIRPath engine does not have: evaluated, each would be an `fs602`
@@ -176,10 +174,7 @@ export const DEFAULT_CONFIG: {
   severity: SeverityOverride[];
   replace: ConstraintReplacement[];
 } = {
-  skip: [
-    { rule: 'constraint', key: ['ele-1', 'ext-1', 'txt-1', 'txt-2'] },
-    { rule: 'system-value' },
-  ],
+  skip: [{ rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
   severity: [],
   replace: [
     {
