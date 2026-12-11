@@ -3197,12 +3197,22 @@ function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing)
     owner = o.owner;
   }
   const by = discriminator?.length === 1 ? discriminator[0]?.type : undefined;
-  if (by !== 'type' && by !== 'profile') return;
-  const at = (discriminator?.[0]?.path ?? '')
+  if (by !== 'type' && by !== 'profile' && by !== 'value' && by !== 'pattern') return;
+  const parts = (discriminator?.[0]?.path ?? '')
     .split('.')
     .map((part) => part.trim())
     .filter((part) => part !== '' && part !== '$this');
-  if (at.some((part) => part.includes('('))) return; // resolve(), ofType(), …
+  // `item.resolve()`, `item.resolve().code`: the slice is told apart by the resource the
+  // reference at `item` leads to (`referenceAlternatives`).
+  const hop = parts.indexOf('resolve()');
+  const at = hop === -1 ? parts : parts.slice(0, hop);
+  const beyond = hop === -1 ? [] : parts.slice(hop + 1);
+  if (at.some((part) => part.includes('('))) return; // ofType(), …
+  const byValue = by === 'value' || by === 'pattern';
+  // By value only through a reference — a value inside the target (a path that finds none
+  // leaves the slice unrecognised, `referenceAlternatives`); by type or profile the path
+  // ends at the resource.
+  if (byValue ? hop === -1 : beyond.length > 0) return;
 
   const slices = slicing.slices as Record<string, SliceDef>;
   const found = new Map<string, ResourceAlternative[]>();
@@ -3211,7 +3221,10 @@ function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing)
     // The latest statement that names a type or a profile decides.
     const schemas = sliceLayers(def, undefined).map((layer) => layer.schema);
     for (const schema of schemas.reverse()) {
-      const alternatives = resourceAlternatives(ctx, schema, at, owner, by === 'profile');
+      const alternatives =
+        hop === -1
+          ? resourceAlternatives(ctx, schema, at, owner, by === 'profile')
+          : referenceAlternatives(ctx, schema, at, owner, by, beyond);
       if (!alternatives) continue;
       found.set(name, alternatives);
       break;
@@ -3229,7 +3242,76 @@ function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing)
 
 // One way an item can belong to a slice of a resource slot: the resource at `at` is of
 // `type` (any type when absent) and, when `profiles` are named, conforms to one of them.
-type ResourceAlternative = { at: string[]; type?: string; profiles: FHIRSchema[] };
+//
+// `reference`: what is at `at` is a Reference, and the resource is the one it leads to.
+// `match`: the value the resource has to hold (a discriminator that goes on beyond
+// `resolve()`).
+type ResourceAlternative = {
+  at: string[];
+  type?: string;
+  profiles: FHIRSchema[];
+  reference?: true;
+  match?: unknown;
+};
+
+// What a slice says about the resource a reference leads to: one alternative per target
+// the slice allows at `at` (`refers`).
+//
+//  - by `type`: the type of the target;
+//  - by `profile`: the target's profile — or its type, when the slice names a resource
+//    type and no profile;
+//  - by `value` / `pattern` with a path beyond `resolve()` (`item.resolve().code`): the
+//    value the target profile fixes there. The profile is where the slice says what the
+//    value is; the item is in the slice when the resource holds it.
+//
+// Undefined when the slice names no target, a target that is not loaded or not a
+// resource, or a profile that fixes no value at the path: the slice is not recognisable.
+function referenceAlternatives(
+  ctx: Ctx,
+  sliceSchema: FHIRSchemaElement | undefined,
+  at: string[],
+  owner: FHIRSchema | undefined,
+  by: string,
+  beyond: string[],
+): ResourceAlternative[] | undefined {
+  let node: FHIRSchemaElement | undefined = sliceSchema;
+  for (const part of at) node = node?.elements?.[part];
+  const targets = node?.refers ?? [];
+  const out: ResourceAlternative[] = [];
+  for (const { profile: canonical } of targets) {
+    const schema = ctx.resolve(canonical, owner);
+    if (schema?.kind !== 'resource') return undefined;
+    const isProfile = schema.derivation === 'constraint';
+    // `Reference(Resource)` tells nothing apart.
+    if (schema.abstract === true && !isProfile) return undefined;
+    const type = schema.type;
+    if (by === 'type') out.push({ at, reference: true, type, profiles: [] });
+    else if (by === 'profile') {
+      out.push({ at, reference: true, type, profiles: isProfile ? [schema] : [] });
+    } else {
+      const match = buildSliceMatch(
+        [{ type: by, path: beyond.join('.') }],
+        schema as unknown as Record<string, unknown>,
+      );
+      if (isEmptyMatch(match)) return undefined;
+      out.push({ at, reference: true, profiles: [], match });
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+// The resource a Reference leads to, when it is part of what is being validated — a
+// contained resource, an entry of the root Bundle. `null`: it leads to nothing (no
+// `reference`, or `#id` of no contained resource). `undefined`: to something elsewhere,
+// which the walk cannot look at.
+function referencedAtHand(ctx: Ctx, value: unknown): Record<string, unknown> | null | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const ref = (value as { reference?: unknown }).reference;
+  if (typeof ref !== 'string' || ref === '') return null;
+  const target = targetAtHand(ctx, ref);
+  if (target) return target;
+  return ref.startsWith('#') ? null : undefined;
+}
 
 // What a slice says about the resource at the discriminator path: one alternative per
 // type it names. Undefined when it names none, or names something that is not a resource
@@ -3270,24 +3352,32 @@ function resourceAlternatives(
   return out.length > 0 ? out : undefined;
 }
 
+// `undefined`: it cannot be told — the item refers to a resource that is not at hand.
 async function isResourceOf(
   ctx: Ctx,
   item: unknown,
   alternatives: ResourceAlternative[],
-): Promise<boolean> {
-  for (const { at, type, profiles } of alternatives) {
+): Promise<boolean | undefined> {
+  let elsewhere = false;
+  for (const { at, type, profiles, reference, match } of alternatives) {
     let value: unknown = item;
     for (const part of at) value = (value as Record<string, unknown> | null | undefined)?.[part];
+    if (reference) {
+      const target = referencedAtHand(ctx, value);
+      if (target === undefined) elsewhere = true;
+      value = target;
+    }
     if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
     const resource = value as Record<string, unknown>;
     if (typeof resource.resourceType !== 'string') continue;
     if (type !== undefined && resource.resourceType !== type) continue;
+    if (match !== undefined && !matchPattern(match, resource)) continue;
     if (profiles.length === 0) return true;
     for (const profile of profiles) {
       if (await conformsTo(ctx, resource, profile)) return true;
     }
   }
-  return false;
+  return elsewhere ? undefined : false;
 }
 
 // Does the resource conform to the profile? A validation of its own: nothing it finds
@@ -3360,12 +3450,16 @@ async function classifyItem(
   item: unknown,
   slicing: Slicing,
   ofExtensions: boolean,
+  // Slices the item may belong to, which cannot be told: it refers to a resource elsewhere.
+  undecided?: Set<string>,
 ): Promise<string[]> {
   const out: string[] = [];
   for (const [name, def] of Object.entries(slicing.slices ?? {})) {
     if (name === '@default') continue;
     if (def.resources) {
-      if (await isResourceOf(ctx, item, def.resources)) out.push(name);
+      const is = await isResourceOf(ctx, item, def.resources);
+      if (is) out.push(name);
+      else if (is === undefined) undecided?.add(name);
       continue;
     }
     const effective = effectiveMatch(def, name, ofExtensions);
@@ -3460,9 +3554,22 @@ async function walkArrayItems(
     }
   }
 
+  // Slices some item may belong to without the validator being able to tell: the item
+  // refers to a resource that is not at hand (`isResourceOf`).
+  const undecided = new Set<string>();
+
   for (let i = 0; i < arr.length; i++) {
     const item = arr[i];
-    const matched = await classifyItem(ctx, valueOfItem(item), slicing, ofExtensions);
+    const maybe = new Set<string>();
+    const matched = await classifyItem(ctx, valueOfItem(item), slicing, ofExtensions, maybe);
+    // The item refers to a resource elsewhere: it may belong to these slices. Nothing is
+    // said about it, and the minimum of those slices is not checked (below).
+    for (const name of maybe) {
+      if (!undecided.has(name)) {
+        noteNotChecked(ctx, addressOf('slicing', slicing.origins?.get(name), undefined, name));
+      }
+      undecided.add(name);
+    }
 
     if (matched.length > 1) {
       addIssue(ctx, {
@@ -3490,7 +3597,7 @@ async function walkArrayItems(
         );
         continue;
       }
-      if (slicing.rules === 'closed' && unrecognisable.size === 0) {
+      if (slicing.rules === 'closed' && unrecognisable.size === 0 && maybe.size === 0) {
         addIssue(ctx, {
           code: FS.SLICE_NOT_MATCHED,
           path: [...path, i],
@@ -3547,7 +3654,9 @@ async function walkArrayItems(
     if (unrecognisable.has(name)) continue;
     const count = counts.get(name) ?? 0;
     const origin = slicing.origins?.get(name);
-    if (typeof slice.min === 'number' && count < slice.min) {
+    // An item that could not be placed may be the one that is missing; the items that
+    // were placed still count against the maximum.
+    if (typeof slice.min === 'number' && count < slice.min && !undecided.has(name)) {
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,

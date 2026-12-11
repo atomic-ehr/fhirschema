@@ -162,6 +162,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **Slices told apart by the target of a reference** — a discriminator that goes through
+  `resolve()`: by `type` or `profile` (`item.resolve()`, `resolve()`), or by a value
+  inside the target (`item.resolve().code`, the value the target profile of the slice
+  fixes). An item whose reference leads to a contained resource or to an entry of the
+  Bundle being validated is placed: counted for `min` / `max` (`fs902`), rejected by
+  closed slicing when it is the target of no slice (`fs901`), walked with the slice
+  schema. An item that refers to a resource elsewhere is not placed: nothing is said
+  about it, the minimum of the slices it may belong to is not checked, and they are
+  listed in `result.notChecked`. Before, such slices were never checked. DESIGN.md §10.1.
 - An element that allows **several profiles of its type** (`profiles` with more than one
   entry) is checked: the value has to conform to at least one. The profiles it conforms
   to are applied like a single one; a value that conforms to none is the new `fs704`, an
@@ -475,9 +484,11 @@ got worse.
   (8 of the 9 rows in the six packages). Q2.
 - A slice with `min > 0` does not put its array into `required`, unless the row of the
   array itself states `min` (18 sliced arrays in the six packages). Q1.
-- Slices discriminated by `profile` or `exists`, through `resolve()`, or with no
-  discriminator are not checked (52 of 212 non-extension slices in the six packages);
-  `result.notChecked` names them. DESIGN.md §15.
+- Slices discriminated by `profile` or `exists`, or with no discriminator, are not
+  checked (52 of 212 non-extension slices in the six packages were of these kinds or
+  went through `resolve()`); `result.notChecked` names them. A slice by the target of a
+  reference is checked only for items whose target is part of what is validated.
+  DESIGN.md §15.
 - `result.notChecked` lists what `skip` switched off, not what could not be checked:
   with `{ fhirpath: false }` or no terminology hook the invariants and bindings are
   silently not evaluated.

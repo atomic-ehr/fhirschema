@@ -356,8 +356,11 @@ published. Absent when there were none.
   that is not a length of time). See DESIGN.md §5.11.
 - So is `{ rule: 'slicing', schema, path, key: <slice name> }`: the validator
   cannot tell which items belong to the slice — it is discriminated by
-  `exists`, through `resolve()`, by a required binding, or by nothing it can
-  find — so the cardinality of the slice is not checked. See DESIGN.md §10.1.
+  `exists`, by a required binding, or by nothing it can find — so the
+  cardinality of the slice is not checked. The same entry stands for a slice
+  told apart by the target of a reference (`item.resolve()`) when an item
+  refers to a resource that is not part of what is validated: that item is not
+  placed, and the minimum of the slice is not checked. See DESIGN.md §10.1.
 - So is `{ rule: 'choice', schema, path: 'value[x]' }`: the profile has rows
   under a choice (`value[x].system`) that allows several types, so they do not
   say which type they are about and are not applied. See DESIGN.md §9.4.

@@ -1865,7 +1865,10 @@ Where `match` comes from, by discriminator:
 | `profile`, alone, on a slot that holds a resource | no `match`: the item belongs to the slice when it is of the type and **conforms to a profile** the slice names — see below. A slice that names a type and no profile is recognised by the type. A profile that is not loaded leaves the slice unrecognised |
 | an extension slice | `{ url }` from the slice's schema, else the slice name |
 | `value` / `pattern` at an element for which the slice states no value, only a **required binding** | none, whatever the other discriminators give: the item is in the slice when its code is in the value set, and that is not asked here. (fhir-test-cases `patient-au-5`: `identifier` sliced by `system` and `type`; an identifier with the Medicare `system` and a `type` of another code system got the rules of the Medicare slice.) |
-| `exists`, `profile` on anything but a resource, a path through `resolve()` / `ofType()`, `type` next to another discriminator, none at all | none |
+| `type`, alone, through a reference: `item.resolve()`, `resolve()` | no `match`: the item belongs to the slice when the resource the reference **leads to** is of a type the slice allows as a target (`refers`) — see "The target of a reference" below |
+| `profile`, alone, through a reference | no `match`: … when the target conforms to a profile the slice allows as a target. A target written as a resource type is recognised by the type |
+| `value` / `pattern`, alone, at a path beyond a reference: `item.resolve().code` | no `match`: … when the target holds the value that the **target profile** of the slice fixes at that path (the slice says what the value is through the profile it refers to) |
+| `exists`, `profile` on anything but a resource or a reference, a path through `ofType()` or another function, a discriminator through `resolve()` next to another one, `type` next to another discriminator, none at all | none |
 
 **A slice with no `match` cannot be recognised, and is not checked.** No item is
 ever counted for it, so its `min` / `max` are not enforced — "found 0" would
@@ -1884,6 +1887,34 @@ slice. An item that conforms is then walked with the slice schema as usual, and
 that walk is what reports. An item that conforms to the profiles of two slices
 matches both: `fs901`. Cost: one more validation of the item per slice that
 names its type.
+
+**The target of a reference.** A discriminator that goes through `resolve()`
+tells the slices apart by the resource a reference leads to. The validator
+looks at that resource when it is part of what is being validated — a contained
+resource (`#id`), an entry of the root Bundle (§5.14):
+
+| The reference of the item | The item |
+|---|---|
+| leads to a resource at hand | is in the slice whose target it is; counted for `min` / `max`, walked with the slice schema |
+| leads to a resource at hand that is the target of no slice | is in no slice: `fs901` when the slicing is closed |
+| leads to nothing: no `reference`, `#id` of no contained resource | the same |
+| leads to a resource elsewhere (`Condition/1`, a url) | **is not placed.** It may belong to any slice by a reference: no `fs901` for it, the `min` of those slices is not checked, and each is listed in `result.notChecked` (once, however many such items). The items that were placed still count against `max` |
+
+A slice by a reference is not recognisable at all — and listed as not checked
+whatever the data — when it allows no target, a target that is not loaded or is
+not a resource, any resource (`Reference(Resource)`), or, by value, a target
+profile that fixes nothing at the path; and, by `type`, when two slices allow
+the same type.
+
+**Compared with the Java validator** (7.0.10, run on 28 resources: the three
+kinds of discriminator, each with targets that fit, too many, too few, of another
+type, with another code, missing, elsewhere): the same verdict wherever the
+target is at hand. It differs where it is not: Java resolves nothing outside the
+resource either, puts such an item into no slice and reports every required
+slice as missing; we say nothing and list the slices as not checked. By value, a
+target of another type that holds the value is in the slice for both — and the
+reference itself is then the wrong target (`fs1001`; Java: "Invalid Resource
+target type"). Tests: `test/unit/slices-by-reference-target.test.ts`.
 
 ### 10.2 Extension slicing sugar
 
@@ -2468,14 +2499,20 @@ priority order:
 - **Declared codes that are never emitted:** `fs702`, `fs1201` (§13).
 - **Slices the validator cannot recognise are not checked** (§10.1): a
   discriminator of type `exists`, of type `profile` on anything but a resource
-  slot, one that goes through `resolve()` (9 `profile` slicings in 17 packages,
-  all of this kind), several slices of the same resource type sliced by `type`,
-  a slice told apart by a required binding (33 slices in 17 packages; none of
-  them had a `match` before either), or no discriminator anywhere in the chain.
-  Their cardinality is skipped and listed in `result.notChecked` — an honest
-  gap instead of a false `fs902`. Recognising the `resolve()` ones needs the
-  target of the reference; the binding ones need the terminology engine asked
-  while slices are matched.
+  slot or a reference, several slices of the same resource type sliced by
+  `type`, a slice told apart by a required binding (33 slices in 17 packages;
+  none of them had a `match` before either), or no discriminator anywhere in
+  the chain. Their cardinality is skipped and listed in `result.notChecked` — an
+  honest gap instead of a false `fs902`. The binding ones need the terminology
+  engine asked while slices are matched.
+- **A slice by the target of a reference is checked only when the target is at
+  hand** (§10.1): a discriminator through `resolve()` — 12 slicings in 17
+  packages, 9 by `profile` (genomics-reporting, mCODE) and 3 by `value` (the
+  example lipid profile of the core) — places an item whose reference leads to a
+  contained resource or to an entry of the Bundle being validated. An item that
+  refers elsewhere is not placed, and the slices it may belong to are listed in
+  `result.notChecked`: the walk asks no store of resources, and the question is
+  not deferred.
 - **A profile of a primitive type is not applied** (§5.3).
 - **Permissive JSON shape (Java parity).** The HL7 Java reference
   validator is permissive by default on certain JSON-shape questions

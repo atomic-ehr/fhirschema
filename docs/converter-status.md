@@ -1396,6 +1396,8 @@ Non-extension slices of the 641 profiles of the six packages, in the merged sche
 The 52: a `value` / `pattern` discriminator with no value at its path (27), one whose path
 goes through `resolve()` / `ofType()` (4), no discriminator anywhere in the chain (18),
 `profile` (3). They need the operation "does this node conform to profile X".
+(Since then the ones that go through `resolve()` are recognised by the target of the
+reference, when the target is at hand — DESIGN.md §10.1.)
 
 On real schemas, checked by running: a correct blood pressure under R4 `bp` got `fs902`
 twice and is valid now (without a systolic component it is still `fs902`);

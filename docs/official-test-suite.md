@@ -57,27 +57,27 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **1054 — 71 %** |
-| Match | 941 — 63 % |
+| **Agree** | **1057 — 71 %** |
+| Match | 944 — 63 % |
 | Both clean | 794 |
-| Both with errors | 260 (the same number in 147) |
+| Both with errors | 263 (the same number in 150) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 421 |
+| Java reports an error, we none | 418 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
 | the resource against its type (`base`) | 1299 | 912 | 376 | 11 |
-| against the profile of the case (`profile`) | 190 | 142 | 45 | 3 |
+| against the profile of the case (`profile`) | 190 | 145 | 42 | 3 |
 
 **Until this run the numbers for `profile` runs were wrong, and the runner was at
 fault**: it handed `validate()` the url of the profile where a schema is expected, so
 the profile was never applied — 184 of the 190 runs gave the findings of the `base`
-run. 96 of them agreed then; 142 do now.
+run. 96 of them agreed then; 145 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 673 |
-| R5 (5.0) | 483 | 337 |
+| R4 (4.0) | 942 | 674 |
+| R5 (5.0) | 483 | 339 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
 
@@ -160,6 +160,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | the extension `contentReferenceProfile` is read: the element is held to the named element of a profile as well, and a value that leads nowhere is `fs703` (DESIGN.md §5.15) | 5 more runs agree: `questionnaire-missing-text`, `composition-missing-title`, `cyclic-missing-title`, `unresolvable-references` of `content-reference-profile`, and `sdc-instance-bad`, whose profile uses the extension. `cyclic-missing-title-with-entry` now has the same number of errors. No other run changed |
 | a row of a profile that names a child its type does not have is not applied (DESIGN.md §5.16) | no run changed. One case has such a profile (`parameters-profiled-resource-multiple`: a candidate requires `Patient.dateOfBirth`); it agreed before because none of several profiles of a type was applied |
 | an element that allows several profiles of its type is checked: the value has to conform to at least one, none is `fs704` (DESIGN.md §5.3) | 4 more `profile` runs agree: `profile-choice-1`, `no/Person-test-bad`, `inv-checks` — with the same number of errors as Java — and `bundle-alternative-guides` of `content-reference-profile` (Java 4 errors, we 2: it reports the unmatched entry twice and a finding once per candidate) |
+| slices told apart by the target of a reference — a discriminator through `resolve()` — are recognised when the target is a contained resource or an entry of the Bundle (DESIGN.md §10.1) | 3 more `profile` runs agree, with the same number of errors as Java: `profile-slicing-type-example-bad` (by type), `profile-slicing-bad-1` (by profile), `value-slicing-bad-1` (by value) |
 
 ## What is not run
 
