@@ -21,6 +21,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | --- | --- | --- | --- |
 | A reference whose element allows the type of the target only through profiles (`us-core-observation-lab.subject`: `Reference(us-core-patient)`) | the type was checked, the profile never | a target in the same Bundle or contained is validated against those profiles: conforms to none → `fs1007`. The type of such a target is its own `resourceType`, not the text of the reference (`urn:uuid:…` to an Organization is `fs1001`). A target elsewhere is deferred with `targetProfiles` | make the target conform, or `skip: [{ rule: 'reference', schema, path }]` |
 | Which entry of a Bundle a reference means | an entry was found by its `fullUrl` or by the `Type/id` of its resource | by `fullUrl` only: a relative reference takes the base of the `fullUrl` of the entry it is written in (FHIR "Resolving references in Bundles"; the Java validator). A reference that used to be "in the Bundle" by `Type/id` alone is deferred to the resolver | give entries a `fullUrl` |
+| Two entries of a Bundle with one `Type/id` under different `fullUrl`s | `fs1201`, an error on each | nothing: they are two resources of two servers. The code stays declared and is not emitted | — |
+| A reference to an entry of a Bundle that several entries answer | `fs1004`, a warning, whenever two entries had that type and id — also when the reference resolved to one of them | `fs1004`, an **error**, only when the reference resolves to several entries (one `fullUrl`, several versions, no version in the reference); `Type/id/_history/v` picks the entry whose `meta.versionId` is `v` | give such a reference a version |
+| A relative reference that resolves to no entry of the Bundle while entries of that type and id are there | nothing | `fs1005`, a warning, one per reference | — |
 | `%rootResource` of an invariant on a resource carried by a Bundle or by `Parameters` | the outermost resource — the Bundle | the resource itself; for a contained resource, the resource it is directly in (FHIR: "the container resource"; the Java validator the same). `ref-1` no longer fails on `#id` to a resource contained in an entry. `resolve()` still finds the other entries. An invariant a profile writes ON `contained` / `entry.resource` gets the outer resource as `%resource` and `%rootResource` | an invariant of yours that relied on `%rootResource` being the Bundle: write it on the Bundle |
 | `dom-3` (a contained resource nobody refers to) | evaluated as FHIRPath: reported at the root of the resource; a reference from the narrative (`<img src="#b1"/>`), from a `canonical` in a nested resource or from the extension of a primitive was not seen — a false `fs601` | checked in code, as the Java validator does: `fs601`, key `dom-3`, at `contained.N`; those references count. A resource with a contained resource that has no `id` gets `dom-3` on it | expect the issue at `contained.N`. `skip` / `severity` by the address of the invariant work as before; `replace` with an expression of your own brings the evaluation back |
 | `validate(…, { terminology })`, `validate(…, { referenceResolver })` | the engines were options of `validate` | removed: `validate` asks no engine and throws when given one. Bindings and references are returned in `result.deferred` and answered by `resolveDeferred` | `const r = await resolveDeferred(await validate(ctx, [], data), { terminology, referenceResolver })` — or validate a batch first and call `resolveDeferred(results, engines)` once. A trial validation made during the walk (a slice by profile, a reference target at hand) no longer counts the bindings inside it |
@@ -155,6 +158,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- References between the entries of a Bundle follow the rules of Bundle (DESIGN.md §5.14):
+  by `fullUrl`, a relative reference from the base of the entry it is written in, a
+  version in the reference picks the entry of that version. Compared with the Java
+  validator on 38 Bundles made for it and 8 published ones: the error stands where Java
+  has "Multiple matches", the warning where Java warns about entries that match by type
+  and id.
 - `%resource` and `%rootResource` follow where the resource sits (DESIGN.md §5.13): an
   entry of a Bundle is its own root, a contained resource is rooted in its container, an
   invariant written on the place of a resource belongs to the resource around.

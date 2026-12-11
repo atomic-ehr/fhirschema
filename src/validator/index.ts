@@ -331,7 +331,7 @@ interface Ctx {
   deferred: Deferred[];
   // What a reference can point to inside the root Bundle — the entries by `fullUrl`:
   // built on first use. `root` is what `validate` was given.
-  bundleTargets: { root: unknown; index?: BundleIndex };
+  bundleTargets: { root: unknown };
   // The Bundles around the resource being walked, the nearest first, and the same list
   // for every resource walked inside another one: where `resolve()` of an invariant
   // looks for an entry (`resolveWithin`).
@@ -3056,25 +3056,17 @@ function stripArrayAndSlicing(el: FHIRSchemaElement): FHIRSchemaElement {
  */
 // ─── bundle integrity ────────────────────────────────────────────────────
 
-/**
- * Bundle-specific validation that runs once at the Bundle root after
- * structural checks.
- *
- * - `fs1201` BUNDLE_DUPLICATE_ID: two entry resources share the same
- *   `resourceType + id` pair (e.g. `Patient/1` appears twice). Allowed
- *   only if the matching entries have distinct `fullUrl`s pointing at
- *   different absolute resources.
- * - `fs1202` BUNDLE_TYPE_STRUCTURE: Bundle.type=document/message imposes
- *   first-entry rules (Composition for document, MessageHeader for
- *   message). Other types are unconstrained here.
- * - `fs1004` BUNDLE_REFERENCE_AMBIGUOUS: a relative reference
- *   `Type/id` matches multiple entries (by type+id) with different
- *   fullUrls. Java says "Multiple matches in bundle for reference X".
- * - `fs1005` BUNDLE_REFERENCE_FULLURL_MISMATCH: an entry's fullUrl
- *   doesn't align with the referencing form ("Entry N matches the
- *   reference X by type and id but its fullUrl Y does not match the
- *   full target URL Z by Bundle resolution rules").
- */
+// Checks of a Bundle as a whole. Run once for each Bundle, after its structure.
+//
+//  - fs1202: a `document` starts with a Composition, a `message` with a MessageHeader.
+//  - fs1004, an error: a reference resolves — by the rules of the Bundle,
+//    `resolveInBundle` — to more than one entry: several entries under one `fullUrl`,
+//    and the reference names the version of none.
+//  - fs1005, a warning: a relative reference resolves to no entry, yet there are entries
+//    with that type and id — under a `fullUrl` the reference does not reach.
+//
+// Two entries with one `Type/id` under different `fullUrl`s are two resources of two
+// servers: nothing to report by itself. DESIGN.md §5.14.
 function checkBundleIntegrity(
   ctx: Ctx,
   obj: Record<string, unknown>,
@@ -3082,127 +3074,67 @@ function checkBundleIntegrity(
 ): void {
   const entries = Array.isArray(obj.entry) ? (obj.entry as unknown[]) : [];
   if (entries.length === 0) return;
+  const resourceIn = (entry: unknown): Record<string, unknown> | undefined => {
+    const resource = (entry as { resource?: unknown } | null)?.resource;
+    return resource && typeof resource === 'object' && !Array.isArray(resource)
+      ? (resource as Record<string, unknown>)
+      : undefined;
+  };
 
-  // Index entries: collect (idx, fullUrl, resourceType, id) tuples.
-  type EntryInfo = { idx: number; fullUrl?: string; resourceType?: string; id?: string };
-  const infos: EntryInfo[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (e === null || typeof e !== 'object' || Array.isArray(e)) continue;
-    const ee = e as Record<string, unknown>;
-    const fullUrl = typeof ee.fullUrl === 'string' ? ee.fullUrl : undefined;
-    const res = ee.resource;
-    let resourceType: string | undefined;
-    let id: string | undefined;
-    if (res && typeof res === 'object' && !Array.isArray(res)) {
-      const rr = res as Record<string, unknown>;
-      if (typeof rr.resourceType === 'string') resourceType = rr.resourceType;
-      if (typeof rr.id === 'string') id = rr.id;
-    }
-    infos.push({ idx: i, fullUrl, resourceType, id });
-  }
-
-  // ─── fs1202 type-structure ─────────────────────────────────────────
-  if (obj.type === 'document') {
-    const first = infos[0];
-    if (first && first.resourceType !== 'Composition') {
+  const expected =
+    obj.type === 'document' ? 'Composition' : obj.type === 'message' ? 'MessageHeader' : undefined;
+  const first = entries[0];
+  if (expected !== undefined && first !== null && typeof first === 'object') {
+    const type = resourceIn(first)?.resourceType;
+    if (type !== expected) {
       addIssue(ctx, {
         code: FS.BUNDLE_TYPE_STRUCTURE,
         path: [...path, 'entry', 0, 'resource'],
-        expected: 'Composition',
-        got: first.resourceType ?? '<missing>',
-      });
-    }
-  } else if (obj.type === 'message') {
-    const first = infos[0];
-    if (first && first.resourceType !== 'MessageHeader') {
-      addIssue(ctx, {
-        code: FS.BUNDLE_TYPE_STRUCTURE,
-        path: [...path, 'entry', 0, 'resource'],
-        expected: 'MessageHeader',
-        got: first.resourceType ?? '<missing>',
+        expected,
+        got: typeof type === 'string' ? type : '<missing>',
       });
     }
   }
 
-  // ─── fs1201 duplicate ids ──────────────────────────────────────────
-  // Group by `resourceType/id`. More than one entry under same key with
-  // distinct fullUrls is an error (the same resource can't have two
-  // identities in one Bundle).
-  const byKey = new Map<string, EntryInfo[]>();
-  for (const e of infos) {
-    if (!e.resourceType || !e.id) continue;
-    const k = `${e.resourceType}/${e.id}`;
-    const arr = byKey.get(k);
-    if (arr) arr.push(e);
-    else byKey.set(k, [e]);
-  }
-  for (const [key, list] of byKey) {
-    if (list.length < 2) continue;
-    // If all share the same fullUrl, they're identifying the same logical
-    // resource and Java permits the duplicate (rare; usually a bug, but
-    // strictly speaking only fullUrl uniqueness is required).
-    const urls = new Set(list.map((e) => e.fullUrl ?? '<none>'));
-    if (urls.size === 1) continue;
-    for (const e of list) {
-      addIssue(ctx, {
-        code: FS.BUNDLE_DUPLICATE_ID,
-        path: [...path, 'entry', e.idx, 'resource', 'id'],
-        expected: 'unique resourceType+id per Bundle',
-        got: key,
-      });
-    }
-  }
-
-  // ─── fs1004/fs1005 reference resolution ────────────────────────────
-  // Build a map: `Type/id` → list of {idx, fullUrl}. Then walk every
-  // entry resource and inspect every `reference` string. If the
-  // reference is relative `Type/id` and the bundle has multiple matches
-  // with distinct fullUrls, emit fs1004. If exactly one match but
-  // fullUrl doesn't align with the absolute form of the reference
-  // (relative `Patient/1` vs fullUrl `http://x/Patient/1`), Java emits
-  // fs1005 only when it could match by type+id but the fullUrls don't
-  // line up across multiple candidates — typically the same ambiguity.
-  const byTypeId = new Map<string, EntryInfo[]>();
-  for (const e of infos) {
-    if (!e.resourceType || !e.id) continue;
-    const k = `${e.resourceType}/${e.id}`;
-    const arr = byTypeId.get(k);
-    if (arr) arr.push(e);
-    else byTypeId.set(k, [e]);
-  }
+  const index = indexOfBundle(obj);
+  const numbers = (list: BundleEntry[]) => list.map((e) => e.index).join(', ');
   for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (!e || typeof e !== 'object') continue;
-    const ee = e as Record<string, unknown>;
-    if (!ee.resource || typeof ee.resource !== 'object') continue;
-    forEachReference(ee.resource, [...path, 'entry', i, 'resource'], (ref, refPath) => {
-      if (ref.startsWith('#') || ref.startsWith('urn:')) return;
-      const m =
-        /^(?:(?:[a-zA-Z][a-zA-Z0-9+.-]*):\/\/[^/]+\/(?:.*\/)?)?([A-Z][A-Za-z]+)\/([A-Za-z0-9\-.]+)(?:\/_history\/.+)?$/.exec(
-          ref,
-        );
-      if (!m) return;
-      const key = `${m[1]}/${m[2]}`;
-      const candidates = byTypeId.get(key);
-      if (!candidates || candidates.length === 0) return;
-      if (candidates.length > 1) {
-        // WARNING per Java behavior. Same Type/id with different fullUrls
-        // is usually a versioning/history case where the referencing
-        // system might still pick one validly. Not a hard error.
+    const resource = resourceIn(entries[i]);
+    if (!resource) continue;
+    const fullUrl = (entries[i] as { fullUrl?: unknown }).fullUrl;
+    const holder = typeof fullUrl === 'string' ? fullUrl : undefined;
+    forEachReference(resource, [...path, 'entry', i, 'resource'], (ref, refPath) => {
+      const found = resolveInBundle(index, ref, holder);
+      if (found.entries.length > 1) {
         addIssue(ctx, {
           code: FS.BUNDLE_REFERENCE_AMBIGUOUS,
-          severity: 'warning',
           path: refPath,
-          expected: candidates.map((c) => c.fullUrl ?? '<no-fullUrl>'),
+          expected: found.target,
           got: ref,
+          message: `entries ${numbers(found.entries)} all answer to ${ref}`,
         });
+        return;
       }
+      // Resolved, or to nothing in the Bundle at all: an absolute reference that is the
+      // `fullUrl` of no entry points outside it.
+      if (found.alike.length === 0) return;
+      addIssue(ctx, {
+        code: FS.BUNDLE_REFERENCE_FULLURL_MISMATCH,
+        severity: 'warning',
+        path: refPath,
+        expected: found.target,
+        got: ref,
+        message:
+          `${ref} resolves to no entry` +
+          (found.target === undefined ? '' : ` (${found.target})`) +
+          `, but entries ${numbers(found.alike)} have this type and id`,
+      });
     });
   }
 }
 
-/** Recursively visit every string `reference` field in a resource. */
+// Every string `reference` in a resource. A Bundle inside is left to its own check: its
+// references are resolved among its own entries.
 function forEachReference(
   node: unknown,
   path: (string | number)[],
@@ -3213,6 +3145,7 @@ function forEachReference(
     for (let i = 0; i < node.length; i++) forEachReference(node[i], [...path, i], cb);
     return;
   }
+  if ((node as { resourceType?: unknown }).resourceType === 'Bundle') return;
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
     if (k === 'reference' && typeof v === 'string') {
       cb(v, [...path, k]);
@@ -3415,51 +3348,123 @@ async function checkReferenceTarget(
   ctx.deferred.push(item);
 }
 
-// What the Bundle being validated carries. An entry is found by its `fullUrl`, and only
-// by it (FHIR, "Resolving references in Bundles"; what the Java validator does):
+// The entries of a Bundle, and which of them a reference means. An entry is found by its
+// `fullUrl`, and only by it (FHIR, "Resolving references in Bundles"; what the Java
+// validator does):
 //  - an absolute reference is the `fullUrl` of the entry it means;
 //  - a relative one (`Patient/1`) is made absolute with the base of the `fullUrl` of the
 //    entry it is written in (`http://e.org/fhir/Observation/7` -> `http://e.org/fhir/`).
 //    Written in an entry whose `fullUrl` is not such a URL (`urn:uuid:…`, none), it means
-//    nothing inside the Bundle.
-// Of two entries with one `fullUrl` the first is the one found.
+//    nothing inside the Bundle;
+//  - `…/_history/2` means the entry under that `fullUrl` whose `meta.versionId` is `2`.
+// Several entries may share a `fullUrl` (the versions of one resource): a reference that
+// names no version then means all of them.
+type BundleEntry = {
+  index: number;
+  resource: Record<string, unknown> | null;
+  versionId?: string;
+};
 type BundleIndex = {
-  byFullUrl: Map<string, Record<string, unknown> | null>;
+  byFullUrl: Map<string, BundleEntry[]>;
+  byTypeAndId: Map<string, BundleEntry[]>;
   fullUrlOf: WeakMap<object, string>;
 };
 
-function bundleIndex(ctx: Ctx): BundleIndex {
-  let index = ctx.bundleTargets.index;
-  if (index) return index;
-  index = { byFullUrl: new Map(), fullUrlOf: new WeakMap() };
-  ctx.bundleTargets.index = index;
-  const root = ctx.bundleTargets.root as { resourceType?: unknown; entry?: unknown } | null;
-  if (!root || typeof root !== 'object' || root.resourceType !== 'Bundle') return index;
-  for (const entry of Array.isArray(root.entry) ? root.entry : []) {
-    if (entry === null || typeof entry !== 'object' || typeof entry.fullUrl !== 'string') continue;
-    const inner = entry.resource;
+const bundleIndexes = new WeakMap<object, BundleIndex>();
+
+function indexOfBundle(bundle: unknown): BundleIndex {
+  const root = bundle as { resourceType?: unknown; entry?: unknown } | null;
+  const known = root !== null && typeof root === 'object' ? bundleIndexes.get(root) : undefined;
+  if (known) return known;
+  const index: BundleIndex = {
+    byFullUrl: new Map(),
+    byTypeAndId: new Map(),
+    fullUrlOf: new WeakMap(),
+  };
+  if (root === null || typeof root !== 'object' || root.resourceType !== 'Bundle') return index;
+  bundleIndexes.set(root, index);
+  const put = (map: Map<string, BundleEntry[]>, key: string, entry: BundleEntry) => {
+    const list = map.get(key);
+    if (list) list.push(entry);
+    else map.set(key, [entry]);
+  };
+  const entries = Array.isArray(root.entry) ? root.entry : [];
+  for (let i = 0; i < entries.length; i++) {
+    const raw = entries[i];
+    if (raw === null || typeof raw !== 'object') continue;
+    const inner = raw.resource;
     const resource =
       inner && typeof inner === 'object' && typeof inner.resourceType === 'string'
         ? (inner as Record<string, unknown>)
         : null;
-    if (!index.byFullUrl.has(entry.fullUrl)) index.byFullUrl.set(entry.fullUrl, resource);
-    if (resource) index.fullUrlOf.set(resource, entry.fullUrl);
+    const entry: BundleEntry = { index: i, resource };
+    const versionId = (resource?.meta as { versionId?: unknown } | undefined)?.versionId;
+    if (typeof versionId === 'string') entry.versionId = versionId;
+    if (resource && typeof resource.id === 'string') {
+      put(index.byTypeAndId, `${resource.resourceType}/${resource.id}`, entry);
+    }
+    if (typeof raw.fullUrl !== 'string') continue;
+    put(index.byFullUrl, raw.fullUrl, entry);
+    if (resource) index.fullUrlOf.set(resource, raw.fullUrl);
   }
   return index;
 }
 
-// `http://e.org/fhir/Observation/7` -> `http://e.org/fhir/`
-const REST_BASE = /^(.+\/)[A-Za-z]+\/[^/]+$/;
+// What the Bundle being validated carries.
+function bundleIndex(ctx: Ctx): BundleIndex {
+  return indexOfBundle(ctx.bundleTargets.root);
+}
 
+// `http://e.org/fhir/Observation/7` -> `http://e.org/fhir/`. A `fullUrl` that is itself
+// relative (`Observation/7`: not valid, fs1003, yet published) has the empty base — a
+// relative reference written under it is then the `fullUrl` of another such entry.
+const REST_BASE = /^(.*\/)?[A-Za-z]+\/[^/]+$/;
+// `Patient/1/_history/2` -> `Patient/1`, `2`
+const VERSIONED = /^(.+)\/_history\/([^/]+)$/;
+
+// The entries a reference means (see above). `holder`: the `fullUrl` of the entry the
+// reference is written in. `target`: the `fullUrl` it asks for, when that can be told.
+// `alike`: for a relative reference that found nothing — the entries with its type and id.
+function resolveInBundle(
+  index: BundleIndex,
+  ref: string,
+  holder: string | undefined,
+): { target?: string; entries: BundleEntry[]; alike: BundleEntry[] } {
+  const versioned = VERSIONED.exec(ref);
+  const plain = versioned?.[1] ?? ref;
+  const version = versioned?.[2];
+  const relative = !ABSOLUTE_URI.test(plain);
+  const rest = relative && holder !== undefined ? REST_BASE.exec(holder) : null;
+  const base = rest ? (rest[1] ?? '') : undefined;
+  const absolute = (path: string) =>
+    relative ? (base === undefined ? undefined : base + path) : path;
+  const target = absolute(plain);
+  // A `fullUrl` that itself names a version (bdl-8 forbids it) is found as it is written.
+  const asWritten = version === undefined ? undefined : absolute(ref);
+  const exact = asWritten === undefined ? undefined : index.byFullUrl.get(asWritten);
+  const under = (target === undefined ? undefined : index.byFullUrl.get(target)) ?? [];
+  const entries =
+    exact ?? (version === undefined ? under : under.filter((e) => e.versionId === version));
+  const alike =
+    relative && entries.length === 0 && TYPE_AND_ID.test(plain)
+      ? (index.byTypeAndId.get(plain) ?? [])
+      : [];
+  return target === undefined ? { entries, alike } : { target, entries, alike };
+}
+
+// The entry of the Bundle being validated a reference means: its resource; `null` when the
+// entry carries none, or when several entries answer (fs1004) — in the Bundle, but there is
+// no one target at hand; `undefined` when the reference is to nothing in the Bundle.
+// A fragment (`#id`) is the `fullUrl` of no entry.
 function bundleEntry(ctx: Ctx, ref: string): Record<string, unknown> | null | undefined {
   const index = bundleIndex(ctx);
   if (index.byFullUrl.size === 0) return undefined;
-  if (ABSOLUTE_URI.test(ref)) return index.byFullUrl.get(ref);
   // The entry the reference is written in: the resource, or the one that contains it.
   const holder = ctx.container ?? ctx.resource;
   const fullUrl = holder && typeof holder === 'object' ? index.fullUrlOf.get(holder) : undefined;
-  const base = fullUrl === undefined ? undefined : REST_BASE.exec(fullUrl)?.[1];
-  return base === undefined ? undefined : index.byFullUrl.get(base + ref);
+  const { entries } = resolveInBundle(index, ref, fullUrl);
+  if (entries.length === 0) return undefined;
+  return entries.length === 1 ? (entries[0] as BundleEntry).resource : null;
 }
 
 // Is the reference to a resource carried by the Bundle being validated?

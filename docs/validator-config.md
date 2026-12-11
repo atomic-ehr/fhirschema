@@ -194,7 +194,7 @@ Every issue code belongs to exactly one type.
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
-| `bundle` | fs1003–fs1005, fs1201, fs1202 | Bundle integrity, `fullUrl` | — |
+| `bundle` | fs1003–fs1005, fs1202 | Bundle integrity: `fullUrl`, references between entries, the first entry of a document or message | — |
 | `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |
 
 ## Default configuration

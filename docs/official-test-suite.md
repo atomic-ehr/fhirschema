@@ -57,16 +57,16 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **997 — 67 %** |
-| Match | 893 — 60 % |
-| Both clean | 788 |
-| Both with errors | 209 (the same number in 105) |
-| We report an error, Java none | 20 |
-| Java reports an error, we none | 472 |
+| **Agree** | **999 — 67 %** |
+| Match | 894 — 60 % |
+| Both clean | 789 |
+| Both with errors | 210 (the same number in 105) |
+| We report an error, Java none | 19 |
+| Java reports an error, we none | 471 |
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 634 |
+| R4 (4.0) | 942 | 636 |
 | R5 (5.0) | 483 | 320 |
 | STU3 (3.0) | 55 | 35 |
 | R4B (4.3) | 9 | 8 |
@@ -81,8 +81,8 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | sd | 57 | 24 |
 | extensions | 54 | 34 |
 | xhtml | 52 | 25 |
-| bundle | 51 | 26 |
-| references | 48 | 35 |
+| bundle | 51 | 27 |
+| references | 48 | 36 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
 | measure | 34 | 22 |
@@ -116,9 +116,9 @@ The 20 of STU3: terminology and displays 10, extensions (a version in the url, t
 context, an unknown extension as an error) 4, slices of a profile 2, definitions 2,
 Questionnaire and a document Bundle 1 each. R4B: 1.
 
-**The 20 errors only we report**: a pinned version of a package that is not loaded
+**The 19 errors only we report**: a pinned version of a package that is not loaded
 (`fs701`, 6 — the test packages `hl7.fhir.test.versions` have no fixtures), an unknown
-property (2), a `base64Binary` in a contained Binary (2), and one each of ten
+property (2), a `base64Binary` in a contained Binary (2), and one each of nine
 others. None in STU3 or R4B.
 
 **Since the first run** (1425 compared, 956 agree — R4 and R5 only):
@@ -129,6 +129,7 @@ others. None in STU3 or R4B.
 | the profile of a reference target is checked (`fs1007`) | `bundle-conformsto` agrees now |
 | `dom-3` is checked in code (DESIGN.md §5.12) | 5 false `dom-3` errors gone, and `patient-duplicate-contained` agrees now. 4 agreements were a coincidence and are gone with the false error: Java reports something else there (a profile that does not comply, an extension that is not allowed) |
 | `%rootResource` of an entry is the entry's resource, not the Bundle (DESIGN.md §5.13) | the false `ref-1` on `#id` in an entry is gone from 12 runs: `parameters-reference` agrees now. In 7 runs that false error was the only one of ours where Java reports something else — a code or a display (terminology), a link in the narrative, a `fullUrl` that does not match the resource, a target not in the Bundle — so they are misses now: `bundle-ref`, `bundle-ref-2`, `message`, `bundle-with-contained`, `sig-bundle.json`, `bundle-ihe-good`, `parameters-reference-bad` |
+| references between the entries of a Bundle follow the rules of Bundle (DESIGN.md §5.14) | `bnd-ambiguous-refs` agrees now (one `Type/id` under two `fullUrl`s is no error), and so does `bundle-document-versioned-references-bad` (a reference that several versions answer is an error) |
 | the engine reads `extension` on a complex value | `primitive-good` lost 16 false `inv-1` errors — and with them an agreement that was a coincidence: Java reports 3 errors there, we none |
 
 ## What is not run

@@ -1215,6 +1215,55 @@ profile of the **Bundle** that resolves `#p1` written in an entry
 finds the resource contained in that entry, the engine looks for `#id` in
 `%rootResource` only, which there is the Bundle.
 
+### 5.14 References between the entries of a Bundle
+
+Which entry a reference means is the rule of Bundle (bundle.html, "Resolving
+references in Bundles"), and it is by `fullUrl`:
+
+| The reference | The entry it means |
+|---|---|
+| absolute (`http://a.org/fhir/Patient/1`, `urn:uuid:…`) | the entry with that `fullUrl` |
+| relative (`Patient/1`) | the entry whose `fullUrl` is the base of the `fullUrl` of the entry the reference is written in, plus the reference. A reference in a contained resource takes the base of the entry around it |
+| with a version (`Patient/1/_history/2`) | of the entries under that `fullUrl`, the one whose `meta.versionId` is `2` |
+| a fragment (`#id`) | no entry: a contained resource (§5.12) |
+
+A `fullUrl` that is itself relative (`Patient/1`: not valid, fs1003, and published
+all the same) has the empty base — a relative reference written under it is the
+`fullUrl` of another such entry. A `fullUrl` that itself names a version is found
+as it is written.
+
+Two entries with one `Type/id` under different `fullUrl`s are two resources of
+two servers. That is nothing to report by itself; what is reported is about a
+reference:
+
+| The reference resolves to | Finding |
+|---|---|
+| one entry | none. That entry is the target at hand: its type and its profile are checked (§5.10), and the reference is not deferred |
+| several entries | **fs1004**, an error: which one is meant cannot be told. No entry is the target at hand; the reference is not deferred either — it is in the Bundle |
+| no entry, the reference is relative, and entries of that type and id are there | **fs1005**, a warning, one per reference: `expected` is the `fullUrl` asked for, `message` names the entries that are alike. The reference is deferred (§12) |
+| no entry otherwise | none: the target is outside the Bundle, the reference is deferred |
+
+Both findings are of the rule `bundle` (no address). A reference written inside a
+nested Bundle is matched against the entries of that Bundle, not of the outer one.
+
+Compared with the Java validator (7.0.10, run on 38 Bundles made for it and on 8
+published ones): fs1004 stands exactly where Java says "Multiple matches in bundle
+for reference"; fs1005 where Java warns "Entry N matches the reference … by type
+and id but its fullUrl … does not match" — Java writes one warning per entry and a
+summary, we one per reference; on the published Bundles the numbers of such
+references are the same (27, 111, 7, 5, 1, 0, 0, 0). What Java reports and we do
+not:
+
+| Java | Where |
+|---|---|
+| "each entry in a Bundle must have a fullUrl", "Relative Reference appears inside Bundle whose entry is missing a fullUrl" | an entry without `fullUrl` |
+| "Entries matching fullURL … should declare meta/versionId" | a reference with a version to an entry that states none |
+| "fullUrl … must end with the correct type and id" | a REST `fullUrl` that does not match its resource |
+| "Can't find … in the bundle" | a section entry of a document Bundle |
+
+`resolve()` in an invariant is another matter and is more lenient (§5.13): it also
+finds the one resource of that type and id whatever its base.
+
 ---
 
 ## 6. Primitives
@@ -2023,8 +2072,8 @@ Notes:
 | fs1001 | invalid-reference-type | error    | Reference targets a resource type a list of targets (`refers`) does not allow; one issue per list broken (§5.10) |
 | fs1002 | unresolved-reference   | warning  | Reference target could not be resolved                            |
 | fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URI: a scheme in lower case, `:`, and something after it with no whitespace (`http://…`, `urn:uuid:…`, `uin:uuid:…`) — as the reference validator reads it. An empty `fullUrl` is `fs120` only |
-| fs1004 | bundle-ref-ambiguous   | warning  | Relative reference matches multiple Bundle entries by type+id     |
-| fs1005 | bundle-ref-fullurl-mismatch | —   | An entry matches the reference by type+id but its `fullUrl` does not. **Declared, not emitted yet** |
+| fs1004 | bundle-ref-ambiguous   | error    | A reference resolves, by the rules of Bundle, to several entries: one `fullUrl`, several versions, and the reference names none (§5.14) |
+| fs1005 | bundle-ref-fullurl-mismatch | warning | A relative reference resolves to no entry, yet entries of that type and id are there under a `fullUrl` it does not reach; one per reference (§5.14) |
 | fs1007 | reference-target-profile | error | The referenced resource is of an allowed type, but the list of targets allows that type only through profiles and it conforms to none of them (a target at hand), or claims none of them (a target the resolver described) (§5.10) |
 | fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Once per target and validation. Rule `reference-target` (§5.10) |
 
@@ -2032,16 +2081,8 @@ Notes:
 
 | Code   | Name                  | Severity | Description                                                                |
 |--------|-----------------------|----------|----------------------------------------------------------------------------|
-| fs1201 | bundle-duplicate-id   | error    | Two Bundle entries share `resourceType/id` with distinct fullUrls          |
+| fs1201 | bundle-duplicate-id   | —        | Two entries with one `resourceType/id` under different `fullUrl`s. **Declared, no longer emitted**: they are two resources of two servers (§5.14) |
 | fs1202 | bundle-type-structure | error    | Bundle.type=document → first must be Composition; =message → MessageHeader |
-
-Notes:
-- **fs1201 vs bdl-5**: the literal text of bdl-5 in R4 targets fullUrl
-  uniqueness, not Type/id uniqueness. fs1201 is a stricter project rule
-  that matches HAPI behaviour and the upstream Java validator: two
-  entries with the same logical `Type/id` but distinct fullUrls represent
-  two different logical resources sharing an id, which makes intra-bundle
-  reference resolution ambiguous (also fires fs1004 warning).
 
 ### fs11xx — Extensions
 
@@ -2145,7 +2186,7 @@ priority order:
   applied (§5.3), nothing else.
 - **A slice with `min > 0` does not make its array required** unless the row
   of the array states `min` itself: an absent array is not reported. Q1 there.
-- **Declared codes that are never emitted:** `fs702`, `fs1005` (§13).
+- **Declared codes that are never emitted:** `fs702`, `fs1201` (§13).
 - **Slices the validator cannot recognise are not checked** (§10.1): a
   discriminator of type `exists`, of type `profile` on anything but a resource
   slot, one that goes through `resolve()` (9 `profile` slicings in 17 packages,

@@ -270,7 +270,15 @@ describe('an entry of the same Bundle', () => {
       ],
     });
     const bare = thing({ id: 't' });
-    const ELSEWHERE = { issues: [], deferred: ['Thing/t [["…/named-thing"]]'] };
+    // The target is not in the Bundle: the reference is left to the caller. An entry of
+    // that type and id under a fullUrl the reference does not reach is worth a warning
+    // (fs1005, test/unit/bundle-references.test.ts).
+    const ELSEWHERE = (meant: string | undefined) => ({
+      issues: [
+        `fs1005 warning entry.0.resource.owner.reference expected ${JSON.stringify(meant)} got "Thing/t"`,
+      ],
+      deferred: ['Thing/t [["…/named-thing"]]'],
+    });
     const outcome = async (data: unknown) => {
       const r = await check(data);
       return { issues: brief(r).map(short), deferred: refs(r).map(short) };
@@ -295,16 +303,22 @@ describe('an entry of the same Bundle', () => {
     it('an entry under another base is another resource: the target is elsewhere', async () => {
       expect(
         await outcome(from('http://e.org/fhir/Thing/a', 'http://b.org/fhir/Thing/t', bare)),
-      ).toEqual(ELSEWHERE);
+      ).toEqual(ELSEWHERE('http://e.org/fhir/Thing/t'));
     });
 
     it('written in an entry with a urn fullUrl, or with none: it means nothing in the Bundle', async () => {
-      expect(await outcome(from('urn:uuid:1111', 'urn:uuid:2222', bare))).toEqual(ELSEWHERE);
-      expect(await outcome(from(undefined, 'http://e.org/fhir/Thing/t', bare))).toEqual(ELSEWHERE);
+      expect(await outcome(from('urn:uuid:1111', 'urn:uuid:2222', bare))).toEqual(
+        ELSEWHERE(undefined),
+      );
+      expect(await outcome(from(undefined, 'http://e.org/fhir/Thing/t', bare))).toEqual(
+        ELSEWHERE(undefined),
+      );
     });
 
     it('a target entry without a fullUrl is not found', async () => {
-      expect(await outcome(from('http://e.org/fhir/Thing/a', undefined, bare))).toEqual(ELSEWHERE);
+      expect(await outcome(from('http://e.org/fhir/Thing/a', undefined, bare))).toEqual(
+        ELSEWHERE('http://e.org/fhir/Thing/t'),
+      );
     });
 
     it('a reference with a version is not the fullUrl of the entry', async () => {
