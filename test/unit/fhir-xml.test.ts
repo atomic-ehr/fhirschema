@@ -165,6 +165,18 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))('fhirXmlToJson', 
     });
   });
 
+  it('a prefix for the XHTML namespace is taken off: the narrative is in the default one', () => {
+    const json = fhirXmlToJson(
+      `<Patient xmlns="http://hl7.org/fhir"><text><status value="generated"/>
+      <n:div xmlns:n="http://www.w3.org/1999/xhtml"><n:p>Hi <n:b>there</n:b></n:p></n:div></text></Patient>`,
+      resolve,
+    );
+    expect(json.text).toEqual({
+      status: 'generated',
+      div: '<div xmlns="http://www.w3.org/1999/xhtml"><p>Hi <b>there</b></p></div>',
+    });
+  });
+
   it('entities in a value are decoded', () => {
     const patient = json(
       `<Patient ${NS}><name><text value="a &lt; b &amp; &quot;c&quot; &#39;d&#39;"/></name></Patient>`,

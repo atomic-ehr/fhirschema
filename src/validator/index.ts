@@ -1197,7 +1197,7 @@ async function walk(
     }
     if (!pair.hasValue) {
       if (pair.hasShadow) {
-        checkExtensionOnly(ctx, resolvedSchemas, path);
+        checkExtensionOnly(ctx, resolvedSchemas, path, pair.shadow);
       } else {
         // `null` on both sides (or one array shorter than the other, and `null` here):
         // an element with nothing in it.
@@ -1903,22 +1903,50 @@ async function walkShadow(
 //   "For a code-type element with a required binding... must be
 //    present with one of the specified values" — Elliot
 // Reference Java validator emits this even without a tx server.
-function checkExtensionOnly(ctx: Ctx, schemaSet: SchemaNode[], path: (string | number)[]): void {
+//
+// One case is only a warning, there and here: the element carries a cross-version
+// extension (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`). That is how a
+// code of another FHIR version is written where this version has no code for it — the
+// code is there, in the extension. Like the Java validator, only the url is looked at.
+function checkExtensionOnly(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  path: (string | number)[],
+  shadow: unknown,
+): void {
   for (const o of schemaSet) {
     const b = effectiveBinding(ctx, schemaSet, o);
     if (b?.strength !== 'required' || !b.valueSet) continue;
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue;
+    const crossVersion = crossVersionExtensionOf(shadow);
     addIssue(ctx, {
       code: FS.INVALID_CODE_FOR_BINDING,
+      ...(crossVersion === undefined ? {} : { severity: 'warning' as const }),
       path,
       schema: o.source,
       rule,
       expected: b.valueSet,
-      got: 'extension-only',
+      got:
+        crossVersion === undefined ? 'extension-only' : `cross-version extension ${crossVersion}`,
     });
     return;
   }
+}
+
+// `http://hl7.org/fhir/<N.N>/StructureDefinition/extension-<element>`: an element of
+// another FHIR version, carried as an extension.
+const CROSS_VERSION_EXTENSION =
+  /^http:\/\/hl7\.org\/fhir\/\d\.\d\/StructureDefinition\/extension-.{2,}$/;
+
+function crossVersionExtensionOf(shadow: unknown): string | undefined {
+  const extensions = (shadow as { extension?: unknown } | null)?.extension;
+  if (!Array.isArray(extensions)) return undefined;
+  for (const extension of extensions) {
+    const url = (extension as { url?: unknown } | null)?.url;
+    if (typeof url === 'string' && CROSS_VERSION_EXTENSION.test(url)) return url;
+  }
+  return undefined;
 }
 
 // The `_field` of a repeating primitive that could not be paired with `field` (one of the

@@ -164,6 +164,75 @@ describe('the value half that is not there is not checked', () => {
     expect(await run({ _colors: [ext] })).toEqual(['fs501 colors.0']);
   });
 
+  // The Java validator: "Though a code is required, no code has been provided; instead,
+  // an alternative code … is provided in the cross-version extension" — a warning. Run on
+  // 13 resources: any extension whose url is `http://hl7.org/fhir/<N.N>/StructureDefinition/
+  // extension-…` turns the error into the warning, whatever its value; another url does not.
+  describe('a required binding and a cross-version extension', () => {
+    const X = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-';
+    const levels = async (extension: unknown[]) => {
+      const ctx: ValidateContext = { resolve: resolver(Thing, Part) };
+      const data = { resourceType: 'Thing', _colors: [{ extension }] };
+      const result = await validate(ctx, [], data, { fhirpath: false });
+      return result.issues
+        .filter((i) => i.code === 'fs501')
+        .map((i) => `${i.severity ?? 'error'} ${i.path.join('.')} ${String(i.got)}`);
+    };
+
+    it('the code is in the extension: a warning, not an error', async () => {
+      const url = `${X}ValueSet.compose.include.filter.op`;
+      expect(await levels([{ url, valueCode: 'child-of' }])).toEqual([
+        `warning colors.0 cross-version extension ${url}`,
+      ]);
+    });
+
+    it('only the url is looked at: any FHIR version, any value, any place in the list', async () => {
+      const other = { url: 'http://example.org/other', valueString: 'x' };
+      for (const url of [
+        `${X}Thing.colors`,
+        'http://hl7.org/fhir/3.0/StructureDefinition/extension-Thing.colors',
+        'http://hl7.org/fhir/4.3/StructureDefinition/extension-Thing.colors',
+      ]) {
+        const expected = [`warning colors.0 cross-version extension ${url}`];
+        expect(await levels([{ url, valueCode: 'red' }])).toEqual(expected);
+        expect(await levels([{ url, valueString: 'red' }])).toEqual(expected);
+        expect(await levels([{ url }])).toEqual(expected);
+        expect(await levels([other, { url, valueCode: 'red' }])).toEqual(expected);
+      }
+    });
+
+    it('any other extension leaves the error', async () => {
+      const error = ['error colors.0 extension-only'];
+      for (const url of [
+        'http://hl7.org/fhir/StructureDefinition/data-absent-reason',
+        // no FHIR version in it
+        'http://hl7.org/fhir/StructureDefinition/extension-Thing.colors',
+        // not an `extension-` definition
+        'http://hl7.org/fhir/5.0/StructureDefinition/Thing',
+        // nothing after `extension-`
+        X,
+        'http://example.org/fhir/5.0/StructureDefinition/extension-Thing.colors',
+        'http://hl7.org/fhir/50/StructureDefinition/extension-Thing.colors',
+      ]) {
+        expect(await levels([{ url, valueCode: 'red' }])).toEqual(error);
+      }
+      expect(await levels([])).toEqual(error);
+    });
+
+    it('`severity` in the settings still decides the level', async () => {
+      const ctx: ValidateContext = {
+        resolve: resolver(Thing, Part),
+        settings: { severity: [{ rule: 'binding', level: 'information' }] },
+      };
+      const data = {
+        resourceType: 'Thing',
+        _colors: [{ extension: [{ url: `${X}Thing.colors`, valueCode: 'red' }] }],
+      };
+      const result = await validate(ctx, [], data, { fhirpath: false });
+      expect(result.issues.map((i) => `${i.code} ${i.severity}`)).toEqual(['fs501 information']);
+    });
+  });
+
   it('a pattern on the element is not applied to a missing value', async () => {
     const fixed = profile({ label: { pattern: { string: 'x' } } });
     expect(await run({ _label: ext }, [fixed])).toEqual([]);

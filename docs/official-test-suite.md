@@ -57,38 +57,38 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **999 — 67 %** |
-| Match | 894 — 60 % |
-| Both clean | 789 |
-| Both with errors | 210 (the same number in 105) |
-| We report an error, Java none | 19 |
-| Java reports an error, we none | 471 |
+| **Agree** | **1001 — 67 %** |
+| Match | 897 — 60 % |
+| Both clean | 792 |
+| Both with errors | 209 (the same number in 105) |
+| We report an error, Java none | 16 |
+| Java reports an error, we none | 472 |
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 636 |
-| R5 (5.0) | 483 | 320 |
+| R4 (4.0) | 942 | 637 |
+| R5 (5.0) | 483 | 321 |
 | STU3 (3.0) | 55 | 35 |
 | R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
 | profile | 427 | 293 |
-| general | 204 | 177 |
+| general | 204 | 178 |
 | tx | 136 | 86 |
 | questionnaire | 122 | 46 |
 | tx-knowledge | 95 | 94 |
 | sd | 57 | 24 |
 | extensions | 54 | 34 |
-| xhtml | 52 | 25 |
+| xhtml | 52 | 26 |
 | bundle | 51 | 27 |
 | references | 48 | 36 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
 | measure | 34 | 22 |
-| dsig | 23 | 19 |
+| dsig | 23 | 18 |
 | cdshooks | 20 | 0 |
-| xver | 17 | 12 |
+| xver | 17 | 13 |
 | invariants | 15 | 11 |
 | package-versioning | 12 | 6 |
 | api | 11 | 5 |
@@ -116,10 +116,18 @@ The 20 of STU3: terminology and displays 10, extensions (a version in the url, t
 context, an unknown extension as an error) 4, slices of a profile 2, definitions 2,
 Questionnaire and a document Bundle 1 each. R4B: 1.
 
-**The 19 errors only we report**: a pinned version of a package that is not loaded
-(`fs701`, 6 — the test packages `hl7.fhir.test.versions` have no fixtures), an unknown
-property (2), a `base64Binary` in a contained Binary (2), and one each of nine
-others. None in STU3 or R4B.
+**The 16 errors only we report** — none in STU3 or R4B:
+
+| Runs | Why | Whose |
+|---|---|---|
+| 6 `package-versioning-*` (`fs701`) | the local test packages `hl7.fhir.test.versions` are not loaded | the runner |
+| `viewdefinition-profile-definition-derived` (`fs201`) | no fixtures for `hl7.fhir.uv.sql-on-fhir` | the runner |
+| `fhirpath-good`, `matchetype-pattern-1`, `contained-resource-bad-id-ignore` | the case runs with a setting the runner ignores (a fetcher for `resolve()`, `matchetype`, `validateContains: IGNORE`) | the runner |
+| `narrative-binary`, `narrative-binary-bad` (`fs104`) | `data` is `MEKH....SD/Z`. Java counts letters, digits and `/ = +`, passes over anything else and asks only for a multiple of four: dots, `=` in the middle, `T===` are valid there. We hold to RFC 4648 | on purpose |
+| `ext-target-version-specific-media-r5` (`fs1006`) | a target profile that does not exist in this FHIR version: an error by decision | on purpose |
+| `custom-resource` (`fs201`) | the definition of the new resource type comes as a snapshot only, with no differential — the one such definition of the 277 in the suite. The converter reads the differential, never the snapshot | a limit |
+| `v2-structure` (`Structure-profile-2`) | the FHIRPath engine evaluates the argument of a function from the focus of the function, not from `$this`: `path.substring(path.indexOf('.')+1)` is empty | the engine |
+| `bundle-resolve-deep` | an invariant of a Bundle profile that resolves `#id` written in an entry (DESIGN.md §5.13) | the engine, fixed in its next release |
 
 **Since the first run** (1425 compared, 956 agree — R4 and R5 only):
 
@@ -130,6 +138,9 @@ others. None in STU3 or R4B.
 | `dom-3` is checked in code (DESIGN.md §5.12) | 5 false `dom-3` errors gone, and `patient-duplicate-contained` agrees now. 4 agreements were a coincidence and are gone with the false error: Java reports something else there (a profile that does not comply, an extension that is not allowed) |
 | `%rootResource` of an entry is the entry's resource, not the Bundle (DESIGN.md §5.13) | the false `ref-1` on `#id` in an entry is gone from 12 runs: `parameters-reference` agrees now. In 7 runs that false error was the only one of ours where Java reports something else — a code or a display (terminology), a link in the narrative, a `fullUrl` that does not match the resource, a target not in the Bundle — so they are misses now: `bundle-ref`, `bundle-ref-2`, `message`, `bundle-with-contained`, `sig-bundle.json`, `bundle-ihe-good`, `parameters-reference-bad` |
 | references between the entries of a Bundle follow the rules of Bundle (DESIGN.md §5.14) | `bnd-ambiguous-refs` agrees now (one `Type/id` under two `fullUrl`s is no error), and so does `bundle-document-versioned-references-bad` (a reference that several versions answer is an error) |
+| an element with `elementReference` keeps its own cardinality and invariants (DESIGN.md §5.15) | `ext-recursion` agrees now. `sig-xhtml-example` agreed by coincidence — a false `fs203` on `Consent.provision.provision` where Java reports extensions that are not allowed — and does not any more |
+| a required binding with no value but a cross-version extension is a warning | `xver-valueset-4_5` agrees now |
+| the test XML reader takes the prefix off a prefixed XHTML narrative (`<n:div>`) | `list-xhtml-correct2` agrees now |
 | the engine reads `extension` on a complex value | `primitive-good` lost 16 false `inv-1` errors — and with them an agreement that was a coincidence: Java reports 3 errors there, we none |
 
 ## What is not run

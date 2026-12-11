@@ -38,8 +38,24 @@ const parser = new XMLParser({
 const NUMBERS = new Set(['integer', 'unsignedInt', 'positiveInt', 'decimal', 'Integer', 'Decimal']);
 const BOOLEANS = new Set(['boolean', 'Boolean']);
 
+const XHTML_PREFIX = /xmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])http:\/\/www\.w3\.org\/1999\/xhtml\2/g;
+
+// The narrative may be written with a prefix for the XHTML namespace
+// (`<n:div xmlns:n="http://www.w3.org/1999/xhtml"><n:p>…`). In JSON the narrative is a
+// string in the default namespace: the prefix is taken off before parsing.
+function withoutXhtmlPrefix(xml: string): string {
+  let out = xml;
+  for (const [, prefix] of xml.matchAll(XHTML_PREFIX)) {
+    const name = (prefix as string).replace(/[.\-]/g, '\\$&');
+    out = out
+      .replace(new RegExp(`<(/?)${name}:`, 'g'), '<$1')
+      .replace(new RegExp(`xmlns:${name}(\\s*=)`, 'g'), 'xmlns$1');
+  }
+  return out;
+}
+
 export function fhirXmlToJson(xml: string, resolve: Resolve): Json {
-  const root = (parser.parse(xml) as XmlNode[]).find((node) => {
+  const root = (parser.parse(withoutXhtmlPrefix(xml)) as XmlNode[]).find((node) => {
     const tag = tagOf(node);
     return tag !== undefined && !tag.startsWith('?');
   });

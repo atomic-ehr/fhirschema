@@ -159,6 +159,10 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- A required binding on an element that has extensions only (`fs501`) is a warning, not
+  an error, when one of them is a cross-version extension
+  (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`): the code is there, in the
+  extension. The Java validator does the same; compared by running both on 13 resources.
 - References between the entries of a Bundle follow the rules of Bundle (DESIGN.md §5.14):
   by `fullUrl`, a relative reference from the base of the entry it is written in, a
   version in the reference picks the entry of that version. Compared with the Java

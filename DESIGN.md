@@ -1410,7 +1410,13 @@ How the pair is walked (`walkPrimitiveField` builds the pairs, `walk` takes one)
   `fs402` at `given.1`. An `id` alone is content: such an element is not empty.
 - **The value half that is absent is not checked**: no format, no binding, no
   pattern / fixed, no invariant for it. A required binding still wants a code:
-  an element with extensions only is `fs501` (§15).
+  an element with extensions only is `fs501` (§15). It is a warning, not an
+  error, when one of the extensions is a cross-version one —
+  `http://hl7.org/fhir/<N.N>/StructureDefinition/extension-…`: that is how a code
+  of another FHIR version is carried where this version has none for it. Only
+  the url is looked at, as the Java validator does ("Though a code is required,
+  no code has been provided; instead, an alternative code … is provided in the
+  cross-version extension").
 - **The `_field` half is an `Element`** (id + extension[]) and is walked under
   the same element rules, at its own path. Anything else there is `fs401`.
 - **What a profile says about the `id` and the extensions of the element is
