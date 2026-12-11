@@ -44,6 +44,7 @@ export const FS = {
   VALUE_BELOW_MINIMUM: 'fs211',
   VALUE_ABOVE_MAXIMUM: 'fs212',
   UNEXPECTED_NULL: 'fs213',
+  VALUE_TOO_SHORT: 'fs214',
 
   // fs3xx — cardinality
   REQUIRED: 'fs301',

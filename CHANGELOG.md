@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 23. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 24. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -65,7 +65,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 23)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 24)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -92,6 +92,7 @@ the package.
 | 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
+| 24 | the extension `minLength` on a row (`valueInteger`) | dropped | `minLength: n` on the element, next to `maxLength`; `toStructureDefinition()` writes the extension back. No definition of the 17 measured packages has the extension on a row, so their schemas do not change |
 | 23 | a slice that states its value as a whole while the discriminator points inside it (`Practitioner.telecom:home` with `fixedContactPoint: { use: 'home' }`, discriminator `value: use`) | `match: {}` — the slice was not recognised: no item was counted for it, its rules were not applied, and the validator listed it in `notChecked` | `match: { use: 'home' }`. `patternX` the same. No slice of the 35 fixture packages (3082 slices) is written this way: their schemas do not change |
 | 22 | the extension `contentReferenceProfile` on a row of a profile (value `<profile url>#<element id>`) | dropped | `elementReferenceProfile: '<profile url>#<element id>'` on the element, the value as written. No definition of the 17 measured packages has the extension |
 | 21 | a profile that restates a row with `contentReference` (`shareablecodesystem`: `CodeSystem.concept.concept`; `sdc-questionnaireresponse`: `item.item`, `item.answer.item`) | `elementReference` led to the profile itself — also when the reference named the base definition in full (`…/CodeSystem#CodeSystem.concept`). The validator then held every rule of the profile on the element at every depth: a nested `Questionnaire.item` without `text` was `fs301` under a profile that requires `text` of `item` | it leads to the definition named before `#`; for the local form `#X.y` in a profile — to the definition of the type. The rules of the profile hold for the outer element only, as in the Java validator. 5 of the 3176 definitions of the 17 cached packages change. DESIGN.md §3.9, §5.15; docs/converter-status.md §25 |
@@ -163,6 +164,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **`minLength`** — the least number of characters of a primitive value, from the
+  extension `…/StructureDefinition/minLength` on a row of a profile. A shorter value is
+  the new `fs214`, rule `value-limit` (skip and severity by the address of the element,
+  like `maxLength`). The value is measured as written: a string by its characters, a
+  boolean as `true` / `false`, an integer by its digits; a decimal is not measured, and
+  the rule is listed in `notChecked`. Before, the extension was dropped and nothing was
+  checked. DESIGN.md §5.11.
 - **Slices told apart by the target of a reference** — a discriminator that goes through
   `resolve()`: by `type` or `profile` (`item.resolve()`, `resolve()`), or by a value
   inside the target (`item.resolve().code`, the value the target profile of the slice

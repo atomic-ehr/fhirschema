@@ -357,6 +357,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.UNEXPECTED_EMPTY_ARRAY]: 'empty',
   [FS.UNEXPECTED_NULL]: 'empty',
   [FS.STRING_TOO_LONG]: 'value-limit',
+  [FS.VALUE_TOO_SHORT]: 'value-limit',
   [FS.VALUE_BELOW_MINIMUM]: 'value-limit',
   [FS.VALUE_ABOVE_MAXIMUM]: 'value-limit',
   [FS.REQUIRED]: 'required',
@@ -803,9 +804,9 @@ type Node = {
   [field: string]: unknown;
 };
 
-// `maxLength` and every `minValue[x]` / `maxValue[x]`, whatever its type.
+// `maxLength`, `minLength` and every `minValue[x]` / `maxValue[x]`, whatever its type.
 function hasValueLimit(node: Node): boolean {
-  if (node.maxLength !== undefined) return true;
+  if (node.maxLength !== undefined || node.minLength !== undefined) return true;
   return Object.keys(node).some((field) => node[field] !== undefined && limitKey(field));
 }
 

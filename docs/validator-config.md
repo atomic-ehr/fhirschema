@@ -182,7 +182,7 @@ Every issue code belongs to exactly one type.
 | `fixed` | fs206 | `fixed[x]` | schema, path |
 | `excluded` | fs207 | forbidden element (`max = 0`) | schema, path |
 | `empty` | fs208, fs209, fs213 | empty object or array; `null` where a value or an object is expected | schema, path |
-| `value-limit` | fs210–fs212 | `maxLength`; `minValue[x]`, `maxValue[x]` of a number, integer64, date, dateTime, instant, time, Quantity | schema, path |
+| `value-limit` | fs210–fs212, fs214 | `maxLength`, `minLength` (fs214; of a decimal it is not measured and the rule is listed in `notChecked`); `minValue[x]`, `maxValue[x]` of a number, integer64, date, dateTime, instant, time, Quantity | schema, path |
 | `required` | fs301 | required element | schema, path |
 | `cardinality` | fs302, fs303 | array `min` / `max` | schema, path |
 | `primitive-extension` | fs401, fs402 | `_field` shape; an element of a repeating primitive with neither a value nor a `_field` item | schema, path |

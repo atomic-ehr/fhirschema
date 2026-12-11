@@ -2038,3 +2038,30 @@ value.
 The reverse conversion is not touched: the slice row comes back with its `sliceName`,
 cardinality and `fixedContactPoint` / `patternContactPoint` as written (checked on the
 two profiles above).
+
+## 27. Change: the extension `minLength` is kept (`CONVERTER_VERSION = 24`)
+
+ElementDefinition has `maxLength` as a field; the minimum is the extension
+`http://hl7.org/fhir/StructureDefinition/minLength` (`valueInteger`) on the row. The row's
+extensions are dropped by `translate()` (mode `all` keeps them under `fhir.extension`,
+where the validator does not look), so the limit was lost.
+
+Now it is the field `minLength` of the element:
+
+| Row | Element |
+|---|---|
+| `Patient.id` with the extension, `valueInteger: 20` | `id: { minLength: 20 }` |
+| the same row with `maxLength: 30` | `id: { minLength: 20, maxLength: 30 }` |
+| `Patient.multipleBirth[x]` narrowed to `integer`, with the extension | `multipleBirthInteger: { type: 'integer', minLength: 3 }` |
+| the extension with a value that is not an integer | no `minLength` |
+
+`toStructureDefinition()` writes the extension back on the row — before the extensions
+mode `all` kept, and not a second time when it is among them. A row that states nothing
+but the limit is still a row.
+
+Measured: no definition of the 17 cached packages has the extension on a row (it
+appears in two example Questionnaires of SDC 3.0.0, on items — data, not definitions),
+so no schema of theirs changes. In fhir-test-cases one profile has it
+(`patient-min-length-profile`).
+
+The validator: DESIGN.md §5.11, "The length of a value".

@@ -1,6 +1,6 @@
 import { bindingToFhir } from './binding.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
-import { CONTENT_REFERENCE_PROFILE_EXT } from './element-transformer.js';
+import { CONTENT_REFERENCE_PROFILE_EXT, MIN_LENGTH_EXT } from './element-transformer.js';
 import {
   FHIR_TYPE_EXTENSION,
   fhirTypeOfSystemValue,
@@ -393,6 +393,7 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
     isSummary,
     elementReference,
     elementReferenceProfile,
+    minLength,
     slicing,
   } = element;
 
@@ -416,6 +417,7 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
       isSummary !== undefined ||
       (elementReference && elementReference.length > 0) ||
       elementReferenceProfile !== undefined ||
+      minLength !== undefined ||
       slicing ||
       // mode `all`: a row may state nothing but its documentation
       element.definition !== undefined ||
@@ -447,6 +449,7 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   if (element.isSummary === true) return true;
   if (element.elementReference && element.elementReference.length > 0) return true;
   if (element.elementReferenceProfile !== undefined) return true;
+  if (element.minLength !== undefined) return true;
   if (allowShortSignal && element.short && element.short !== 'Value of extension') return true;
 
   // If there are any passthrough fields beyond housekeeping/type markers, keep variant.
@@ -570,14 +573,19 @@ function buildBaseElement(
 
   // Mode `all` keeps the extensions of the row verbatim (`fhir.extension`, restored
   // below): the extension is written here only when it is not among them.
-  if (typeof source.elementReferenceProfile === 'string') {
-    const kept = (source.fhir?.extension as StructureDefinitionExtension[] | undefined) ?? [];
-    if (!kept.some((e) => e.url === CONTENT_REFERENCE_PROFILE_EXT)) {
-      (element as { extension?: StructureDefinitionExtension[] }).extension = [
-        { url: CONTENT_REFERENCE_PROFILE_EXT, valueUri: source.elementReferenceProfile },
-        ...kept,
-      ];
-    }
+  const kept = (source.fhir?.extension as StructureDefinitionExtension[] | undefined) ?? [];
+  const restored: StructureDefinitionExtension[] = [];
+  if (
+    typeof source.elementReferenceProfile === 'string' &&
+    !kept.some((e) => e.url === CONTENT_REFERENCE_PROFILE_EXT)
+  ) {
+    restored.push({ url: CONTENT_REFERENCE_PROFILE_EXT, valueUri: source.elementReferenceProfile });
+  }
+  if (typeof source.minLength === 'number' && !kept.some((e) => e.url === MIN_LENGTH_EXT)) {
+    restored.push({ url: MIN_LENGTH_EXT, valueInteger: source.minLength });
+  }
+  if (restored.length > 0) {
+    (element as { extension?: StructureDefinitionExtension[] }).extension = [...restored, ...kept];
   }
 
   Object.assign(element, buildPatternFields(source.pattern));
@@ -627,6 +635,7 @@ function buildBaseElement(
     'isSummary',
     'elementReference',
     'elementReferenceProfile',
+    'minLength',
     'slicing',
     'extensions',
     'required',

@@ -200,6 +200,7 @@ function translate(sd):
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
 | `contentReference: "#X.y"`, `"url#X.y"` | `elementReference: [url, "elements", "y"]` | the url named before `#`; for the local form — the definition of the type, also in a profile (§3.9) |
 | extension `contentReferenceProfile` on a row, value `url#X.y` | `elementReferenceProfile: "url#X.y"` | the value as written; the validator holds the element to that element of that profile as well (§3.9, §5.15) |
+| extension `minLength` on a row (`valueInteger`) | `minLength: n` | next to `maxLength`, which is a field of ElementDefinition; the reverse writes the extension back (§5.11) |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
 
 ### 3.5 Primitives
@@ -425,6 +426,7 @@ interface FHIRSchemaElement {
   refers?: { profile: string; mustSupport?: boolean }[]  // Reference targets, in the order of the source
   elementReference?: string[]     // navigation path to another element def
   elementReferenceProfile?: string // '<profile url>#<element id>': held to that element too (§5.15)
+  minLength?: number              // least number of characters of a primitive value (§5.11)
 
   // polymorphism
   choiceOf?: string               // 'value' for valueString
@@ -1182,6 +1184,33 @@ an error there and "cannot be told" here.
 `expected` of a limit counted from now is `{ limit, counted }`: the moment it
 came to and what it was counted from —
 `{ limit: '1926-01-15T12:00:00.000Z', counted: '100 a before 2026-01-15T12:00:00.000Z' }`.
+
+#### The length of a value: `maxLength`, `minLength`
+
+`maxLength` is a field of ElementDefinition and of the schema. The minimum has no
+field in FHIR: it is the extension `http://hl7.org/fhir/StructureDefinition/minLength`
+(`valueInteger`) on the row. The converter keeps it as `minLength` of the element and
+writes the extension back; a value that is not an integer is not a length and is
+dropped.
+
+A primitive value shorter than `minLength` is `fs214`, rule `value-limit`, with the
+limit in `expected` and the length found in `got`. The length is that of the value
+**as written**:
+
+| Value | Measured |
+|---|---|
+| a string, a date, an id, a code … | its characters, as a JSON string counts them (UTF-16 units, like Java) |
+| a boolean | `true` is 4, `false` is 5 |
+| an integer | its digits and sign: `12` is 2 |
+| a decimal | not measured: `1.50` is `1.5` once JSON is read. The rule is listed in `notChecked` |
+| no value (absent, or extensions only) | nothing to measure |
+
+Each value of a list is measured by itself. `minLength: 0` allows anything.
+
+**Compared with the Java validator** (7.0.10, run on 19 pairs of a profile and a
+resource — id, date, boolean, integer of a choice, string in a complex type, a list,
+an element with an extension only, zero): the same findings in all. A decimal was not
+run. Tests: `test/unit/min-length.test.ts`.
 
 ### 5.12 `dom-3`: a contained resource has to be referred to
 
@@ -2315,6 +2344,7 @@ Literal validation (JSON type correct, value invalid):
 | fs211 | value-below-minimum | Value below `minValue[x]`: a number, an integer64, a date / dateTime / instant / time, a Quantity (§5.11) |
 | fs212 | value-above-maximum | Value above `maxValue[x]`, the same types |
 | fs213 | unexpected-null | A property, or an item of an array of objects, is `null`. FHIR JSON has no null values except in the two arrays of a repeating primitive (§7). Rule `empty` |
+| fs214 | value-too-short | A primitive value has fewer characters than `minLength` (the extension `minLength` of the row, §5.11). Rule `value-limit` |
 
 ### fs3xx — Cardinality
 

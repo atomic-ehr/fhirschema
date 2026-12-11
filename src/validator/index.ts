@@ -4371,7 +4371,7 @@ function deferBindings(
   }
 }
 
-// ─── value constraints: maxLength + minValue[x] / maxValue[x] ──────────────
+// ─── value constraints: maxLength, minLength + minValue[x] / maxValue[x] ───
 
 type LimitRule = { key: string; side: LimitSide; type: string };
 
@@ -4415,6 +4415,32 @@ function checkValueConstraints(
         expected: el.maxLength,
         got: value.length,
       });
+    }
+
+    // `minLength`: the least number of characters of a primitive value, as written. A
+    // string, a boolean and an integer are written one way; a decimal is not (`1.50` is
+    // 1.5 once JSON is read), so there the rule is not applied, and the result says so.
+    if (typeof el.minLength === 'number' && value !== null && value !== undefined) {
+      const rule = addressOf('value-limit', o);
+      const written =
+        typeof value === 'string'
+          ? value
+          : typeof value === 'boolean' ||
+              (typeof value === 'number' && pickType(schemaSet) !== 'decimal')
+            ? String(value)
+            : undefined;
+      if (written === undefined) {
+        if (typeof value === 'number' && !ruleOff(ctx, rule)) noteNotChecked(ctx, rule);
+      } else if (written.length < el.minLength) {
+        addIssue(ctx, {
+          code: FS.VALUE_TOO_SHORT,
+          path,
+          schema: o.source,
+          rule,
+          expected: el.minLength,
+          got: written.length,
+        });
+      }
     }
 
     if (value === null || value === undefined) continue;

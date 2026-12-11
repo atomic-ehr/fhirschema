@@ -57,17 +57,17 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **1058 — 71 %** |
-| Match | 944 — 63 % |
+| **Agree** | **1059 — 71 %** |
+| Match | 945 — 63 % |
 | Both clean | 794 |
-| Both with errors | 264 (the same number in 150) |
+| Both with errors | 265 (the same number in 151) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 417 |
+| Java reports an error, we none | 416 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
 | the resource against its type (`base`) | 1299 | 912 | 376 | 11 |
-| against the profile of the case (`profile`) | 190 | 146 | 41 | 3 |
+| against the profile of the case (`profile`) | 190 | 147 | 40 | 3 |
 
 **Until this run the numbers for `profile` runs were wrong, and the runner was at
 fault**: it handed `validate()` the url of the profile where a schema is expected, so
@@ -76,7 +76,7 @@ run. 96 of them agreed then; 146 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 675 |
+| R4 (4.0) | 942 | 676 |
 | R5 (5.0) | 483 | 339 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
@@ -162,6 +162,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | an element that allows several profiles of its type is checked: the value has to conform to at least one, none is `fs704` (DESIGN.md §5.3) | 4 more `profile` runs agree: `profile-choice-1`, `no/Person-test-bad`, `inv-checks` — with the same number of errors as Java — and `bundle-alternative-guides` of `content-reference-profile` (Java 4 errors, we 2: it reports the unmatched entry twice and a finding once per candidate) |
 | slices told apart by the target of a reference — a discriminator through `resolve()` — are recognised when the target is a contained resource or an entry of the Bundle (DESIGN.md §10.1) | 3 more `profile` runs agree, with the same number of errors as Java: `profile-slicing-type-example-bad` (by type), `profile-slicing-bad-1` (by profile), `value-slicing-bad-1` (by value) |
 | a slice that states its value as a whole (`fixedContactPoint: { use: 'home' }`) is recognised by what that value holds at the discriminator path (DESIGN.md §10.1) | 1 more `profile` run agrees: `ad-practitioner-resource` — the item is in the slice and breaks its fixed value. Java reports the two extra children (2 errors), we the value as a whole (`fs206`, 1) |
+| the extension `minLength` on a row of a profile is kept and checked: a shorter value is `fs214` (DESIGN.md §5.11) | 1 more `profile` run agrees, with the same number of errors as Java: `patient-min-length` |
 
 ## What is not run
 

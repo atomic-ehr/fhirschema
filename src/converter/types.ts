@@ -510,6 +510,8 @@ export type FHIRSchemaElement = {
   // `<profile url>#<element id>` (the FHIR extension `contentReferenceProfile`): the value
   // is validated against that element of that profile as well.
   elementReferenceProfile?: string;
+  // The least number of characters of a primitive value (the FHIR extension `minLength`).
+  minLength?: number;
   slicing?: FhirSchemaSlicing;
   extensions?: Record<string, FHIRSchemaElement>;
   required?: string[];

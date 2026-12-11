@@ -19,6 +19,9 @@ const DEFAULT_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinit
 // profile as well (DESIGN.md §5.15).
 export const CONTENT_REFERENCE_PROFILE_EXT =
   'http://hl7.org/fhir/StructureDefinition/contentReferenceProfile';
+// The least number of characters of a primitive value: `maxLength` has a field of its own
+// in ElementDefinition, the minimum is this extension.
+export const MIN_LENGTH_EXT = 'http://hl7.org/fhir/StructureDefinition/minLength';
 
 // Helper types for internal processing
 interface ProcessingElement extends Record<string, unknown> {
@@ -472,6 +475,7 @@ export function transformElement(
   // Kept as written, also when it is not `url#id`: the validator reports that on the data.
   const heldTo = getExtension(element.extension, CONTENT_REFERENCE_PROFILE_EXT);
   const elementReferenceProfile = heldTo?.valueUri ?? heldTo?.valueCanonical ?? heldTo?.valueString;
+  const minLength = getExtension(element.extension, MIN_LENGTH_EXT)?.valueInteger;
 
   const sidecar = options?.mode === 'all' ? collectSidecar(element) : undefined;
   // Read before preprocessElement rebuilds the type entry of a Reference.
@@ -508,6 +512,7 @@ export function transformElement(
   if (typeof elementReferenceProfile === 'string') {
     transformed.elementReferenceProfile = elementReferenceProfile;
   }
+  if (typeof minLength === 'number') transformed.minLength = minLength;
 
   if (defaultType && transformed.defaultType === undefined) {
     transformed.defaultType = defaultType;
