@@ -55,6 +55,53 @@ function valueThroughRequiredSlices(node: SchemaNode, path: string[]): unknown {
   return valueThroughRequiredSlices(required[0]?.schema as SchemaNode, rest);
 }
 
+// The value at `path` inside a fixed / pattern value the slice states as a whole
+// (`fixedContactPoint: { use: 'home' }`, discriminator `use`), in the shape of a match:
+// a list on the way is kept as a list. `undefined` when the value says nothing there, or
+// when a list on the way has more than one item — which of them is meant is a guess.
+function valueWithin(value: unknown, path: string[]): unknown {
+  const [head, ...rest] = path;
+  if (head === undefined) return value === null ? undefined : value;
+  if (Array.isArray(value)) {
+    if (value.length !== 1) return undefined;
+    const inner = valueWithin(value[0], path);
+    return inner === undefined ? undefined : [inner];
+  }
+  if (value === null || typeof value !== 'object') return undefined;
+  const inner = valueWithin((value as Record<string, unknown>)[head], rest);
+  return inner === undefined ? undefined : { [head]: inner };
+}
+
+// Deep merge of match fragments: two discriminators may lead into one object.
+function mergeInto(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(source)) {
+    const existing = target[key];
+    if (
+      existing !== null &&
+      typeof existing === 'object' &&
+      !Array.isArray(existing) &&
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      mergeInto(existing as Record<string, unknown>, value as Record<string, unknown>);
+    } else if (
+      Array.isArray(existing) &&
+      Array.isArray(value) &&
+      existing.length === 1 &&
+      value.length === 1 &&
+      typeof existing[0] === 'object' &&
+      existing[0] !== null &&
+      typeof value[0] === 'object' &&
+      value[0] !== null
+    ) {
+      mergeInto(existing[0] as Record<string, unknown>, value[0] as Record<string, unknown>);
+    } else {
+      target[key] = value;
+    }
+  }
+}
+
 export function buildSliceMatch(
   discriminator: Discriminator[] | undefined,
   sliceSchema: ProcessingObject,
@@ -138,6 +185,20 @@ export function buildSliceMatch(
             found = true;
             break; // Found a match, no need to check the other suffix
           }
+        }
+      }
+
+      // The slice may state the value as a whole, on itself: `fixedContactPoint:
+      // { use: 'home' }` with the discriminator `use`. What that value holds at the path
+      // is what the slice is recognised by.
+      if (!found) {
+        const whole =
+          (sliceSchema.pattern as PatternInfo | undefined) ??
+          (sliceSchema.fixed as PatternInfo | undefined);
+        const within = valueWithin(whole?.value, pathParts);
+        if (within !== undefined) {
+          mergeInto(match, within as Record<string, unknown>);
+          found = true;
         }
       }
 

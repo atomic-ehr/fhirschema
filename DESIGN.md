@@ -1860,7 +1860,7 @@ Where `match` comes from, by discriminator:
 
 | discriminator | `match` |
 | --- | --- |
-| `value` / `pattern` at a path | the fixed / pattern value the slice states at that path. If it states none there, the value of the one **required** slice (min ≥ 1) of an element on the path: R4 `bp` slices `component` by `code.coding.code` and states the code under `coding:SBPCode` 1..1 — every item of the outer slice has that inner slice, so its value tells the outer one apart |
+| `value` / `pattern` at a path | the fixed / pattern value the slice states at that path. A slice may also state the value **as a whole**, on itself — `fixedContactPoint: { use: 'home' }` with the discriminator `use`: then it is what that value holds at the path (a list on the way is kept as a list; a list of several items is not guessed). If it states none there, the value of the one **required** slice (min ≥ 1) of an element on the path: R4 `bp` slices `component` by `code.coding.code` and states the code under `coding:SBPCode` 1..1 — every item of the outer slice has that inner slice, so its value tells the outer one apart |
 | `type`, alone, on a slot that holds a resource (`Bundle.entry` by `resource`, `contained` by `$this`) | no `match`: the item belongs to the slice when its `resourceType` is a type the slice's schema names. A slice may name several (`resource` of type Practitioner \| PractitionerRole). Only when no type is named by two slices. Done by the validator (it needs `ctx.resolve` to know the type is a resource) |
 | `profile`, alone, on a slot that holds a resource | no `match`: the item belongs to the slice when it is of the type and **conforms to a profile** the slice names — see below. A slice that names a type and no profile is recognised by the type. A profile that is not loaded leaves the slice unrecognised |
 | an extension slice | `{ url }` from the slice's schema, else the slice name |
@@ -1869,6 +1869,23 @@ Where `match` comes from, by discriminator:
 | `profile`, alone, through a reference | no `match`: … when the target conforms to a profile the slice allows as a target. A target written as a resource type is recognised by the type |
 | `value` / `pattern`, alone, at a path beyond a reference: `item.resolve().code` | no `match`: … when the target holds the value that the **target profile** of the slice fixes at that path (the slice says what the value is through the profile it refers to) |
 | `exists`, `profile` on anything but a resource or a reference, a path through `ofType()` or another function, a discriminator through `resolve()` next to another one, `type` next to another discriminator, none at all | none |
+
+**A value stated as a whole.** `Practitioner.telecom:home` with
+`fixedContactPoint: { use: 'home' }` and the discriminator `value: use` gives
+`match: { use: 'home' }`: an item with that `use` is in the slice — counted for its
+`min` / `max`, and held to the fixed value (`fs206` when it holds more). An item with
+another `use`, or with none, is in no slice.
+
+*Compared with the Java validator* (7.0.10, run on 57 pairs of 9 profiles and 12
+resources): it does not read the value from the slice itself. Where the element at the
+path has a required binding (`ContactPoint.use`) it recognises the slice by the
+**binding** — every item with a valid `use` is in the slice, `work` too, and two such
+slices are "more than one slice matched"; where it has none (`Identifier.system`) the
+slicing is an error, "Could not match discriminator". The verdict is the same in 38 of
+the 57 — every pair where the item does have the value of the slice, among them
+fhir-test-cases `ad-practitioner-resource`. In the other 19 Java reports an error and
+we none: an item of another value is not in the slice here. We never report an error
+where Java reports none. Tests: `test/unit/slice-whole-value.test.ts`.
 
 **A slice with no `match` cannot be recognised, and is not checked.** No item is
 ever counted for it, so its `min` / `max` are not enforced — "found 0" would

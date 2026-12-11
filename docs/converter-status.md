@@ -2003,3 +2003,38 @@ The extension that does carry the rules of a profile inward is read: its value b
 `elementReferenceProfile` on the element, as written (DESIGN.md §3.9, §5.15). None of
 the definitions of the 17 measured packages has it — no schema of them changes; the
 profiles of the `content-reference-profile` cases of fhir-test-cases do.
+
+## 26. Change: a slice stated as a whole value has a match (`CONVERTER_VERSION = 23`)
+
+A slice may state its value on itself — `fixedContactPoint: { use: 'home' }`,
+`patternIdentifier: { system: '…' }` — while the discriminator of the element points
+inside that value (`value: use`). The match was computed only from values stated on
+the children of the slice, so it stayed empty: `match: {}`. The validator cannot
+recognise such a slice — no item is counted for it, its rules are not applied, it is
+listed in `notChecked`.
+
+Now the match is what the value holds at the discriminator path:
+
+| Slice | Discriminator | `match` |
+|---|---|---|
+| `fixedContactPoint: { use: 'home' }` | `value: use` | `{ use: 'home' }` |
+| `patternContactPoint: { use: 'home', system: 'phone' }` | `use`, `system` | `{ use: 'home', system: 'phone' }` |
+| `patternIdentifier: { type: { coding: [{ system: 's', code: 'MR' }] } }` | `type.coding.code` | `{ type: { coding: [{ code: 'MR' }] } }` |
+| the same, with two codings | `type.coding.code` | `{}` — which coding is meant is a guess |
+| `fixedContactPoint: { use: 'home' }` | `system` | `{}` — the value says nothing there |
+
+A value stated on the child itself (`telecom:home.use` with `patternCode`) still comes
+first. `$this` is unchanged: it always meant the whole value.
+
+Measured on the 35 fixture packages (3188 schemas, 3082 slices): 199 slices state a
+value of their own, all of them under a `$this` discriminator — no match changes, no
+schema changes. In fhir-test-cases one profile is written this way
+(`ad-practitioner-profile`).
+
+Compared with the Java validator: DESIGN.md §10.1, "A value stated as a whole" — Java
+does not read the value from the slice and behaves differently when an item has another
+value.
+
+The reverse conversion is not touched: the slice row comes back with its `sliceName`,
+cardinality and `fixedContactPoint` / `patternContactPoint` as written (checked on the
+two profiles above).
