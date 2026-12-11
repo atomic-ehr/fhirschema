@@ -45,6 +45,9 @@ export const FS = {
   VALUE_ABOVE_MAXIMUM: 'fs212',
   UNEXPECTED_NULL: 'fs213',
   VALUE_TOO_SHORT: 'fs214',
+  // `Attachment.size` / `Attachment.hash` are not those of `Attachment.data`.
+  ATTACHMENT_SIZE_MISMATCH: 'fs215',
+  ATTACHMENT_HASH_MISMATCH: 'fs216',
 
   // fs3xx — cardinality
   REQUIRED: 'fs301',

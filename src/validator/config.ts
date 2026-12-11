@@ -30,6 +30,7 @@ export const RULE_TYPES = [
   'reference',
   'reference-target',
   'bundle',
+  'attachment',
   'extension',
 ] as const;
 
@@ -393,6 +394,8 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.BUNDLE_REFERENCE_FULLURL_MISMATCH]: 'bundle',
   [FS.BUNDLE_DUPLICATE_ID]: 'bundle',
   [FS.BUNDLE_TYPE_STRUCTURE]: 'bundle',
+  [FS.ATTACHMENT_SIZE_MISMATCH]: 'attachment',
+  [FS.ATTACHMENT_HASH_MISMATCH]: 'attachment',
   [FS.UNKNOWN_EXTENSION]: 'extension',
   [FS.MODIFIER_EXTENSION_NOT_UNDERSTOOD]: 'extension',
 };
@@ -460,6 +463,7 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   reference: ['schema', 'path'],
   'reference-target': ['schema', 'path'],
   bundle: [],
+  attachment: [],
   extension: ['key'],
 };
 

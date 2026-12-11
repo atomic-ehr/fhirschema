@@ -21,12 +21,14 @@ import {
   type DeferredReference,
   settle,
 } from './deferred.js';
+import { base64Bytes, base64Size, packBase64, sha1, toBase64 } from './attachment.js';
 import { FS, type FSCode } from './errors.js';
 import type { AtomicFhirpath } from './fhirpath-atomic.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
   checkPrimitive,
   checkPrimitiveJsonType,
+  isBase64,
   isPrimitiveType,
   PRIMITIVE_TYPES,
 } from './primitives.js';
@@ -1598,8 +1600,78 @@ const DATATYPE_HANDLERS: Record<
     path: (string | number)[],
   ) => SchemaNode[]
 > = {
+  Attachment: handleAttachment,
   Extension: handleExtension,
 };
+
+// `Attachment.size` is the number of bytes of the content and `Attachment.hash` its
+// SHA-1. With the content at hand — `data` — both are compared with it. Content behind
+// `url` is not fetched. DESIGN.md §5.17.
+//
+//  - fs215 at `size`: not the size of `data`; or below zero, with or without `data`
+//    (`integer64` from R5 on — an `unsignedInt` below zero is fs119 already).
+//  - fs216 at `hash`: not the SHA-1 of `data`.
+//
+// A value that is not well-formed (`data` or `hash` not base64, `size` not a number) is
+// reported as that and compared with nothing.
+function handleAttachment(
+  ctx: Ctx,
+  expanded: SchemaNode[],
+  obj: Record<string, unknown>,
+  path: (string | number)[],
+): SchemaNode[] {
+  const { data, size, hash } = obj;
+  if (size === undefined && hash === undefined) return expanded;
+
+  // `size` is a number up to R4B and a string (integer64) from R5 on.
+  const asText = pickType(findChildSchemas(ctx, expanded, 'size')) === 'integer64';
+  let stated: string | undefined;
+  if (asText) {
+    if (typeof size === 'string' && checkPrimitive('integer64', size).ok) stated = size;
+  } else if (typeof size === 'number' && Number.isInteger(size) && size >= 0) {
+    stated = String(size);
+  }
+  const content = typeof data === 'string' && isBase64(data) ? packBase64(data) : undefined;
+  const digest = typeof hash === 'string' && isBase64(hash) ? packBase64(hash) : undefined;
+  const negative = stated?.startsWith('-') === true;
+  if (!negative && (content === undefined || (stated === undefined && digest === undefined))) {
+    return expanded;
+  }
+  // Skipped: the content is not measured and not hashed.
+  if (ruleOff(ctx, { rule: 'attachment' })) return expanded;
+
+  if (negative) {
+    addIssue(ctx, {
+      code: FS.ATTACHMENT_SIZE_MISMATCH,
+      path: [...path, 'size'],
+      expected: 'a size of 0 or more',
+      got: size,
+    });
+  } else if (stated !== undefined && content !== undefined) {
+    const actual = base64Size(content);
+    if (stated !== String(actual)) {
+      addIssue(ctx, {
+        code: FS.ATTACHMENT_SIZE_MISMATCH,
+        path: [...path, 'size'],
+        expected: actual,
+        got: size,
+      });
+    }
+  }
+  if (digest !== undefined && content !== undefined) {
+    const actual = toBase64(sha1(base64Bytes(content)));
+    // Compared as bytes: the stated hash may be folded, or end in bits base64 ignores.
+    if (toBase64(base64Bytes(digest)) !== actual) {
+      addIssue(ctx, {
+        code: FS.ATTACHMENT_HASH_MISMATCH,
+        path: [...path, 'hash'],
+        expected: actual,
+        got: hash,
+      });
+    }
+  }
+  return expanded;
+}
 
 function resourceTypeOf(data: unknown): string | undefined {
   if (data && typeof data === 'object' && !Array.isArray(data)) {

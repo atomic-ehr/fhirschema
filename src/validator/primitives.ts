@@ -67,7 +67,7 @@ const hasWhitespace = (value: string): boolean =>
 // Whitespace inside the value is passed over: R4 allows it (line-folded payloads), R5
 // says a writer does not produce it and a reader ignores it.
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-function isBase64(value: string): boolean {
+export function isBase64(value: string): boolean {
   const packed = value.replace(/\s+/g, '');
   return packed.length > 0 && BASE64.test(packed);
 }

@@ -1593,6 +1593,45 @@ where we say `fs201`, and nothing where the child is absent.
 The official suite has one: `parameters-profiled-resource-multiple` (a candidate profile
 requires `Patient.dateOfBirth`). Tests: `test/unit/profile-unknown-child.test.ts`.
 
+### 5.17 An attachment: its size and its hash
+
+`Attachment.size` is "the number of bytes of content" and `Attachment.hash` "the
+calculated hash of the data using SHA-1". When the content is at hand — `data` — both
+are compared with it. Rule `attachment`; it has no address (skip or re-level it as a
+whole).
+
+| `data` is `"help i'm a bug"` (14 bytes) | Result |
+|---|---|
+| `size: 14`, `hash:` its SHA-1 | fine |
+| `size: 100` | **fs215** at `size`: `expected: 14`, `got: 100` |
+| `hash:` another value — also the SHA-256 of the data | **fs216** at `hash`: `expected` is the SHA-1, in base64 |
+| `size: "-1"` (R5, where `size` is an `integer64`), with `data` or without | **fs215**: a size is 0 or more. Up to R4B `size` is an `unsignedInt`, and a value below zero is `fs119` already |
+| no `data` — only a `url`, or nothing | nothing: the content is not fetched |
+| `data` alone | nothing: there is nothing stated to compare |
+
+- **Whitespace in `data` is not content.** A folded value has the size and the hash of
+  the bytes it encodes; the stated hash may be folded too.
+- **A value that is not well-formed is reported as that and compared with nothing**:
+  `data` or `hash` that is not base64 (`fs104`), a `size` that is not a number of the
+  type (`fs102`, `fs112`, `fs113`, `fs119`). The other one of the two is still compared.
+- **Only the type `Attachment`.** Another type with the same three fields is not one.
+- The size is counted from the length of the base64 text; the bytes are decoded only
+  for a hash. SHA-1 and base64 are computed in `src/validator/attachment.ts`, without a
+  platform API.
+
+**Compared with the Java validator** (7.0.10, 39 resources on R4 and R5: right and wrong
+size and hash, folded data, a folded hash, one and two bytes, a url alone, a url with
+data, no content, values that are not base64, a size below zero, a fraction, a size
+too large for 64 bits): an error on the same resources in all. Java reports at the
+attachment, we at `size` / `hash`. Where `size` is not a valid number Java says so
+twice — "is not valid" for the attachment and for the value — we once.
+
+**Not done.** The content behind `url` is not fetched (Java fetches it when given a
+fetcher, and warns when it cannot). The size limit a profile or a Questionnaire puts
+on an attachment — the extension `maxSize` — is not read.
+
+Tests: `test/unit/attachment-content.test.ts`.
+
 ---
 
 ## 6. Primitives
@@ -2454,6 +2493,8 @@ Literal validation (JSON type correct, value invalid):
 | fs212 | value-above-maximum | Value above `maxValue[x]`, the same types |
 | fs213 | unexpected-null | A property, or an item of an array of objects, is `null`. FHIR JSON has no null values except in the two arrays of a repeating primitive (§7). Rule `empty` |
 | fs214 | value-too-short | A primitive value has fewer characters than `minLength` (the extension `minLength` of the row, §5.11). Rule `value-limit` |
+| fs215 | attachment-size-mismatch | `Attachment.size` is not the number of bytes of `Attachment.data`, or is below zero (§5.17). Rule `attachment` |
+| fs216 | attachment-hash-mismatch | `Attachment.hash` is not the SHA-1 of `Attachment.data` (§5.17). Rule `attachment` |
 
 ### fs3xx — Cardinality
 

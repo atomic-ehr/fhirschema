@@ -116,6 +116,7 @@ What "not run" means for each type:
 | `excluded` | the element is an ordinary element again and is validated |
 | `extension` | the extension definition is not looked up; the element is still checked as a base `Extension` |
 | `bundle` | the Bundle integrity pass is not run |
+| `attachment` | the data of an attachment is not measured and not hashed |
 | `type`, `empty`, `value-limit`, `slicing`, `primitive-extension`, `unknown-element`, `profile` | the check is cheap and still runs; its issue is not reported |
 
 ## `severity`
@@ -195,6 +196,7 @@ Every issue code belongs to exactly one type.
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
 | `bundle` | fs1003–fs1005, fs1008, fs1202 | Bundle integrity: `fullUrl` (absolute; the address of the resource in the entry when it reads as one on a server), references between entries, the first entry of a document or message | — |
+| `attachment` | fs215, fs216 | `Attachment.size` and `Attachment.hash` against `Attachment.data` (DESIGN.md §5.17) | — |
 | `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |
 
 ## Default configuration
