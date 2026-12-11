@@ -22,7 +22,7 @@ FHIRSchema stores normalized slice structures (`slicing`, `slices`, `match`, opt
 FHIRSchema encodes choices as `choices` + `choiceOf`. The backward converter emits `[x]` declarations and typed variants when needed, but the exact original representation (single multi-type element vs fully expanded typed differential entries) may differ while remaining semantically equivalent.
 
 6. Content references
-`contentReference` is converted to `elementReference` in FHIRSchema. Backward conversion restores only local references that still match the current schema URL/path convention.
+`contentReference` is converted to `elementReference` in FHIRSchema: the address of the definition named before `#` — for the local form, of the type — and the way to the element. Backward conversion always writes the local form `#Type.path`, whatever the source said.
 
 7. Fixed/pattern
 `fixed[x]` and `pattern[x]` are kept apart (`fixed` / `pattern` in the schema) and come

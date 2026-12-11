@@ -20,7 +20,8 @@ here is estimated. Sections marked **not measured** say so.
   row — version 14), §19 (system types — version 15), §20 (the order of
   reference targets — version 16), §21 (reference targets as objects, the marks of a type
   entry — version 17), §22 (a choice row and a row of its variant — version 18), §23 (a slice
-  name stops at the first step that differs — version 19), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
+  name stops at the first step that differs — version 19), §24 (the STU3 shape of an
+  element — version 20), §25 (a restated `contentReference` leads to the type — version 21), §10.4 (what is still wrong). `preserveSource` in the sections above is the old name of mode `all`
   and §10.5 (open questions). §2–§5 describe the converter as it was before any of the
   changes.
 
@@ -1960,3 +1961,37 @@ package; nothing else. In the STU3 core after it: 914 of 938 bindings name a val
 - STU3 is measured on the official suite only (docs/official-test-suite.md: 37 of 55
   runs agree), not on the examples of the specification.
 
+## 25. Change: a restated `contentReference` leads to the type (`CONVERTER_VERSION = 21`)
+
+A row with `contentReference` says "what this element holds is defined over there".
+`translate()` wrote the target as `[<url of the definition being translated>, …path]`,
+whatever the reference said:
+
+| In | Written as | Was | Now |
+| --- | --- | --- | --- |
+| the definition of a type | `#Bundle.link` | `[…/Bundle, elements, link]` | the same |
+| the definition of a type | `…/ViewDefinition#ViewDefinition.select` | `[…/ViewDefinition, elements, select]` | the same |
+| a profile | `#CodeSystem.concept` (R4) | `[…/shareablecodesystem, elements, concept]` | `[…/CodeSystem, elements, concept]` |
+| a profile | `…/CodeSystem#CodeSystem.concept` (R4B, R5) | `[…/shareablecodesystem, elements, concept]` — the part before `#` was dropped | `[…/CodeSystem, elements, concept]` |
+
+With the profile as the target the validator held every rule of the profile on the
+element at every depth; the Java validator holds them on the outer element only
+(DESIGN.md §5.15, with the runs).
+
+Measured: `translate()` of the 3176 StructureDefinitions of the 17 cached IG packages —
+5 schemas change, nothing else, none throws: `shareablecodesystem` of the R4, R4B and
+R5 core, `sdc-questionnaireresponse` and `sdc-questionnaireresponse-adapt` of SDC 3.0.0.
+(`artifactassessment-content` restates a reference to `Extension.extension` on a
+`value[x]`; its schema does not change.) The 583 published examples and the 1148
+resources of the invariant measure give the same answers as before; so does every run
+of the official suite (docs/official-test-suite.md).
+
+A reference that is not `…#X.y` — no `#`, or more than one — is refused, as before:
+`Invalid content reference`.
+
+### Not done
+
+- **The reverse conversion** writes the local form `#Type.path` whatever the source
+  said (docs/reverse-converter-corner-cases.md §6).
+- **`contentReferenceProfile`** — the extension that does carry the rules of a profile
+  inward — is not read (DESIGN.md §5.15).

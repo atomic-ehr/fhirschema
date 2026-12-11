@@ -198,7 +198,7 @@ function translate(sd):
 | `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
 | `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, additional?, extension? }` | the whole binding, in both modes, in the R6 shape whatever the FHIR version of the source: every further value set is an entry of `additional` — R4 `maxValueSet` is `{ purpose: 'maximum' }`, `minValueSet` is `{ purpose: 'minimum' }`, the tools `additional-binding` extension is an entry with the same fields. Any other extension stays under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9). In a merge the profile's binding replaces the base's, except that a missing value set and the `additional` entries of the base are inherited — an entry is overridden by one with the same `key`, never withdrawn |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
-| `contentReference: "#X.y"` | `elementReference: ["X","elements","y"]` | |
+| `contentReference: "#X.y"`, `"url#X.y"` | `elementReference: [url, "elements", "y"]` | the url named before `#`; for the local form — the definition of the type, also in a profile (§3.9) |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
 
 ### 3.5 Primitives
@@ -279,7 +279,20 @@ slicing block is preserved, and it is what the validator reads. See §10.2.
 
 ### 3.9 Content references
 
-`contentReference: "#Bundle.entry"` becomes `elementReference: ["Bundle","elements","entry"]`.
+`contentReference: "#Bundle.link"` becomes
+`elementReference: ["http://hl7.org/fhir/StructureDefinition/Bundle", "elements", "link"]`:
+the address of a definition, then the way to the element in it.
+
+| Written as | In | The address |
+|---|---|---|
+| `url#X.y` (R4B and later, logical models) | anything | `url`, as written |
+| `#X.y` | the definition of a type | that definition |
+| `#X.y` | a profile | the definition of the type: `type` when it is a canonical, else `http://hl7.org/fhir/StructureDefinition/<type>` |
+
+A profile that restates such a row does not become the target itself. The nested element
+holds what the **type** says; what the profile puts on the outer element stays on the
+outer element (§5.15).
+
 The validator resolves at validation time: the element takes the content of the target
 and keeps its own cardinality and invariants (§5.15).
 
@@ -1302,6 +1315,36 @@ own, 10 a `min` of their own.
 **Compared with the Java validator** (7.0.10, run on 11 resources: TestScript,
 ExampleScenario and Consent, each right and wrong): the same findings on the points
 above. Tests: `test/unit/element-reference.test.ts`.
+
+#### The rules of a profile do not travel inward
+
+A profile that puts a rule on `Questionnaire.item` says nothing about
+`Questionnaire.item.item` — also when it restates the row with the `contentReference`.
+The target of the reference is the definition of the type (§3.9), so:
+
+| Profile: `Questionnaire.item.text` 1..1 | Result |
+|---|---|
+| an outer item without `text` | `fs301` on `item.0.text` |
+| a nested item without `text` | fine |
+| a nested item without `linkId` | `fs301`: the type requires it |
+
+Before, the converter addressed the reference to the profile whenever the profile
+restated the row, in either written form, and every rule of the profile on the element
+held at every depth. Six of the 2089 profiles of the 17 measured packages restate such
+a row: `shareablecodesystem` (R4, R4B, R5), `artifactassessment-content`,
+`sdc-questionnaireresponse` and `sdc-questionnaireresponse-adapt` of SDC 3.0.0.
+
+**Compared with the Java validator** (7.0.10, R4 and R5, both written forms and a
+profile without the row — the three shapes above for each): the same verdict in all.
+Tests: `test/unit/content-reference-in-profile.test.ts`.
+
+**Not done.** The extension `contentReferenceProfile` on such a row —
+`…/StructureDefinition/contentReferenceProfile`, value `<profile url>#<element id>` —
+asks for the opposite: validate the nested element against the named element of a
+profile too. Java does it; we do not read the extension, so those rules are not
+applied and nothing says so. In the official suite: 5 runs of
+`content-reference-profile` where only Java reports an error, and 8 where it reports
+a broken reference in the profile itself.
 
 ---
 

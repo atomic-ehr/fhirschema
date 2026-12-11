@@ -156,6 +156,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | the runner loads the packages a case ships as a file, their dependencies by `package-map`, and answers bindings from the ValueSets of the case | all 12 `package-versioning` runs agree, in the number of errors too (6 of them were a false `fs701`, 6 a coincidence) |
 | fixtures for cqm, crmi, davinci-pas, mcode 1.0.0, US Core 4.0.0, dental-data-exchange, sql-on-fhir | the cases that name them run against them |
 | a resource slot a profile narrows to several types is not read as a choice (DESIGN.md §9.5) | `profile-parameters-complex` agrees now: 3 false `fs301` gone. No other run changed |
+| a `contentReference` a profile restates leads to the definition of the type, not to the profile (DESIGN.md §5.15) | no run changed: no case of the suite has such a profile without the extension below |
 
 ## What is not run
 
@@ -200,6 +201,10 @@ It does not:
 | `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
 | `validateContains` | 2 | checks contained resources, or ignores them |
 
+- **The extension `contentReferenceProfile` is not read** (DESIGN.md §5.15). Of the 32
+  runs of `content-reference-profile`, 13 are misses for it: 5 where the rules of the
+  named profile element should hold on the nested element, 8 where Java reports a
+  reference of that extension that leads nowhere.
 - **No terminology server.** A binding to a value set that is not among the files of
   the case stays deferred ([deferred-checks.md](deferred-checks.md)), and the case is a
   miss.

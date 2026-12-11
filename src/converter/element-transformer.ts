@@ -365,21 +365,27 @@ function buildElementCardinality(
   return result;
 }
 
+// Where a local `#X.y` leads. In the definition of a type it is that definition. In a
+// profile it is still the definition of the type, not the profile: the nested element
+// holds what the type says, and the rules a profile puts on the outer element do not
+// travel inward with it (DESIGN.md §5.15).
+function contentReferenceHome(structureDefinition: StructureDefinition): string {
+  if (structureDefinition.derivation !== 'constraint') return structureDefinition.url;
+  const type = structureDefinition.type;
+  return type.includes(':') ? type : `http://hl7.org/fhir/StructureDefinition/${type}`;
+}
+
 function contentReferenceToElementReference(
   ref: string,
   structureDefinition: StructureDefinition,
 ): string[] {
-  let localRef: string;
-  if (ref.startsWith('#')) {
-    localRef = ref.substring(1);
-  } else {
-    const parts = ref.split('#');
-    if (parts.length !== 2) throw new Error(`Invalid content reference: ${ref}`);
-    localRef = parts[1];
-  }
+  const parts = ref.split('#');
+  if (parts.length !== 2) throw new Error(`Invalid content reference: ${ref}`);
+  // `url#X.y` names the definition itself; `#X.y` leaves it to the context.
+  const [named, localRef] = parts as [string, string];
 
   const pathParts = localRef.split('.');
-  const result = [structureDefinition.url];
+  const result = [named || contentReferenceHome(structureDefinition)];
   for (const part of pathParts.slice(1)) {
     result.push('elements', part);
   }
