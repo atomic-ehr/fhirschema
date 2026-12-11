@@ -159,6 +159,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- A profile that narrows a resource slot (`Parameters.parameter.resource`, `contained`) to
+  several resource types no longer makes every resource there invalid. The schema keeps
+  the several types as a choice, and the validator took the property for the parent of
+  that choice: a present `resource` was reported missing (`fs301`). Now the property
+  keeps its name, and a resource of a type that is not listed is `fs801` at the property
+  (rule `choice`). A profile named for one of the types is not applied; the result says so
+  in `notChecked`. DESIGN.md §9.5. The Java validator gives the same answers on
+  fhir-test-cases `profile-parameters-complex` and four changes of it. In the official
+  suite that case agrees now (1045 of 1489 runs); no other run changed.
 - `bun run official-suite`: the runner applies the profile of a case (it used to pass a
   url where a schema is expected, so no profile run ever applied its profile — the
   published numbers for those runs were too low), loads the packages a case ships as a

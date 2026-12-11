@@ -57,26 +57,26 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **1044 — 70 %** |
-| Match | 931 — 63 % |
-| Both clean | 793 |
+| **Agree** | **1045 — 70 %** |
+| Match | 932 — 63 % |
+| Both clean | 794 |
 | Both with errors | 251 (the same number in 138) |
-| We report an error, Java none | 15 |
+| We report an error, Java none | 14 |
 | Java reports an error, we none | 430 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
 | the resource against its type (`base`) | 1299 | 911 | 377 | 11 |
-| against the profile of the case (`profile`) | 190 | 133 | 53 | 4 |
+| against the profile of the case (`profile`) | 190 | 134 | 53 | 3 |
 
 **Until this run the numbers for `profile` runs were wrong, and the runner was at
 fault**: it handed `validate()` the url of the profile where a schema is expected, so
 the profile was never applied — 184 of the 190 runs gave the findings of the `base`
-run. 96 of them agreed then; 133 do now.
+run. 96 of them agreed then; 134 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 669 |
+| R4 (4.0) | 942 | 670 |
 | R5 (5.0) | 483 | 331 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
@@ -126,7 +126,7 @@ The 20 of STU3: terminology and displays 10, extensions (a version in the url, t
 context, an unknown extension as an error) 4, slices of a profile 2, definitions 2,
 Questionnaire and a document Bundle 1 each. R4B: 1.
 
-**The 15 errors only we report** — none in STU3 or R4B:
+**The 14 errors only we report** — none in STU3 or R4B, and none of them a fault of the validator's own code:
 
 | Runs | Why | Whose |
 |---|---|---|
@@ -136,7 +136,6 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | `custom-resource` (`fs201`) | the definition of the new resource type comes as a snapshot only, with no differential — the one such definition of the 277 in the suite. The converter reads the differential | a limit |
 | `multi-profile-same-resource` (`fs1006`) | the target profiles of the reference are `#pract1` / `#pract2` — profiles contained in the profile itself. Such a target is not found | a limit |
 | `viewdefinition-profile-definition` (base), `-derived` (base and profile) (`fs201`) | a resource of an additional type (package sql-on-fhir, built on R6) names its definition in a property `resourceDefinition`; we do not know that property | a limit |
-| `profile-parameters-complex` (`fs301`) | a profile narrows `Parameters.parameter.part.resource` to three resource types; the converter reads several types as a choice, and the required `resource` is then reported missing | ours — open |
 | `v2-structure` (`Structure-profile-2`) | the FHIRPath engine evaluates the argument of a function from the focus of the function, not from `$this`: `path.substring(path.indexOf('.')+1)` is empty | the engine |
 | `bundle-resolve-deep` | an invariant of a Bundle profile that resolves `#id` written in an entry (DESIGN.md §5.13) | the engine, fixed in its next release |
 
@@ -156,6 +155,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | **the runner applies the profile of the case** (it passed a url where a schema is expected) | 37 more `profile` runs agree; 4 became errors only we report (see the table above) |
 | the runner loads the packages a case ships as a file, their dependencies by `package-map`, and answers bindings from the ValueSets of the case | all 12 `package-versioning` runs agree, in the number of errors too (6 of them were a false `fs701`, 6 a coincidence) |
 | fixtures for cqm, crmi, davinci-pas, mcode 1.0.0, US Core 4.0.0, dental-data-exchange, sql-on-fhir | the cases that name them run against them |
+| a resource slot a profile narrows to several types is not read as a choice (DESIGN.md §9.5) | `profile-parameters-complex` agrees now: 3 false `fs301` gone. No other run changed |
 
 ## What is not run
 

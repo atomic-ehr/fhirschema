@@ -1587,6 +1587,56 @@ with `maxValueDecimal`, the choice not narrowed) is valid there.
 
 `toStructureDefinition()` writes the rows back after the one `value[x]` row.
 
+### 9.5 A resource slot narrowed to several types is not a choice
+
+A profile may narrow an element that holds a resource — `Parameters.parameter.resource`,
+`contained`, `Bundle.entry.resource` — to several resource types:
+
+```jsonc
+// differential
+{ "path": "Parameters.parameter.part.resource", "min": 1,
+  "type": [{ "code": "PractitionerRole" }, { "code": "Practitioner" }, { "code": "Organization" }] }
+
+// schema: translate() keeps an element with several types as a choice
+{ "required": ["resource"],
+  "elements": {
+    "resource":                 { "choices": ["resourcePractitionerRole", "resourcePractitioner", "resourceOrganization"] },
+    "resourcePractitionerRole": { "type": "PractitionerRole", "choiceOf": "resource" },
+    "resourcePractitioner":     { "type": "Practitioner",     "choiceOf": "resource" },
+    "resourceOrganization":     { "type": "Organization",     "choiceOf": "resource" }
+} }
+```
+
+The translator reads one definition and cannot tell this from a choice written without
+`[x]`. The validator can: it has the base in the SchemaSet, and there `resource` is one
+property whose type is a resource type (`Resource`). When some node of the SchemaSet
+states the name as such a property, the "choice" of another node is a list of types:
+
+- the property keeps its name: `resource` in the data satisfies `required`, and a
+  missing one is `fs301` at `resource`;
+- the names of the variants are not properties: `resourcePractitioner` in the data is
+  `fs201`;
+- `resourceType` of the value has to be one of the types — the intersection of the lists
+  when several profiles narrow the slot — otherwise `fs801` at the property (at the item,
+  for a list), with the types in `expected` and the rule
+  `{ rule: 'choice', schema, path: '…resource' }`, which `settings.skip` can turn off;
+- the resource is validated against its own type as before.
+
+What a variant says **beyond the type** — a profile for that type
+(`type: [{ code: 'Practitioner', profile: [...] }]`), rules inside it — is not applied.
+When the data has a resource of that type the result lists
+`{ rule: 'choice', schema, path: '…resourcePractitioner' }` in `notChecked`.
+
+A list of types that names something other than a concrete resource type narrows
+nothing. An element that is not a resource slot in the base stays a choice, as before
+(R5 `ArtifactAssessment.artifact`: `Reference | canonical | uri` written without `[x]`).
+
+Compared with the Java validator by running both on fhir-test-cases
+`profile-parameters-complex` and four changes of it: a listed type and another listed
+type — valid in both; a type not listed — an error in both; the resource missing —
+`inv-1` and the cardinality error in both; the resource under the name of a variant —
+unknown property, `inv-1` and cardinality in both. `test/unit/narrowed-resource-slot.test.ts`.
+
 ---
 
 ## 10. Slicing
@@ -2085,7 +2135,7 @@ fs504.
 
 | Code  | Name                   | Description |
 |-------|------------------------|-------------|
-| fs801 | invalid-choice-type    | Type not in allowed list for `value[x]` |
+| fs801 | invalid-choice-type    | Type not in allowed list for `value[x]`; a resource of a type the profile does not allow in a resource slot (§9.5) |
 | fs802 | multiple-choice-values | More than one variant present |
 
 ### fs9xx — Slicing

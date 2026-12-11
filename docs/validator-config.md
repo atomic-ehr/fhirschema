@@ -190,7 +190,7 @@ Every issue code belongs to exactly one type.
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
 | `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical, as written: `…/p\|1.0.0` keeps its version) |
-| `choice` | fs801, fs802 | `value[x]` variants | schema, path |
+| `choice` | fs801, fs802 | `value[x]` variants; the types of a resource slot | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
@@ -594,7 +594,9 @@ Known gaps in what is reported:
 - `notChecked` lists what the configuration skipped, and what the validator
   cannot check: the profiles of a type that were not applied, a slice it cannot
   tell apart, a limit it cannot compare, a rule written under the `value` of a
-  primitive element (`item.required.value.extension:requiredExpression`). A
+  primitive element (`item.required.value.extension:requiredExpression`), a
+  profile named for one of several types of a resource slot
+  (`parameter.resourcePractitioner`, DESIGN.md §9.5). A
   binding or a reference no engine was given for is not there: it is in
   `deferred` ([deferred-checks.md](deferred-checks.md)).
 - A rule written in the built-in `Element` shape used for `_field` payloads has

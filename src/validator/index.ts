@@ -1425,6 +1425,8 @@ async function walkObject(
   // Choice groups (value[x]): map parent → intersection of allowed variants.
   // Profile narrowing intersects; base widening is not allowed.
   const choiceGroups = collectChoiceGroups(ctx, expanded);
+  // A resource slot a profile narrowed to several types is not a choice (below).
+  const narrowedSlots = takeNarrowedResourceSlots(ctx, expanded, choiceGroups);
 
   // Excluded keys union across the SchemaSet — any node forbidding the key
   // makes it forbidden globally.
@@ -1462,6 +1464,7 @@ async function walkObject(
   // Choice enforcement: at most one variant present (per parent), narrowed
   // choices respected.
   checkChoiceGroups(ctx, expanded, choiceGroups, obj, path);
+  checkNarrowedResourceSlots(ctx, narrowedSlots, obj, path);
 
   // Slices that need an item, on elements that are not in the data.
   checkAbsentSlices(ctx, expanded, obj, path);
@@ -2070,7 +2073,12 @@ function findChildSchemas(ctx: Ctx, schemaSet: SchemaNode[], key: string): Schem
     // not a valid FHIR JSON field. Variants like `deceasedBoolean` carry
     // `choiceOf` and are real; the virtual parent has `choices` instead.
     if (Array.isArray(child.choices)) continue;
-    if (typeof child.choiceOf === 'string') choice = child.choiceOf;
+    if (typeof child.choiceOf === 'string') {
+      // `resourcePractitioner` of a narrowed resource slot is how the schema states a
+      // type, not a JSON property.
+      if (resourceSlotOf(ctx, schemaSet, child.choiceOf)) continue;
+      choice = child.choiceOf;
+    }
     add(o, key, child);
   }
   if (choice !== undefined) addSharedChoiceRules(ctx, schemaSet, choice, key, add);
@@ -2312,6 +2320,104 @@ function collectChoiceGroups(ctx: Ctx, schemaSet: SchemaNode[]): Map<string, str
     if (!out.has(name)) out.set(name, collectChoiceVariants(schemaSet, name));
   }
   return out;
+}
+
+// ─── a resource slot narrowed to several types ───────────────────────────
+
+// A profile may narrow a slot that holds a resource — `Parameters.parameter.resource`,
+// `contained` — to several resource types. It writes the element with those types, and
+// translate(), which sees one definition and no base, keeps an element with several types
+// as a choice: `resource: { choices: [resourcePractitioner, …] }` plus one variant per
+// type. The base tells the two apart: there the element is one property of an (abstract)
+// resource type, so the property keeps its name, satisfies `required` by itself, and the
+// variants say which types its value may be. DESIGN.md §9.5.
+type NarrowedSlot = {
+  types: string[];
+  nodes: SchemaNode[];
+  // Variants that say more than a type (a profile of that type, rules inside it).
+  more: Array<{ node: SchemaNode; variant: string; type: string }>;
+};
+
+const VARIANT_OWN_KEYS = new Set(['type', 'choiceOf', 'index', 'array']);
+
+// The node that states `name` as a property holding a resource, if any.
+function resourceSlotOf(ctx: Ctx, schemaSet: SchemaNode[], name: string): SchemaNode | undefined {
+  return schemaSet.find((o) => {
+    const el = o.el.elements?.[name];
+    return typeof el?.type === 'string' && isResourceType(ctx, el.type, o.owner);
+  });
+}
+
+// Takes such slots out of the choice groups; what is left there are choices.
+function takeNarrowedResourceSlots(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  groups: Map<string, string[]>,
+): Map<string, NarrowedSlot> {
+  const out = new Map<string, NarrowedSlot>();
+  for (const name of [...groups.keys()]) {
+    if (!resourceSlotOf(ctx, schemaSet, name)) continue;
+    groups.delete(name);
+    let types: string[] | undefined;
+    const nodes: SchemaNode[] = [];
+    const more: NarrowedSlot['more'] = [];
+    for (const o of schemaSet) {
+      const variants = o.el.elements?.[name]?.choices;
+      if (!Array.isArray(variants)) continue;
+      const stated: string[] = [];
+      const saysMore: NarrowedSlot['more'] = [];
+      for (const variant of variants) {
+        const el = o.el.elements?.[variant];
+        const schema = typeof el?.type === 'string' ? ctx.resolve(el.type, o.owner) : undefined;
+        // A type that is not a concrete resource type tells nothing about `resourceType`.
+        if (!el || schema?.kind !== 'resource' || schema.abstract === true) {
+          stated.length = 0;
+          break;
+        }
+        const type = schema.type ?? (el.type as string);
+        stated.push(type);
+        if (Object.keys(el).some((k) => !VARIANT_OWN_KEYS.has(k))) {
+          saysMore.push({ node: o, variant, type });
+        }
+      }
+      if (stated.length === 0) continue;
+      nodes.push(o);
+      more.push(...saysMore);
+      types = types === undefined ? stated : types.filter((t) => stated.includes(t));
+    }
+    if (types !== undefined) out.set(name, { types, nodes, more });
+  }
+  return out;
+}
+
+function checkNarrowedResourceSlots(
+  ctx: Ctx,
+  slots: Map<string, NarrowedSlot>,
+  obj: Record<string, unknown>,
+  path: (string | number)[],
+): void {
+  for (const [name, { types, nodes, more }] of slots) {
+    const value = obj[name];
+    if (value === undefined || value === null) continue;
+    const rule = activeAddress(ctx, 'choice', nodes, name);
+    const items = Array.isArray(value) ? value : [value];
+    items.forEach((item, index) => {
+      const got = (item as { resourceType?: unknown } | null)?.resourceType;
+      if (typeof got !== 'string') return;
+      // What a variant says beyond the type (a profile for that type) is not applied.
+      for (const m of more) {
+        if (m.type === got) noteNotChecked(ctx, addressOf('choice', m.node, m.variant));
+      }
+      if (!rule || types.includes(got)) return;
+      addIssue(ctx, {
+        code: FS.INVALID_CHOICE_TYPE,
+        path: Array.isArray(value) ? [...path, name, index] : [...path, name],
+        rule,
+        expected: types,
+        got,
+      });
+    });
+  }
 }
 
 function checkChoiceGroups(
