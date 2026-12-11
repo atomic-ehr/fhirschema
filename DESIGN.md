@@ -1402,6 +1402,48 @@ is not applied (§5.3). Tests: `test/unit/element-reference-profile.test.ts`.
 a StructureDefinition (7 `sd-*` runs of the suite). We validate a profile as any other
 resource.
 
+### 5.16 A child only a profile names
+
+A profile constrains the elements its type has; it cannot add one. A row that names a
+child the type does not have — `Patient.dateOfBirth`, `Patient.contact.nickname`,
+`Patient.name.nickname` — is a mistake of the profile and says nothing about the data.
+Such a row is **not applied**:
+
+| Profile: `Patient.dateOfBirth` 1..1 (there is no such element) | Result |
+|---|---|
+| a Patient without `dateOfBirth` | fine; `notChecked` lists `{ rule: 'required', schema: <profile>, path: 'dateOfBirth' }` |
+| a Patient with `dateOfBirth` | `fs201`, an unknown property — also when the row gives it a type |
+| any other rule of that row (`fixed`, a binding, an invariant) | does not run |
+
+How it is told: at each object the walk has the nodes of the profiles and the nodes of
+the definitions — the type, what it inherits, the type of the element. A name that only
+nodes of profiles (`derivation: constraint`) carry, in `elements` or in `required`, is
+taken out of them before anything is checked. The rest of the profile holds.
+
+Kept as they are:
+
+- a **logical model** — it may be written as a constraint on `Element` or `Base` and
+  still defines its elements;
+- a **variant of a choice the type has** (`valueDate` under `value[x]`), and the key of
+  the rows shared by the variants (`value[x]`): that is how a profile states the types
+  of a choice (§9) or of a resource slot (§9.5). A variant the type does not list stays
+  `fs801`, a wrong type — not an unknown property;
+- everything, when **no definition is at hand** (the schema of the type was not found —
+  `fs701` says so): there is nothing to compare with, and the rows are applied as
+  written.
+
+Before, the row was taken at its word: the made-up child was required of every resource
+(`fs301`), and with a type in the row a value under that name passed.
+
+**Compared with the Java validator** (7.0.10, five profiles — the child at the root, in
+a backbone element, in an element of a complex type, with a type, with a fixed value —
+on seven resources each): the same verdict in all 35; Java says "Unrecognized property"
+where we say `fs201`, and nothing where the child is absent.
+
+**Measured.** Of the 2089 profiles of the 17 cached packages none names such a child.
+The official suite has one: `parameters-profiled-resource-multiple` (a candidate profile
+requires `Patient.dateOfBirth`). Tests: `test/unit/profile-unknown-child.test.ts`.
+
 ---
 
 ## 6. Primitives

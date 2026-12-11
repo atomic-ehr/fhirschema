@@ -76,6 +76,8 @@ const schemas: Record<string, FHIRSchema> = {
       pinned: to(`${NAMED}|1.0.0`),
       // a profile with a rule, or one with none
       second: to(NAMED, `${U}tight-thing`),
+      // narrowed by the profile LINKED to a Thing of that profile
+      partner: to(THING),
       contained: { type: 'Resource', array: true },
     },
   }),

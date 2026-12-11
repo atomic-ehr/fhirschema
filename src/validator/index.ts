@@ -1392,6 +1392,9 @@ async function walkObject(
     if (handler) expanded = handler(ctx, expanded, obj, path);
   }
 
+  // A profile cannot add an element: what only profiles name here is not one.
+  expanded = withoutUndefinedChildren(ctx, expanded);
+
   // Reference target type check (fs1001) + resolver (fs1002). Operates on
   // schemaSet before expansion — `refers` lives on the parent element-def,
   // not on Reference's own elements.
@@ -2404,6 +2407,79 @@ function expandTypeSchemas(
 // A primitive value is validated in code, without a node set, so a profile of a primitive
 // type is not applied. The result says so — unless the "profile" is the type's own
 // definition (logical models write `code` with profile `…/StructureDefinition/code`).
+// ─── children only a profile names ───────────────────────────────────────────
+
+// A profile constrains the elements its type has; it cannot add one. A row that names a
+// child the type does not have (`Patient.dateOfBirth`, `Patient.contact.nickname`) is a
+// mistake of the profile, and says nothing about the data: the Java validator does not
+// apply it — the child is not required, and a value under that name is an unknown
+// property. So where the definition of the type is at hand, a child that only profiles
+// name is taken out of them. DESIGN.md §5.16.
+//
+// Left as they are: a logical model (it may be written as a constraint on `Element` and
+// still define its elements), the key of the rows shared by a choice (`value[x]`), and a
+// variant under a parent the type does have — that is how a profile states the types of
+// a choice or of a resource slot.
+const withoutChildren = new WeakMap<object, Map<string, FHIRSchemaElement>>();
+
+const narrows = (o: SchemaNode): boolean =>
+  o.owner?.derivation === 'constraint' && o.owner.kind !== 'logical';
+
+function withoutUndefinedChildren(ctx: Ctx, schemaSet: SchemaNode[]): SchemaNode[] {
+  let defining: SchemaNode[] | undefined;
+  let out: SchemaNode[] | undefined;
+  for (let i = 0; i < schemaSet.length; i++) {
+    const o = schemaSet[i] as SchemaNode;
+    if (!narrows(o)) continue;
+    const elements = o.el.elements;
+    const required = o.el.required;
+    if (!elements && !required?.length) continue;
+    defining ??= schemaSet.filter((n) => !narrows(n) && n.el.elements !== undefined);
+    // The type is not known here (its schema was not found): nothing to compare with.
+    if (defining.length === 0) return schemaSet;
+    const defined = (name: string) =>
+      (defining as SchemaNode[]).some((n) => name in (n.el.elements as object));
+
+    let unknown: string[] | undefined;
+    for (const name of new Set([...Object.keys(elements ?? {}), ...(required ?? [])])) {
+      if (name.endsWith('[x]') || defined(name)) continue;
+      const parent = elements?.[name]?.choiceOf;
+      if (typeof parent === 'string' && defined(parent)) continue;
+      unknown ??= [];
+      unknown.push(name);
+    }
+    if (!unknown) continue;
+
+    // The row is not applied, and the result says so for the rule that would have
+    // spoken about data without the child.
+    for (const name of unknown) {
+      if (required?.includes(name)) noteNotChecked(ctx, addressOf('required', o, name));
+    }
+    const key = unknown.join('\u0000');
+    let known = withoutChildren.get(o.el);
+    if (!known) {
+      known = new Map();
+      withoutChildren.set(o.el, known);
+    }
+    let el = known.get(key);
+    if (!el) {
+      const gone = new Set(unknown);
+      el = { ...o.el };
+      if (elements) {
+        el.elements = Object.fromEntries(Object.entries(elements).filter(([n]) => !gone.has(n)));
+      }
+      if (required) el.required = required.filter((n) => !gone.has(n));
+      known.set(key, el);
+    }
+    out ??= [...schemaSet];
+    const node = { ...o, el };
+    out[i] = node;
+    // Still a node of the place the resource sits in (DESIGN.md §5.13).
+    if (ctx.slot?.nodes.has(o)) ctx.slot.nodes.add(node);
+  }
+  return out ?? schemaSet;
+}
+
 function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: string): void {
   for (const o of schemaSet) {
     for (const canonical of o.el.profiles ?? []) {

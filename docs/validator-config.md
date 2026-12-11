@@ -346,6 +346,9 @@ published. Absent when there were none.
   DESIGN.md §5.3. The same entry, with the whole value as the key, stands for an
   `elementReferenceProfile` that names the root of a profile or goes through a
   choice: it is not followed (DESIGN.md §5.15).
+- `{ rule: 'required', schema, path }` without any `skip`: the profile requires a
+  child its type does not have. The row is a mistake of the profile and is not
+  applied (DESIGN.md §5.16).
 - So is `{ rule: 'value-limit', schema, path }`: a `minValue[x]` /
   `maxValue[x]` is written there and could not be compared with the value — a
   year against a day of that year, a Quantity in a unit that cannot be

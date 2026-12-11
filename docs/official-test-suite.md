@@ -158,6 +158,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | a resource slot a profile narrows to several types is not read as a choice (DESIGN.md §9.5) | `profile-parameters-complex` agrees now: 3 false `fs301` gone. No other run changed |
 | a `contentReference` a profile restates leads to the definition of the type, not to the profile (DESIGN.md §5.15) | no run changed: no case of the suite has such a profile without the extension below |
 | the extension `contentReferenceProfile` is read: the element is held to the named element of a profile as well, and a value that leads nowhere is `fs703` (DESIGN.md §5.15) | 5 more runs agree: `questionnaire-missing-text`, `composition-missing-title`, `cyclic-missing-title`, `unresolvable-references` of `content-reference-profile`, and `sdc-instance-bad`, whose profile uses the extension. `cyclic-missing-title-with-entry` now has the same number of errors. No other run changed |
+| a row of a profile that names a child its type does not have is not applied (DESIGN.md §5.16) | no run changed. One case has such a profile (`parameters-profiled-resource-multiple`: a candidate requires `Patient.dateOfBirth`); it agreed before because none of several profiles of a type was applied |
 
 ## What is not run
 
