@@ -126,17 +126,18 @@ tests:
   # (e.g. dom-2 at [contained, 0]); we emit at the scope where the
   # constraint is DEFINED (root → []), matching Graham java validator.
   # That's the standard FHIRPath constraint interpretation — same outcome,
-  # different UX. %resource / %rootResource / %context env vars are now
-  # threaded into the engine so dom-3 evaluates correctly.
+  # different UX.
+  #
+  # dom-3 is the exception: it is checked in code, not through FHIRPath, and
+  # is reported on the contained resource that nobody refers to
+  # ([contained, N]) — where the Java validator reports it (DESIGN §5.12).
 
   - desc: 'aidbox/constraints-test: nested contained Practitioner → dom-2'
-    # Exactly one error, as the Aidbox test asserts: dom-2 at [] (outer Patient:
-    # contained.contained.empty() = false).
-    # dom-3 does NOT fire: the contained resources have no `id`, so `'#'+id` is
-    # empty and the published expression does not select them. This case used
-    # to expect dom-3 twice as well — an artifact of the previous test engine
-    # (HL7 fhirpath.js without a model) throwing on dom-3, which the validator
-    # then counted as a violation.
+    # dom-2 at [] (outer Patient: contained.contained.empty() = false) — what
+    # the Aidbox test asserts. Plus dom-3 twice: neither contained resource has
+    # an `id`, so neither can be referred to. The Java validator reports the
+    # two dom-3 as well (and "Resource requires an id" twice; it does not
+    # report dom-2).
     schemas: []
     data:
       resourceType: Patient
@@ -146,6 +147,8 @@ tests:
             - resourceType: Patient
     issues:
       - { code: fs601, path: [], expected: dom-2 }
+      - { code: fs601, path: [contained, 0, contained, 0], expected: dom-3 }
+      - { code: fs601, path: [contained, 0], expected: dom-3 }
 
   - desc: 'aidbox/constraints-test: contained Practitioner with no incoming reference → dom-3'
     schemas: []
@@ -155,7 +158,7 @@ tests:
         - resourceType: Practitioner
           id: practitioner-1
     issues:
-      - { code: fs601, path: [], expected: dom-3 }
+      - { code: fs601, path: [contained, 0], expected: dom-3 }
 
   # This one IS importable — Organization without name/identifier emits org-1
   # at root scope, which matches aidbox intent (just `[]` vs `[Organization]`
@@ -251,7 +254,7 @@ tests:
         path: []
         expected: dom-4
       - code: fs601
-        path: []
+        path: [contained, 0]
         expected: dom-3
       - code: fs601
         path:

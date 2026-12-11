@@ -334,6 +334,11 @@ interface Ctx {
   // Does this resource conform to that profile? Answered once per validation; a question
   // that is being answered (a cycle of references) counts as yes.
   conformance: WeakMap<object, Map<string, boolean | 'asking'>>;
+  // What the resource being walked says about itself. Each resource has its own: the
+  // root, every contained one, every entry of a Bundle, every trial against a profile.
+  own: ResourceState;
+  // The internal references of each resource walked inside another one, by the resource.
+  refsOf: WeakMap<object, Set<string>>;
   issues: ValidationIssue[];
   resource: unknown;
   rootResource: unknown;
@@ -343,6 +348,19 @@ interface Ctx {
   // The moment of this validation: what a limit counted from now is counted from.
   now: number;
 }
+
+type ResourceState = {
+  // Internal references (`#id`, `#`) found in the resource, outside the resources it
+  // contains: the value of `Reference.reference`, of a uri / url / canonical / oid /
+  // uuid, and `href` / `src` in the narrative.
+  refs: Set<string>;
+  // dom-3 as written for this resource, when the rule is on: it is checked in code
+  // once the resource is walked (`checkContainedAreReferenced`).
+  dom3?: { node: SchemaNode; rule: RuleAddress; def: ConstraintDef };
+  // A value that was reported and not walked — one value where a list is expected. What
+  // it refers to is not known, so `refs` is not all of them.
+  partial?: true;
+};
 
 // Single issue-emission point — also the natural hook for logging.
 //
@@ -573,6 +591,8 @@ export async function validate(
     deferred: [],
     bundleTargets: {},
     conformance: new WeakMap(),
+    own: { refs: new Set() },
+    refsOf: new WeakMap(),
     issues: [],
     resource: data,
     rootResource: data,
@@ -694,8 +714,75 @@ async function fhirpathFor(
 async function runValidation(ctx: Ctx, schemas: InputSchema[], data: unknown): Promise<void> {
   const schemaSet = collectSchemaSet(ctx, schemas, data);
   if (schemaSet.length > 0) {
-    await walkObject(ctx, schemaSet, data, [], true);
+    await walkResource(ctx, schemaSet, data);
   }
+}
+
+// A resource, from its root: the walk, then what can only be said once all of it is seen.
+async function walkResource(ctx: Ctx, schemaSet: SchemaNode[], data: unknown): Promise<void> {
+  await walkObject(ctx, schemaSet, data, [], true);
+  checkContainedAreReferenced(ctx, data);
+}
+
+const DOMAIN_RESOURCE = 'http://hl7.org/fhir/StructureDefinition/DomainResource';
+const INTERNAL_REFERENCE_TYPES = new Set(['uri', 'url', 'canonical', 'oid', 'uuid']);
+const NARRATIVE_LINK = /\b(?:href|src)\s*=\s*(["'])(#[^"']*)\1/g;
+
+// An internal reference in the value of a primitive: a uri-like value that starts with
+// `#`, a link or an image of the narrative that points into the resource.
+function noteInternalReference(ctx: Ctx, type: string, value: unknown): void {
+  if (typeof value !== 'string') return;
+  if (type === 'xhtml') {
+    for (const link of value.matchAll(NARRATIVE_LINK)) ctx.own.refs.add(link[2] as string);
+  } else if (value.startsWith('#') && INTERNAL_REFERENCE_TYPES.has(type)) {
+    ctx.own.refs.add(value);
+  }
+}
+
+// dom-3: a contained resource is referred to from elsewhere in the resource, or itself
+// refers to the resource that contains it. Checked in code, not through FHIRPath: the
+// published expression looks at `reference` and at uri-like values only where the engine
+// can tell their type, and misses a link from the narrative, a canonical of a contained
+// resource, a value in the extension of a primitive. (The reference validator does not
+// evaluate the expression either.)
+//
+// "Elsewhere" is anywhere in the container outside the contained resource itself — the
+// container's own elements or another contained resource. A resource without an `id`
+// cannot be referred to.
+function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
+  const dom3 = ctx.own.dom3;
+  if (!dom3 || ctx.own.partial || data === null || typeof data !== 'object') return;
+  const contained = (data as { contained?: unknown }).contained;
+  if (!Array.isArray(contained) || contained.length === 0) return;
+  const refs: Array<Set<string>> = [];
+  for (const item of contained) {
+    const own = item !== null && typeof item === 'object' ? ctx.refsOf.get(item) : undefined;
+    // Not walked as a resource (its type is not known): what it refers to is not known,
+    // so nothing can be said about the others either.
+    if (!own) return;
+    refs.push(own);
+  }
+  const severity: IssueSeverity =
+    dom3.def.severity === 'warning' || dom3.def.severity === 'information'
+      ? dom3.def.severity
+      : 'error';
+  contained.forEach((item, i) => {
+    if (refs[i]?.has('#')) return;
+    const id = (item as { id?: unknown }).id;
+    if (typeof id === 'string') {
+      const ref = `#${id}`;
+      if (ctx.own.refs.has(ref) || refs.some((other, j) => j !== i && other.has(ref))) return;
+    }
+    addIssue(ctx, {
+      code: FS.INVARIANT_VIOLATED,
+      severity,
+      path: ['contained', i],
+      schema: dom3.node.source,
+      rule: dom3.rule,
+      expected: 'dom-3',
+      message: dom3.def.human,
+    });
+  });
 }
 
 // Re-validate a nested object that fills a Resource-typed slot and carries its
@@ -723,12 +810,14 @@ async function tryInnerResource(
     ...ctx,
     issues: [],
     deferred: [],
+    own: { refs: new Set() },
     resource: obj,
     currentResourceType: obj.resourceType,
     container: path[0] === 'contained' ? (ctx.container ?? ctx.resource) : undefined,
   };
+  ctx.refsOf.set(obj, innerCtx.own.refs);
   const innerOverlays = collectSchemaSet(innerCtx, [], obj);
-  await walkObject(innerCtx, [...schemaSet, ...innerOverlays], obj, [], true);
+  await walkResource(innerCtx, [...schemaSet, ...innerOverlays], obj);
   // Pushed directly, not through addIssue: skip / severity were already
   // applied inside the inner resource.
   for (const i of innerCtx.issues) {
@@ -1084,6 +1173,8 @@ async function walk(
       expected: 'array',
       got: jsTypeOf(value),
     });
+    // The value is not walked: the references it may hold stay unknown (dom-3).
+    ctx.own.partial = true;
     return;
   }
 
@@ -1114,6 +1205,7 @@ async function walk(
       });
       return;
     }
+    noteInternalReference(ctx, type, value);
     // With the `format` rule skipped only the JSON type is checked.
     const formatOff = ruleOff(ctx, addressOf('format', self));
     const format =
@@ -1214,6 +1306,13 @@ async function walkObject(
   // schemaSet before expansion — `refers` lives on the parent element-def,
   // not on Reference's own elements.
   await checkReferenceTarget(ctx, schemaSet, obj, path);
+  if (
+    typeof obj.reference === 'string' &&
+    obj.reference.startsWith('#') &&
+    dataTypesOf(schemaSet).has('Reference')
+  ) {
+    ctx.own.refs.add(obj.reference);
+  }
 
   // FHIRPath constraints (fs601). Skipped with `fhirpath: false`.
   if (ctx.fhirpath) {
@@ -2538,12 +2637,13 @@ async function conformsTo(
     replaced: new Map(),
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
+    own: { refs: new Set() },
     resource,
     currentResourceType: resource.resourceType as string,
   };
   const schemaSet: SchemaNode[] = [];
   addSchemas(trial, profile, profile.url, schemaSet, 'argument');
-  await walkObject(trial, schemaSet, resource, [], true);
+  await walkResource(trial, schemaSet, resource);
   // What the trial deferred (bindings, targets elsewhere) is not part of the verdict: the
   // walk asks no engine, and "conforms" has to be known now, to place the item.
   const conforms = trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
@@ -3051,6 +3151,16 @@ async function checkConstraints(
       // `settings.replace`: another expression for this invariant of this version of
       // the schema it is written in.
       const replacement = replacementFor(ctx.config, rule, o.owner?.version);
+      // dom-3 as published is checked in code, once the whole resource is walked.
+      if (
+        key === 'dom-3' &&
+        replacement === undefined &&
+        o.declared === DOMAIN_RESOURCE &&
+        obj === ctx.resource
+      ) {
+        ctx.own.dom3 = { node: o, rule, def: c };
+        continue;
+      }
       const expression = replacement ?? c.expression;
       if (replacement !== undefined) count(ctx.replaced, rule);
       let result: unknown[];

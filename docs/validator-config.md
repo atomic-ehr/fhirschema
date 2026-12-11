@@ -575,6 +575,13 @@ What this configuration cannot express:
 
 Known gaps in what is reported:
 
+- **`dom-3` is checked in code**, not evaluated: a contained resource that nobody
+  refers to and that does not refer to its container is `fs601`, key `dom-3`, at
+  `contained.N`. `skip` and `severity` address it as the invariant of
+  `DomainResource`; `replace` with an expression of your own brings the
+  evaluation back (at the root). What counts as a reference, and where the Java
+  validator differs: DESIGN.md §5.12. `test/unit/contained-references.test.ts`.
+
 - **`ext-1` is evaluated on every extension** (one FHIRPath call each): an
   extension with neither a value nor nested extensions, or with both, is
   `fs601`. A value given only as `_valueString: { … }` is a value. Compared with

@@ -10,7 +10,8 @@ defaults:
 tests:
   - desc: >-
       aidbox/constraints-test/contained-invariant-profile (L109): invariants cont-1/2/3 check that %context, %resource and %rootResource are set
-      correctly on a contained resource, its child and a sibling element → valid
+      correctly on a contained resource, its child and a sibling element → all three hold; the only error is dom-3 — the contained Practitioner has
+      no id, so nothing can refer to it (the Java validator reports it too; Aidbox does not)
     schemas: []
     registry:
       - name: MyContainedProfile
@@ -42,4 +43,5 @@ tests:
         - resourceType: Practitioner
           name:
             - family: a
-    valid: true
+    issues:
+      - { code: fs601, path: [contained, 0], expected: dom-3 }

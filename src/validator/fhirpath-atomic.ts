@@ -16,8 +16,9 @@ type Resolve = (ref: string) => FHIRSchema | undefined;
 // FHIR R4 invariants were written against FHIRPath STU1, where the FUNCTION form
 // `as(T)` filtered a collection (what `ofType(T)` does today). The current spec —
 // and this engine — reject `as()` on a collection, which breaks published
-// expressions such as dom-3 (`%resource.descendants().as(canonical)`). When the
-// engine reports exactly that, the expression is retried with the STU1 reading.
+// expressions such as dom-3 of R4 (`%resource.descendants().as(canonical)`; the validator
+// checks dom-3 itself in code, but a profile may write the same form). When the engine
+// reports exactly that, the expression is retried with the STU1 reading.
 const AS_ON_COLLECTION = 'as() can only be used on single values';
 const AS_FUNCTION = /(^|[.(\s])as\(/g;
 

@@ -669,8 +669,9 @@ docs/canonical-versions.md.
   An expression the engine cannot evaluate (unknown function, type error)
   is **not** a violation: it is reported once per validation as `fs602`
   (warning) and the resource stays valid. R4 invariants written against
-  FHIRPath STU1 call the function form `as(T)` on a collection (dom-3 does);
-  the default engine retries those with `ofType(T)`, which is what STU1 meant.
+  FHIRPath STU1 call the function form `as(T)` on a collection; the default
+  engine retries those with `ofType(T)`, which is what STU1 meant. (`dom-3` is
+  such an invariant, but it is checked in code and not evaluated: §5.12.)
 - No terminology engine and no reference resolver: `validate` asks neither.
   Bindings and references to other resources are returned in `result.deferred`
   and answered by `resolveDeferred(result, engines)` (§12). The options
@@ -1118,6 +1119,55 @@ an error there and "cannot be told" here.
 `expected` of a limit counted from now is `{ limit, counted }`: the moment it
 came to and what it was counted from —
 `{ limit: '1926-01-15T12:00:00.000Z', counted: '100 a before 2026-01-15T12:00:00.000Z' }`.
+
+### 5.12 `dom-3`: a contained resource has to be referred to
+
+`dom-3` of `DomainResource` says a contained resource is either referred to from
+elsewhere in the resource or refers to the resource that contains it. It is the
+one invariant the validator does **not** hand to the FHIRPath engine. As an
+expression it walks every descendant of the resource for every contained
+resource, and it cannot see part of the references: a link in the narrative
+(`<img src="#b1"/>`), a `canonical` inside a nested resource, a value held in
+the extension of a primitive. The Java validator does the same — "we don't allow
+dom-3 to execute - it takes too long (and is wrong)" — and checks it in code.
+
+**Internal references** are collected during the walk, a set per resource — the
+root, every contained resource, every entry of a Bundle each have their own:
+
+| Where | What counts |
+|---|---|
+| a `Reference` | `reference` that starts with `#` |
+| a value of type `uri`, `url`, `canonical`, `oid`, `uuid` | a value that starts with `#` |
+| the narrative (`xhtml`) | `href="#…"` and `src="#…"` |
+
+A string is not a reference: `valueString: '#p1'` refers to nothing. A value in
+a property the schema does not know is not walked, so it is not collected.
+
+**The rule**, once the resource is walked — a contained resource is fine when
+
+- it refers to its container (`#`), or
+- it has an `id` and `#id` is among the references of the container itself or of
+  **another** contained resource.
+
+Otherwise: `fs601`, key `dom-3`, at `contained.N`. The rule is addressed as the
+invariant is — `{ rule: 'constraint', schema: '…/DomainResource', key: 'dom-3' }` —
+so `skip` and `severity` work on it. A reference of a resource to itself does not
+count; a contained resource with no `id` cannot be referred to.
+
+| Case | Result |
+|---|---|
+| `settings.replace` gives `dom-3` another expression | that expression is evaluated by the engine, at the root, as any invariant |
+| `fhirpath: false` | not checked, like every invariant |
+| a contained resource of a type the registry does not know | nothing is said: its references were not read |
+| a value was reported and not walked (one value where a list is expected, `fs203`) | nothing is said: it may hold the reference |
+
+Compared with the Java validator (7.0.10, run on 26 resources: an orphan, no
+`id`, chains, cycles, references in extensions, in the narrative, in a Bundle
+entry): the same answer in 24. The two that differ are a resource referred to by
+an orphan only (base → nothing, `r1` → `#p1`): Java reports both, we report `r1`
+— `p1` is "referred to from elsewhere in the resource", which is what the
+invariant asks. Java itself is not consistent there: in a chain of three it
+reports the first two and not the third.
 
 ---
 

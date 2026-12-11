@@ -57,16 +57,16 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 49 |
 | No recorded Java outcome | 10 |
 | **Compared** | **1489** |
-| **Agree** | **1001 — 67 %** |
-| Match | 894 — 60 % |
-| Both clean | 782 |
-| Both with errors | 219 (the same number in 112) |
-| We report an error, Java none | 26 |
-| Java reports an error, we none | 462 |
+| **Agree** | **1003 — 67 %** |
+| Match | 895 — 60 % |
+| Both clean | 787 |
+| Both with errors | 216 (the same number in 108) |
+| We report an error, Java none | 21 |
+| Java reports an error, we none | 465 |
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 942 | 636 |
+| R4 (4.0) | 942 | 638 |
 | R5 (5.0) | 483 | 320 |
 | STU3 (3.0) | 55 | 37 |
 | R4B (4.3) | 9 | 8 |
@@ -75,14 +75,14 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 |---|---|---|
 | profile | 427 | 294 |
 | general | 204 | 177 |
-| tx | 136 | 85 |
+| tx | 136 | 86 |
 | questionnaire | 122 | 46 |
 | tx-knowledge | 95 | 94 |
 | sd | 57 | 24 |
 | extensions | 54 | 34 |
 | xhtml | 52 | 25 |
 | bundle | 51 | 30 |
-| references | 48 | 34 |
+| references | 48 | 35 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
 | measure | 34 | 22 |
@@ -116,9 +116,10 @@ The 18 of STU3: terminology and displays 8, extensions (a version in the url, th
 context, an unknown extension as an error) 4, slices of a profile 2, definitions 2,
 Questionnaire and a document Bundle 1 each. R4B: 1.
 
-**The 26 errors only we report**: a pinned version of a package that is not loaded
-(`fs701`, 6 — the test packages `hl7.fhir.test.versions` have no fixtures), `dom-3`
-(8), an unknown property (2), and one each of ten others. None in STU3 or R4B.
+**The 21 errors only we report**: a pinned version of a package that is not loaded
+(`fs701`, 6 — the test packages `hl7.fhir.test.versions` have no fixtures), an unknown
+property (2), a `base64Binary` in a contained Binary (2), and one each of eleven
+others. None in STU3 or R4B.
 
 **Since the first run** (1425 compared, 956 agree — R4 and R5 only):
 
@@ -126,6 +127,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 |---|---|
 | STU3 and R4B have fixtures | 64 more runs compared, 45 of them agree |
 | the profile of a reference target is checked (`fs1007`) | `bundle-conformsto` agrees now |
+| `dom-3` is checked in code (DESIGN.md §5.12) | 5 false `dom-3` errors gone, and `patient-duplicate-contained` agrees now. 4 agreements were a coincidence and are gone with the false error: Java reports something else there (a profile that does not comply, an extension that is not allowed) |
 | the engine reads `extension` on a complex value | `primitive-good` lost 16 false `inv-1` errors — and with them an agreement that was a coincidence: Java reports 3 errors there, we none |
 
 ## What is not run

@@ -95,7 +95,9 @@ tests:
         - 0
         - id
     - code: fs601
-      path: []
+      path:
+        - contained
+        - 0
       expected: dom-3
 - desc: 'fhir-tests/sd-xml-namespace: logical-model StructureDefinition with xml-namespace extensions is valid'
   schemas: []
