@@ -8,7 +8,7 @@ Six packages: `hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 `davinci-hrex` 1.1.0, `davinci-cdex` 2.1.0. How each number is counted, and the history of
 every cause: [converter-status.md](converter-status.md).
 
-Now: `60a2da5`. Was: `be57e03`.
+Now: `df71d41`. Was: `60a2da5`.
 
 Status: **open** — to be fixed; **by design** — the format does not carry it on purpose;
 **decided** — a deliberate difference from the published result; **notation** — the same
@@ -23,7 +23,7 @@ thing written another way; **fixed** — gone since the previous run.
 | roundtrip: source rows lost | 86 | 86 |  |
 | roundtrip: rows the source does not have | 104 | 104 |  |
 | roundtrip: definitions with the same rows and no difference in validator fields | 551 | 551 |  |
-| roundtrip: differences in validator fields | 749 | 749 |  |
+| roundtrip: differences in validator fields | 749 | 746 | −3 |
 | roundtrip: differences in documentation fields, mode `all` | 1806 | 1806 |  |
 | roundtrip: definitions identical in every field, mode `all` | 0 | 0 |  |
 | snapshot: shipped rows | 23120 | 23120 |  |
@@ -62,8 +62,8 @@ thing written another way; **fixed** — gone since the previous run.
 | R-F21 | `mustSupport: true` lost | 10 | 10 |  | open |  |
 | R-F6 | required array loses `min` (`1..` / `2..` -> `0..*`) | 8 | 8 |  | open |  |
 | R-F20 | `mustSupport: false` / `isModifier: false` dropped | 4 | 4 |  | open |  |
-| R-F14 | `type.profile` dropped (non-Extension types) | 3 | 3 |  | open |  |
 | R-F23 | `short` lost on a non-root row | 3 | 3 |  | open |  |
+| R-F14 | `type.profile` dropped (non-Extension types) | 3 | 0 | −3 | fixed | |
 
 ## SD → schema → SD: documentation fields, mode `all`
 
