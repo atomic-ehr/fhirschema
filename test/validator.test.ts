@@ -40,12 +40,11 @@ import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import { relative } from 'node:path';
 import type { FHIRSchema } from '../src/converter/types.js';
-import {
-  validate,
-  type ReferenceResolver,
-  type TerminologyEvaluator,
-  type ValidateContext,
-  type ValidationIssue,
+import type {
+  ReferenceResolver,
+  TerminologyEvaluator,
+  ValidateContext,
+  ValidationIssue,
 } from '../src/validator/index.js';
 import { TxFhirOrgAdapter } from '../src/validator/tx-adapter.js';
 
@@ -94,6 +93,7 @@ import {
   loadSuites,
   packageFixturesAvailable,
   subsetMatch,
+  validateWith,
   type ValidatorSuite,
 } from './test-helpers.js';
 
@@ -278,7 +278,8 @@ for (const file of files) {
         if (d?.useReferenceResolver === true)
           suiteOpts.referenceResolver = referenceResolverAdapter;
         const opts = { ...suiteOpts, ...(t.options ?? {}) };
-        const result = await validate(ctx, t.schemas as FHIRSchema[], mungedData, opts);
+        // Engines of the suite answer what the walk deferred (resolveDeferred).
+        const result = await validateWith(ctx, t.schemas as FHIRSchema[], mungedData, opts);
 
         // By default, tests assert only on ERROR-severity issues. Warnings
         // and information surface in result but are invisible to the

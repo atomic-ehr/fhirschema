@@ -7,9 +7,13 @@ import {
   formatSchemaPath,
   type InputSchema,
   type ValidateSettings,
-  validate,
 } from '../../src/validator/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import {
+  buildResolverMap,
+  loadPackageFixtures,
+  packageFixturesAvailable,
+  validateWith,
+} from '../test-helpers';
 
 // A tiny self-contained model. Every invariant's expression is its own key and
 // the engine records what it evaluates, so a test can count how many times a
@@ -163,7 +167,7 @@ async function run(data: unknown, { failing = [], settings, input = [] }: Run = 
       return [!failing.includes(expression)];
     },
   };
-  const r = await validate({ resolve, settings }, input, data, {
+  const r = await validateWith({ resolve, settings }, input, data, {
     fhirpath,
     terminology: {
       validateCode(valueSet, value) {
@@ -486,7 +490,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
 
   async function check(data: unknown, fhirpath: false | undefined = false) {
     const asked: string[] = [];
-    const r = await validate({ resolve: real }, [], data, {
+    const r = await validateWith({ resolve: real }, [], data, {
       fhirpath,
       terminology: {
         validateCode(valueSet) {
@@ -536,7 +540,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
     const example = JSON.parse(
       (/```jsonc\n([\s\S]*?)```/.exec(doc) as RegExpExecArray)[1] as string,
     );
-    const r = await validate(
+    const r = await validateWith(
       { resolve: real },
       [],
       {

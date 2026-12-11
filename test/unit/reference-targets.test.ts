@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
 import { type ValidateSettings, validate } from '../../src/index';
+import { validateWith } from '../test-helpers';
 
 // The targets of a reference (`refers`) in the validator: every list is a rule of its
 // own, and a target allows the resource type its schema describes. DESIGN.md §5.10.
@@ -135,7 +136,7 @@ const resolve = (ref: string) => byKey.get(ref);
 type Opts = { profile?: string; settings?: ValidateSettings; resolver?: 'unresolved' };
 async function check(field: string, reference: string | object, opts: Opts = {}) {
   const asked: string[] = [];
-  const result = await validate(
+  const result = await validateWith(
     { resolve, settings: opts.settings },
     [],
     {

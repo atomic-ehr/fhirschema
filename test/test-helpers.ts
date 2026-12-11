@@ -161,6 +161,34 @@ import type { FHIRSchema, StructureDefinition } from '../src/converter/types.js'
 import { translate } from '../src/converter/index.js';
 import { fhirXmlToJson } from './support/fhir-xml';
 import { isFresh } from '../scripts/fixture-cache.js';
+import {
+  type DeferredEngines,
+  type InputSchema,
+  resolveDeferred,
+  type ValidateContext,
+  type ValidateOptions,
+  type ValidationResult,
+  validate,
+} from '../src/validator/index.js';
+
+/**
+ * `validate`, then `resolveDeferred` with the engines given: what a caller with a
+ * terminology service and a store of resources does. `validate` itself asks no engine.
+ */
+export type ValidateWithOptions = ValidateOptions &
+  Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
+
+export async function validateWith(
+  ctx: ValidateContext,
+  schemas: InputSchema[],
+  data: unknown,
+  options: ValidateWithOptions = {},
+): Promise<ValidationResult> {
+  const { terminology, referenceResolver, ...rest } = options;
+  const result = await validate(ctx, schemas, data, rest);
+  if (!terminology && !referenceResolver) return result;
+  return resolveDeferred(result, { terminology, referenceResolver, resolve: ctx.resolve });
+}
 
 const FIXTURES_ROOT = join(import.meta.dir, 'fixtures');
 

@@ -3,11 +3,16 @@ import type { FHIRSchema } from '../../src/converter/types';
 import {
   type ReferenceAnswer,
   resolveDeferred,
-  type ValidateOptions,
   type ValidateSettings,
   validate,
 } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import {
+  buildResolverMap,
+  loadPackageFixtures,
+  packageFixturesAvailable,
+  validateWith,
+  type ValidateWithOptions,
+} from '../test-helpers';
 
 // A reference whose element allows the type of the target only through profiles
 // (`us-core-patient`, not `Patient`): the target has to conform to one of them.
@@ -103,8 +108,8 @@ const profiles: FHIRSchema[] = [
 const byUrl = new Map([...Object.values(schemas), ...profiles].map((s) => [s.url, s]));
 const resolve = (ref: string) => schemas[ref] ?? byUrl.get(ref);
 
-const check = (data: unknown, options: ValidateOptions = {}, settings?: ValidateSettings) =>
-  validate({ resolve, settings }, [], data, { fhirpath: false, ...options });
+const check = (data: unknown, options: ValidateWithOptions = {}, settings?: ValidateSettings) =>
+  validateWith({ resolve, settings }, [], data, { fhirpath: false, ...options });
 const brief = (r: { issues: Array<Record<string, unknown>> }) =>
   r.issues.map(
     (i) =>
@@ -528,7 +533,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
   });
 
   it('the level of `severity` travels with the check', async () => {
-    const r = await validate(
+    const r = await validateWith(
       {
         resolve,
         settings: {

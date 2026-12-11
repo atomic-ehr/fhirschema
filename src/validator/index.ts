@@ -110,20 +110,6 @@ export interface ValidateOptions {
    */
   fhirpath?: FHIRPathEvaluator | false;
   /**
-   * A terminology engine for `binding.valueSet` checks. The walk itself asks nothing: it
-   * collects the checks (`ValidationResult.deferred`), and with an engine given here they
-   * are answered right after the walk — each distinct question once. Without it they are
-   * returned in `result.deferred` for `resolveDeferred`. May answer with a Promise.
-   */
-  terminology?: TerminologyEvaluator;
-  /**
-   * Says whether the target of a reference exists: 'resolved', 'unresolved' (`fs1002`,
-   * a warning) or 'unknown' (nothing). Asked after the walk, like `terminology`; without
-   * it the references are returned in `result.deferred`. A fragment (`#x`), a URN and a
-   * reference to an entry of the same Bundle are not asked about.
-   */
-  referenceResolver?: ReferenceResolver;
-  /**
    * The moment the validation is made at; the default is the clock. A limit a profile
    * counts from now (`minValueDuration: 100 a` on a date — "not more than 100 years
    * ago") is counted from it. Give it to get the same result on another day.
@@ -336,7 +322,7 @@ interface Ctx {
   // Invariants evaluated with a replaced expression in this call. Shared like `notChecked`.
   replaced: Map<string, Replaced>;
   // Checks that need a terminology service or a store of resources: collected by the
-  // walk, answered after it (`settleDeferred`). Paths are relative to `resource`, like
+  // walk, returned in the result and answered by `resolveDeferred`. Paths are relative to `resource`, like
   // those of `issues`, and are re-pathed the same way when an inner walk ends.
   deferred: Deferred[];
   // What a reference can point to inside the root Bundle — the entries by `fullUrl`:
@@ -570,6 +556,7 @@ export async function validate(
   data: unknown,
   options?: ValidateOptions,
 ): Promise<ValidationResult> {
+  refuseRemovedOptions(options);
   // Build the per-call session from the system context + options.
   const config = compileConfig(ctx.settings, ctx.resolve);
   const session: Ctx = {
@@ -596,7 +583,7 @@ export async function validate(
     throw new Error('fhirschema validator: options.now is not a date');
 
   await runValidation(session, schemas, data);
-  const deferred = await settleDeferred(session);
+  const deferred = session.deferred;
 
   // Normalize severity: default 'error' if not set by emit site.
   for (const i of session.issues) {
@@ -613,21 +600,19 @@ export async function validate(
   return result;
 }
 
-// Answers what the walk deferred with the engines of this call; returns what is left —
-// the checks of a type no engine was given for.
-async function settleDeferred(ctx: Ctx): Promise<Deferred[]> {
-  const engines: DeferredEngines = {
-    terminology: ctx.opts.terminology,
-    referenceResolver: ctx.opts.referenceResolver,
-    resolve: ctx.resolve,
-  };
-  if (ctx.deferred.length === 0) return ctx.deferred;
-  if (!engines.terminology && !engines.referenceResolver) return ctx.deferred;
-  const { found, left } = await settle(ctx.deferred, engines);
-  for (const { item, issues } of found) {
-    for (const issue of issues) ctx.issues.push(withSchemaPaths(issue, item));
+// `validate` asks no engine: what needs a terminology service or a store of resources is
+// returned in `result.deferred` and answered by `resolveDeferred`. The options that used
+// to take the engines are refused, not ignored — ignored, the bindings of a caller who
+// still passes them would silently stop being checked.
+const REMOVED_OPTIONS = ['terminology', 'referenceResolver'] as const;
+function refuseRemovedOptions(options: ValidateOptions | undefined): void {
+  for (const name of REMOVED_OPTIONS) {
+    if (options && (options as Record<string, unknown>)[name] !== undefined) {
+      throw new Error(
+        `fhirschema validator: options.${name} was removed — validate() only collects the checks; answer them with resolveDeferred(result, { ${name} })`,
+      );
+    }
   }
-  return left;
 }
 
 // `skip` and `severity` were applied when the check was collected; what is left of
@@ -2559,9 +2544,8 @@ async function conformsTo(
   const schemaSet: SchemaNode[] = [];
   addSchemas(trial, profile, profile.url, schemaSet, 'argument');
   await walkObject(trial, schemaSet, resource, [], true);
-  // With the engines of this call, what the trial deferred is part of the verdict; a
-  // check no engine can answer is not, here as anywhere.
-  await settleDeferred(trial);
+  // What the trial deferred (bindings, targets elsewhere) is not part of the verdict: the
+  // walk asks no engine, and "conforms" has to be known now, to place the item.
   const conforms = trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
   asked.set(profile.url, conforms);
   return conforms;

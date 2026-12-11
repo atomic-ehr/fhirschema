@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
 import { type ValidateContext, validate } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import {
+  buildResolverMap,
+  loadPackageFixtures,
+  packageFixturesAvailable,
+  validateWith,
+} from '../test-helpers';
 
 // An element of a primitive type is a pair: the value in `field`, its id and extensions
 // in `_field`. A repeating element is two arrays, and element i is `field[i]` +
@@ -61,7 +66,7 @@ const run = async (
   terminology?: { validateCode: (valueSet: string, value: unknown) => 'in' | 'not-in' },
 ) => {
   const ctx: ValidateContext = { resolve: resolver(Thing, Part, ...profiles), settings };
-  const result = await validate(
+  const result = await validateWith(
     ctx,
     profiles,
     { resourceType: 'Thing', ...data },

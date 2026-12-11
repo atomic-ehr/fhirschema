@@ -12,7 +12,12 @@ import {
   type ValidateSettings,
   validate,
 } from '../../src/validator/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import {
+  buildResolverMap,
+  loadPackageFixtures,
+  packageFixturesAvailable,
+  validateWith,
+} from '../test-helpers';
 
 // A tiny self-contained model: no package fixtures needed.
 //
@@ -191,7 +196,7 @@ async function run(data: unknown, { settings, failing = [], broken = [], options
       return [!failing.includes(expression)];
     },
   };
-  const r = await validate({ resolve, settings }, [], data, {
+  const r = await validateWith({ resolve, settings }, [], data, {
     fhirpath,
     terminology: {
       validateCode(valueSet, value) {
@@ -1004,7 +1009,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
 
   async function check(settings?: ValidateSettings) {
     const asked: string[] = [];
-    const r = await validate({ resolve: real, settings }, [], patient, {
+    const r = await validateWith({ resolve: real, settings }, [], patient, {
       terminology: {
         validateCode(valueSet, value) {
           asked.push(valueSet);

@@ -671,20 +671,20 @@ docs/canonical-versions.md.
   (warning) and the resource stays valid. R4 invariants written against
   FHIRPath STU1 call the function form `as(T)` on a collection (dom-3 does);
   the default engine retries those with `ofType(T)`, which is what STU1 meant.
-- `terminology?: TerminologyEvaluator` — pluggable value-set check.
-  Returns `'in' | 'not-in' | 'unknown'`. fs50x emitted per binding
-  strength (required→fs501 error; extensible→fs503 warning; preferred→
-  fs502 information; example→never). Asked after the walk, each distinct
-  question once (§12); absent — the bindings are returned in
-  `result.deferred`.
-- `referenceResolver?: ReferenceResolver` — pluggable Reference target
-  existence check. Returns `'resolved' | 'unresolved' | 'unknown'`, or
-  `{ verdict, profiles }` with the profiles the target claims.
-  fs1002 (warning) on `unresolved`; fs1007 when the profiles required of the
-  target (§5.10) are not among the claimed ones. Fragment (`#x`) and `urn:` refs and
-  references to an entry of the same Bundle are not passed to the resolver.
-  Asked after the walk (§12); absent — the references are returned in
-  `result.deferred`.
+- No terminology engine and no reference resolver: `validate` asks neither.
+  Bindings and references to other resources are returned in `result.deferred`
+  and answered by `resolveDeferred(result, engines)` (§12). The options
+  `terminology` and `referenceResolver` are refused — `validate()` throws —
+  so that a caller who still passes them does not get bindings silently
+  unchecked. The engines (`DeferredEngines`):
+  - `terminology: TerminologyEvaluator` — returns `'in' | 'not-in' | 'unknown'`.
+    fs50x per binding strength (required→fs501 error; extensible→fs503 warning;
+    preferred→fs502 information; example→never).
+  - `referenceResolver: ReferenceResolver` — returns `'resolved' | 'unresolved'
+    | 'unknown'`, or `{ verdict, profiles }` with the profiles the target
+    claims. fs1002 (warning) on `unresolved`; fs1007 when the profiles required
+    of the target (§5.10) are not among the claimed ones. A fragment (`#x`), a
+    `urn:` and a reference to an entry of the same Bundle are never deferred.
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
@@ -1712,13 +1712,19 @@ type Deferred =
       rule: RuleAddress; severity? }
 ```
 
-After the walk they are answered (`settle`, src/validator/deferred.ts):
+`validate` returns them; `resolveDeferred` answers them (`settle`,
+src/validator/deferred.ts):
 
-| Caller gives | Result |
+| Call | Result |
 |---|---|
-| no engines | `result.deferred` lists every check; `issues` holds what the schemas alone tell |
-| `options.terminology` / `options.referenceResolver` | the checks of that kind are answered, their findings added to `issues`; the other kind stays in `deferred` |
-| `resolveDeferred(result \| results[], engines)` later | the same findings, for one result or many — a new result, the input untouched, `valid` counted again |
+| `validate(…)` | `result.deferred` lists every check; `issues` holds what the schemas alone tell. It takes no engine: `options.terminology` / `options.referenceResolver` throw |
+| `resolveDeferred(result \| results[], engines)` | the findings of the kinds an engine was given for, for one result or many — a new result, the input untouched, `valid` counted again; the other kind stays in `deferred` |
+
+One way only, so that one resource and a batch of a thousand go the same road,
+and nothing in the walk waits for a network. The price: a trial validation made
+during the walk (an entry against the profile of a slice, §10.1; a reference
+target at hand against a required profile, §5.10) passes on what the schemas
+alone tell — the bindings inside it are not part of its verdict.
 
 Rules of the answering:
 

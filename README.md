@@ -113,10 +113,9 @@ invariant written on an element of a primitive type is evaluated on the value
 itself (`{ type: 'dateTime' }`).
 
 A binding (is the code in the value set?) and a reference (does the target
-exist?) are not checked by the walk: it collects them. Give
-`{ terminology, referenceResolver }` to `validate` and they are answered after
-it; give none and they come back in `result.deferred`, to be answered later —
-for a whole batch with one query:
+exist?) are not checked by `validate`: it collects them in `result.deferred`.
+`resolveDeferred` answers them with your terminology service and your store of
+resources — for one result, or for a whole batch with one query:
 
 ```ts
 const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));

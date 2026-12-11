@@ -8,7 +8,12 @@ import {
   translate,
   validate,
 } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import {
+  buildResolverMap,
+  loadPackageFixtures,
+  packageFixturesAvailable,
+  validateWith,
+} from '../test-helpers';
 
 // A profile states only what it changes and leaves the rest to its base:
 //   - a binding with a strength and no value set (the value set is the base's);
@@ -98,7 +103,7 @@ async function run(
 ) {
   const schemas = registry(definitions);
   const asked: string[] = [];
-  const result = await validate(
+  const result = await validateWith(
     { resolve: (ref) => schemas[ref], settings },
     [],
     { resourceType: 'T', meta: { profile: [`http://test/${profile}`] }, ...data },
@@ -451,7 +456,7 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
 
   async function check(profile: string, categoryCode: string) {
     const asked: string[] = [];
-    const r = await validate(
+    const r = await validateWith(
       { resolve: (ref) => map.get(ref) },
       [],
       observation(profile, categoryCode),

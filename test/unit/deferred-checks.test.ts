@@ -3,6 +3,7 @@ import type { FHIRSchema } from '../../src/converter/types';
 import {
   type CodeRequest,
   type Deferred,
+  type DeferredEngines,
   type ReferenceVerdict,
   resolveDeferred,
   type TerminologyResult,
@@ -10,10 +11,11 @@ import {
   type ValidateSettings,
   validate,
 } from '../../src/index';
+import { validateWith } from '../test-helpers';
 
 // Checks that need a terminology service or a store of resources are not made by the
-// walk: it collects them (`result.deferred`), and they are answered afterwards — by the
-// engines given to `validate`, or later by `resolveDeferred`. docs/deferred-checks.md.
+// walk: it collects them (`result.deferred`), and they are answered afterwards by
+// `resolveDeferred`. `validate` itself takes no engine. docs/deferred-checks.md.
 
 const U = 'http://example.org/StructureDefinition/';
 const THING = `${U}Thing`;
@@ -72,8 +74,7 @@ const IN: Record<string, string[]> = {
 function engines(missing: string[] = []) {
   const asked: string[] = [];
   const looked: string[] = [];
-  const options: ValidateOptions = {
-    fhirpath: false,
+  const options: Engines = {
     terminology: {
       validateCode(valueSet, value) {
         asked.push(`${valueSet} ${JSON.stringify(value)}`);
@@ -97,8 +98,10 @@ const what = (deferred: Deferred[] | undefined) =>
       ? `code ${d.path.join('.')} ${JSON.stringify(d.value)} in ${d.valueSet} (${d.strength})`
       : `ref ${d.path.join('.')} ${d.reference}`,
   );
-const check = (data: unknown, options: ValidateOptions = {}, settings?: ValidateSettings) =>
-  validate({ resolve, settings }, [], data, { fhirpath: false, ...options });
+type Engines = Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
+// `validate`, then — when engines are given — `resolveDeferred` with them (validateWith).
+const check = (data: unknown, engines: Engines = {}, settings?: ValidateSettings) =>
+  validateWith({ resolve, settings }, [], data, { fhirpath: false, ...engines });
 
 const thing = (more: Record<string, unknown> = {}) => ({ resourceType: 'Thing', ...more });
 const full = thing({
@@ -162,7 +165,7 @@ describe('with no engines: the walk collects, the result lists', () => {
   });
 });
 
-describe('with engines given to validate()', () => {
+describe('answered with engines: resolveDeferred', () => {
   it('the checks are answered after the walk: a finding per strength', async () => {
     const e = engines(['Thing/1']);
     const r = await check(full, e.options);
@@ -413,11 +416,17 @@ describe('a resource inside a resource', () => {
 });
 
 describe('resolveDeferred: validate now, ask later', () => {
-  it('gives the same result as engines given to validate()', async () => {
-    const e = engines(['Thing/1']);
-    const now = await check(full, e.options);
-    const later = await resolveDeferred(await check(full), engines(['Thing/1']).options);
-    expect(later).toEqual(now);
+  it('validate() asks no engine: the options that took them are refused, not ignored', async () => {
+    const run = (options: Record<string, unknown>) =>
+      validate({ resolve }, [], full, { fhirpath: false, ...options } as ValidateOptions);
+    await expect(run({ terminology: engines().options.terminology })).rejects.toThrow(
+      'fhirschema validator: options.terminology was removed — validate() only collects the checks; answer them with resolveDeferred(result, { terminology })',
+    );
+    await expect(run({ referenceResolver: { resolve: () => 'resolved' } })).rejects.toThrow(
+      'options.referenceResolver was removed',
+    );
+    // Absent or undefined is fine.
+    expect((await run({ terminology: undefined })).deferred).toHaveLength(4);
   });
 
   it('does not change its input; `valid` is counted again', async () => {

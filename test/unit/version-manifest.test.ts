@@ -6,6 +6,7 @@ import {
   validate,
   versionsFromParameters,
 } from '../../src/index';
+import { validateWith } from '../test-helpers';
 
 // `settings.versions` is the version manifest: `url|version` for references that state
 // no version. Such a reference then behaves as if it were written with that version.
@@ -226,7 +227,7 @@ describe('settings.versions: binding.valueSet', () => {
         return 'not-in' as const;
       },
     };
-    const result = await validate(
+    const result = await validateWith(
       { resolve: byUrl(Bound), ...(versions ? { settings: { versions } } : {}) },
       [],
       { resourceType: 'Bound', color: 'red', shade: 'dark' },
@@ -252,7 +253,7 @@ describe('settings.versions: binding.valueSet', () => {
 
   it('the address of the rule does not change: the binding is skipped as before', async () => {
     const asked: string[] = [];
-    const result = await validate(
+    const result = await validateWith(
       {
         resolve: byUrl(Bound),
         settings: {

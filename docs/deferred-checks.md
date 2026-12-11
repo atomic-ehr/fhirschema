@@ -6,10 +6,10 @@ Two kinds of check need something outside the schemas and the resource:
 - **a reference** — does the referenced resource exist? A store of resources knows.
 
 The walk does not make them. It **collects** them, and they are answered after
-it: by the engines given to `validate()`, or later — for one result or for a
-thousand at once — by `resolveDeferred()`.
+it by `resolveDeferred()` — for one result or for a thousand at once.
+`validate()` itself takes no engine.
 
-- [Three ways to use it](#three-ways-to-use-it)
+- [How to use it](#how-to-use-it)
 - [What a deferred check holds](#what-a-deferred-check-holds)
 - [What is and is not deferred](#what-is-and-is-not-deferred)
 - [The engines](#the-engines)
@@ -20,9 +20,9 @@ thousand at once — by `resolveDeferred()`.
 Implementation: [`src/validator/deferred.ts`](../src/validator/deferred.ts).
 Tests: [`test/unit/deferred-checks.test.ts`](../test/unit/deferred-checks.test.ts).
 
-## Three ways to use it
+## How to use it
 
-**1. No engines — get the list.**
+**1. Validate — get the issues and the list of what is left to ask.**
 
 ```ts
 const result = await validate(ctx, [], patient);
@@ -30,20 +30,20 @@ result.issues;    // everything the schemas alone can tell
 result.deferred;  // what is left to ask: bindings and references
 ```
 
-**2. Engines given to `validate()` — one call, as before.**
+**2. Answer the list — now or later, for one result or a whole batch.**
 
 ```ts
-const result = await validate(ctx, [], patient, { terminology, referenceResolver });
-result.issues;    // …with fs501–fs504 and fs1002
-result.deferred;  // absent
-```
+const done = await resolveDeferred(result, { terminology, referenceResolver });
+done.issues;      // …with fs501–fs504, fs1002, fs1007
+done.deferred;    // absent
 
-**3. Validate now, ask later — one query for a whole batch.**
-
-```ts
 const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
-const done = await resolveDeferred(results, { terminology, referenceResolver });
+const all = await resolveDeferred(results, { terminology, referenceResolver });
 ```
+
+There is no other way: `validate(…, { terminology })` and
+`validate(…, { referenceResolver })` throw, so that a caller who still passes
+them does not get a result with the bindings silently unchecked.
 
 `resolveDeferred` takes one result or a list and returns new ones: `issues`
 grows, `deferred` keeps only the checks no engine was given for, `valid` is
@@ -166,7 +166,7 @@ They are added after the issues of the walk, bindings first, then references.
 
 ## `skip`, `severity`, `versions`
 
-Applied when a check is **collected**, so they work the same in all three ways:
+Applied when a check is **collected**, whenever it is answered:
 
 - a rule in `skip` is not deferred, and is counted in `notChecked`;
 - the level `severity` gives a rule travels with the check and is the level of
@@ -179,7 +179,9 @@ Applied when a check is **collected**, so they work the same in all three ways:
 - `resolveDeferred` does not read the target of a reference: for a target that
   is elsewhere it compares the profiles the resolver says the target **claims**,
   not the content of the target.
-- A slice by profile on a resource slot (`Bundle.entry`) makes a trial validation
-  of each entry; the engines of the call answer the trial's own deferred checks.
-  With no engines a trial passes on what the schemas alone tell.
+- A trial validation — of an entry against the profile of a slice (`Bundle.entry`
+  sliced by profile), of a reference target at hand against the profile required
+  of it (`fs1007`) — passes on what the schemas alone tell: the bindings and
+  references inside it are not part of the verdict. The walk asks no engine, and
+  the verdict is needed during the walk.
 - A `CodeableReference` and a `canonical` are not deferred as references.

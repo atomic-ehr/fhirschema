@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
 import { type FHIRPathEvaluator, type ValidateContext, validate } from '../../src/validator/index';
+import { validateWith } from '../test-helpers';
 
 // A tiny self-contained model: no package fixtures needed.
 const schemas: Record<string, FHIRSchema> = {
@@ -170,7 +171,7 @@ describe('pluggable collaborators may be sync or async', () => {
   });
 
   it('terminology — async verdict', async () => {
-    const r = await validate(
+    const r = await validateWith(
       ctx,
       [],
       { resourceType: 'Thing', code: 'z' },
@@ -180,7 +181,7 @@ describe('pluggable collaborators may be sync or async', () => {
   });
 
   it('reference resolver — async verdict', async () => {
-    const r = await validate(
+    const r = await validateWith(
       ctx,
       [],
       { resourceType: 'Thing', owner: { reference: 'Thing/404' } },

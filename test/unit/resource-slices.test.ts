@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate } from '../../src/index';
+import { resolveDeferred, type ValidateSettings, validate } from '../../src/index';
 
 // A slot that holds a resource (`Bundle.entry.resource`), sliced by `type` or by `profile`:
 //   - a slice may name several types — an item belongs to it when it is one of them;
@@ -293,6 +293,38 @@ describe('sliced by profile', () => {
       skip: [{ rule: 'required', schema: `${T}ActivePatient` }],
     };
     expect((await run(profile, [res('Patient')], settings)).issues).toEqual([]);
+  });
+
+  it('a binding inside the profile is not part of the trial: the item is in the slice, the binding is deferred', async () => {
+    // `validate` asks no terminology engine, and where the item belongs has to be known
+    // during the walk. The binding is checked like any other: collected, answered later.
+    const coded = {
+      url: `${T}CodedPatient`,
+      name: 'CodedPatient',
+      type: 'Patient',
+      kind: 'resource',
+      base: `${H}Patient`,
+      derivation: 'constraint',
+      elements: { note: { binding: { strength: 'required', valueSet: 'urn:vs:notes' } } },
+    };
+    const byProfile = sliced('profile', {
+      patient: of([['Patient', `${T}CodedPatient`]], { min: 1 }),
+    });
+    const schemas = registry(byProfile, [coded]);
+    const result = await validate(
+      { resolve: (ref) => schemas[ref] },
+      [],
+      { resourceType: 'Box', meta: { profile: [P] }, entry: [res('Patient', { note: 'zz' })] },
+      { fhirpath: false },
+    );
+    expect(result.issues).toEqual([]);
+    expect(result.deferred).toMatchObject([
+      { type: 'terminology', path: ['entry', 0, 'resource', 'note'], valueSet: 'urn:vs:notes' },
+    ]);
+    const done = await resolveDeferred(result, { terminology: { validateCode: () => 'not-in' } });
+    expect(done.issues.map((i) => `${i.code} ${i.path.join('.')}`)).toEqual([
+      'fs501 entry.0.resource.note',
+    ]);
   });
 
   it('`profile` through resolve() is still not recognised', async () => {
