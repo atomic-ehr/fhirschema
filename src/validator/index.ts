@@ -1200,6 +1200,7 @@ async function walk(
     if (!pair.hasValue) {
       if (pair.hasShadow) {
         checkExtensionOnly(ctx, resolvedSchemas, path, pair.shadow);
+        checkValueDemanded(ctx, resolvedSchemas, path, pair.shadow);
       } else {
         // `null` on both sides (or one array shorter than the other, and `null` here):
         // an element with nothing in it.
@@ -1943,6 +1944,50 @@ function checkExtensionOnly(
         crossVersion === undefined ? 'extension-only' : `cross-version extension ${crossVersion}`,
     });
     return;
+  }
+}
+
+// What a definition asks of a primitive element that has no value (DESIGN.md §7):
+//
+//  - `mustHaveValue`: extensions are not enough — fs404, once, whoever states it;
+//  - `valueAlternatives`: one of the listed extensions has to be there — fs405, for each
+//    list that is not met (two schemas of the set may list different ones).
+function checkValueDemanded(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  path: (string | number)[],
+  shadow: unknown,
+): void {
+  const demanding = schemaSet.filter((o) => o.el.mustHaveValue === true);
+  if (demanding.length > 0) {
+    const rule = activeAddress(ctx, 'primitive-extension', demanding);
+    if (rule) {
+      addIssue(ctx, {
+        code: FS.VALUE_REQUIRED,
+        path,
+        schema: demanding[0]?.source,
+        rule,
+        expected: 'a value',
+        got: 'extension-only',
+      });
+    }
+  }
+  const extensions = (shadow as { extension?: unknown } | null)?.extension;
+  const present = new Set<unknown>(
+    Array.isArray(extensions) ? extensions.map((e) => (e as { url?: unknown } | null)?.url) : [],
+  );
+  for (const o of schemaSet) {
+    const alternatives = o.el.valueAlternatives;
+    if (!Array.isArray(alternatives) || alternatives.length === 0) continue;
+    if (alternatives.some((url) => present.has(url))) continue;
+    addIssue(ctx, {
+      code: FS.VALUE_ALTERNATIVE_MISSING,
+      path,
+      schema: o.source,
+      rule: addressOf('primitive-extension', o),
+      expected: alternatives,
+      got: [...present].filter((url): url is string => typeof url === 'string'),
+    });
   }
 }
 

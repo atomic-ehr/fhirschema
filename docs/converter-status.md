@@ -2065,3 +2065,36 @@ so no schema of theirs changes. In fhir-test-cases one profile has it
 (`patient-min-length-profile`).
 
 The validator: DESIGN.md §5.11, "The length of a value".
+
+## 28. Change: `mustHaveValue` and `valueAlternatives` in every version (`CONVERTER_VERSION = 25`)
+
+Both are fields of an R5 ElementDefinition. A definition written before R5 states them
+with the cross-version extensions on the row:
+
+- `http://hl7.org/fhir/5.0/StructureDefinition/extension-ElementDefinition.mustHaveValue`
+  (`valueBoolean`);
+- `…/extension-ElementDefinition.valueAlternatives` (`valueCanonical`), one extension
+  per alternative.
+
+The R5 fields went through `translate()` as they were; the extensions were dropped
+with the rest of the row's extensions. Now the schema has one shape for every version:
+
+| Row | Element |
+|---|---|
+| R4, the extension `mustHaveValue`, `valueBoolean: true` | `active: { mustHaveValue: true }` |
+| R4, two `valueAlternatives` extensions | `active: { valueAlternatives: [url1, url2] }`, in the order written |
+| R5, `mustHaveValue: true`, `valueAlternatives: [url]` | the same two fields |
+| R5, the extensions instead of the fields | neither field: there the fields are the way to say it, and the Java validator does not read the extensions either |
+| a definition without `fhirVersion` | read the R4 way |
+| `valueBoolean` that is not a boolean; an alternative without `valueCanonical` | left out |
+
+`toStructureDefinition()` writes the fields for R5 and later (`fhirVersion` of the
+options, or the one mode `all` kept) and the extensions otherwise — the way of
+`binding.additional`. In mode `all` the extensions the row came with are not written a
+second time.
+
+Measured: no definition of the 17 cached packages states either, so no schema of
+theirs changes. In fhir-test-cases two profiles do
+(`patient-profile-value-present`, `patient-profile-value-alternative`).
+
+The validator: DESIGN.md §7, "What a definition may ask of an element without a value".

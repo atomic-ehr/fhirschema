@@ -201,6 +201,7 @@ function translate(sd):
 | `contentReference: "#X.y"`, `"url#X.y"` | `elementReference: [url, "elements", "y"]` | the url named before `#`; for the local form — the definition of the type, also in a profile (§3.9) |
 | extension `contentReferenceProfile` on a row, value `url#X.y` | `elementReferenceProfile: "url#X.y"` | the value as written; the validator holds the element to that element of that profile as well (§3.9, §5.15) |
 | extension `minLength` on a row (`valueInteger`) | `minLength: n` | next to `maxLength`, which is a field of ElementDefinition; the reverse writes the extension back (§5.11) |
+| `mustHaveValue`, `valueAlternatives` — fields of the row in R5; before R5 the cross-version extensions `…/5.0/StructureDefinition/extension-ElementDefinition.mustHaveValue` (`valueBoolean`) and `….valueAlternatives` (`valueCanonical`, one per alternative) | `mustHaveValue: true`, `valueAlternatives: [url, …]` | one shape for every version; in an R5 definition the extensions are not read; the reverse writes fields for R5 and later, extensions otherwise (§7) |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
 
 ### 3.5 Primitives
@@ -427,6 +428,8 @@ interface FHIRSchemaElement {
   elementReference?: string[]     // navigation path to another element def
   elementReferenceProfile?: string // '<profile url>#<element id>': held to that element too (§5.15)
   minLength?: number              // least number of characters of a primitive value (§5.11)
+  mustHaveValue?: boolean         // a primitive element has to have a value (§7)
+  valueAlternatives?: string[]    // …or, without one, one of these extensions (§7)
 
   // polymorphism
   choiceOf?: string               // 'value' for valueString
@@ -1683,6 +1686,35 @@ json.html); the pair of arrays above is the one exception. `birthDate: null`
 `_birthDate` alone), `maritalStatus: null`, `contact: [null]` are errors, rule
 `empty`. An array property that is `null` stays `fs203`.
 
+**What a definition may ask of an element without a value.** An element that has
+extensions and no value is legal FHIR. A definition can narrow that, and both rules
+are checked only on such an element — one that is present and has no value:
+
+| The element states | An element without a value | Issue |
+|---|---|---|
+| `mustHaveValue: true` | is an error: extensions are not enough | `fs404`, once, however many schemas of the set state it |
+| `valueAlternatives: [url, …]` | has to carry at least one of the listed extensions | `fs405`, `expected` — the list, `got` — the extensions that are there; one for each list that is not met (a type and a profile may list different ones) |
+| both | both hold: an alternative does not stand for the value | `fs404`, and `fs405` when no alternative is there |
+
+An element that is absent is the business of `required`; one with a value needs no
+alternative; `mustHaveValue: false` and an empty list ask for nothing. Each item of a
+repeating primitive is judged by itself, at its own path. Both codes belong to the rule
+`primitive-extension`, addressed by the schema and path of the element that states
+them: `skip` and `severity` work as for `fs401`.
+
+Where it comes from: the fields are native to an R5 ElementDefinition; an R4
+definition states them with the cross-version extensions (§3.2). In an R5 definition
+the extensions are not read — the fields are the way to say it there.
+
+**Compared with the Java validator** (7.0.10, run on 12 profiles — R4 with the
+extensions, R5 with the fields and with the extensions — against 12 resources each:
+`Patient.active`, `Patient.name.given` in a list, `Patient.birthDate`; a value, the
+listed extension, another one, an `id` only, nothing): what the two rules find is the
+same in all 144 pairs. Java reads the extensions in R4 only, like us. On the element
+with an `id` only Java also fails `ele-1`, which is skipped here by default
+(`DEFAULT_CONFIG`) — 12 of the pairs. Tests:
+`test/unit/value-demanded.test.ts`. In the 17 measured packages no row states either.
+
 Not done: a slice of a repeating primitive is matched by the value alone; an
 invariant written on the element is not evaluated for an element that has only
 `_field` (§5.1).
@@ -2361,6 +2393,8 @@ Literal validation (JSON type correct, value invalid):
 | fs401 | invalid-primitive-extension | `_field` on a non-primitive element |
 | fs402 | empty-primitive-element     | An element of a repeating primitive has neither a value nor a `_field` item: `null` on both sides, or `null` on one and nothing on the other (§7). Arrays of different length are not an error by themselves |
 | fs403 | extension-on-system-value   | `_field` on a value of a FHIRPath system type (`_id`, `_url`): such a value has no `id` and no `extension`. Warning; rule `system-value`, **skipped by default** ([docs/system-types.md](docs/system-types.md)) |
+| fs404 | value-required | A primitive element has extensions and no value, and its definition says `mustHaveValue` (§7). Rule `primitive-extension` |
+| fs405 | value-alternative-missing | A primitive element has no value and none of the extensions its definition lists in `valueAlternatives` (§7). Rule `primitive-extension` |
 
 ### fs5xx — Terminology
 

@@ -85,7 +85,7 @@ function additionalToExtension(entry: Additional): StructureDefinitionExtension 
 
 // `4.0.1`, `4.3.0`, `5.0.0`, `6.0.0-ballot4`, `R5`. Unknown -> 4: the R4 way (extensions)
 // is valid in every version, the native `additional` only from R5 on.
-const majorVersion = (fhirVersion: string | undefined): number => {
+export const majorVersion = (fhirVersion: string | undefined): number => {
   const major = Number.parseInt(String(fhirVersion ?? '').replace(/^R/i, ''), 10);
   return Number.isNaN(major) ? 4 : major;
 };

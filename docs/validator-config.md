@@ -185,7 +185,7 @@ Every issue code belongs to exactly one type.
 | `value-limit` | fs210–fs212, fs214 | `maxLength`, `minLength` (fs214; of a decimal it is not measured and the rule is listed in `notChecked`); `minValue[x]`, `maxValue[x]` of a number, integer64, date, dateTime, instant, time, Quantity | schema, path |
 | `required` | fs301 | required element | schema, path |
 | `cardinality` | fs302, fs303 | array `min` / `max` | schema, path |
-| `primitive-extension` | fs401, fs402 | `_field` shape; an element of a repeating primitive with neither a value nor a `_field` item | schema, path |
+| `primitive-extension` | fs401, fs402, fs404, fs405 | `_field` shape; an element of a repeating primitive with neither a value nor a `_field` item; an element without a value whose definition says `mustHaveValue` (fs404) or lists `valueAlternatives` none of which is there (fs405) | schema, path |
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |

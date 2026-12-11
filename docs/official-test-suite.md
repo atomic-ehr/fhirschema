@@ -57,17 +57,17 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1052 — 71 %** |
-| Match | 939 — 63 % |
+| **Agree** | **1054 — 71 %** |
+| Match | 941 — 64 % |
 | Both clean | 788 |
-| Both with errors | 264 (the same number in 151) |
+| Both with errors | 266 (the same number in 153) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 414 |
+| Java reports an error, we none | 412 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
 | the resource against its type (`base`) | 1291 | 905 | 375 | 11 |
-| against the profile of the case (`profile`) | 189 | 147 | 39 | 3 |
+| against the profile of the case (`profile`) | 189 | 149 | 37 | 3 |
 
 **Cases the suite itself does not use are not compared.** 17 cases of the manifest
 carry `"use-test": false`; the Java suite returns before validating such a case, so the
@@ -83,7 +83,7 @@ run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 934 | 670 |
+| R4 (4.0) | 934 | 672 |
 | R5 (5.0) | 482 | 338 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
@@ -170,6 +170,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | slices told apart by the target of a reference — a discriminator through `resolve()` — are recognised when the target is a contained resource or an entry of the Bundle (DESIGN.md §10.1) | 3 more `profile` runs agree, with the same number of errors as Java: `profile-slicing-type-example-bad` (by type), `profile-slicing-bad-1` (by profile), `value-slicing-bad-1` (by value) |
 | a slice that states its value as a whole (`fixedContactPoint: { use: 'home' }`) is recognised by what that value holds at the discriminator path (DESIGN.md §10.1) | 1 more `profile` run agrees: `ad-practitioner-resource` — the item is in the slice and breaks its fixed value. Java reports the two extra children (2 errors), we the value as a whole (`fs206`, 1) |
 | the extension `minLength` on a row of a profile is kept and checked: a shorter value is `fs214` (DESIGN.md §5.11) | 1 more `profile` run agrees, with the same number of errors as Java: `patient-min-length` |
+| `mustHaveValue` and `valueAlternatives` are read (in R4 from the cross-version extensions) and checked on an element without a value: `fs404`, `fs405` (DESIGN.md §7) | 2 more `profile` runs agree, with the same number of errors as Java: `patient-value-present-bad`, `patient-value-alternative-bad` |
 
 ## What is not run
 

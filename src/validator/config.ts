@@ -365,6 +365,8 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.TOO_FEW]: 'cardinality',
   [FS.INVALID_PRIMITIVE_EXTENSION]: 'primitive-extension',
   [FS.EMPTY_PRIMITIVE_ELEMENT]: 'primitive-extension',
+  [FS.VALUE_REQUIRED]: 'primitive-extension',
+  [FS.VALUE_ALTERNATIVE_MISSING]: 'primitive-extension',
   [FS.EXTENSION_ON_SYSTEM_VALUE]: 'system-value',
   [FS.INVALID_CODE_FOR_BINDING]: 'binding',
   [FS.CODE_NOT_IN_PREFERRED]: 'binding',

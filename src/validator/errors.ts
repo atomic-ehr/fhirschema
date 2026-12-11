@@ -55,6 +55,11 @@ export const FS = {
   INVALID_PRIMITIVE_EXTENSION: 'fs401',
   EMPTY_PRIMITIVE_ELEMENT: 'fs402',
   EXTENSION_ON_SYSTEM_VALUE: 'fs403',
+  // The element has to have a value (`mustHaveValue`) and has extensions only.
+  VALUE_REQUIRED: 'fs404',
+  // The element has no value and none of the extensions that may stand for one
+  // (`valueAlternatives`).
+  VALUE_ALTERNATIVE_MISSING: 'fs405',
 
   // fs5xx — terminology bindings
   INVALID_CODE_FOR_BINDING: 'fs501',

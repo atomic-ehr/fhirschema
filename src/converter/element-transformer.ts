@@ -1,4 +1,4 @@
-import { bindingToSchema } from './binding.js';
+import { bindingToSchema, majorVersion } from './binding.js';
 import {
   defaultFhirType,
   FHIR_TYPE_EXTENSION,
@@ -22,6 +22,12 @@ export const CONTENT_REFERENCE_PROFILE_EXT =
 // The least number of characters of a primitive value: `maxLength` has a field of its own
 // in ElementDefinition, the minimum is this extension.
 export const MIN_LENGTH_EXT = 'http://hl7.org/fhir/StructureDefinition/minLength';
+// `mustHaveValue` and `valueAlternatives` are fields of an R5 ElementDefinition. A
+// definition written in an earlier version states them with the cross-version extensions.
+const R5_ELEMENT_DEFINITION =
+  'http://hl7.org/fhir/5.0/StructureDefinition/extension-ElementDefinition';
+export const MUST_HAVE_VALUE_EXT = `${R5_ELEMENT_DEFINITION}.mustHaveValue`;
+export const VALUE_ALTERNATIVES_EXT = `${R5_ELEMENT_DEFINITION}.valueAlternatives`;
 
 // Helper types for internal processing
 interface ProcessingElement extends Record<string, unknown> {
@@ -476,6 +482,18 @@ export function transformElement(
   const heldTo = getExtension(element.extension, CONTENT_REFERENCE_PROFILE_EXT);
   const elementReferenceProfile = heldTo?.valueUri ?? heldTo?.valueCanonical ?? heldTo?.valueString;
   const minLength = getExtension(element.extension, MIN_LENGTH_EXT)?.valueInteger;
+  // Read from the extensions only where they are the way to say it: from R5 on the
+  // fields are native, and the Java validator does not read the extensions there either.
+  const beforeR5 = majorVersion(structureDefinition.fhirVersion) < 5;
+  const mustHaveValue = beforeR5
+    ? getExtension(element.extension, MUST_HAVE_VALUE_EXT)?.valueBoolean
+    : undefined;
+  const valueAlternatives = beforeR5
+    ? (element.extension ?? [])
+        .filter((e) => e.url === VALUE_ALTERNATIVES_EXT)
+        .map((e) => (e as StructureDefinitionExtension).valueCanonical)
+        .filter((canonical): canonical is string => typeof canonical === 'string')
+    : [];
 
   const sidecar = options?.mode === 'all' ? collectSidecar(element) : undefined;
   // Read before preprocessElement rebuilds the type entry of a Reference.
@@ -513,6 +531,8 @@ export function transformElement(
     transformed.elementReferenceProfile = elementReferenceProfile;
   }
   if (typeof minLength === 'number') transformed.minLength = minLength;
+  if (typeof mustHaveValue === 'boolean') transformed.mustHaveValue = mustHaveValue;
+  if (valueAlternatives.length > 0) transformed.valueAlternatives = valueAlternatives;
 
   if (defaultType && transformed.defaultType === undefined) {
     transformed.defaultType = defaultType;

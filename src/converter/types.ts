@@ -339,6 +339,7 @@ export interface StructureDefinition {
   type: string;
   baseDefinition?: string;
   derivation?: string;
+  fhirVersion?: string;
   package_name?: string;
   package_version?: string;
   package_id?: string;
@@ -512,6 +513,12 @@ export type FHIRSchemaElement = {
   elementReferenceProfile?: string;
   // The least number of characters of a primitive value (the FHIR extension `minLength`).
   minLength?: number;
+  // A primitive element has to have a value: extensions alone are not enough (R5
+  // `ElementDefinition.mustHaveValue`; before R5 the cross-version extension of that name).
+  mustHaveValue?: boolean;
+  // A primitive element without a value has to carry one of these extensions (R5
+  // `ElementDefinition.valueAlternatives`; before R5 the cross-version extension).
+  valueAlternatives?: string[];
   slicing?: FhirSchemaSlicing;
   extensions?: Record<string, FHIRSchemaElement>;
   required?: string[];

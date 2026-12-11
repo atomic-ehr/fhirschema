@@ -1,6 +1,11 @@
-import { bindingToFhir } from './binding.js';
+import { bindingToFhir, majorVersion } from './binding.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
-import { CONTENT_REFERENCE_PROFILE_EXT, MIN_LENGTH_EXT } from './element-transformer.js';
+import {
+  CONTENT_REFERENCE_PROFILE_EXT,
+  MIN_LENGTH_EXT,
+  MUST_HAVE_VALUE_EXT,
+  VALUE_ALTERNATIVES_EXT,
+} from './element-transformer.js';
 import {
   FHIR_TYPE_EXTENSION,
   fhirTypeOfSystemValue,
@@ -418,6 +423,8 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
       (elementReference && elementReference.length > 0) ||
       elementReferenceProfile !== undefined ||
       minLength !== undefined ||
+      element.mustHaveValue !== undefined ||
+      element.valueAlternatives !== undefined ||
       slicing ||
       // mode `all`: a row may state nothing but its documentation
       element.definition !== undefined ||
@@ -450,6 +457,8 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   if (element.elementReference && element.elementReference.length > 0) return true;
   if (element.elementReferenceProfile !== undefined) return true;
   if (element.minLength !== undefined) return true;
+  if (element.mustHaveValue !== undefined) return true;
+  if (element.valueAlternatives !== undefined) return true;
   if (allowShortSignal && element.short && element.short !== 'Value of extension') return true;
 
   // If there are any passthrough fields beyond housekeeping/type markers, keep variant.
@@ -584,6 +593,24 @@ function buildBaseElement(
   if (typeof source.minLength === 'number' && !kept.some((e) => e.url === MIN_LENGTH_EXT)) {
     restored.push({ url: MIN_LENGTH_EXT, valueInteger: source.minLength });
   }
+  // `mustHaveValue` / `valueAlternatives`: fields of the row from R5 on, the cross-version
+  // extensions before (and when the version is not known — the way of `binding.additional`).
+  const native = majorVersion(fhirVersion) >= 5;
+  const alternatives = Array.isArray(source.valueAlternatives) ? source.valueAlternatives : [];
+  if (typeof source.mustHaveValue === 'boolean') {
+    if (native) (element as Record<string, unknown>).mustHaveValue = source.mustHaveValue;
+    else if (!kept.some((e) => e.url === MUST_HAVE_VALUE_EXT)) {
+      restored.push({ url: MUST_HAVE_VALUE_EXT, valueBoolean: source.mustHaveValue });
+    }
+  }
+  if (alternatives.length > 0) {
+    if (native) (element as Record<string, unknown>).valueAlternatives = [...alternatives];
+    else if (!kept.some((e) => e.url === VALUE_ALTERNATIVES_EXT)) {
+      for (const valueCanonical of alternatives) {
+        restored.push({ url: VALUE_ALTERNATIVES_EXT, valueCanonical });
+      }
+    }
+  }
   if (restored.length > 0) {
     (element as { extension?: StructureDefinitionExtension[] }).extension = [...restored, ...kept];
   }
@@ -636,6 +663,8 @@ function buildBaseElement(
     'elementReference',
     'elementReferenceProfile',
     'minLength',
+    'mustHaveValue',
+    'valueAlternatives',
     'slicing',
     'extensions',
     'required',
