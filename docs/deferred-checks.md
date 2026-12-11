@@ -73,8 +73,8 @@ an engine that takes a batch is called once.
   type: 'reference',
   path: ['subject', 'reference'],
   reference: 'Patient/123',
-  targetProfiles: [['http://hl7.org/fhir/StructureDefinition/Patient', '…/Group']],
-  rule: { rule: 'reference', schema: '…/Observation', path: 'subject' },
+  targetProfiles: [['http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient']],
+  rule: { rule: 'reference', schema: '…/us-core-observation-lab', path: 'subject' },
 }
 ```
 
@@ -82,7 +82,7 @@ an engine that takes a batch is called once.
 |---|---|
 | `path` | where in the resource, from its root — also for a contained resource and a Bundle entry |
 | `valueSet` | the bound value set, with the version `settings.versions` gives it |
-| `targetProfiles` | the targets the element allows, one list per schema that states one. Not checked by `resolveDeferred`: for a caller that reads the target and checks its profiles |
+| `targetProfiles` | the profiles required of the target: one list per rule that allows its type **only through profiles** (`us-core-patient`, not `Patient`), and the target needs one profile of every list. Absent — any resource of the type will do |
 | `rule` | the address of the rule, the same as on an issue |
 | `severity` | present when `settings.severity` changed the level of the rule |
 
@@ -93,9 +93,10 @@ an engine that takes a batch is called once.
 | a code against a `required`, `extensible` or `preferred` binding | deferred |
 | an `example` binding | never checked |
 | the referenced resource exists (`fs1002`) | deferred |
-| the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — the type is in the text of the reference |
+| the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — from the target itself when it is at hand, else from the text of the reference |
+| the referenced resource conforms to a **profile** required of it (`fs1007`) | at hand (contained, an entry of the same Bundle) — by the walk, which validates it against the profile; elsewhere — deferred, with `targetProfiles` |
 | a reference to a fragment (`#id`) or a URN | not deferred: nothing to look up |
-| a reference to an entry of the Bundle being validated (by `fullUrl` or `Type/id`) | not deferred: the target is here |
+| a reference to an entry of the Bundle being validated | not deferred: the target is here. An entry is found by its `fullUrl`; a relative reference takes the base of the `fullUrl` of the entry it is written in |
 | a slice told apart only by a required binding | not recognised; listed in `notChecked` (the answer would be needed during the walk) |
 
 ## The engines
@@ -106,10 +107,41 @@ interface TerminologyEvaluator {
   validateCodes?(requests: CodeRequest[]): TerminologyResult[] | Promise<…>;
 }
 interface ReferenceResolver {
-  resolve(reference, { from }): ReferenceVerdict | Promise<…>;
-  resolveMany?(references: string[]): ReferenceVerdict[] | Promise<…>;
+  resolve(reference, { from }): ReferenceAnswer | Promise<…>;
+  resolveMany?(references: string[]): ReferenceAnswer[] | Promise<…>;
 }
+type ReferenceAnswer = ReferenceVerdict | { verdict: ReferenceVerdict; profiles?: string[] };
 ```
+
+**The profile of a target.** A resolver that knows what the target claims says
+so — `{ verdict: 'resolved', profiles: [...meta.profile] }` — and the profiles
+required of the target are checked:
+
+```ts
+const referenceResolver = {
+  async resolveMany(references) {
+    const rows = await db.query('select ref, profiles from resources where ref = any($1)', [references]);
+    return references.map((ref) => {
+      const row = rows.find((r) => r.ref === ref);
+      return row ? { verdict: 'resolved', profiles: row.profiles ?? [] } : 'unresolved';
+    });
+  },
+};
+await resolveDeferred(results, { referenceResolver, resolve });
+```
+
+| The target claims | Result |
+|---|---|
+| a required profile, or one derived from it (`base`) | nothing |
+| the required url with another version, both sides stating one | `fs1007` |
+| none of the required profiles | `fs1007`, error; `expected` — the list |
+| the resolver answers with a bare verdict, or without `profiles` | not checked |
+
+`resolve` is the schema registry: it is what follows `base`. `validate` passes
+its own; `resolveDeferred` needs it among the engines, and without it compares
+the claimed profiles themselves only. This is a check of the **claim** — the
+resolver does not hand over the resource. A target that is at hand is validated
+instead (DESIGN.md §5.10).
 
 - The same question is asked **once**: a code in a value set however many
   elements hold it, a reference however many times it is written.
@@ -127,6 +159,7 @@ interface ReferenceResolver {
 | `'not-in'`, `preferred` | `fs502`, information |
 | `{ verdict: 'in', displayMismatch }` | `fs504`, error |
 | `'unresolved'` | `fs1002`, warning |
+| `'resolved'` with `profiles` that hold none of the required ones | `fs1007`, error |
 | `'in'`, `'resolved'`, `'unknown'` | none |
 
 They are added after the issues of the walk, bindings first, then references.
@@ -143,8 +176,9 @@ Applied when a check is **collected**, so they work the same in all three ways:
 ## Limits
 
 - `valid` of a result with `deferred` checks says nothing about them.
-- `resolveDeferred` does not read the target of a reference: whether it conforms
-  to a target **profile** is the caller's to check, with `targetProfiles`.
+- `resolveDeferred` does not read the target of a reference: for a target that
+  is elsewhere it compares the profiles the resolver says the target **claims**,
+  not the content of the target.
 - A slice by profile on a resource slot (`Bundle.entry`) makes a trial validation
   of each entry; the engines of the call answer the trial's own deferred checks.
   With no engines a trial passes on what the schemas alone tell.

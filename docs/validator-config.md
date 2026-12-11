@@ -192,7 +192,7 @@ Every issue code belongs to exactly one type.
 | `profile` | fs701 | profile, base, type or profile of a type not found | key (canonical, as written: `…/p\|1.0.0` keeps its version) |
 | `choice` | fs801, fs802 | `value[x]` variants | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
-| `reference` | fs1001, fs1002 | reference target type — one rule per list of targets (`refers`); resolver | schema, path |
+| `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
 | `bundle` | fs1003–fs1005, fs1201, fs1202 | Bundle integrity, `fullUrl` | — |
 | `extension` | fs1101, fs1102 | extension definition, understood modifiers | key (extension URL) |

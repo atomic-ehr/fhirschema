@@ -19,6 +19,8 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| A reference whose element allows the type of the target only through profiles (`us-core-observation-lab.subject`: `Reference(us-core-patient)`) | the type was checked, the profile never | a target in the same Bundle or contained is validated against those profiles: conforms to none → `fs1007`. The type of such a target is its own `resourceType`, not the text of the reference (`urn:uuid:…` to an Organization is `fs1001`). A target elsewhere is deferred with `targetProfiles` | make the target conform, or `skip: [{ rule: 'reference', schema, path }]` |
+| Which entry of a Bundle a reference means | an entry was found by its `fullUrl` or by the `Type/id` of its resource | by `fullUrl` only: a relative reference takes the base of the `fullUrl` of the entry it is written in (FHIR "Resolving references in Bundles"; the Java validator). A reference that used to be "in the Bundle" by `Type/id` alone is deferred to the resolver | give entries a `fullUrl` |
 | Bindings and `fs1002` | checked during the walk: the terminology engine was called once per binding, in the order of the resource; with no engine a binding was passed over in silence | collected by the walk and answered after it (docs/deferred-checks.md). Their findings come **after** the other issues; the same code in the same value set is asked **once**; with no engine the checks are listed in `result.deferred`; a reference to an entry of the same Bundle is not asked | Do not rely on the position of `fs5xx` / `fs1002` among the issues, nor on one engine call per element. Read `result.deferred` if you gave no engine |
 | A slice stated again in a derived profile (mCODE `GenomicVariant.component:genomic-hgvs` over genomics-reporting `Variant`; 33 such slices with rules in the 17 cached packages) | the later statement replaced the slice: the rules the base wrote in it — `required`, child elements, patterns, bindings, `max` — were not applied; an extension slice repeated without its url was reported missing (`fs902`) though present | the same slice, constrained further: the rules of every statement apply, each with the address of its own schema; `min` / `max` are the tightest stated; an item has to match every `match` stated. Two unrelated slices that share a name: the earlier one is in `notChecked` | data that breaks a rule of a base slice now gets its error. DESIGN.md §10.5 |
 | The default FHIRPath engine | `@atomic-ehr/fhirpath` 0.1.6 | 0.2.2. `extension` on a complex value is found (`rat-1` passes a Ratio that holds only an extension, `us-core-6` a name that holds only a data-absent-reason — both failed); the boundaries of a Quantity are computed (`ratrng-2`). One non-Boolean operand of `and` / `or` / `xor` / `implies` is true (`us-core-13` no longer fails on correct data). Several items where one is expected is an error of the engine: the invariant is reported as not evaluated (`fs602`), not as violated. On 583 published examples (US Core 6.1.0, 8.0.0-ballot, mCODE 4.0.0): 44 `fs602` warnings gone (`vs-1`, `ctm-1`, `provenance-1` are evaluated now), no new issue | nothing; an engine of your own is not affected |
@@ -149,6 +151,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- `fs1007` reference-target-profile, and the profile of a reference target: validated when the
+  target is at hand (same Bundle, contained), deferred with `targetProfiles` otherwise. A
+  `ReferenceResolver` may answer `{ verdict, profiles }` — what the target claims — and the
+  claim is compared (a derived profile counts; `resolveDeferred` takes the schema registry as
+  `engines.resolve`). Compared with the Java validator on 29 files: the verdict is the same in
+  27. DESIGN.md §5.10, docs/deferred-checks.md.
 - **Deferred checks.** A binding and the existence of a referenced resource are no
   longer checked during the walk: it collects them. `result.deferred` lists them when no
   engine is given; `options.terminology` / `options.referenceResolver` answer them after

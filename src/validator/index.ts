@@ -158,16 +158,23 @@ export type ResolveReference = (request: ResolveReferenceRequest) => unknown | P
 
 export type ReferenceVerdict = 'resolved' | 'unresolved' | 'unknown';
 
+/**
+ * What a resolver says about a reference: the bare verdict, or the verdict with the
+ * profiles the target CLAIMS (`meta.profile`). With `profiles` the target is also held
+ * to the profiles the element requires of it (`fs1007`); without, that is not checked.
+ */
+export type ReferenceAnswer = ReferenceVerdict | { verdict: ReferenceVerdict; profiles?: string[] };
+
 export interface ReferenceResolver {
   resolve(
     reference: string,
     ctx: { from: (string | number)[] },
-  ): ReferenceVerdict | Promise<ReferenceVerdict>;
+  ): ReferenceAnswer | Promise<ReferenceAnswer>;
   /**
    * Optional: every distinct reference at once — one query instead of one per
-   * reference. Verdicts in the order of the references. Used instead of `resolve`.
+   * reference. Answers in the order of the references. Used instead of `resolve`.
    */
-  resolveMany?(references: string[]): ReferenceVerdict[] | Promise<ReferenceVerdict[]>;
+  resolveMany?(references: string[]): ReferenceAnswer[] | Promise<ReferenceAnswer[]>;
 }
 
 /**
@@ -332,8 +339,15 @@ interface Ctx {
   // walk, answered after it (`settleDeferred`). Paths are relative to `resource`, like
   // those of `issues`, and are re-pathed the same way when an inner walk ends.
   deferred: Deferred[];
-  // What a reference can point to inside the root Bundle: built on first use.
-  bundleTargets: { set?: Set<string> };
+  // What a reference can point to inside the root Bundle — the entries by `fullUrl`:
+  // built on first use.
+  bundleTargets: { index?: BundleIndex };
+  // The resource that CONTAINS the one being walked, when that one is in `contained`:
+  // where its `#id` references point.
+  container?: unknown;
+  // Does this resource conform to that profile? Answered once per validation; a question
+  // that is being answered (a cycle of references) counts as yes.
+  conformance: WeakMap<object, Map<string, boolean | 'asking'>>;
   issues: ValidationIssue[];
   resource: unknown;
   rootResource: unknown;
@@ -571,6 +585,7 @@ export async function validate(
     replaced: new Map(),
     deferred: [],
     bundleTargets: {},
+    conformance: new WeakMap(),
     issues: [],
     resource: data,
     rootResource: data,
@@ -604,6 +619,7 @@ async function settleDeferred(ctx: Ctx): Promise<Deferred[]> {
   const engines: DeferredEngines = {
     terminology: ctx.opts.terminology,
     referenceResolver: ctx.opts.referenceResolver,
+    resolve: ctx.resolve,
   };
   if (ctx.deferred.length === 0) return ctx.deferred;
   if (!engines.terminology && !engines.referenceResolver) return ctx.deferred;
@@ -724,6 +740,7 @@ async function tryInnerResource(
     deferred: [],
     resource: obj,
     currentResourceType: obj.resourceType,
+    container: path[0] === 'contained' ? (ctx.container ?? ctx.resource) : undefined,
   };
   const innerOverlays = collectSchemaSet(innerCtx, [], obj);
   await walkObject(innerCtx, [...schemaSet, ...innerOverlays], obj, [], true);
@@ -2492,6 +2509,15 @@ async function conformsTo(
   profile: FHIRSchema,
 ): Promise<boolean> {
   if (profile.type !== resource.resourceType) return false;
+  let asked = ctx.conformance.get(resource);
+  if (!asked) {
+    asked = new Map();
+    ctx.conformance.set(resource, asked);
+  }
+  const known = asked.get(profile.url);
+  // Being answered further up: two resources that require each other's profile.
+  if (known !== undefined) return known === 'asking' ? true : known;
+  asked.set(profile.url, 'asking');
   const trial: Ctx = {
     ...ctx,
     issues: [],
@@ -2509,7 +2535,9 @@ async function conformsTo(
   // With the engines of this call, what the trial deferred is part of the verdict; a
   // check no engine can answer is not, here as anywhere.
   await settleDeferred(trial);
-  return trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
+  const conforms = trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
+  asked.set(profile.url, conforms);
+  return conforms;
 }
 
 /**
@@ -3102,14 +3130,19 @@ function isFHIRPathTruthy(result: unknown[]): boolean {
 // ─── references ──────────────────────────────────────────────────────────
 
 /**
- * Syntactic check of `Reference.reference` against the `refers` of the element
- * that holds it: `fs1001` when the resource type parsed from the string is not
- * allowed by a list of targets, `fs1006` when that cannot be told because the
- * schema of a target is not found. Skips fragment (`#x`) and URN references —
- * their target type is opaque without resolution.
+ * `Reference.reference` against the `refers` of the element that holds it.
  *
- * Whether the target EXISTS (`fs1002`) only a store of resources can tell: that check is
- * deferred (DESIGN §12) — collected here, answered after the walk.
+ * The TYPE of the target against every list of targets: `fs1001` when no target of a
+ * list allows it, `fs1006` when that cannot be told because the schema of a target is
+ * not found. The type is the one of the target itself when the target is at hand — a
+ * contained resource, an entry of the Bundle being validated — and otherwise the one
+ * written in the reference (`Patient/1`).
+ *
+ * The PROFILE of the target, when a list allows the type only through profiles
+ * (`us-core-patient`, not `Patient`): a target at hand is validated against them —
+ * `fs1007` when it conforms to none. A target that is somewhere else is deferred
+ * (DESIGN §12) with the profiles required of it, as is the question whether it EXISTS
+ * (`fs1002`): only a store of resources can tell.
  */
 async function checkReferenceTarget(
   ctx: Ctx,
@@ -3130,73 +3163,124 @@ async function checkReferenceTarget(
   if (active.length > 1) ruleNodes.set(rule, active);
   if (active.length === 0 && ruleOff(ctx, rule)) return;
 
-  // fs1001 — the type of the referenced resource against every list of targets. A list
-  // is a rule of its own: a profile narrows the list of its base, and the reference
-  // must pass both. The lists are not united.
-  const targetType = parseReferenceType(ref);
+  const refPath = [...path, 'reference'];
+  const target = targetAtHand(ctx, ref);
+  const targetType = target ? (target.resourceType as string) : parseReferenceType(ref);
+  // A list is a rule of its own: a profile narrows the list of its base, and the
+  // reference must pass both. The lists are not united.
+  const required: string[][] = [];
   if (targetType) {
-    for (const o of active) checkTargetList(ctx, o, targetType, [...path, 'reference']);
+    for (const o of active) {
+      const through = checkTargetList(ctx, o, targetType, refPath);
+      if (!through) continue;
+      if (target) await checkTargetProfiles(ctx, o, target, through, ref, refPath);
+      // With a target whose schema is not found the list cannot be judged from outside.
+      else if (through.unresolved.length === 0) required.push(through.canonicals);
+    }
   }
 
-  // fs1002 — does the target exist? Deferred: only a store of resources can tell. Not
+  // Deferred: does the target exist, and does it have the profiles required of it? Not
   // asked for a fragment or a URN, nor for an entry of the same Bundle — that one is here.
   if (ref.startsWith('#') || ref.startsWith('urn:') || inRootBundle(ctx, ref)) return;
-  const item: DeferredReference = {
-    type: 'reference',
-    path: [...path, 'reference'],
-    reference: ref,
-    rule,
-  };
-  if (active.length > 0) {
-    item.targetProfiles = active.map((o) => (o.el.refers ?? []).map((target) => target.profile));
-  }
+  const item: DeferredReference = { type: 'reference', path: refPath, reference: ref, rule };
+  if (required.length > 0) item.targetProfiles = required;
   const level = levelFor(ctx.config, rule);
   if (level) item.severity = level;
   ctx.deferred.push(item);
 }
 
-const TYPE_AND_ID = /(?:^|\/)([A-Z][A-Za-z]+\/[A-Za-z0-9\-.]+)(?:\/_history\/.+)?$/;
+// What the Bundle being validated carries. An entry is found by its `fullUrl`, and only
+// by it (FHIR, "Resolving references in Bundles"; what the Java validator does):
+//  - an absolute reference is the `fullUrl` of the entry it means;
+//  - a relative one (`Patient/1`) is made absolute with the base of the `fullUrl` of the
+//    entry it is written in (`http://e.org/fhir/Observation/7` -> `http://e.org/fhir/`).
+//    Written in an entry whose `fullUrl` is not such a URL (`urn:uuid:…`, none), it means
+//    nothing inside the Bundle.
+// Of two entries with one `fullUrl` the first is the one found.
+type BundleIndex = {
+  byFullUrl: Map<string, Record<string, unknown> | null>;
+  fullUrlOf: WeakMap<object, string>;
+};
 
-// Is the reference to a resource carried by the Bundle being validated? An entry is found
-// by its `fullUrl` or by the `Type/id` of its resource.
+function bundleIndex(ctx: Ctx): BundleIndex {
+  let index = ctx.bundleTargets.index;
+  if (index) return index;
+  index = { byFullUrl: new Map(), fullUrlOf: new WeakMap() };
+  ctx.bundleTargets.index = index;
+  const root = ctx.rootResource as { resourceType?: unknown; entry?: unknown } | null;
+  if (!root || typeof root !== 'object' || root.resourceType !== 'Bundle') return index;
+  for (const entry of Array.isArray(root.entry) ? root.entry : []) {
+    if (entry === null || typeof entry !== 'object' || typeof entry.fullUrl !== 'string') continue;
+    const inner = entry.resource;
+    const resource =
+      inner && typeof inner === 'object' && typeof inner.resourceType === 'string'
+        ? (inner as Record<string, unknown>)
+        : null;
+    if (!index.byFullUrl.has(entry.fullUrl)) index.byFullUrl.set(entry.fullUrl, resource);
+    if (resource) index.fullUrlOf.set(resource, entry.fullUrl);
+  }
+  return index;
+}
+
+// `http://e.org/fhir/Observation/7` -> `http://e.org/fhir/`
+const REST_BASE = /^(.+\/)[A-Za-z]+\/[^/]+$/;
+
+function bundleEntry(ctx: Ctx, ref: string): Record<string, unknown> | null | undefined {
+  const index = bundleIndex(ctx);
+  if (index.byFullUrl.size === 0) return undefined;
+  if (ABSOLUTE_URI.test(ref)) return index.byFullUrl.get(ref);
+  // The entry the reference is written in: the resource, or the one that contains it.
+  const holder = ctx.container ?? ctx.resource;
+  const fullUrl = holder && typeof holder === 'object' ? index.fullUrlOf.get(holder) : undefined;
+  const base = fullUrl === undefined ? undefined : REST_BASE.exec(fullUrl)?.[1];
+  return base === undefined ? undefined : index.byFullUrl.get(base + ref);
+}
+
+// Is the reference to a resource carried by the Bundle being validated?
 function inRootBundle(ctx: Ctx, ref: string): boolean {
-  let targets = ctx.bundleTargets.set;
-  if (!targets) {
-    targets = new Set();
-    ctx.bundleTargets.set = targets;
-    const root = ctx.rootResource as { resourceType?: unknown; entry?: unknown } | null;
-    if (root && typeof root === 'object' && root.resourceType === 'Bundle') {
-      for (const entry of Array.isArray(root.entry) ? root.entry : []) {
-        if (entry === null || typeof entry !== 'object') continue;
-        if (typeof entry.fullUrl === 'string') targets.add(entry.fullUrl);
-        const resource = entry.resource;
-        if (
-          resource &&
-          typeof resource.resourceType === 'string' &&
-          typeof resource.id === 'string'
-        ) {
-          targets.add(`${resource.resourceType}/${resource.id}`);
-        }
-      }
+  return bundleEntry(ctx, ref) !== undefined;
+}
+
+// The referenced resource, when it is part of what is being validated: a contained
+// resource (`#id`) or an entry of the root Bundle.
+function targetAtHand(ctx: Ctx, ref: string): Record<string, unknown> | undefined {
+  if (!ref.startsWith('#')) return bundleEntry(ctx, ref) ?? undefined;
+  const id = ref.slice(1);
+  const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
+  if (id === '' || holder === null || typeof holder !== 'object') return undefined;
+  for (const contained of Array.isArray(holder.contained) ? holder.contained : []) {
+    if (
+      contained !== null &&
+      typeof contained === 'object' &&
+      contained.id === id &&
+      typeof contained.resourceType === 'string'
+    ) {
+      return contained as Record<string, unknown>;
     }
   }
-  if (targets.size === 0) return false;
-  if (targets.has(ref)) return true;
-  const typeAndId = TYPE_AND_ID.exec(ref)?.[1];
-  return typeAndId !== undefined && targets.has(typeAndId);
+  return undefined;
 }
+
+// The type is allowed by this list only through profiles: the target has to conform to
+// one of them. `unresolved` — targets of the list whose schema is not found.
+// `canonicals` — the same profiles as the list writes them (`…/us-core-patient|7.0.0`).
+type ThroughProfiles = { profiles: FHIRSchema[]; canonicals: string[]; unresolved: string[] };
 
 // One list of targets (`refers` of one schema node) against the type of the referenced
 // resource. A target is the canonical of a resource definition or of a profile: the
 // type it allows is the `type` of its schema (`…/us-core-patient` -> `Patient`).
+// Answers with the profiles when it is only they that allow the type; reports when
+// nothing does.
 function checkTargetList(
   ctx: Ctx,
   o: SchemaNode,
   targetType: string,
   path: (string | number)[],
-): void {
+): ThroughProfiles | undefined {
   const allowed = new Set<string>();
   const unresolved: string[] = [];
+  const profiles: FHIRSchema[] = [];
+  const canonicals: string[] = [];
   for (const target of o.el.refers ?? []) {
     // Schemas of CONVERTER_VERSION 16 and older hold plain strings here.
     if (typeof target?.profile !== 'string') {
@@ -3204,34 +3288,30 @@ function checkTargetList(
         'fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema',
       );
     }
-    const type = targetSchema(ctx, target.profile, o.owner)?.type;
-    if (!type) {
+    const schema = targetSchema(ctx, target.profile, o.owner);
+    const type = schema?.type;
+    if (!schema || !type) {
       unresolved.push(target.profile);
       continue;
     }
     // `Resource` and `DomainResource` mean "any resource" (Java behavior, DESIGN §15).
-    if (type === 'Resource' || type === 'DomainResource' || type === targetType) return;
-    allowed.add(type);
+    if (type === 'Resource' || type === 'DomainResource') return undefined;
+    if (type !== targetType) {
+      allowed.add(type);
+      continue;
+    }
+    // The definition of the type itself: any resource of the type will do.
+    if (schema.derivation !== 'constraint') return undefined;
+    profiles.push(schema);
+    canonicals.push(target.profile);
   }
+  if (profiles.length > 0) return { profiles, canonicals, unresolved };
 
   // The type is none of the known ones. With a target whose schema is not found the
   // list cannot be judged: that is said (fs1006), not guessed.
   if (unresolved.length > 0) {
-    // Once per target and validation. A skipped rule reports nothing, so it must not
-    // use up the one report either.
-    const rule = addressOf('reference-target', o);
-    if (ruleOff(ctx, rule)) return;
-    const unreported = unresolved.filter((target) => !ctx.targetsNotResolved.has(target));
-    if (unreported.length === 0) return;
-    for (const target of unreported) ctx.targetsNotResolved.add(target);
-    addIssue(ctx, {
-      code: FS.REFERENCE_TARGET_NOT_RESOLVED,
-      path,
-      rule,
-      expected: unreported,
-      got: targetType,
-    });
-    return;
+    reportTargetsNotResolved(ctx, o, unresolved, targetType, path);
+    return undefined;
   }
   addIssue(ctx, {
     code: FS.INVALID_REFERENCE_TYPE,
@@ -3239,6 +3319,57 @@ function checkTargetList(
     rule: addressOf('reference', o),
     expected: [...allowed],
     got: targetType,
+  });
+  return undefined;
+}
+
+// Once per target and validation. A skipped rule reports nothing, so it must not use up
+// the one report either.
+function reportTargetsNotResolved(
+  ctx: Ctx,
+  o: SchemaNode,
+  unresolved: string[],
+  targetType: string,
+  path: (string | number)[],
+): void {
+  const rule = addressOf('reference-target', o);
+  if (ruleOff(ctx, rule)) return;
+  const unreported = unresolved.filter((target) => !ctx.targetsNotResolved.has(target));
+  if (unreported.length === 0) return;
+  for (const target of unreported) ctx.targetsNotResolved.add(target);
+  addIssue(ctx, {
+    code: FS.REFERENCE_TARGET_NOT_RESOLVED,
+    path,
+    rule,
+    expected: unreported,
+    got: targetType,
+  });
+}
+
+// The target is here, so it is validated: it has to conform to one of the profiles the
+// list allows its type through. What it claims in `meta.profile` is not asked.
+async function checkTargetProfiles(
+  ctx: Ctx,
+  o: SchemaNode,
+  target: Record<string, unknown>,
+  through: ThroughProfiles,
+  ref: string,
+  path: (string | number)[],
+): Promise<void> {
+  for (const profile of through.profiles) {
+    if (await conformsTo(ctx, target, profile)) return;
+  }
+  // It may conform to the one whose schema is not found.
+  if (through.unresolved.length > 0) {
+    reportTargetsNotResolved(ctx, o, through.unresolved, target.resourceType as string, path);
+    return;
+  }
+  addIssue(ctx, {
+    code: FS.REFERENCE_TARGET_PROFILE,
+    path,
+    rule: addressOf('reference', o),
+    expected: through.canonicals,
+    got: ref,
   });
 }
 

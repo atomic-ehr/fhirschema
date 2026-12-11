@@ -7,10 +7,11 @@
 
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
+import type { FHIRSchema } from '../converter/types.js';
 import type {
   IssueSeverity,
+  ReferenceAnswer,
   ReferenceResolver,
-  ReferenceVerdict,
   TerminologyEvaluator,
   TerminologyResult,
   ValidationIssue,
@@ -35,16 +36,16 @@ export interface DeferredBinding {
   severity?: IssueSeverity;
 }
 
-/** A reference to another resource: does the target exist? */
+/** A reference to another resource: does the target exist, and with the right profile? */
 export interface DeferredReference {
   type: 'reference';
   /** The path of the `reference` string. */
   path: (string | number)[];
   reference: string;
   /**
-   * The targets the element allows (`refers`), one list per schema that states one: a
-   * profile narrows the list of its base, and the target has to fit every list. Not
-   * checked by `settle` — for a caller that reads the target and checks its profiles.
+   * The profiles required of the target: one list per rule that allows its type only
+   * through profiles (`us-core-patient`, not `Patient`), and the target has to have one
+   * profile of EVERY list. Absent — any resource of the type will do.
    */
   targetProfiles?: string[][];
   rule: RuleAddress;
@@ -56,6 +57,11 @@ export type Deferred = DeferredBinding | DeferredReference;
 export interface DeferredEngines {
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
+  /**
+   * The schema registry, to follow `base`: a target that claims a profile DERIVED from a
+   * required one has it. Without it only the claimed profiles themselves are compared.
+   */
+  resolve?: (ref: string) => FHIRSchema | undefined;
 }
 
 /** One question to a terminology engine. */
@@ -97,7 +103,10 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
   if (engines.referenceResolver && references.length > 0) {
     const answers = await askReferences(engines.referenceResolver, references);
     for (const item of references) {
-      found.push({ item, issues: referenceIssues(item, answers.get(item.reference)) });
+      found.push({
+        item,
+        issues: referenceIssues(item, answers.get(item.reference), engines.resolve),
+      });
     }
   }
   return { found, left };
@@ -147,11 +156,11 @@ async function askTerminology(
 async function askReferences(
   resolver: ReferenceResolver,
   items: DeferredReference[],
-): Promise<Map<string, ReferenceVerdict>> {
+): Promise<Map<string, ReferenceAnswer>> {
   const first = new Map<string, DeferredReference>();
   for (const item of items) if (!first.has(item.reference)) first.set(item.reference, item);
   const references = [...first.keys()];
-  let verdicts: ReferenceVerdict[];
+  let verdicts: ReferenceAnswer[];
   if (resolver.resolveMany) {
     verdicts = await resolver.resolveMany(references);
     if (!Array.isArray(verdicts) || verdicts.length !== references.length) {
@@ -167,7 +176,7 @@ async function askReferences(
       verdicts.push(await resolver.resolve(item.reference, { from: item.path }));
     }
   }
-  return new Map(references.map((reference, i) => [reference, verdicts[i] as ReferenceVerdict]));
+  return new Map(references.map((reference, i) => [reference, verdicts[i] as ReferenceAnswer]));
 }
 
 // What a finding is by default, by the strength of the binding.
@@ -213,16 +222,53 @@ function bindingIssues(
 
 function referenceIssues(
   item: DeferredReference,
-  verdict: ReferenceVerdict | undefined,
+  answer: ReferenceAnswer | undefined,
+  resolve: DeferredEngines['resolve'],
 ): ValidationIssue[] {
-  if (verdict !== 'unresolved') return [];
-  return [
-    {
-      code: FS.UNRESOLVED_REFERENCE,
-      severity: item.severity ?? 'warning',
-      path: item.path,
-      rule: item.rule,
-      got: item.reference,
-    },
-  ];
+  if (answer === undefined) return [];
+  const { verdict, profiles } = typeof answer === 'string' ? { verdict: answer } : answer;
+  const base = { path: item.path, rule: item.rule, got: item.reference };
+  if (verdict === 'unresolved') {
+    return [{ ...base, code: FS.UNRESOLVED_REFERENCE, severity: item.severity ?? 'warning' }];
+  }
+  // The profiles the target claims, against the profiles required of it. A resolver that
+  // does not say what the target claims leaves this unchecked.
+  if (verdict !== 'resolved' || !Array.isArray(profiles)) return [];
+  const issues: ValidationIssue[] = [];
+  for (const required of item.targetProfiles ?? []) {
+    const has = required.some((target) => profiles.some((p) => derivesFrom(p, target, resolve)));
+    if (has) continue;
+    issues.push({
+      ...base,
+      code: FS.REFERENCE_TARGET_PROFILE,
+      severity: item.severity ?? 'error',
+      expected: required,
+    });
+  }
+  return issues;
+}
+
+const MAX_BASE_STEPS = 32;
+
+// Is `profile` the required one, or derived from it? `url|version` on both sides means
+// that version; a side without a version means any.
+function derivesFrom(
+  profile: string,
+  required: string,
+  resolve: DeferredEngines['resolve'],
+): boolean {
+  let current: string | undefined = profile;
+  for (let step = 0; current !== undefined && step < MAX_BASE_STEPS; step++) {
+    if (sameCanonical(current, required)) return true;
+    const schema: FHIRSchema | undefined = resolve?.(current);
+    if (schema?.url && current !== profile && sameCanonical(schema.url, required)) return true;
+    current = schema?.base;
+  }
+  return false;
+}
+
+function sameCanonical(a: string, b: string): boolean {
+  const [urlA, versionA] = a.split('|');
+  const [urlB, versionB] = b.split('|');
+  return urlA === urlB && (!versionA || !versionB || versionA === versionB);
 }

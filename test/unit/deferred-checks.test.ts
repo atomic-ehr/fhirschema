@@ -139,7 +139,8 @@ describe('with no engines: the walk collects, the result lists', () => {
         type: 'reference',
         path: ['owner', 'reference'],
         reference: 'Thing/1',
-        targetProfiles: [[THING, `${U}Other`]],
+        // No `targetProfiles`: the element allows the type `Thing` itself, so any Thing
+        // will do (test/unit/reference-target-profiles.test.ts has the other case).
         rule: { rule: 'reference', schema: THING, path: 'owner' },
       },
     ]);
@@ -363,12 +364,13 @@ describe('references: what is not deferred', () => {
     expect(what(r.deferred)).toEqual(['ref helpers.2.reference Thing/2']);
   });
 
-  it('an entry of the Bundle being validated — found by fullUrl or by Type/id', async () => {
+  it('an entry of the Bundle being validated — found by its fullUrl', async () => {
     const bundle = {
       resourceType: 'Bundle',
       entry: [
         { fullUrl: 'http://example.org/fhir/Thing/1', resource: thing({ id: '1' }) },
         {
+          fullUrl: 'http://example.org/fhir/Thing/2',
           resource: thing({
             id: '2',
             helpers: [

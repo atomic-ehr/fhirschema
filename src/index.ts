@@ -63,6 +63,7 @@ export type {
   NotChecked,
   Replaced,
   ReferenceResolver,
+  ReferenceAnswer,
   ReferenceVerdict,
   ResolveReference,
   ResolveReferenceRequest,

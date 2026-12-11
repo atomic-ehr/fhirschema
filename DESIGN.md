@@ -678,8 +678,10 @@ docs/canonical-versions.md.
   question once (§12); absent — the bindings are returned in
   `result.deferred`.
 - `referenceResolver?: ReferenceResolver` — pluggable Reference target
-  existence check. Returns `'resolved' | 'unresolved' | 'unknown'`.
-  fs1002 (warning) on `unresolved`. Fragment (`#x`) and `urn:` refs and
+  existence check. Returns `'resolved' | 'unresolved' | 'unknown'`, or
+  `{ verdict, profiles }` with the profiles the target claims.
+  fs1002 (warning) on `unresolved`; fs1007 when the profiles required of the
+  target (§5.10) are not among the claimed ones. Fragment (`#x`) and `urn:` refs and
   references to an entry of the same Bundle are not passed to the resolver.
   Asked after the walk (§12); absent — the references are returned in
   `result.deferred`.
@@ -1031,12 +1033,49 @@ switched off — `skip: [{ rule: 'reference-target' }]`, then the list is not
 judged and is counted in `notChecked` — or lowered with `severity`. In an
 OperationOutcome its issue type is `not-found`, like `fs701`.
 
-Not checked: a fragment (`#id`) and a `urn:` — the type is not in the text;
-`Reference.type` and `Reference.identifier`; whether the referenced resource
-exists (the resolver, `fs1002`) or conforms to the profile of the target; the
-targets of a `canonical` and of a `CodeableReference`; an abstract target other
-than `Resource` / `DomainResource` (in the base definitions of R4 to R6 there is
-one: `CanonicalResource`, the target of a `canonical` in R6 `Task.focus`).
+**The type is that of the target when the target is at hand**, and of the text
+of the reference (`Patient/1`) otherwise. At hand means part of what is being
+validated:
+
+| Reference | The target |
+|---|---|
+| `#id` | the contained resource with that id, in the resource that holds the `contained` list (a contained resource refers to its siblings the same way) |
+| absolute (`http://e.org/fhir/Patient/1`, `urn:uuid:…`) | the entry of the root Bundle with that `fullUrl` |
+| relative (`Patient/1`) | made absolute with the base of the `fullUrl` of the entry it is written in (`http://e.org/fhir/Observation/7` → `http://e.org/fhir/`), then as above. Written in an entry whose `fullUrl` is a URN or absent, it means nothing inside the Bundle |
+
+So a `urn:uuid:` reference to an entry that holds an Organization is a type
+error, though no type is in its text. An entry is found by its `fullUrl` only,
+never by the `Type/id` of its resource — FHIR, "Resolving references in
+Bundles", and what the Java validator does.
+
+**A type allowed only through profiles.** `us-core-observation-lab` says
+`subject` is a `Reference(us-core-patient)`: a Patient is allowed, but not any
+Patient. The list then requires the target to conform to one of its profiles of
+that type. (A list that also names the type itself — `…/Patient` — requires
+nothing more.)
+
+| The target | Check |
+|---|---|
+| at hand | validated against each profile of the list on the side (`conformsTo`, §10.1); conforms to none → `fs1007`, rule `reference`, `expected` — the profiles as the list writes them. What the target claims in `meta.profile` is not asked: one that conforms and claims nothing passes, one that claims and does not conform fails — and has its own errors too |
+| at hand, and a target of the list has no schema | `fs1006` instead: it may conform to that one |
+| elsewhere | deferred (§12) with `targetProfiles`; a resolver that says which profiles the target claims gets it answered — none of them is a required profile or derived from one → `fs1007` |
+
+One trial per target and profile in a validation, however many references
+point to it; two resources that require each other's profile do not loop (the
+one being asked counts as conforming).
+
+Compared with the Java validator by running both on 29 files (R4 + US Core
+5.0.1; Bundle and contained, by `Type/id`, `fullUrl` and `urn:uuid`, conforming
+or not, claiming or not, other bases, versions, missing `fullUrl`): the verdict
+is the same in 27. The two that differ are Bundles with an entry that has no
+`fullUrl` — Java reports the missing `fullUrl` itself, we do not.
+
+Not checked: `Reference.type` and `Reference.identifier`; the targets of a
+`canonical` and of a `CodeableReference`; an abstract target other than
+`Resource` / `DomainResource` (in the base definitions of R4 to R6 there is
+one: `CanonicalResource`, the target of a `canonical` in R6 `Task.focus`); a
+reference with a version (`Patient/1/_history/2`) is never an entry of the
+Bundle.
 
 ### 5.11 Value limits: `minValue[x]` / `maxValue[x]`
 
@@ -1691,8 +1730,16 @@ Rules of the answering:
   is not deferred (and is counted in `notChecked`); the level travels with the
   check; the value set carries the version of the manifest.
 - **The walk keeps what it can tell itself**: the type of a referenced resource
-  against the allowed targets (`fs1001`, `fs1006`). A fragment, a URN and an
-  entry of the Bundle being validated are not deferred.
+  against the allowed targets (`fs1001`, `fs1006`), and — for a target that is
+  at hand, contained or an entry of the same Bundle — whether it conforms to
+  the profiles required of it (`fs1007`, §5.10). A fragment, a URN and an entry
+  of the Bundle being validated are not deferred.
+- **A target that is elsewhere** is deferred with `targetProfiles`: one list per
+  rule that allows its type only through profiles. A resolver that answers
+  `{ verdict: 'resolved', profiles }` has them compared — a claimed profile is a
+  required one or derived from it (`base`, followed with `engines.resolve`), a
+  version counts when both sides state one — and `fs1007` is the finding. A
+  bare verdict leaves the profile unchecked.
 - A contained resource and a Bundle entry defer with paths from the root.
 - A trial validation (a slice by profile on a resource slot, §10.1) answers its
   own deferred checks with the engines of the call.
@@ -1875,6 +1922,7 @@ Notes:
 | fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URI: a scheme in lower case, `:`, and something after it with no whitespace (`http://…`, `urn:uuid:…`, `uin:uuid:…`) — as the reference validator reads it. An empty `fullUrl` is `fs120` only |
 | fs1004 | bundle-ref-ambiguous   | warning  | Relative reference matches multiple Bundle entries by type+id     |
 | fs1005 | bundle-ref-fullurl-mismatch | —   | An entry matches the reference by type+id but its `fullUrl` does not. **Declared, not emitted yet** |
+| fs1007 | reference-target-profile | error | The referenced resource is of an allowed type, but the list of targets allows that type only through profiles and it conforms to none of them (a target at hand), or claims none of them (a target the resolver described) (§5.10) |
 | fs1006 | reference-target-not-resolved | error | The type of the reference matches no target whose schema is known, and the schema of a target is not found: the list cannot be judged. Once per target and validation. Rule `reference-target` (§5.10) |
 
 ### fs12xx — Bundle integrity
@@ -2238,6 +2286,7 @@ expected outcome:
 | Issue severity (`'error' \| 'warning' \| 'information'`) | done | constraints carry their declared severity; runner asserts only errors by default |
 | Terminology bindings (fs501/502/503) — pluggable, deferred (§12) | done | hand-crafted (7); test/unit/deferred-checks.test.ts |
 | Reference resolution (fs1002) — pluggable, deferred (§12) | done | hand-crafted (4); fragment / urn / same-Bundle entry not asked |
+| Reference target profile (fs1007): a target in the same Bundle or contained is validated against the profiles required of it; one elsewhere is deferred with them | done | `test/unit/reference-target-profiles.test.ts` (49); compared with the Java validator on 29 files, verdict the same in 27 |
 | Extension URL dereferencing (deep validation) | done | aidbox us-core-race invalid sub-extension now passes |
 | Reslicing (slicing inside slice.schema) | done | recursive walk handles it; hand-crafted (2) |
 | openAtEnd slicing (fs904) | done | hand-crafted (5) |

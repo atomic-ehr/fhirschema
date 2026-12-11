@@ -342,6 +342,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.UNMATCHED_NOT_AT_END]: 'slicing',
   [FS.INVALID_REFERENCE_TYPE]: 'reference',
   [FS.UNRESOLVED_REFERENCE]: 'reference',
+  [FS.REFERENCE_TARGET_PROFILE]: 'reference',
   [FS.REFERENCE_TARGET_NOT_RESOLVED]: 'reference-target',
   [FS.FULLURL_NOT_ABSOLUTE]: 'bundle',
   [FS.BUNDLE_REFERENCE_AMBIGUOUS]: 'bundle',
