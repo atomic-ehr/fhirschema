@@ -1131,7 +1131,12 @@ async function walk(
     }
     // With the `format` rule skipped only the JSON type is checked.
     const formatOff = ruleOff(ctx, addressOf('format', self));
-    const format = type === 'string' && isResourceId(resolvedSchemas) ? 'id' : type;
+    const format =
+      type === 'string' && isResourceId(resolvedSchemas)
+        ? 'id'
+        : type === 'id' && isElementDefinitionId(resolvedSchemas)
+          ? 'string'
+          : type;
     const check = formatOff ? checkPrimitiveJsonType(type, value) : checkPrimitive(format, value);
     if (!check.ok && check.code) {
       addIssue(ctx, {
@@ -1799,6 +1804,28 @@ const RESOURCE = 'http://hl7.org/fhir/StructureDefinition/Resource';
 // state `id`, and so does the schema (docs/system-types.md).
 function isResourceId(schemaSet: SchemaNode[]): boolean {
   return schemaSet.some((o) => o.declared === RESOURCE && o.at === 'id');
+}
+
+const ELEMENT_DEFINITION = 'http://hl7.org/fhir/StructureDefinition/ElementDefinition';
+
+// `ElementDefinition.id` is the path of the element with its slice names
+// (`Extension.value[x]`, `Patient.name:official.given`) — never an id by format. R4B
+// alone states `Element.id` as an id, and its own definitions break that. The Java
+// validator skips the format here too ("an old issue with ElementDefinition.id").
+function isElementDefinitionId(schemaSet: SchemaNode[]): boolean {
+  for (const o of schemaSet) {
+    if (o.at !== 'id') continue;
+    for (const origin of o.origins) {
+      // From the schema that writes `id` (Element) down the `base` steps to the type
+      // the value is of.
+      let node = origin.step.step === 'element' ? origin.parent : undefined;
+      for (let depth = 0; node && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
+        if (node.declared === ELEMENT_DEFINITION && node.at === '') return true;
+        node = node.origins.find((up) => up.step.step === 'base')?.parent;
+      }
+    }
+  }
+  return false;
 }
 
 function pickType(schemaSet: SchemaNode[]): string | undefined {

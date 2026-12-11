@@ -1926,3 +1926,37 @@ Measured: `translate()` of the 1732 StructureDefinitions of the 20 fixture packa
 these 5 schemas change, nothing else; of the 3176 of the 17 cached IG packages — none
 (SDC 3.0.0 writes a row for each sibling).
 
+## 24. Change: the STU3 shape of an element is read (`CONVERTER_VERSION = 20`)
+
+STU3 writes three things of an ElementDefinition differently from R4 and later. The
+converter read them as if they were R4, without an error and with a wrong schema:
+
+| In a STU3 definition | Was translated to | Now |
+| --- | --- | --- |
+| `type.profile` is one uri, not a list | the url of an extension slice was its first CHARACTER: `"h"` — the slice never found its extension | the url |
+| `binding.valueSetReference { reference }`, `binding.valueSetUri` | kept under those names; the schema had no `binding.valueSet`, so no binding was ever checked | `binding.valueSet` |
+| `Reference` once per target: several `type` entries of one code | `choices` with the variant repeated (`productReference` twice) | one variant, the targets in order |
+
+`src/converter/legacy-shapes.ts` brings a differential to the current shape before the
+rest of the converter reads it; a definition already in the current shape goes through
+as the same object. A `valueSetReference` that says more than `reference` (a display) is
+kept next to `valueSet`.
+
+Measured: `translate()` of the 3176 StructureDefinitions of the 17 cached IG packages —
+no schema changes; of the 2977 of the 22 fixture packages — 225 of the 581 schemas of
+the STU3 core (`hl7.fhir.r3.core` 3.0.2) and 37 of `basisprofil.de` 0.2.40, a STU3
+package; nothing else. In the STU3 core after it: 914 of 938 bindings name a value set
+(none did), no choice repeats a variant (33 did), no extension slice has the url `"h"`
+(29 had).
+
+### Not done
+
+- **The reverse conversion writes the R4 shape.** `toStructureDefinition` of a schema
+  made from a STU3 definition gives `type.profile` as a list and `binding.valueSet`.
+- **The core definitions of STU3 state no `version`**, and the schema is given none:
+  the Java validator knows them without a version too (`…/Patient|3.0.2` in
+  `meta.profile` is "no definition found" there). An entry of `settings.replace`
+  addresses such a schema as `url|` (docs/validator-config.md).
+- STU3 is measured on the official suite only (docs/official-test-suite.md: 37 of 55
+  runs agree), not on the examples of the specification.
+

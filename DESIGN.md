@@ -894,7 +894,8 @@ Decisions:
   in R4 on a reference with no `reference`, `per-1` on a period with no `end`),
   and an empty result is a violation. An entry names the invariant by address:
   the schema it is written in — `url|version`, because one url has different
-  texts in R4 and R5 — and its key; not by a pattern over expressions. A schema
+  texts in R4 and R5 (`url|`, an empty version, for a schema that states none:
+  the core definitions of STU3) — and its key; not by a pattern over expressions. A schema
   that is not loaded leaves the entry without effect; a loaded one is checked.
   `DEFAULT_CONFIG.replace` holds `ref-1`, `bdl-8`, `per-1` and US Core `pd-1`;
   `result.replaced` lists what was evaluated with a replaced expression. The
@@ -2102,6 +2103,14 @@ priority order:
   `id` — so `Element.id` and every other string are untouched. Cases:
   `patient-id-bad-1/3 / R4`, `resource-invalid-id-3`,
   `contained-resource-bad-id`.
+
+- **`ElementDefinition.id` is not held to the format of an id.** R4B alone
+  states `Element.id` with the fhir-type `id`, and its own definitions break
+  that: the id of an element is its path (`Extension.value[x]`,
+  `Patient.name:official`). The id of an ElementDefinition is checked as a
+  string — the Java validator skips the format there too ("an old issue with
+  ElementDefinition.id") — and every other `Element.id` of R4B as an id
+  (`Patient.name.id = 'a b'` is `fs110`, as in Java).
 
 - **Extension-only primitive with required binding.** A primitive field
   with `binding.strength: required` cannot be satisfied by `_field`

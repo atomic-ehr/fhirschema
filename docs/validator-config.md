@@ -240,6 +240,10 @@ package US Core depends on (5.1.0) and with the latest one.
 
 | Invariant | Schema, versions | Published expression is empty when | Evaluated instead |
 |---|---|---|---|
+| `ref-1` | `Reference` of STU3 (no version) | the reference has no `reference` | `reference.exists() implies (reference = '#' or (…))` — what the Java validator evaluates for STU3 |
+| `bdl-8` | `Bundle` of STU3, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies fullUrl.contains('/_history/').not()` |
+| `opd-2` | `OperationDefinition` of STU3, at `parameter` | the parameter has no `searchType`: written `searchType implies type = 'string'` | `searchType.exists() implies type = 'string'` |
+| `con-4` | `Condition` of STU3 | the abatement is a date, an age or a period and the condition is still active: `(abatement as boolean).not()` of a value that is not a boolean is empty | `abatement.empty() or (abatement is boolean).not() or (abatement as boolean).not() or (clinicalStatus = 'resolved') or …` |
 | `ref-1` | `Reference` 4.0.1, 4.3.0 | the reference has no `reference` (only `display` or `identifier`) | `reference.exists() implies (…)` — the text of R5 |
 | `bdl-8` | `Bundle` 4.0.1, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies …` — the text of R4B |
 | `per-1` | `Period` 4.0.1, 4.3.0 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (start <= end)` |
@@ -257,6 +261,14 @@ version of the same specification published. `per-1`, `exp-2` and `ratrng-2` are
 not fixed in any version: the HL7 Java validator passes them because its
 `hasValue()` answers false for nothing, where the FHIRPath text says empty.
 `replace: []` evaluates everything as published.
+
+The four of STU3 are the Java validator's own replacements for that version, and the
+answers were compared by running it (`-version 3.0`): a reference with only a `display`,
+an entry with and without `fullUrl`, a parameter with and without `searchType`, a
+condition with an abatement of each type — the same verdict in each. Three more of its
+STU3 replacements (`mny-1`, `age-1`, `sdf-3`: a bare value used as a condition) are not
+needed: the engine reads one value that is not a Boolean as true, and the published
+text answers right.
 
 What the replacements were checked against:
 
@@ -426,7 +438,7 @@ expression to evaluate instead of the published one.
 | Field | Meaning |
 |---|---|
 | `rule` | always `'constraint'` |
-| `schema` | the schema the invariant is written in: `url`, or `url\|version` for one version of it. A list names several |
+| `schema` | the schema the invariant is written in: `url` for any version of it, `url\|version` for one version, `url\|` for the schema that states **no** version (the core definitions of STU3). A list names several |
 | `key` | the key of the invariant |
 | `path` | optional: the place inside the schema, for an invariant on a nested element (`entry`) |
 | `expression` | the FHIRPath to evaluate |
@@ -440,6 +452,12 @@ expression to evaluate instead of the published one.
   not an error: the default entries cover several FHIR versions, of which a
   registry holds one. A schema that is loaded is checked: the invariant has to
   be written there (`schema Thing has no constraint "thing-9"`).
+- **`url|` — an empty version — is the schema that states no version.** The
+  core definitions of STU3 have none, so `…/Reference|` is the `Reference` of
+  STU3 and nothing else. It is a weak address — a schema written by hand often
+  states no version either — so it is not checked against what is loaded: where
+  the invariant is not written the entry has no effect. It wins over an entry
+  for `url`.
 - One invariant replaced twice with different expressions throws.
 - The severity and the message of the invariant stay. `skip` wins: a skipped
   invariant is not evaluated at all.

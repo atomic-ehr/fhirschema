@@ -138,6 +138,14 @@ export interface ConstraintReplacement {
  * - `que-12` (R4): "if there are more than one enableWhen, enableBehavior must be
  *   specified" is written `enableWhen.count() > 2`. The text R4B has (`> 1`).
  *
+ * STU3 (the core definitions state no version — addressed `url|`), the texts the Java
+ * validator substitutes:
+ * - `ref-1`, `bdl-8`: as in R4 — empty without `reference` / `fullUrl`.
+ * - `opd-2`: `searchType implies type = 'string'` is empty for a parameter of another
+ *   type that has no `searchType`.
+ * - `con-4`: `(abatement as boolean).not()` is empty for an abatement that is not a
+ *   boolean, so a dated abatement of an active condition was an error.
+ *
  * And those the engine refuses to evaluate at all:
  * - `sdf-24`, `sdf-25` (R4B): `$this.length()` where `$this` is an ElementDefinition, not
  *   a string. The text R5 has (`$this.path.length()`).
@@ -157,6 +165,8 @@ const R5_AND_R6 = ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'];
 const R6 = ['6.0.0-ballot4', '6.0.0-snapshot1'];
 const EVERY_CORE = ['4.0.1', '4.3.0', ...R5_AND_R6];
 const core = (name: string, versions: string[]) => versions.map((v) => `${CORE}${name}|${v}`);
+// The core definitions of STU3 state no version: `url|` is the schema without one.
+const stu3 = (name: string) => `${CORE}${name}|`;
 // One step of an element path: anything but white space and punctuation, 1 to 64 long.
 const STEP = String.raw`[^\\s.,:;\'"/|?!@#$%&*()\\[\\]{}]{1,64}`;
 const ELD_19 = String.raw`path.matches('^${STEP}(\\.${STEP}(\\[x\\])?(:[^\\s.]+)?)*$')`;
@@ -177,6 +187,34 @@ export const DEFAULT_CONFIG: {
   skip: [{ rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
   severity: [],
   replace: [
+    {
+      rule: 'constraint',
+      schema: stu3('Reference'),
+      key: 'ref-1',
+      expression: `reference.exists() implies (reference = '#' or (${REF_1}))`,
+    },
+    {
+      rule: 'constraint',
+      schema: stu3('Bundle'),
+      path: 'entry',
+      key: 'bdl-8',
+      expression: "fullUrl.exists() implies fullUrl.contains('/_history/').not()",
+    },
+    {
+      rule: 'constraint',
+      schema: stu3('OperationDefinition'),
+      path: 'parameter',
+      key: 'opd-2',
+      expression: "searchType.exists() implies type = 'string'",
+    },
+    {
+      rule: 'constraint',
+      schema: stu3('Condition'),
+      key: 'con-4',
+      expression:
+        'abatement.empty() or (abatement is boolean).not() or (abatement as boolean).not() or ' +
+        "(clinicalStatus = 'resolved') or (clinicalStatus = 'remission') or (clinicalStatus = 'inactive')",
+    },
     {
       rule: 'constraint',
       schema: [`${CORE}Reference|4.0.1`, `${CORE}Reference|4.3.0`],
@@ -549,9 +587,10 @@ function compileReplacements(
 
     for (const ref of schemas) {
       const bar = ref.indexOf('|');
-      if (bar === 0 || bar === ref.length - 1)
-        bad(`${where}.schema "${ref}" is not "url" or "url|version"`);
+      if (bar === 0) bad(`${where}.schema "${ref}" is not "url", "url|version" or "url|"`);
       const url = bar < 0 ? ref : ref.slice(0, bar);
+      // `url|` — an empty version — is the schema that states NO version (the core
+      // definitions of STU3 have none). `url` alone is the schema of any version.
       const version = bar < 0 ? undefined : ref.slice(bar + 1);
 
       const id = `${ref}\u0000${path ?? ''}\u0000${key}`;
@@ -580,6 +619,10 @@ function compileReplacements(
 
 // The schema an entry names, when the registry has it: asked as written, then — a
 // registry keyed by url — by the url, and then it has to be that version.
+//
+// `url|` names no schema to check: a schema that states no version may be anyone's — one
+// written by hand as well as the STU3 definition the entry is meant for. Where the
+// invariant is not written the entry simply has no effect.
 function loadedSchema(
   resolve: Resolve,
   ref: string,
@@ -605,7 +648,7 @@ export function replacementFor(
   let best: CompiledReplacement | undefined;
   for (const entry of entries) {
     if (entry.url !== address.schema) continue;
-    if (entry.version !== undefined && entry.version !== version) continue;
+    if (entry.version !== undefined && entry.version !== (version ?? '')) continue;
     if (entry.path !== undefined && entry.path !== address.path) continue;
     if (!best || rank(entry) > rank(best)) best = entry;
   }

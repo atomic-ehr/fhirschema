@@ -115,6 +115,109 @@ describe('decimal: only what a parsed JSON number still shows', () => {
 
 const R4 = 'hl7.fhir.r4.core';
 const R5 = 'hl7.fhir.r5.core';
+// `ElementDefinition.id` is the path of the element (`Extension.value[x]`,
+// `Patient.name:official`), never an id by format — whatever the type says. R4B alone
+// types `Element.id` as an id. The Java validator skips the format there too.
+describe('the id of an ElementDefinition is not held to the format of an id', () => {
+  const U = 'http://hl7.org/fhir/StructureDefinition/';
+  const type = (name: string, more: Record<string, unknown>) =>
+    ({
+      url: `${U}${name}`,
+      name,
+      type: name,
+      kind: 'complex-type',
+      class: 'type',
+      ...more,
+    }) as never;
+  const model: Record<string, FHIRSchema> = {
+    Element: type('Element', { elements: { id: { type: 'id' } } }),
+    BackboneElement: type('BackboneElement', { base: `${U}Element`, elements: {} }),
+    ElementDefinition: type('ElementDefinition', {
+      base: `${U}BackboneElement`,
+      elements: { path: { type: 'string' } },
+    }),
+    HumanName: type('HumanName', { base: `${U}Element`, elements: { family: { type: 'string' } } }),
+    Definition: type('Definition', {
+      kind: 'resource',
+      class: 'resource',
+      elements: {
+        resourceType: { type: 'code' },
+        element: { type: 'ElementDefinition', array: true },
+        name: { type: 'HumanName' },
+      },
+    }),
+  };
+  const byUrl = new Map(Object.values(model).map((s) => [s.url, s]));
+  const run = async (data: unknown) => {
+    const r = await validate({ resolve: (ref) => model[ref] ?? byUrl.get(ref) }, [], data, {
+      fhirpath: false,
+    });
+    return r.issues.map((i) => `${i.code} ${i.path.join('.')}`);
+  };
+
+  it('a path with brackets, a colon, more than 64 characters: no error', async () => {
+    const element = [
+      { id: 'Extension.value[x]', path: 'Extension.value[x]' },
+      { id: 'Patient.name:official.given', path: 'Patient.name.given' },
+      { id: `Patient.${'a'.repeat(70)}`, path: 'Patient.a' },
+    ];
+    expect(await run({ resourceType: 'Definition', element })).toEqual([]);
+  });
+
+  it('the id of any other element is still an id', async () => {
+    expect(await run({ resourceType: 'Definition', name: { id: 'a b', family: 'Shaw' } })).toEqual([
+      'fs110 name.id',
+    ]);
+    expect(await run({ resourceType: 'Definition', name: { id: 'ok-1', family: 'Shaw' } })).toEqual(
+      [],
+    );
+  });
+
+  it('a value that is not a string is still a type error', async () => {
+    expect(await run({ resourceType: 'Definition', element: [{ id: 5, path: 'x' }] })).toEqual([
+      'fs101 element.0.id',
+    ]);
+  });
+});
+
+const R4B = 'hl7.fhir.r4b.core@4.3.0';
+describe.skipIf(!packageFixturesAvailable(R4B))('ids on the real R4B core (4.3.0)', () => {
+  const map = packageFixturesAvailable(R4B)
+    ? buildResolverMap(loadPackageFixtures(R4B))
+    : new Map<string, FHIRSchema>();
+  const run = async (data: unknown) => {
+    const r = await validate({ resolve: (ref) => map.get(ref) }, [], data, { fhirpath: false });
+    return r.issues.map((i) => `${i.code} ${i.path.join('.')}`);
+  };
+
+  it('a StructureDefinition whose elements have paths for ids is valid', async () => {
+    const definition = {
+      resourceType: 'StructureDefinition',
+      url: 'http://example.org/StructureDefinition/x',
+      name: 'X',
+      status: 'draft',
+      kind: 'complex-type',
+      abstract: false,
+      type: 'Extension',
+      baseDefinition: 'http://hl7.org/fhir/StructureDefinition/Extension',
+      derivation: 'constraint',
+      differential: {
+        element: [
+          { id: 'Extension', path: 'Extension' },
+          { id: 'Extension.value[x]', path: 'Extension.value[x]' },
+        ],
+      },
+    };
+    expect(await run(definition)).toEqual([]);
+  });
+
+  it('R4B types Element.id as an id: `a b` on a name is an error, as for the Java validator', async () => {
+    const patient = (id: string) => ({ resourceType: 'Patient', name: [{ id, family: 'Shaw' }] });
+    expect(await run(patient('a b'))).toEqual(['fs110 name.0.id']);
+    expect(await run(patient('n1'))).toEqual([]);
+  });
+});
+
 describe.skipIf(!packageFixturesAvailable(R4) || !packageFixturesAvailable(R5))(
   'the id of a resource (real R4 and R5 core)',
   () => {

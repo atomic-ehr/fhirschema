@@ -48,6 +48,18 @@ const PACKAGES: Pkg[] = [
     version: '5.0.0',
     url: 'https://packages.simplifier.net/hl7.fhir.r5.core/5.0.0',
   },
+  // The other two versions the official validator suite has cases for
+  // (docs/official-test-suite.md).
+  {
+    id: 'hl7.fhir.r4b.core',
+    version: '4.3.0',
+    url: 'https://packages.simplifier.net/hl7.fhir.r4b.core/4.3.0',
+  },
+  {
+    id: 'hl7.fhir.r3.core',
+    version: '3.0.2',
+    url: 'https://packages.simplifier.net/hl7.fhir.r3.core/3.0.2',
+  },
   // Graham IG-package test bucket — packages needed to validate cases under
   // test/cases/validator/fhir-tests-ig-*.yaml. Local .tgz files are shipped
   // inside the fhir-test-cases repo; online ones come from simplifier.

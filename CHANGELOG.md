@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 19. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 20. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -57,7 +57,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 19)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 20)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -84,6 +84,7 @@ the package.
 | 15 | a FHIRPath system type (`Element.id`, `Resource.id`, `Extension.url`: `http://hl7.org/fhirpath/System.String` + a fhir-type extension) | replaced by the FHIR type of the extension: `type: 'string'`, `'id'`, `'uri'` | the system type is the type: `type: 'System.String'`; the FHIR type next to it in `fhirType` when it is not the obvious one (`Extension.url`: `uri`; `Resource.id` in R4B+: `id`), `null` when the source has no extension |
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
+| 20 | a definition of STU3: `type.profile` and `type.targetProfile` as one uri, `binding.valueSetReference` / `valueSetUri`, `Reference` once per target | the url of an extension slice was the first character of the profile (`"h"`); the binding had no `valueSet`; `choices` repeated the variant | the url; `binding.valueSet`; one variant with its targets. Definitions of R4 and later: no change (docs/converter-status.md §24) |
 | 19 | a slice row followed by a row of a sibling whose path has the same step names (`item.required.value.extension:requiredExpression`, then `item.repeats.value.extension`) | the slice was written a second time, under the sibling: 5 schemas in SDC 4.0.0-ballot and kbv.basis 1.2.0 | each element has its own slices only. docs/converter-status.md §23 |
 | 18 | a choice with its types and a row of one variant in the same differential (`Observation.value[x]`, type Quantity + `Observation.valueQuantity` with `minValueQuantity`) | one row replaced the other: with one type the variant row was lost, with several the variant lost `type` and `choiceOf` | one element with what both rows say; the variant row wins. No schema of the 17 measured packages changes |
 | 17 | `refers`; the `type-must-support` extension | `refers: ['…/Patient', '…/Group']`; the marks on a target and on a type of a `value[x]` were lost | `refers: [{ profile: '…/Patient', mustSupport: true }, { profile: '…/Group' }]`; `typeMustSupport: true \| false` on the variant of a marked type ([type-entries](docs/type-entries.md)) |
@@ -151,6 +152,18 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- STU3 and R4B. Fixtures of `hl7.fhir.r3.core` 3.0.2 and `hl7.fhir.r4b.core` 4.3.0;
+  `bun run official-suite` runs the cases of both (`--versions 3.0,4.3`): STU3 agrees
+  with the Java validator in 37 of 55 runs, R4B in 8 of 9; all versions 1001 of 1489.
+  docs/official-test-suite.md.
+- `settings.replace`: `url|` — an empty version — addresses the schema that states no
+  version (the core definitions of STU3). Before it was an error of the configuration.
+- Default replacements for STU3: `ref-1`, `bdl-8`, `opd-2`, `con-4` — the Java
+  validator's own for that version, compared by running it. The default replacements for
+  R4B are now tested on the real R4B definitions.
+- The id of an ElementDefinition is not held to the format of an id: R4B states
+  `Element.id` as an id, and a StructureDefinition of R4B got `fs110` on every element
+  whose id has a `[x]` or a slice name. Other `Element.id` of R4B are checked as before.
 - `fs1007` reference-target-profile, and the profile of a reference target: validated when the
   target is at hand (same Bundle, contained), deferred with `targetProfiles` otherwise. A
   `ReferenceResolver` may answer `{ verdict, profiles }` — what the target claims — and the
@@ -321,6 +334,8 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: converter
 
+- `translate()` reads the STU3 shape of an ElementDefinition (see the table of
+  `CONVERTER_VERSION` 20). The reverse conversion writes the R4 shape.
 - The resolvers of `snapshotSchema` and `generateSnapshot` get the definition the
   reference is written in: `resolve(ref, from)`, `resolver({ canonical, version, from })`.
   A registry of packages (`createRegistry`) then picks the version for the converter

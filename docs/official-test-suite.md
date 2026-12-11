@@ -25,6 +25,7 @@ bun run official-suite --out /tmp/official.json
 | `--root <dir>` | the checkout of fhir-test-cases; default `../fhir-test-cases` |
 | `--out <file>` | every run as JSON: ours and Java's error counts and messages |
 | `--only <name,…>` | only these cases |
+| `--versions <3.0,4.3,…>` | only the cases of these FHIR versions |
 | `--skip <suite/version/name/run,…>` | leave these runs out |
 | `--progress <file>` | the run being started is appended here — tells which case hung |
 
@@ -53,33 +54,38 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | | Runs |
 |---|---|
 | All | 1548 |
-| Not run | 113 |
+| Not run | 49 |
 | No recorded Java outcome | 10 |
-| **Compared** | **1425** |
-| **Agree** | **956 — 67 %** |
-| Match | 855 — 60 % |
-| Both clean | 757 |
-| Both with errors | 199 (the same number in 98) |
+| **Compared** | **1489** |
+| **Agree** | **1001 — 67 %** |
+| Match | 894 — 60 % |
+| Both clean | 782 |
+| Both with errors | 219 (the same number in 112) |
 | We report an error, Java none | 26 |
-| Java reports an error, we none | 443 |
+| Java reports an error, we none | 462 |
 
-By FHIR version: R4 635 of 942, R5 321 of 483.
+| FHIR version | Compared | Agree |
+|---|---|---|
+| R4 (4.0) | 942 | 636 |
+| R5 (5.0) | 483 | 320 |
+| STU3 (3.0) | 55 | 37 |
+| R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 406 | 284 |
-| general | 191 | 165 |
-| tx | 134 | 83 |
-| questionnaire | 117 | 42 |
+| profile | 427 | 294 |
+| general | 204 | 177 |
+| tx | 136 | 85 |
+| questionnaire | 122 | 46 |
 | tx-knowledge | 95 | 94 |
-| sd | 54 | 23 |
+| sd | 57 | 24 |
+| extensions | 54 | 34 |
 | xhtml | 52 | 25 |
-| references | 47 | 33 |
-| bundle | 46 | 25 |
-| extensions | 44 | 28 |
+| bundle | 51 | 30 |
+| references | 48 | 34 |
 | matchetype | 41 | 40 |
+| fmt | 36 | 25 |
 | measure | 34 | 22 |
-| fmt | 32 | 21 |
 | dsig | 23 | 20 |
 | cdshooks | 20 | 0 |
 | xver | 17 | 12 |
@@ -90,8 +96,9 @@ By FHIR version: R4 635 of 942, R5 321 of 483.
 | logical, tx-advanced | 5 each | 2, 2 |
 | v2, cda, versions, scoring | 4, 3, 2, 1 | 3, 0, 2, 1 |
 
-**The 443 errors we do not report**, sorted by the text of Java's messages — a rough
-sort by pattern, not a reviewed one:
+**The errors we do not report.** Sorted by the text of Java's messages — a rough sort
+by pattern, not a reviewed one — for the 443 of R4 and R5 as they were at the first
+run:
 
 | Kind | Runs |
 |---|---|
@@ -105,18 +112,31 @@ sort by pattern, not a reviewed one:
 | format | 9 |
 | invariants | 4 |
 
+The 18 of STU3: terminology and displays 8, extensions (a version in the url, the
+context, an unknown extension as an error) 4, slices of a profile 2, definitions 2,
+Questionnaire and a document Bundle 1 each. R4B: 1.
+
 **The 26 errors only we report**: a pinned version of a package that is not loaded
 (`fs701`, 6 — the test packages `hl7.fhir.test.versions` have no fixtures), `dom-3`
-(8), an unknown property (3), and one each of nine others.
+(8), an unknown property (2), and one each of ten others. None in STU3 or R4B.
+
+**Since the first run** (1425 compared, 956 agree — R4 and R5 only):
+
+| Change | Effect |
+|---|---|
+| STU3 and R4B have fixtures | 64 more runs compared, 45 of them agree |
+| the profile of a reference target is checked (`fs1007`) | `bundle-conformsto` agrees now |
+| the engine reads `extension` on a complex value | `primitive-good` lost 16 false `inv-1` errors — and with them an agreement that was a coincidence: Java reports 3 errors there, we none |
 
 ## What is not run
 
 | Why | Runs |
 |---|---|
-| FHIR 3.0: no schemas of this version | 58 |
-| the profile of the case does not read as a StructureDefinition | 13 |
-| FHIR 4.3: no schemas of this version | 9 |
-| the file is not JSON or XML we parse (`.txt`, `.fml`, JSON with comments, a JWS, broken XML) | 33 |
+| the file is not JSON or XML we parse (JSON with comments, broken JSON or XML on purpose, CDA) | 25 |
+| the profile of the case does not read as a StructureDefinition | 14 |
+| `.txt`, `.fml`, `.ndjson`, `.jwt` | 8 |
+| FHIR 1.4: no schemas of this version | 1 |
+| the file of the case is not in the suite | 1 |
 
 Packages some cases name that have no fixtures — those cases run without them:
 `hl7.fhir.uv.cqm` and `crmi` 1.0.0 (17 cases), `sql-on-fhir` 3.0.0-ballot (9),

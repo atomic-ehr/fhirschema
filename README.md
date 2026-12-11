@@ -17,6 +17,11 @@ Two pure halves:
 And, built on the translator: the reverse conversion `FHIRSchema` → `StructureDefinition`,
 a merge of a schema with its base chain, and snapshot generation through that merge.
 
+FHIR versions: definitions of R4, R4B and R5 are read as published, and of STU3 too
+(its older shape of type profiles and bindings is brought to the current one). How far
+the validator agrees with the HL7 Java validator, version by version:
+[docs/official-test-suite.md](docs/official-test-suite.md).
+
 ## Install
 
 ```bash

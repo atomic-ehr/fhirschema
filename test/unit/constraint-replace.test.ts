@@ -144,6 +144,56 @@ describe('settings.replace', () => {
     expect((await run(config(entry), thing(undefined), other)).asked).toContain('old thing');
   });
 
+  // The core definitions of STU3 state no version at all.
+  it('`url|` — an empty version — is the schema that states no version', async () => {
+    const entry = {
+      rule: 'constraint' as const,
+      schema: `${THING}|`,
+      key: 'thing-1',
+      expression: 'new thing',
+    };
+    const none = await run(config(entry), thing(undefined), other);
+    expect(none.asked).toContain('new thing');
+    expect(none.replaced).toEqual([
+      { rule: 'constraint', schema: THING, key: 'thing-1', count: 1 },
+    ]);
+    // A schema that states a version is not that schema: nothing is done, and no error.
+    const versioned = await run(config(entry), thing('1.0.0'), other);
+    expect(versioned.asked).toContain('old thing');
+    expect(versioned.replaced).toBeUndefined();
+  });
+
+  it('`url|` wins over `url` for the schema without a version; a miss is not an error', async () => {
+    const any = { rule: 'constraint' as const, schema: THING, key: 'thing-1', expression: 'any' };
+    const none = { ...any, schema: `${THING}|`, expression: 'for no version' };
+    for (const entries of [
+      [any, none],
+      [none, any],
+    ]) {
+      const r = await run(config(...entries), thing(undefined), other);
+      expect(r.asked).toContain('for no version');
+      expect((await run(config(...entries), thing('1.0.0'), other)).asked).toContain('any');
+    }
+    // A schema without a version may be anyone's — one written by hand as well as the
+    // STU3 definition the entry is meant for. It does not have the invariant: the entry
+    // does not apply, and that is not a mistake in the configuration…
+    const missed = await run(config({ ...none, key: 'thing-9' }), thing(undefined), other);
+    expect(missed.asked).toContain('old thing');
+    expect(missed.replaced).toBeUndefined();
+    // …while the same miss with a version, or with no `|` at all, is one.
+    for (const [schema, loaded] of [
+      [`${THING}|1.0.0`, '1.0.0'],
+      [THING, undefined],
+    ] as const) {
+      await expect(
+        run(config({ ...none, schema, key: 'thing-9' }), thing(loaded), other),
+      ).rejects.toThrow('replace[0]: schema Thing has no constraint "thing-9"');
+    }
+    // Loaded with a version: `url|` names another schema, nothing to check.
+    const r = await run(config({ ...none, key: 'thing-9' }), thing('1.0.0'), other);
+    expect(r.replaced).toBeUndefined();
+  });
+
   it('an entry for the version wins over one for any version', async () => {
     const any = { rule: 'constraint' as const, schema: THING, key: 'thing-1', expression: 'any' };
     const one = { ...any, schema: `${THING}|1.0.0`, expression: 'for 1.0.0' };
@@ -301,8 +351,8 @@ describe('settings.replace: errors in the configuration', () => {
     expect(await error([{ ...ok, expression: '' }])).toBe(
       'replace[0].expression must be a non-empty string',
     );
-    expect(await error([{ ...ok, schema: `${THING}|` }])).toBe(
-      `replace[0].schema "${THING}|" is not "url" or "url|version"`,
+    expect(await error([{ ...ok, schema: '|1.0.0' }])).toBe(
+      'replace[0].schema "|1.0.0" is not "url", "url|version" or "url|"',
     );
     expect(await error([ok])).toBe('no error');
   });
@@ -346,6 +396,11 @@ describe('DEFAULT_CONFIG.replace', () => {
       ),
     );
     expect(addresses).toEqual([
+      // STU3: its core definitions state no version — `url|`.
+      'ref-1 Reference|',
+      'bdl-8 Bundle| @entry',
+      'opd-2 OperationDefinition| @parameter',
+      'con-4 Condition|',
       'ref-1 Reference|4.0.1',
       'ref-1 Reference|4.3.0',
       'bdl-8 Bundle|4.0.1 @entry',
@@ -589,6 +644,219 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
   },
 );
 
+// ─── STU3 and R4B, on their own core ──────────────────────────────────────────
+
+const STU3 = 'hl7.fhir.r3.core@3.0.2';
+describe.skipIf(!packageFixturesAvailable(STU3))(
+  'default replacements on STU3 core (3.0.2)',
+  () => {
+    const map = packageFixturesAvailable(STU3)
+      ? buildResolverMap(loadPackageFixtures(STU3))
+      : new Map<string, FHIRSchema>();
+    const KEYS = ['ref-1', 'bdl-8', 'opd-2', 'con-4', 'mny-1', 'age-1', 'sdf-3', 'per-1'];
+    const check = async (resource: unknown, settings?: ValidateSettings) => {
+      const result = await validate(
+        { resolve: (ref) => map.get(ref), ...(settings ? { settings } : {}) },
+        [],
+        resource,
+      );
+      return result.issues
+        .filter((i) => KEYS.includes(i.rule?.key ?? ''))
+        .map((i) => `${i.code} ${i.rule?.key} ${i.path.join('.')}`);
+    };
+    const PUBLISHED: ValidateSettings = { replace: [] };
+    const observation = (more: Record<string, unknown>) => ({
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'x' },
+      ...more,
+    });
+    const condition = (more: Record<string, unknown>) => ({
+      resourceType: 'Condition',
+      subject: { reference: 'Patient/1' },
+      clinicalStatus: 'active',
+      ...more,
+    });
+    const bundle = (entry: Record<string, unknown>) => ({
+      resourceType: 'Bundle',
+      type: 'collection',
+      entry: [{ ...entry, resource: { resourceType: 'Patient', id: '1' } }],
+    });
+    const operation = (parameter: Record<string, unknown>) => ({
+      resourceType: 'OperationDefinition',
+      name: 'x',
+      status: 'draft',
+      kind: 'operation',
+      code: 'x',
+      system: true,
+      type: false,
+      instance: false,
+      parameter: [{ name: 'a', use: 'in', min: 0, max: '1', ...parameter }],
+    });
+
+    it('the core definitions of STU3 state no version', () => {
+      for (const name of ['Reference', 'Bundle', 'OperationDefinition', 'Condition']) {
+        expect(map.get(name)?.version).toBeUndefined();
+      }
+    });
+
+    it('ref-1: a reference with a display only is valid; a broken `#id` is an error', async () => {
+      const display = observation({ subject: { display: 'Peter' } });
+      expect(await check(display)).toEqual([]);
+      expect(await check(display, PUBLISHED)).toEqual(['fs601 ref-1 subject']);
+      expect(await check(observation({ subject: { reference: 'Patient/1' } }))).toEqual([]);
+      expect(await check(observation({ subject: { reference: '#nope' } }))).toEqual([
+        'fs601 ref-1 subject',
+      ]);
+      const contained = { contained: [{ resourceType: 'Patient', id: 'p' }] };
+      expect(await check(observation({ ...contained, subject: { reference: '#p' } }))).toEqual([]);
+    });
+
+    it('bdl-8: an entry with no fullUrl is valid; a versioned fullUrl is an error', async () => {
+      expect(await check(bundle({}))).toEqual([]);
+      expect(await check(bundle({}), PUBLISHED)).toEqual(['fs601 bdl-8 entry.0']);
+      expect(await check(bundle({ fullUrl: 'http://e.org/Patient/1' }))).toEqual([]);
+      expect(await check(bundle({ fullUrl: 'http://e.org/Patient/1/_history/2' }))).toEqual([
+        'fs601 bdl-8 entry.0',
+      ]);
+    });
+
+    it('opd-2: a search type goes with a string parameter only', async () => {
+      expect(await check(operation({ type: 'code' }))).toEqual([]);
+      expect(await check(operation({ type: 'code' }), PUBLISHED)).toEqual([
+        'fs601 opd-2 parameter.0',
+      ]);
+      expect(await check(operation({ type: 'string', searchType: 'token' }))).toEqual([]);
+      expect(await check(operation({ type: 'code', searchType: 'token' }))).toEqual([
+        'fs601 opd-2 parameter.0',
+      ]);
+    });
+
+    // As published `abatement as boolean` is asked of a dateTime too; the Java validator
+    // tests the type first, and an abatement that is a date is no claim that it abated.
+    it('con-4: abated, and still active, is an error; an abatement date is not', async () => {
+      expect(await check(condition({}))).toEqual([]);
+      expect(await check(condition({ abatementBoolean: false }))).toEqual([]);
+      expect(await check(condition({ abatementBoolean: true }))).toEqual(['fs601 con-4 ']);
+      expect(
+        await check(condition({ abatementBoolean: true, clinicalStatus: 'resolved' })),
+      ).toEqual([]);
+      expect(await check(condition({ abatementDateTime: '2020-01-01' }))).toEqual([]);
+    });
+
+    // The Java validator rewrites these three for STU3 too (a bare value as a condition).
+    // The engine takes one value that is not a Boolean for true, so they work as published.
+    it('mny-1, age-1, sdf-3 need no replacement', async () => {
+      const claim = (total: unknown) => ({ resourceType: 'Claim', status: 'active', total });
+      const usd = { system: 'urn:iso:std:iso:4217', code: 'USD' };
+      expect(await check(claim({ value: 5, ...usd }))).toEqual([]);
+      expect(await check(claim({ value: 5 }))).toEqual(['fs601 mny-1 total']);
+      const ucum = { system: 'http://unitsofmeasure.org', code: 'a' };
+      expect(await check(condition({ onsetAge: { value: 5, ...ucum } }))).toEqual([]);
+      expect(await check(condition({ onsetAge: { value: 5 } }))).toEqual(['fs601 age-1 onsetAge']);
+      expect(await check(condition({ onsetAge: { value: 0, ...ucum } }))).toEqual([
+        'fs601 age-1 onsetAge',
+      ]);
+      const definition = (element: Record<string, unknown>) => ({
+        resourceType: 'StructureDefinition',
+        url: 'http://example.org/StructureDefinition/x',
+        name: 'X',
+        status: 'draft',
+        kind: 'resource',
+        abstract: false,
+        type: 'Patient',
+        baseDefinition: `${CORE}Patient`,
+        derivation: 'constraint',
+        snapshot: { element: [{ id: 'Patient', path: 'Patient', ...element }] },
+      });
+      expect(await check(definition({ definition: 'd', min: 0, max: '*' }))).toEqual([]);
+      expect(await check(definition({ min: 0, max: '*' }))).toEqual(['fs601 sdf-3 snapshot']);
+    });
+
+    it('per-1 of STU3 is written with empty(): a period with only a start is valid', async () => {
+      const encounter = {
+        resourceType: 'Encounter',
+        status: 'finished',
+        period: { start: '2020' },
+      };
+      expect(await check(encounter, PUBLISHED)).toEqual([]);
+    });
+  },
+);
+
+const R4B = 'hl7.fhir.r4b.core@4.3.0';
+describe.skipIf(!packageFixturesAvailable(R4B))('default replacements on R4B core (4.3.0)', () => {
+  const map = packageFixturesAvailable(R4B)
+    ? buildResolverMap(loadPackageFixtures(R4B))
+    : new Map<string, FHIRSchema>();
+  const check = async (resource: unknown, settings?: ValidateSettings) => {
+    const result = await validate(
+      { resolve: (ref) => map.get(ref), ...(settings ? { settings } : {}) },
+      [],
+      resource,
+    );
+    return {
+      issues: result.issues
+        .filter((i) => ['ref-1', 'per-1', 'bdl-8'].includes(i.rule?.key ?? ''))
+        .map((i) => `${i.code} ${i.rule?.key} ${i.path.join('.')}`),
+      replaced: (result.replaced ?? []).map((r) => `${r.key}×${r.count}`),
+    };
+  };
+  const observation = (subject: unknown) => ({
+    resourceType: 'Observation',
+    status: 'final',
+    code: { text: 'x' },
+    subject,
+  });
+  const encounter = (period: unknown) => ({
+    resourceType: 'Encounter',
+    status: 'finished',
+    class: { code: 'AMB' },
+    period,
+  });
+
+  it('the schemas are of version 4.3.0: the entries written for it apply', () => {
+    expect(map.get('Reference')?.version).toBe('4.3.0');
+    expect(map.get('Period')?.version).toBe('4.3.0');
+  });
+
+  it('ref-1: a reference with a display only is valid', async () => {
+    expect(await check(observation({ display: 'Peter' }))).toEqual({
+      issues: [],
+      replaced: ['ref-1×1'],
+    });
+    expect((await check(observation({ display: 'Peter' }), { replace: [] })).issues).toEqual([
+      'fs601 ref-1 subject',
+    ]);
+    expect((await check(observation({ reference: '#nope' }))).issues).toEqual([
+      'fs601 ref-1 subject',
+    ]);
+  });
+
+  it('per-1: a period with only a start is valid; a start after the end is an error', async () => {
+    expect(await check(encounter({ start: '2024-01-01' }))).toEqual({
+      issues: [],
+      replaced: ['per-1×1'],
+    });
+    expect((await check(encounter({ start: '2024-01-01' }), { replace: [] })).issues).toEqual([
+      'fs601 per-1 period',
+    ]);
+    expect((await check(encounter({ start: '2024-01-03', end: '2024-01-02' }))).issues).toEqual([
+      'fs601 per-1 period',
+    ]);
+  });
+
+  // R4B fixed bdl-8 itself: nothing is replaced, and an entry with no fullUrl is valid.
+  it('bdl-8 is not replaced in R4B', async () => {
+    const bundle = {
+      resourceType: 'Bundle',
+      type: 'collection',
+      entry: [{ resource: { resourceType: 'Patient', id: '1' } }],
+    };
+    expect(await check(bundle)).toEqual({ issues: [], replaced: [] });
+  });
+});
+
 // ─── invariants the engine refused, or left empty on every resource ────────────
 
 const fixtures = (pkg: string) =>
@@ -639,6 +907,7 @@ const AT = 'differential.element.1';
 
 for (const [pkg, label, longPath] of [
   ['hl7.fhir.r4.core', 'R4', [`fs601 error eld-19 ${AT}`]],
+  ['hl7.fhir.r4b.core@4.3.0', 'R4B', [`fs601 error eld-19 ${AT}`]],
   // R5 limits the length in eld-20 as well.
   ['hl7.fhir.r5.core', 'R5', [`fs601 error eld-19 ${AT}`, `fs601 warning eld-20 ${AT}`]],
 ] as const) {

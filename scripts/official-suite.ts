@@ -4,6 +4,7 @@
 //
 //   bun run official-suite [--root <fhir-test-cases>] [--out <file.json>] [--only <name,…>]
 //                          [--skip <suite/version/name/run,…>] [--progress <file>]
+//                          [--versions <3.0,4.3,…>]
 //
 // A manifest entry is one or two runs: the resource against its own type ("base"), and —
 // when the entry has `profile` — against that profile ("profile"). Each run has an
@@ -63,9 +64,15 @@ const ONLY = arg('--only')?.split(',');
 // Each run is written here before it starts: the last line names a run that never ended.
 const PROGRESS = arg('--progress');
 const SKIP = new Set(arg('--skip')?.split(',') ?? []);
+const VERSIONS = arg('--versions')?.split(',');
 
 // FHIR version of a suite → the fixtures of its core package.
-const CORE: Record<string, string> = { '4.0': 'hl7.fhir.r4.core', '5.0': 'hl7.fhir.r5.core' };
+const CORE: Record<string, string> = {
+  '3.0': 'hl7.fhir.r3.core@3.0.2',
+  '4.0': 'hl7.fhir.r4.core',
+  '4.3': 'hl7.fhir.r4b.core@4.3.0',
+  '5.0': 'hl7.fhir.r5.core',
+};
 
 const maps = new Map<string, Map<string, FHIRSchema>>();
 function packageMap(fixture: string): Map<string, FHIRSchema> {
@@ -245,6 +252,7 @@ export async function runOfficialSuite(): Promise<RunResult[]> {
   const out: RunResult[] = [];
   for (const suite of manifest.suites) {
     for (const group of suite.suites) {
+      if (VERSIONS && !VERSIONS.includes(group.version)) continue;
       for (const test of group.tests) {
         if (ONLY && !ONLY.includes(test.name)) continue;
         for (const run of test.profile ? (['base', 'profile'] as const) : (['base'] as const)) {

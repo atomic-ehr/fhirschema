@@ -7,6 +7,7 @@ import {
   isChoiceElement,
 } from './choice-handler.js';
 import { transformElement } from './element-transformer.js';
+import { withCurrentShapes } from './legacy-shapes.js';
 import { enrichPath, parsePath } from './path-parser.js';
 import type {
   ConversionContext,
@@ -278,9 +279,18 @@ function withoutRepeatedSliceName(
  * from that output — the test fixtures under test/fixtures — records the version
  * it was built with and is rebuilt when this number changes.
  */
-export const CONVERTER_VERSION = 19;
+export const CONVERTER_VERSION = 20;
 
 export function translate(
+  structureDefinition: StructureDefinition,
+  context?: ConversionContext,
+): FHIRSchema {
+  // STU3 shapes (`type.profile` as one uri, `binding.valueSetReference`) are read as the
+  // current ones: legacy-shapes.ts.
+  return translateCurrent(withCurrentShapes(structureDefinition), context);
+}
+
+function translateCurrent(
   structureDefinition: StructureDefinition,
   context?: ConversionContext,
 ): FHIRSchema {
