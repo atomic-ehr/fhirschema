@@ -1855,6 +1855,59 @@ answer of Java, `test/cases/narrative/java-7.0.10.json`).
 
 ---
 
+### 5.20 A terminology engine that asks servers
+
+`validate` asks no engine: a binding is a deferred check (§12). `createTerminology`
+is a ready engine for `resolveDeferred` that asks FHIR terminology servers the way the
+Java validator does (`-tx`, `-txCache`).
+
+```yaml
+servers:                         # the chain, asked in order
+  - url: https://tx.my.org/fhir  # a server: ValueSet/$validate-code is appended
+    systems: [http://my.org/cs]  # optional: ask it only about these systems
+    valueSets: [http://my.org/vs] #   or these value sets (prefixes; either is enough)
+    timeoutMs: 5000              # default 10 000
+    headers: { Authorization: Bearer … }
+  - url: https://tx.fhir.org/r4  # the default when `servers` is not given
+cache: fileTerminologyCache('.cache/tx')   # optional; in memory always, `false` — none
+concurrency: 8
+```
+
+- **One question per distinct value.** `POST <url>/ValueSet/$validate-code` with
+  `Parameters`: `url` (the value set), and the value as `code` + `inferSystem` (a `code`),
+  `coding` (a `Coding`) or `codeableConcept`. A `Coding` without a `system` is not asked
+  (the server cannot judge it).
+- **The answer.** `result: true` — in the value set. `result: false` — not in it when
+  the server says so (`not-in-vs`) or names no error; with other errors only (an
+  unknown code system, a version the server does not have) the answer is *unknown*.
+  A wrong `display` is what the server reports as `invalid-display`, nothing else: the
+  server knows the other spellings and designations, a string comparison here does not.
+- **The chain.** An element is a server or any `TerminologyEvaluator` (the value sets of
+  a package, say). The first definite answer — in or not in — is the answer; no
+  connection, a timeout, an error status, a reply that is not `Parameters`, an engine
+  that throws or says `unknown` pass the question on. No one can tell — the check stays
+  in `deferred`.
+- **The cache.** A definite answer is kept by value set + type + value, with the server
+  that gave it. In memory for the life of the engine; `fileTerminologyCache(dir)` keeps a
+  file per question and a new engine reads it — runs without the network. An unknown
+  answer is not kept.
+- **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is
+  bound to `mimetypes`, which holds none of them. Those three are not asked about there,
+  as in Java (`isFormatShortcut`); a mime type in the same list and the same word under
+  another element are.
+
+**Compared with the Java validator** (7.0.10; the official suite run against
+`tx-dev.fhir.org`, the server of the Java tests): the verdict agrees in 1131 of 1480 runs,
+was 1116; the misses went down from 350 to 334. Two known differences: a profile that
+binds an element to a value set of its own which accepts a `display` — the binding of
+the base still applies here and the server reports the display (Java replaces the base
+binding); a code system version the server does not have — unknown here, an error in Java.
+
+Tests: `test/unit/terminology.test.ts` (no network: a `fetch` that answers as
+tx.fhir.org does).
+
+---
+
 ## 6. Primitives
 
 FHIR R6 primitive set is **hardcoded**. The translator silently drops

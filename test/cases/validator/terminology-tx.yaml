@@ -5,9 +5,8 @@ suite: 'terminology bindings via tx.health-samurai.io (live HTTP)'
 # answer. If you are running offline, expect these tests to fall back to
 # 'no-error' outcomes.
 #
-# We test only Coding / CodeableConcept bindings — plain `code`-typed
-# fields have no `system` in the data, so the adapter returns 'unknown'
-# for them by design (see tx-adapter.ts).
+# The engine is createTerminology (src/validator/terminology.ts); the unit
+# tests of it run without the network (test/unit/terminology.test.ts).
 
 defaults:
   useR4: true

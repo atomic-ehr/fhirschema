@@ -150,6 +150,28 @@ instead (DESIGN.md §5.10).
   answer of another length throws. Without it the questions are asked one at a
   time, in the order of the resource.
 
+## A ready terminology engine
+
+`createTerminology` asks FHIR terminology servers (`ValueSet/$validate-code`), like the
+Java validator's `-tx`. Servers are a chain: the first definite answer counts; a
+server that cannot tell passes the question on. Answers are kept in memory, and on disk
+with `fileTerminologyCache` — a later run needs no network. DESIGN.md §5.20.
+
+```ts
+import { createTerminology, fileTerminologyCache, resolveDeferred } from '@atomic-ehr/fhirschema';
+
+const terminology = createTerminology({
+  servers: [
+    { url: 'https://tx.my.org/fhir', systems: ['http://my.org/cs'] },
+    { url: 'https://tx.fhir.org/r4' },               // the default
+  ],
+  cache: fileTerminologyCache('.cache/tx'),           // optional
+});
+const done = await resolveDeferred(results, { terminology });
+```
+
+An element of `servers` may also be an engine of your own (`{ validateCode }`).
+
 ## Findings
 
 | Answer | Finding |

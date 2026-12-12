@@ -231,9 +231,15 @@ It does not:
   StructureDefinition of its own; 7 `sd-*` runs of `content-reference-profile` are
   misses for one of them (a `contentReferenceProfile` that leads nowhere, reported on
   the profile). We report it on the data the profile is applied to (`fs703`).
-- **No terminology server.** A binding to a value set that is not among the files of
-  the case stays deferred ([deferred-checks.md](deferred-checks.md)), and the case is a
-  miss.
+- **A terminology server only with `--tx`.** Without it a binding to a value set that
+  is not among the files of the case stays deferred and the case is a miss. With
+  `--tx https://tx-dev.fhir.org` (the server of the Java tests) the case files are asked
+  first, then the server (`r3`, `r4` — also for R4B —, `r5`), through an answer cache on
+  disk (`--tx-cache <dir>`, default `.cache/tx`): 1131 of 1480 runs agree, 334 misses.
+  Two known differences: `patient-translated-codes` (profile) — the base binding
+  still applies and the server reports the display the profile's own value set accepts;
+  `ext-context1` — a code system version the server does not have is unknown here, an
+  error in Java.
 - **Our expected outcome is always Java's.** The suite also records Firely's.
 
 ## The other suite: `test/cases/validator`

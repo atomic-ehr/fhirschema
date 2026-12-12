@@ -5041,6 +5041,7 @@ function deferBindings(
     }
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue;
+    if (isFormatShortcut(ctx, o, b.valueSet, value)) continue;
     const item: Deferred = {
       type: 'terminology',
       path,
@@ -5057,6 +5058,18 @@ function deferBindings(
     if (level) item.severity = level;
     ctx.deferred.push(item);
   }
+}
+
+// Up to R5 CapabilityStatement.format is xml | json | ttl or a mime type, yet it is bound to
+// mimetypes, which holds none of the three. Those three are not asked about there — and only
+// there, as the Java validator does (isFormatShortcut). Any other binding still applies.
+const FORMAT_SHORTCUTS = new Set(['xml', 'json', 'ttl']);
+function isFormatShortcut(ctx: Ctx, o: SchemaNode, valueSet: string, value: unknown): boolean {
+  if (typeof value !== 'string' || !FORMAT_SHORTCUTS.has(value)) return false;
+  if (valueSet.split('|')[0] !== 'http://hl7.org/fhir/ValueSet/mimetypes') return false;
+  if (o.at !== 'format' || o.owner?.type !== 'CapabilityStatement') return false;
+  const version = fhirVersionOf(ctx);
+  return version === undefined || Number.parseInt(version, 10) < 6;
 }
 
 // ─── value constraints: maxLength, minLength + minValue[x] / maxValue[x] ───

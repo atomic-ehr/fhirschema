@@ -19,6 +19,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| `TxFhirOrgAdapter` (`src/validator/tx-adapter.ts`) | a terminology engine that called `curl` synchronously, one server, cache in memory | removed | `createTerminology({ servers: [{ url }] })` — DESIGN.md §5.20 |
 | The `div` of a narrative | only "a non-empty string" (`fs123`, rule `format`) | read as XHTML: `fs123`–`fs127`, rule `narrative` (an empty string is `fs123` of that rule). Two published US Core 6.1.0 Bundles get `fs126` — links into the Bundle that lead nowhere; Java reports the same | to keep the old behaviour, `skip: [{ rule: 'narrative' }]` |
 | A profile row that names a child its type does not have (`Patient.dateOfBirth` 1..1) | taken at its word: the child was required of every resource (`fs301`), and with a type in the row a value under that name passed | not applied, as in the Java validator: the child is not required (`notChecked` lists the `required` rule), a value under that name is `fs201`. A logical model, a variant of a choice the type has and a profile whose type is not loaded are untouched (DESIGN.md §5.16) | fix the profile: none of the 2089 profiles of the 17 measured packages has such a row |
 | An element with `elementReference` (`Consent.provision.provision`, `TestScript.test.action.operation`, `ExampleScenario…operation.request`) | replaced by its target as a whole: the target's `array` / `min` / `max` applied (a false `fs203` on every nested `Consent.provision`), the element's own invariants never evaluated | the content is the target's; how many there may be and the element's own invariants (`tst-8`, `tst-9`, `tst-11`) are its own. DESIGN.md §5.15 | data that was wrongly accepted (one value where the element is a list, a broken `tst-8`) is now reported |
@@ -172,6 +173,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **A terminology engine that asks servers.** `createTerminology({ servers, cache })`
+  answers the deferred bindings through `ValueSet/$validate-code`, like the Java
+  validator: a chain of servers (default `https://tx.fhir.org/r4`) or engines of your
+  own, the first definite answer counts; answers kept in memory, and on disk with
+  `fileTerminologyCache(dir)`. A wrong display is the server's `invalid-display` only.
+  `CapabilityStatement.format` `xml` / `json` / `ttl` are not asked about under
+  `mimetypes`, as in Java. DESIGN.md §5.20.
 - **An unknown extension can be an error.** `settings.errorOnUnknownExtension: true` makes
   fs1101 (the definition of an extension is not found) an error, as in the Java
   validator; `allowedExtensionDomains` (url prefixes, or `'any'`) and

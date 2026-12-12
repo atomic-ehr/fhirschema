@@ -5,6 +5,7 @@
 //   bun run official-suite [--root <fhir-test-cases>] [--out <file.json>] [--only <name,…>]
 //                          [--skip <suite/version/name/run,…>] [--progress <file>]
 //                          [--versions <3.0,4.3,…>]
+//                          [--tx <https://tx-dev.fhir.org>] [--tx-cache <dir>]
 //
 // A manifest entry is one or two runs: the resource against its own type ("base"), and —
 // when the entry has `profile` — against that profile ("profile"). Each run has an
@@ -24,7 +25,15 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
-import { resolveDeferred, translate, type ValidateContext, validate } from '../src/index';
+import {
+  createTerminology,
+  fileTerminologyCache,
+  resolveDeferred,
+  type TerminologyEvaluator,
+  translate,
+  type ValidateContext,
+  validate,
+} from '../src/index';
 import { fhirXmlToJson } from '../test/support/fhir-xml';
 import { localTerminology } from '../test/support/local-terminology';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test/test-helpers';
@@ -80,6 +89,25 @@ const ONLY = arg('--only')?.split(',');
 const PROGRESS = arg('--progress');
 const SKIP = new Set(arg('--skip')?.split(',') ?? []);
 const VERSIONS = arg('--versions')?.split(',');
+// A terminology server, as the Java tests have it (tx-dev.fhir.org): asked after the value
+// sets of the case, through an answer cache on disk. Without --tx only the case answers.
+const TX = arg('--tx');
+const TX_CACHE = arg('--tx-cache') ?? join(import.meta.dir, '..', '.cache', 'tx');
+// The path of the server for a FHIR version (tx.fhir.org serves R4B as R4).
+const TX_PATH: Record<string, string> = { '3.0': 'r3', '4.0': 'r4', '4.3': 'r4', '5.0': 'r5' };
+const txEngines = new Map<string, TerminologyEvaluator>();
+function txFor(version: string): TerminologyEvaluator | undefined {
+  if (!TX) return undefined;
+  let engine = txEngines.get(version);
+  if (!engine) {
+    engine = createTerminology({
+      servers: [{ url: `${TX.replace(/\/$/, '')}/${TX_PATH[version] ?? 'r4'}`, timeoutMs: 30_000 }],
+      cache: fileTerminologyCache(join(TX_CACHE, TX_PATH[version] ?? 'r4')),
+    });
+    txEngines.set(version, engine);
+  }
+  return engine;
+}
 
 // FHIR version of a suite → the fixtures of its core package.
 const CORE: Record<string, string> = {
@@ -372,12 +400,17 @@ async function runOne(
   const started = performance.now();
   try {
     let answer = await validate(ctx, profile ? [profile] : [], data);
-    // Bindings are answered from the value sets of the case alone — no terminology
-    // server. A value set the case does not bring stays unanswered.
+    // Bindings are answered from the value sets of the case, then — with --tx — by a
+    // terminology server. A question neither can answer stays unanswered.
     const terminology = [...ownTerminology, ...packageTerminology];
-    if (terminology.length > 0 && (answer.deferred?.length ?? 0) > 0) {
+    const server = txFor(version);
+    if ((terminology.length > 0 || server) && (answer.deferred?.length ?? 0) > 0) {
+      // The case first — it knows its own value sets; then the server, if there is one.
+      const chain: TerminologyEvaluator[] = [];
+      if (terminology.length > 0) chain.push(localTerminology(terminology));
+      if (server) chain.push(server);
       answer = await resolveDeferred(answer, {
-        terminology: localTerminology(terminology),
+        terminology: chain.length === 1 ? (chain[0] as TerminologyEvaluator) : createTerminology({ servers: chain, cache: false }),
         resolve: ctx.resolve,
       });
     }

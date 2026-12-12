@@ -124,6 +124,13 @@ const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
 const done = await resolveDeferred(results, { terminology, referenceResolver });
 ```
 
+A ready engine asks terminology servers, as the Java validator does — a chain of them,
+with an answer cache in memory and, when you turn it on, on disk:
+
+```ts
+const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx') }); // tx.fhir.org/r4
+```
+
 See [docs/deferred-checks.md](docs/deferred-checks.md).
 
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in

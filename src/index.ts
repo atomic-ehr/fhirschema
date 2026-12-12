@@ -56,6 +56,18 @@ export { compareVersions, createRegistry } from './validator/registry.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
 export type { AtomicFhirpath } from './validator/fhirpath-atomic.js';
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
+export {
+  type CachedAnswer,
+  createTerminology,
+  DEFAULT_TERMINOLOGY_SERVER,
+  fileTerminologyCache,
+  readValidateCode,
+  type TerminologyCache,
+  type TerminologyOptions,
+  type TerminologyServer,
+  terminologyKey,
+  validateCodeParameters,
+} from './validator/terminology.js';
 export type {
   FHIRPathEvaluator,
   FHIRPathNode,

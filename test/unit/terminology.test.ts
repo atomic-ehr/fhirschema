@@ -1,0 +1,624 @@
+import { afterAll, describe, expect, it } from 'bun:test';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  type CachedAnswer,
+  createTerminology,
+  DEFAULT_TERMINOLOGY_SERVER,
+  fileTerminologyCache,
+  readValidateCode,
+  type TerminologyCache,
+  terminologyKey,
+  validateCodeParameters,
+} from '../../src/index';
+
+// The terminology engine that asks servers (`ValueSet/$validate-code`), like the Java
+// validator's `-tx` / `-txCache`. No network here: `fetch` is a stand-in that answers the way
+// tx.fhir.org answers. DESIGN.md §5.20.
+
+const VS = 'http://hl7.org/fhir/ValueSet/administrative-gender';
+const G = 'http://hl7.org/fhir/administrative-gender';
+const ISSUE_TYPE = 'http://hl7.org/fhir/tools/CodeSystem/tx-issue-type';
+
+const parameters = (...parameter: unknown[]) => ({ resourceType: 'Parameters', parameter });
+const result = (value: boolean) => ({ name: 'result', valueBoolean: value });
+const issues = (...types: Array<string | [string, string]>) => ({
+  name: 'issues',
+  resource: {
+    resourceType: 'OperationOutcome',
+    issue: types.map((t) => {
+      const [type, severity] = Array.isArray(t) ? t : [t, 'error'];
+      return { severity, details: { coding: [{ system: ISSUE_TYPE, code: type }] } };
+    }),
+  },
+});
+const notFound = {
+  resourceType: 'OperationOutcome',
+  issue: [{ severity: 'error', code: 'not-found' }],
+};
+
+type Call = {
+  url: string;
+  body: { parameter: Array<{ name: string; [k: string]: unknown }> };
+  headers: Record<string, string>;
+};
+
+// A stand-in for `fetch`: the answer is chosen by the request; every call is recorded.
+function server(answer: (call: Call) => unknown, status = 200) {
+  const calls: Call[] = [];
+  const doFetch = (async (url: string, init: RequestInit) => {
+    const call: Call = {
+      url,
+      body: JSON.parse(String(init.body)),
+      headers: init.headers as Record<string, string>,
+    };
+    calls.push(call);
+    const out = answer(call);
+    if (out instanceof Error) throw out;
+    return new Response(JSON.stringify(out), {
+      status:
+        typeof out === 'object' &&
+        (out as { resourceType?: string }).resourceType === 'OperationOutcome'
+          ? 404
+          : status,
+      headers: { 'Content-Type': 'application/fhir+json' },
+    });
+  }) as unknown as typeof fetch;
+  return { calls, fetch: doFetch };
+}
+
+const param = (call: Call, name: string) => call.body.parameter.find((p) => p.name === name);
+const ask = (
+  engine: ReturnType<typeof createTerminology>,
+  value: unknown,
+  type?: string,
+  vs = VS,
+) => engine.validateCode(vs, value, { type, strength: 'required' });
+
+describe('readValidateCode: the answer of $validate-code', () => {
+  it('result true — in', () => {
+    expect(readValidateCode(parameters(result(true)), 'male')).toBe('in');
+  });
+
+  it('result false — not in', () => {
+    expect(readValidateCode(parameters(result(false), issues('not-in-vs')), 'foo')).toBe('not-in');
+  });
+
+  it('a wrong display: false with only invalid-display issues — the code is in, the display is wrong', () => {
+    const out = parameters(
+      result(false),
+      { name: 'display', valueString: 'Male' },
+      { name: 'system', valueUri: G },
+      { name: 'code', valueCode: 'male' },
+      issues('invalid-display'),
+    );
+    expect(readValidateCode(out, { system: G, code: 'male', display: 'Mail' })).toEqual({
+      verdict: 'in',
+      displayMismatch: { provided: 'Mail', canonical: 'Male' },
+    });
+  });
+
+  it('another spelling the server accepts (true, no issue) is not a wrong display', () => {
+    const out = parameters(result(true), { name: 'display', valueString: 'Male' });
+    expect(readValidateCode(out, { system: G, code: 'male', display: 'male' })).toBe('in');
+  });
+
+  it('invalid-display as a warning is not a wrong display', () => {
+    const out = parameters(
+      result(true),
+      { name: 'display', valueString: 'Male' },
+      issues(['invalid-display', 'warning']),
+    );
+    expect(readValidateCode(out, { system: G, code: 'male', display: 'Mail' })).toBe('in');
+  });
+
+  it('false with invalid-display and another error — not in', () => {
+    const out = parameters(result(false), issues('invalid-display', 'not-in-vs'));
+    expect(readValidateCode(out, { system: G, code: 'x', display: 'X' })).toBe('not-in');
+  });
+
+  it('false without issues — not in', () => {
+    expect(readValidateCode(parameters(result(false)), 'foo')).toBe('not-in');
+  });
+
+  it('false for another reason than the value set (an unknown code in one coding) — unknown', () => {
+    // tx.fhir.org on a CodeableConcept with one unknown code and one code in the value set.
+    const out = parameters(
+      result(false),
+      issues('invalid-code', ['this-code-not-in-vs', 'information']),
+    );
+    expect(
+      readValidateCode(out, {
+        coding: [
+          { system: G, code: 'xxx' },
+          { system: G, code: 'other' },
+        ],
+      }),
+    ).toBe('unknown');
+  });
+
+  it('false with not-in-vs among other errors — not in', () => {
+    const out = parameters(result(false), issues('invalid-code', 'not-in-vs'));
+    expect(readValidateCode(out, { system: G, code: 'xxx' })).toBe('not-in');
+  });
+
+  it('invalid-display without a display given says nothing about the display', () => {
+    expect(
+      readValidateCode(parameters(result(true), issues('invalid-display')), {
+        system: G,
+        code: 'male',
+      }),
+    ).toBe('in');
+  });
+
+  it('the display is matched to the coding the server names (CodeableConcept)', () => {
+    const out = parameters(
+      result(false),
+      { name: 'display', valueString: 'Male' },
+      { name: 'system', valueUri: G },
+      { name: 'code', valueCode: 'male' },
+      issues('invalid-display'),
+    );
+    const cc = {
+      coding: [
+        { system: 'http://snomed.info/sct', code: '1', display: 'One' },
+        { system: G, code: 'male', display: 'Mail' },
+      ],
+    };
+    expect(readValidateCode(out, cc)).toEqual({
+      verdict: 'in',
+      displayMismatch: { provided: 'Mail', canonical: 'Male' },
+    });
+  });
+
+  it('not Parameters, or no result — unknown', () => {
+    expect(readValidateCode(notFound, 'male')).toBe('unknown');
+    expect(readValidateCode(parameters(), 'male')).toBe('unknown');
+    expect(readValidateCode(null, 'male')).toBe('unknown');
+  });
+});
+
+describe('validateCodeParameters: the question', () => {
+  it('a code: the system is found in the value set (inferSystem)', () => {
+    expect(validateCodeParameters(VS, 'code', 'male')).toEqual(
+      parameters(
+        { name: 'url', valueUri: VS },
+        { name: 'code', valueCode: 'male' },
+        { name: 'inferSystem', valueBoolean: true },
+      ),
+    );
+  });
+
+  it('a Coding', () => {
+    const coding = { system: G, code: 'male', display: 'Male' };
+    expect(validateCodeParameters(VS, 'Coding', coding)).toEqual(
+      parameters({ name: 'url', valueUri: VS }, { name: 'coding', valueCoding: coding }),
+    );
+  });
+
+  it('a CodeableConcept — by its type, or by its coding list', () => {
+    const cc = { coding: [{ system: G, code: 'male' }], text: 'm' };
+    const asked = parameters(
+      { name: 'url', valueUri: VS },
+      { name: 'codeableConcept', valueCodeableConcept: cc },
+    );
+    expect(validateCodeParameters(VS, 'CodeableConcept', cc)).toEqual(asked);
+    expect(validateCodeParameters(VS, undefined, cc)).toEqual(asked);
+    const textOnly = { text: 'male' };
+    expect(validateCodeParameters(VS, 'CodeableConcept', textOnly)).toEqual(
+      parameters(
+        { name: 'url', valueUri: VS },
+        { name: 'codeableConcept', valueCodeableConcept: textOnly },
+      ),
+    );
+  });
+
+  it('nothing to ask about — no question', () => {
+    expect(validateCodeParameters(VS, 'Coding', { system: G })).toBeUndefined();
+    // A Coding without a system has no defined meaning (tx.fhir.org: "cannot be validated").
+    expect(validateCodeParameters(VS, 'Coding', { code: 'male' })).toBeUndefined();
+    expect(validateCodeParameters(VS, undefined, 42)).toBeUndefined();
+    expect(validateCodeParameters(VS, undefined, null)).toBeUndefined();
+  });
+});
+
+describe('createTerminology: asking a server', () => {
+  it('the default server is tx.fhir.org for R4', () => {
+    expect(DEFAULT_TERMINOLOGY_SERVER).toBe('https://tx.fhir.org/r4');
+  });
+
+  it('POSTs Parameters to <url>/ValueSet/$validate-code with the headers of the server', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx.example.org/r4/', headers: { Authorization: 'Bearer t' } }],
+      fetch: s.fetch,
+    });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(1);
+    const call = s.calls[0] as Call;
+    expect(call.url).toBe('https://tx.example.org/r4/ValueSet/$validate-code');
+    expect(call.headers['Content-Type']).toBe('application/fhir+json');
+    expect(call.headers.Authorization).toBe('Bearer t');
+    expect(param(call, 'code')?.valueCode).toBe('male');
+  });
+
+  it('the type of the value shapes the question', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    await ask(engine, { text: 'male' }, 'CodeableConcept');
+    expect(param(s.calls[0] as Call, 'codeableConcept')).toBeDefined();
+  });
+
+  it('not in the value set', async () => {
+    const s = server(() => parameters(result(false), issues('not-in-vs')));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(await ask(engine, 'foo', 'code')).toEqual({ verdict: 'not-in' });
+  });
+
+  it('a value set the server does not have (404), a broken answer, no connection, a timeout — unknown', async () => {
+    for (const answer of [() => notFound, () => 'not json at all', () => new Error('offline')]) {
+      const s = server(answer as never);
+      const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+      expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    }
+    const slow = (async (_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      })) as unknown as typeof fetch;
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx', timeoutMs: 20 }],
+      fetch: slow,
+    });
+    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+  });
+
+  it('an answer with an error status is not read, whatever its body', async () => {
+    const s = server(() => parameters(result(true)), 500);
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+  });
+
+  it('a value it cannot ask about is unknown, and the server is not asked', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(await ask(engine, 42)).toBe('unknown');
+    expect(s.calls).toHaveLength(0);
+  });
+});
+
+describe('createTerminology: a chain', () => {
+  it('the first definite answer wins; the rest are not asked', async () => {
+    const a = server(() => parameters(result(false), issues('not-in-vs')));
+    const b = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://a' }, { url: 'https://b' }],
+      fetch: (async (url: string, init: RequestInit) =>
+        (url.startsWith('https://a') ? a.fetch : b.fetch)(url, init)) as unknown as typeof fetch,
+    });
+    expect(await ask(engine, 'foo', 'code')).toEqual({ verdict: 'not-in' });
+    expect(a.calls).toHaveLength(1);
+    expect(b.calls).toHaveLength(0);
+  });
+
+  it('a server that cannot tell passes the question on', async () => {
+    const a = server(() => notFound);
+    const b = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://a' }, { url: 'https://b' }],
+      fetch: (async (url: string, init: RequestInit) =>
+        (url.startsWith('https://a') ? a.fetch : b.fetch)(url, init)) as unknown as typeof fetch,
+    });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(a.calls).toHaveLength(1);
+    expect(b.calls).toHaveLength(1);
+  });
+
+  it('an engine of your own can stand in the chain — first, or after a server', async () => {
+    const own = {
+      validateCode: (vs: string) =>
+        vs.startsWith('http://example.org/') ? ('in' as const) : ('unknown' as const),
+    };
+    const s = server(() => parameters(result(false), issues('not-in-vs')));
+    const engine = createTerminology({ servers: [own, { url: 'https://tx' }], fetch: s.fetch });
+    expect(await ask(engine, 'x', 'code', 'http://example.org/ValueSet/local')).toEqual({
+      verdict: 'in',
+    });
+    expect(s.calls).toHaveLength(0);
+    expect(await ask(engine, 'x', 'code')).toEqual({ verdict: 'not-in' });
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it('an engine that throws is passed over', async () => {
+    const broken = {
+      validateCode: () => {
+        throw new Error('boom');
+      },
+    };
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [broken, { url: 'https://tx' }], fetch: s.fetch });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+  });
+
+  it('an engine may answer with a display mismatch', async () => {
+    const own = {
+      validateCode: () => ({
+        verdict: 'in' as const,
+        displayMismatch: { provided: 'Mail', canonical: 'Male' },
+      }),
+    };
+    const engine = createTerminology({ servers: [own] });
+    expect(await ask(engine, { system: G, code: 'male', display: 'Mail' }, 'Coding')).toEqual({
+      verdict: 'in',
+      displayMismatch: { provided: 'Mail', canonical: 'Male' },
+    });
+  });
+
+  it('nobody can tell — unknown', async () => {
+    const engine = createTerminology({ servers: [{ validateCode: () => 'unknown' as const }] });
+    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+  });
+
+  it('valueSets: a server is asked only about value sets with these prefixes', async () => {
+    const local = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://local', valueSets: ['http://example.org/'] }],
+      fetch: local.fetch,
+    });
+    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(local.calls).toHaveLength(0);
+    expect(await ask(engine, 'x', 'code', 'http://example.org/ValueSet/a')).toEqual({
+      verdict: 'in',
+    });
+    expect(local.calls).toHaveLength(1);
+  });
+
+  it('systems: a server is asked only about codes of these systems — any coding will do', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://snomed', systems: ['http://snomed.info/sct'] }],
+      fetch: s.fetch,
+    });
+    expect(await ask(engine, { system: G, code: 'male' }, 'Coding')).toBe('unknown');
+    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(s.calls).toHaveLength(0);
+    const cc = {
+      coding: [
+        { system: G, code: 'male' },
+        { system: 'http://snomed.info/sct', code: '248153007' },
+      ],
+    };
+    expect(await ask(engine, cc, 'CodeableConcept')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it('valueSets or systems: either one is enough', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx', valueSets: ['http://example.org/'], systems: [G] }],
+      fetch: s.fetch,
+    });
+    expect(await ask(engine, { system: G, code: 'male' }, 'Coding')).toEqual({ verdict: 'in' });
+    expect(await ask(engine, 'x', 'code', 'http://example.org/ValueSet/a')).toEqual({
+      verdict: 'in',
+    });
+    expect(s.calls).toHaveLength(2);
+  });
+});
+
+describe('createTerminology: answers kept', () => {
+  it('in memory: one question is asked once', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    await ask(engine, 'male', 'code');
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(1);
+    await ask(engine, 'female', 'code');
+    await ask(engine, 'male', 'code', 'http://example.org/ValueSet/other');
+    expect(s.calls).toHaveLength(3);
+  });
+
+  it('only a definite answer is kept: unknown is asked again', async () => {
+    let n = 0;
+    const s = server(() => (n++ === 0 ? notFound : parameters(result(true))));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it('cache: false — every question goes to the chain', async () => {
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      cache: false,
+    });
+    await ask(engine, 'male', 'code');
+    await ask(engine, 'male', 'code');
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it('a cache of your own: asked first, written with the server that answered', async () => {
+    const kept = new Map<string, CachedAnswer>();
+    const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    await ask(engine, 'male', 'code');
+    expect(kept.get(terminologyKey(VS, 'code', 'male'))).toEqual({
+      verdict: 'in',
+      by: 'https://tx',
+    });
+    // Another engine with the same cache: no question to the server.
+    const again = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    expect(await ask(again, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it('an answer of an engine is kept as by: engine; a display mismatch is kept too', async () => {
+    const kept = new Map<string, CachedAnswer>();
+    const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
+    const own = {
+      validateCode: () => ({
+        verdict: 'in' as const,
+        displayMismatch: { provided: 'a', canonical: 'b' },
+      }),
+    };
+    await ask(createTerminology({ servers: [own], cache }), 'x', 'code');
+    expect([...kept.values()]).toEqual([
+      { verdict: 'in', displayMismatch: { provided: 'a', canonical: 'b' }, by: 'engine' },
+    ]);
+  });
+
+  it('the key: value set, type and value', () => {
+    expect(terminologyKey(VS, 'code', 'male')).not.toBe(terminologyKey(VS, 'Coding', 'male'));
+    expect(terminologyKey(VS, 'code', 'male')).not.toBe(
+      terminologyKey(`${VS}|4.0.1`, 'code', 'male'),
+    );
+    expect(terminologyKey(VS, 'Coding', { system: G, code: 'male' })).not.toBe(
+      terminologyKey(VS, 'Coding', { system: G, code: 'male', display: 'Male' }),
+    );
+  });
+});
+
+describe('fileTerminologyCache: on disk, between runs', () => {
+  const dirs: string[] = [];
+  afterAll(async () => {
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+  });
+  const folder = async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fs-tx-'));
+    dirs.push(dir);
+    return join(dir, 'cache');
+  };
+
+  it('one file per question; a new engine reads it without the server', async () => {
+    const dir = await folder();
+    const s = server(() => parameters(result(true)));
+    const first = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      cache: fileTerminologyCache(dir),
+    });
+    await ask(first, 'male', 'code');
+    await ask(first, 'female', 'code');
+    expect((await readdir(dir)).filter((f) => f.endsWith('.json'))).toHaveLength(2);
+    const offline = server(() => new Error('offline'));
+    const second = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: offline.fetch,
+      cache: fileTerminologyCache(dir),
+    });
+    expect(await ask(second, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(offline.calls).toHaveLength(0);
+  });
+
+  it('nothing kept — undefined; a missing folder is not an error', async () => {
+    const cache = fileTerminologyCache(await folder());
+    expect(await cache.get('nothing')).toBeUndefined();
+  });
+
+  it('a file whose key is another one is not taken (a renamed or copied file)', async () => {
+    const dir = await folder();
+    const cache = fileTerminologyCache(dir);
+    await cache.set('a', { verdict: 'in', by: 'https://tx' });
+    await cache.set('b', { verdict: 'not-in', by: 'https://tx' });
+    const files = (await readdir(dir)).filter((f) => f.endsWith('.json'));
+    const read = async (f: string) =>
+      JSON.parse(await readFile(join(dir, f), 'utf8')) as { key: string };
+    let fileA = '';
+    let fileB = '';
+    for (const f of files) {
+      if ((await read(f)).key === 'a') fileA = f;
+      else fileB = f;
+    }
+    expect(fileA && fileB).toBeTruthy();
+    await writeFile(join(dir, fileB), await readFile(join(dir, fileA), 'utf8'));
+    expect(await cache.get('b')).toBeUndefined();
+    expect(await cache.get('a')).toEqual({ verdict: 'in', by: 'https://tx' });
+  });
+
+  it('the file holds the key: another key is not read from it', async () => {
+    const dir = await folder();
+    const cache = fileTerminologyCache(dir);
+    await cache.set('a', { verdict: 'in', by: 'https://tx' });
+    expect(await cache.get('a')).toEqual({ verdict: 'in', by: 'https://tx' });
+    expect(await cache.get('b')).toBeUndefined();
+  });
+});
+
+describe('validateCodes: a batch', () => {
+  it('answers in the order asked, no more than `concurrency` at once', async () => {
+    let inFlight = 0;
+    let most = 0;
+    const doFetch = (async (_url: string, init: RequestInit) => {
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      const code = JSON.parse(String(init.body)).parameter.find(
+        (p: { name: string }) => p.name === 'code',
+      ).valueCode;
+      return new Response(JSON.stringify(parameters(result(code !== 'foo'))), { status: 200 });
+    }) as unknown as typeof fetch;
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: doFetch,
+      concurrency: 2,
+    });
+    const codes = ['male', 'foo', 'female', 'other', 'foo2', 'unknown'];
+    const answers = await engine.validateCodes?.(
+      codes.map((value) => ({ valueSet: VS, value, type: 'code', strength: 'required' })),
+    );
+    expect(answers?.map((a) => (typeof a === 'string' ? a : a.verdict))).toEqual([
+      'in',
+      'not-in',
+      'in',
+      'in',
+      'in',
+      'in',
+    ]);
+    expect(most).toBe(2);
+  });
+});
+
+// Up to R5 `CapabilityStatement.format` may say xml | json | ttl, yet it is bound to mimetypes,
+// which holds none of the three. The Java validator does not ask about them there
+// (isFormatShortcut); a mime type in the same list, and the same word elsewhere, are asked.
+describe('CapabilityStatement.format: xml | json | ttl are not asked about', async () => {
+  const { validate } = await import('../../src/index');
+  const { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } = await import(
+    '../test-helpers'
+  );
+  const pkg = 'hl7.fhir.r4.core';
+  const available = packageFixturesAvailable(pkg);
+  const map = buildResolverMap(available ? loadPackageFixtures(pkg) : []);
+  const MIME = 'http://hl7.org/fhir/ValueSet/mimetypes';
+  const asked = async (resource: unknown) => {
+    const result = await validate({ resolve: (ref) => map.get(ref) }, [], resource);
+    return (result.deferred ?? [])
+      .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
+      .map((d) => `${d.path.join('.')} ${String((d as { value?: unknown }).value)}`);
+  };
+
+  it.skipIf(!available)('the three words are not asked, a mime type in the list is', async () => {
+    const cs = {
+      resourceType: 'CapabilityStatement',
+      status: 'active',
+      date: '2024-01-01',
+      kind: 'instance',
+      fhirVersion: '4.0.1',
+      format: ['xml', 'json', 'ttl', 'application/fhir+json'],
+    };
+    expect(await asked(cs)).toEqual(['format.3 application/fhir+json']);
+  });
+
+  it.skipIf(!available)('the same word elsewhere under mimetypes is asked', async () => {
+    const doc = {
+      resourceType: 'DocumentReference',
+      status: 'current',
+      content: [{ attachment: { contentType: 'json' } }],
+    };
+    expect(await asked(doc)).toEqual(['content.0.attachment.contentType json']);
+  });
+});

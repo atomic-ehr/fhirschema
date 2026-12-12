@@ -46,15 +46,14 @@ import type {
   ValidateContext,
   ValidationIssue,
 } from '../src/validator/index.js';
-import { TxFhirOrgAdapter } from '../src/validator/tx-adapter.js';
+import { createTerminology } from '../src/validator/terminology.js';
 
 const TEST_VALUESETS: Record<string, Set<string>> = {
   'urn:vs:colors': new Set(['red', 'green', 'blue']),
 };
 
-// Shared instance — re-used across all tx-tests so the in-process cache
-// hits between cases.
-const txAdapter = new TxFhirOrgAdapter();
+// Shared engine — re-used across all tx-tests so the in-memory cache hits between cases.
+const txAdapter = createTerminology({ servers: [{ url: 'https://tx.health-samurai.io/fhir' }] });
 
 const terminologyAdapter: TerminologyEvaluator = {
   validateCode: (valueSet, value) => {
