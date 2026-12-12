@@ -104,6 +104,25 @@ export interface ValidateSettings extends ValidatorConfig {
   understoodModifierExtensions?: string[];
   errorOnUnknownModifierExtension?: boolean;
   /**
+   * An extension whose definition is not found is fs1101: a warning by default. `true`
+   * makes it an error, as the Java validator does — except for the addresses it lets
+   * through (`allowedExtensionDomains`, the example hosts, nema.org, the tools
+   * extensions of HL7). DESIGN.md §5.18.
+   */
+  errorOnUnknownExtension?: boolean;
+  /**
+   * Prefixes of extension urls whose definitions need not be loaded: an unknown
+   * extension under one of them stays a warning with `errorOnUnknownExtension`.
+   * `'any'` lets every url through.
+   */
+  allowedExtensionDomains?: string[];
+  /**
+   * `true`: an extension on example.org or acme.com is let through by
+   * `errorOnUnknownExtension`, as with `-allow-example-urls` of the Java validator.
+   * Default `false`, as in its command line.
+   */
+  allowExampleExtensions?: boolean;
+  /**
    * `false`: profiles the data claims in `meta.profile` are not applied. This
    * is a choice of input schemas, not a rule, so it is not part of `skip`.
    */
@@ -1901,6 +1920,24 @@ function isNameOfResource(ctx: Ctx, name: string): boolean {
   );
 }
 
+// An extension whose definition is not loaded, and that the Java validator lets through
+// all the same (InstanceValidator.allowUnknownExtension): a domain the caller allows,
+// an example host, nema.org (DICOM), the tools extensions of HL7, and
+// structuredefinition-expression, which is used before the version that defines it.
+function unknownExtensionAllowed(ctx: Ctx, url: string): boolean {
+  const domains = ctx.settings.allowedExtensionDomains ?? [];
+  if (domains.includes('any')) return true;
+  if (domains.some((domain) => url.startsWith(domain))) return true;
+  if (ctx.settings.allowExampleExtensions === true) {
+    if (url.includes('example.org') || url.includes('acme.com')) return true;
+  }
+  return (
+    url.includes('nema.org') ||
+    url.startsWith('http://hl7.org/fhir/tools/StructureDefinition/') ||
+    url === 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression'
+  );
+}
+
 // Extension URL dereferencing: when this scope is an Extension carrying an
 // absolute-URL `url`, pull its definition by URL and apply as extra schemaSet
 // (so e.g. us-core-race sub-extensions validate). Short bare URLs (sub-extension
@@ -1936,7 +1973,11 @@ async function handleExtension(
   if (!extSchema) {
     // Opportunistic: definition not available → warn (not error) and leave the
     // content unvalidated. (Bare sub-extension names are excluded above.)
-    addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity: 'warning', path, rule, got: obj.url });
+    const severity =
+      ctx.settings.errorOnUnknownExtension === true && !unknownExtensionAllowed(ctx, obj.url)
+        ? 'error'
+        : 'warning';
+    addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity, path, rule, got: obj.url });
     return expanded;
   }
   await checkExtensionContext(ctx, extSchema, obj, path, rule);

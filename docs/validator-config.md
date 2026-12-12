@@ -199,7 +199,7 @@ Every issue code belongs to exactly one type.
 | `bundle` | fs1003–fs1005, fs1008, fs1202 | Bundle integrity: `fullUrl` (absolute; the address of the resource in the entry when it reads as one on a server), references between entries, the first entry of a document or message | — |
 | `attachment` | fs215, fs216 | `Attachment.size` and `Attachment.hash` against `Attachment.data` (DESIGN.md §5.17) | — |
 | `narrative` | fs123–fs127 | the XHTML of a narrative: read as XML (fs123), what HTML may be in it (fs124), its addresses (fs125), its links into the resource (fs126), not empty (fs127) — DESIGN.md §5.19 | key: `syntax`, `content`, `url`, `link`, `empty` |
-| `extension` | fs1101–fs1105 | extension definition, understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
+| `extension` | fs1101–fs1105 | extension definition (fs1101 — a warning; an error with `errorOnUnknownExtension`, DESIGN.md §5.18), understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
 
 ## Default configuration
 

@@ -57,17 +57,24 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1107 — 74.8 %** |
-| Match | 979 — 66 % |
+| **Agree** | **1116 — 75.4 %** |
+| Match | 983 — 66 % |
 | Both clean | 788 |
-| Both with errors | 319 (the same number in 191) |
+| Both with errors | 328 (the same number in 195) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 359 |
+| Java reports an error, we none | 350 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 954 | 326 | 11 |
+| the resource against its type (`base`) | 1291 | 963 | 317 | 11 |
 | against the profile of the case (`profile`) | 189 | 153 | 33 | 3 |
+
+**The runner sets the validator up as the Java suite does.** An unknown extension is an
+error (`errorOnUnknownExtension`), except under the domains a case allows
+(`allowed-extension-domain`) and on example hosts unless the case says `examples: false`.
+The runner has no package of HL7 extensions, which Java loads by default, so an HL7
+extension it cannot find (`http://hl7.org/fhir/…`) stays a warning. This moved 18 runs;
+9 more agree now (`pat-dob-ext`, `uuid-extension`, `profile-patient-op2` …), none less.
 
 **Cases the suite itself does not use are not compared.** 17 cases of the manifest
 carry `"use-test": false`; the Java suite returns before validating such a case, so the
@@ -83,21 +90,21 @@ run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 934 | 685 |
-| R5 (5.0) | 482 | 344 |
+| R4 (4.0) | 934 | 707 |
+| R5 (5.0) | 482 | 365 |
 | STU3 (3.0) | 55 | 36 |
 | R4B (4.3) | 9 | 8 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 422 | 345 |
-| general | 203 | 187 |
-| tx | 136 | 87 |
-| questionnaire | 119 | 44 |
+| profile | 422 | 348 |
+| general | 203 | 188 |
+| tx | 136 | 88 |
+| questionnaire | 119 | 45 |
 | tx-knowledge | 95 | 94 |
-| sd | 57 | 24 |
-| extensions | 54 | 34 |
-| xhtml | 52 | 26 |
+| sd | 57 | 25 |
+| extensions | 54 | 47 |
+| xhtml | 52 | 43 |
 | bundle | 51 | 30 |
 | references | 48 | 39 |
 | matchetype | 41 | 40 |

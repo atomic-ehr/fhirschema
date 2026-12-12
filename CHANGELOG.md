@@ -172,6 +172,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **An unknown extension can be an error.** `settings.errorOnUnknownExtension: true` makes
+  fs1101 (the definition of an extension is not found) an error, as in the Java
+  validator; `allowedExtensionDomains` (url prefixes, or `'any'`) and
+  `allowExampleExtensions` keep some urls warnings, and nema.org, the tools extensions
+  of HL7 and structuredefinition-expression always are. Default: a warning, as before.
+  DESIGN.md §5.18.
 - **The XHTML of a narrative.** `text.div` is read as XHTML and held to the rules of FHIR:
   fs123 — it cannot be read, an unknown entity, the root is not a `div` in the XHTML
   namespace; fs124 — an element or attribute not allowed, or not allowed there (a

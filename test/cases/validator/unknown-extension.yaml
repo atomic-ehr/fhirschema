@@ -1,0 +1,174 @@
+suite: 'unknown extension: a warning or an error (fs1101)'
+# An extension whose definition is not loaded is fs1101. By default it is a warning:
+# the content cannot be checked, and that is a missing part of the schemas, not a
+# fault of the data. `settings.errorOnUnknownExtension: true` makes it an error, as
+# the Java validator does ("could not be found so is not allowed here") — except for
+# the urls it lets through: `allowedExtensionDomains` (prefixes, or 'any'), the
+# example hosts example.org / acme.com with `allowExampleExtensions: true`,
+# nema.org, http://hl7.org/fhir/tools/StructureDefinition/ and
+# structuredefinition-expression. Checked against the Java validator 7.0.10 by
+# running it (with and without -allow-example-urls and -extension). DESIGN.md §5.18.
+
+defaults:
+  useR4: true
+
+tests:
+  - desc: 'by default an unknown extension is a warning'
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://unknown.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: true
+    issues:
+      - { code: fs1101, severity: warning, path: [extension, 0] }
+
+  - desc: 'errorOnUnknownExtension makes it an error'
+    settings:
+      errorOnUnknownExtension: true
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://unknown.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: error, path: [extension, 0] }
+
+  - desc: 'also on a primitive element and inside a nested type'
+    settings:
+      errorOnUnknownExtension: true
+    schemas: []
+    data:
+      resourceType: Patient
+      _birthDate:
+        extension:
+          - url: 'http://unknown.org/fhir/StructureDefinition/y'
+            valueString: a
+      birthDate: '2000-01-01'
+      name:
+        - family: Doe
+          extension:
+            - url: 'http://unknown.org/fhir/StructureDefinition/z'
+              valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: error, path: [_birthDate, extension, 0] }
+      - { code: fs1101, severity: error, path: [name, 0, extension, 0] }
+
+  - desc: 'a known extension is not affected'
+    settings:
+      errorOnUnknownExtension: true
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://hl7.org/fhir/StructureDefinition/patient-birthPlace'
+          valueAddress: { city: Paris }
+    valid: true
+
+  - desc: 'a url under an allowed domain stays a warning'
+    settings:
+      errorOnUnknownExtension: true
+      allowedExtensionDomains: ['http://unknown.org/fhir/']
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://unknown.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://other.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: warning, path: [extension, 0] }
+      - { code: fs1101, severity: error, path: [extension, 1] }
+
+  - desc: "'any' lets every url through"
+    settings:
+      errorOnUnknownExtension: true
+      allowedExtensionDomains: [any]
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://other.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: true
+    issues:
+      - { code: fs1101, severity: warning, path: [extension, 0] }
+
+  - desc: 'the urls the Java validator lets through stay warnings; the example hosts are errors by default'
+    settings:
+      errorOnUnknownExtension: true
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://example.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://acme.com/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://nema.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://hl7.org/fhir/tools/StructureDefinition/x'
+          valueString: a
+        - url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: error, path: [extension, 0] }
+      - { code: fs1101, severity: error, path: [extension, 1] }
+      - { code: fs1101, severity: warning, path: [extension, 2] }
+      - { code: fs1101, severity: warning, path: [extension, 3] }
+      - { code: fs1101, severity: warning, path: [extension, 4] }
+
+  - desc: 'allowExampleExtensions: true — the example hosts stay warnings'
+    settings:
+      errorOnUnknownExtension: true
+      allowExampleExtensions: true
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://example.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://acme.com/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://other.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: warning, path: [extension, 0] }
+      - { code: fs1101, severity: warning, path: [extension, 1] }
+      - { code: fs1101, severity: error, path: [extension, 2] }
+
+  - desc: 'severity by the url of the extension wins over the flag'
+    settings:
+      errorOnUnknownExtension: true
+      severity:
+        - { rule: extension, key: 'http://unknown.org/fhir/StructureDefinition/x', level: information }
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://unknown.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: true
+    issues:
+      - { code: fs1101, severity: information, path: [extension, 0] }
+
+  - desc: 'skip by the url of the extension: nothing is reported'
+    settings:
+      errorOnUnknownExtension: true
+      skip:
+        - { rule: extension, key: 'http://unknown.org/fhir/StructureDefinition/x' }
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://unknown.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: true

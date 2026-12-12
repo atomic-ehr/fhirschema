@@ -489,6 +489,9 @@ const SETTINGS_KEYS = new Set<string>([
   'metaProfiles',
   'understoodModifierExtensions',
   'errorOnUnknownModifierExtension',
+  'errorOnUnknownExtension',
+  'allowedExtensionDomains',
+  'allowExampleExtensions',
 ]);
 const LEVELS = new Set<string>(['error', 'warning', 'information']);
 

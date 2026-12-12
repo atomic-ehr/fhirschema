@@ -343,7 +343,22 @@ async function runOne(
     }
   }
   const overlay = indexSchemas(local);
+  // As the Java runner sets its validator up (ValidationTests): an unknown extension is
+  // an error, except under the domains the case allows; example hosts are allowed
+  // unless the case says \`examples: false\`.
+  // The runner has no package of HL7 extensions, which Java loads by default: an
+  // extension of HL7 we cannot find says nothing about the case, so it stays a warning.
+  const domains = [
+    'http://hl7.org/fhir/',
+    ...(typeof test['allowed-extension-domain'] === 'string' ? [test['allowed-extension-domain']] : []),
+    ...((test['allowed-extension-domains'] as string[] | undefined) ?? []),
+  ];
   const ctx: ValidateContext = {
+    settings: {
+      errorOnUnknownExtension: true,
+      allowedExtensionDomains: domains,
+      allowExampleExtensions: test.examples !== false,
+    },
     resolve: (ref) => {
       const own = overlay.get(ref);
       if (own) return own;

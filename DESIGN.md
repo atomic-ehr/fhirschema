@@ -1022,6 +1022,9 @@ interface ValidateSettings {
   metaProfiles?: boolean         // false: do not apply meta.profile
   understoodModifierExtensions?: string[]      // fs1102, §13
   errorOnUnknownModifierExtension?: boolean
+  errorOnUnknownExtension?: boolean            // fs1101 an error, below
+  allowedExtensionDomains?: string[]           // url prefixes, or 'any'
+  allowExampleExtensions?: boolean             // example.org / acme.com let through
 }
 ```
 
@@ -1701,6 +1704,30 @@ of the extension: `skip` and `severity` by that key work as for `fs1101`. For a
 cross-version extension (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) they
 are warnings. A definition without `context` is not checked; an extension whose
 definition is not found is `fs1101`, as before.
+
+#### An extension whose definition is not found
+
+`fs1101` is a **warning** by default: the content of the extension cannot be checked,
+and that is a missing part of the schemas, not a fault of the data. The Java validator
+makes it an error ("The extension … could not be found so is not allowed here"), and a
+system that must know every extension it receives wants the same. So it is a setting:
+
+| Setting | Effect |
+|---|---|
+| `errorOnUnknownExtension: true` | `fs1101` is an error |
+| `allowedExtensionDomains: ['https://fhir.nhs.uk/']` | an url starting with one of them stays a warning; `'any'` — every url |
+| `allowExampleExtensions: true` | `example.org` / `acme.com` urls stay warnings |
+
+Whatever the setting, urls the Java validator lets through stay warnings: `nema.org`
+(DICOM), `http://hl7.org/fhir/tools/StructureDefinition/…`, and
+`structuredefinition-expression`, which is used before the version that defines it
+(InstanceValidator.allowUnknownExtension). `severity` and `skip` by the url of the
+extension still win over the flag.
+
+**Compared with the Java validator** (7.0.10, run on 8 resources — an unknown url, the
+five let-through addresses, an allowed domain, an extension on a primitive; with and
+without `-allow-example-urls` and `-extension`): the same urls are errors. Tests:
+`test/cases/validator/unknown-extension.yaml`.
 
 **What the element is.** A context names an element the way a definition does, so the
 element is known under several names at once:
@@ -2796,7 +2823,7 @@ Notes:
 
 | Code   | Name                              | Severity | Description |
 |--------|-----------------------------------|----------|-------------|
-| fs1101 | unknown-extension                 | warning  | Extension URL not recognised |
+| fs1101 | unknown-extension                 | warning  | Extension URL not recognised; an error with `errorOnUnknownExtension` (§5.18) |
 | fs1102 | modifier-extension-not-understood | error    | `modifierExtension` must be understood |
 | fs1103 | extension-not-allowed-here        | error    | No `context` of the definition allows the element the extension stands on (§5.18). `expected` — the contexts in force, `got` — what the element is. A warning for a cross-version extension, like the two below |
 | fs1104 | extension-context-invariant       | error    | A `contextInvariant` of the definition is not true where the extension stands. `expected` — the expression |
