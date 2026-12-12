@@ -31,6 +31,7 @@ export const RULE_TYPES = [
   'reference-target',
   'bundle',
   'attachment',
+  'narrative',
   'extension',
 ] as const;
 
@@ -112,7 +113,8 @@ export interface ConstraintReplacement {
  *
  * `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, a function the
  * default FHIRPath engine does not have: evaluated, each would be an `fs602`
- * warning on every resource that has a narrative. The XHTML is not checked.
+ * warning on every resource that has a narrative. The XHTML is checked in code
+ * instead: the rule `narrative` (DESIGN.md §5.19).
  *
  * `system-value` (fs403: `_id` / `_url` on a value of a FHIRPath system type) follows
  * from the type but is not what implementations do: extensions on `Resource.id` are
@@ -396,6 +398,11 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.BUNDLE_TYPE_STRUCTURE]: 'bundle',
   [FS.ATTACHMENT_SIZE_MISMATCH]: 'attachment',
   [FS.ATTACHMENT_HASH_MISMATCH]: 'attachment',
+  [FS.INVALID_XHTML]: 'narrative',
+  [FS.NARRATIVE_CONTENT]: 'narrative',
+  [FS.NARRATIVE_URL]: 'narrative',
+  [FS.NARRATIVE_LINK]: 'narrative',
+  [FS.NARRATIVE_EMPTY]: 'narrative',
   [FS.UNKNOWN_EXTENSION]: 'extension',
   [FS.MODIFIER_EXTENSION_NOT_UNDERSTOOD]: 'extension',
   [FS.EXTENSION_NOT_ALLOWED_HERE]: 'extension',
@@ -467,6 +474,8 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   'reference-target': ['schema', 'path'],
   bundle: [],
   attachment: [],
+  // syntax | content | url | link | empty
+  narrative: ['key'],
   extension: ['key'],
 };
 

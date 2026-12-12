@@ -159,9 +159,8 @@ export function checkPrimitive(type: string, value: unknown): PrimitiveCheck {
       return isBase64(value) ? ok() : fail(FS.INVALID_BASE64, 'base64');
 
     case 'xhtml':
-      if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'xhtml');
-      if (value.length === 0) return fail(FS.INVALID_XHTML, 'non-empty');
-      return ok();
+      // What the text says is checked apart, as the narrative (rule `narrative`).
+      return typeof value === 'string' ? ok() : fail(FS.EXPECTED_STRING, 'xhtml');
 
     case 'code':
       if (typeof value !== 'string') return fail(FS.EXPECTED_STRING, 'code');

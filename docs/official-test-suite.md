@@ -57,17 +57,17 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1083 — 73.2 %** |
-| Match | 964 — 65 % |
+| **Agree** | **1107 — 74.8 %** |
+| Match | 979 — 66 % |
 | Both clean | 788 |
-| Both with errors | 295 (the same number in 176) |
+| Both with errors | 319 (the same number in 191) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 383 |
+| Java reports an error, we none | 359 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 931 | 349 | 11 |
-| against the profile of the case (`profile`) | 189 | 152 | 34 | 3 |
+| the resource against its type (`base`) | 1291 | 954 | 326 | 11 |
+| against the profile of the case (`profile`) | 189 | 153 | 33 | 3 |
 
 **Cases the suite itself does not use are not compared.** 17 cases of the manifest
 carry `"use-test": false`; the Java suite returns before validating such a case, so the
@@ -174,6 +174,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | an entry of `type.profile` with the extension `profile-element` names one element of the profile: the value is held to that element, and a slice built like it is recognised by what it fixes (DESIGN.md §5.3) | 1 more `profile` run agrees, with the same number of errors as Java: `document-bad-bad-sections` |
 | a `fullUrl` that reads as the address of a resource on a server has to end with the type and id of the resource in the entry: `fs1008` (DESIGN.md §5.14) | 9 more runs agree: `bundle-with-contained`, `document-css`, `entry-resource-bad1`, `bundle-ihe-good`, `azatadha/example-params-1` (both runs) and three of `relative_reference_to_fullUrl.*`. In four of them Java reports more than that one error (a display, a narrative link, an entry out of reach of the Composition), so the number of errors differs |
 | `Attachment.size` and `Attachment.hash` are compared with `Attachment.data`: `fs215`, `fs216` (DESIGN.md §5.17) | 9 more runs agree: `attachment-with-wrong-size`, `base64-ws-wrong-size` and `base64-ws-wrong-hash` (R4 and R5), `dr-bad-att-hash`, `attachment-inconsistent-size-qr` — with the same number of errors as Java — and both runs of `ch/mixed-valueset-dr` (Java has more there: a display, a binding, and the size limit of the profile, `maxSize`, which is not read) |
+| The XHTML of a narrative is checked: `fs123`–`fs127` (DESIGN.md §5.19) | 30 runs change, all towards Java: 24 more agree. The same number of errors as Java in 15 (`ab-list-slicing`, `ex-pat`, `extension-slice` base and profile, `list-xhtml-empty`, `-wrongns1` / `-wrongns2` and their `-json`, `-wrongns3`, `-xxe2`, `narrative-empty`, `patient-url-bad`, `xhtml-escaped-fragments`, `xhtml-url-attributes`); in the others Java counts more — `txt-1` next to its own message, one error per link |
 | an extension is checked against the `context`, `contextInvariant` and FHIR versions of its definition: `fs1103`, `fs1104`, `fs1105` (DESIGN.md §5.18) | 10 more `base` runs agree, with the same number of errors as Java: `ext-ctxt-bad-active`, `-rtype`, `-address`, `-ext`, `exta-ctxt-bad-name`, `extb-ctxt-bad`, `maiden-name-extension`, `ext-ctxt-resource-bad`, `extension-version-restriction-range-r5`, `extension-version-restriction-range-ctxt-r5`. Two more runs come closer: `bug824/bug824-resource` (profile) and `q-coepi`. Not reached: the two `-r3` cases of the version range (the FHIR version of an STU3 resource is not known) and `standards-status-r3` / `-r4b` (the definition is in a package the runner does not load) |
 
 ## What is not run

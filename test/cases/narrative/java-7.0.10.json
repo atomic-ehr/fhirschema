@@ -1,0 +1,1208 @@
+[
+ {
+  "name": "a-in-a",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://example.org/a\"><a href=\"http://example.org/b\">x</a></a></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "a-name-dup-target",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a name=\"t1\">t</a><a href=\"#t1\">go</a><img src=\"#t1\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "amp-bare",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a & b</p></div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "apos",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>it&apos;s &lt;b&gt; &quot;x&quot; &amp; y &gt; z</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "area-cid",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><map name=\"m\"><area href=\"cid:abc\" alt=\"a\"/></map>t</div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "area-frag-missing",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><map name=\"m\"><area href=\"#nope\" alt=\"d\"/></map>t</div>",
+  "java": 1,
+  "ours": [
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "area-href",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><map name=\"m\"><area href=\"http://x.org/a b\" alt=\"a\"/></map>t</div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "area-ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><map name=\"m\"><area href=\"http://x.org/a\" alt=\"a\"/></map>t</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "area-urn",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><map name=\"m\"><area href=\"urn:uuid:1\" alt=\"a\"/></map>t</div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "attr-amp",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://x.org/?a=1&b=2\">t</a></div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "attr-amp-ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://x.org/?a=1&amp;b=2\">t</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-combo-bad",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p colspan=\"2\">x</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-combo-ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table border=\"1\" cellpadding=\"1\"><tr><td colspan=\"2\">x</td></tr></table></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-dup",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p id=\"a\" id=\"b\">x</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "attr-lt",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p title=\"a &lt; b\">t</p><p title=\"a < b\">t</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-noval",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p hidden>t</p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "attr-onclick",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p onclick=\"x()\">x</p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "attr-root-bad",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\" foo=\"1\"><p>x</p></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "attr-single",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p class='x'>t</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-style",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p style=\"color:red\" class=\"c\" title=\"t\" id=\"i1\" lang=\"en\" dir=\"ltr\">x</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-unknown",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p foo=\"1\">x</p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "attr-unquoted",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p class=x>t</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-upper",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p CLASS=\"x\">t</p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "attr-xmllang",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p xml:lang=\"en\">x</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "attr-xmlspace",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p xml:space=\"preserve\">x</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "b-in-b",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><b><b>x</b></b></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "block-in-p",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a<div>b</div></p></div>",
+  "java": 3,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "blockquote-cite-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><blockquote cite=\"http://example.org/a b\">x</blockquote></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "blockquote-in-span",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><span><blockquote>x</blockquote></span></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "br-child",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><br>x</br></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "br-comment",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a<br><!-- c --></br>b</p></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "br-ws",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a<br> </br>b</p></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "cdata",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p><![CDATA[x]]></p></div>",
+  "java": 2,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "close-ws",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p >t</p ><br /></div >",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "comment-doctype",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><!--DOCTYPE x--><p>t</p></div>",
+  "java": 2,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "comment-only",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><!-- c --></div>",
+  "java": 1,
+  "ours": [
+   "fs127 empty"
+  ]
+ },
+ {
+  "name": "comment-root-before",
+  "div": "<!-- c --><div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "copy-ent",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>&copy; 2020</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "data-bad-mime2",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:image,AAAA\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "data-empty",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "data-leading-ws-mime",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data: image/png;base64,AAAA\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "data-nomime",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:,hello\" alt=\"a\"/><img src=\"data:;base64,aGk=\" alt=\"b\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "data-trailing-commas",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:text/plain,hi,,\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "dd-out",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><dd>a</dd></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "div-in-span",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><span><div>x</div></span></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "dl-bad",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><dl><p>a</p></dl></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "doctype",
+  "div": "<!DOCTYPE html><div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "doctype-inner",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><!DOCTYPE html><p>x</p></div>",
+  "java": 2,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "doctype-subset",
+  "div": "<!DOCTYPE div [ <!ENTITY x \"y\"> ]><div xmlns=\"http://www.w3.org/1999/xhtml\">t</div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "dup-id",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p id=\"d1\">t</p><p id=\"d1\">u</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "el-font",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><font>x</font></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "el-form",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><form><input/></form></div>",
+  "java": 4,
+  "ours": [
+   "fs124 content",
+   "fs124 content",
+   "fs127 empty"
+  ]
+ },
+ {
+  "name": "el-iframe",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><iframe src=\"http://example.org\"/></div>",
+  "java": 4,
+  "ours": [
+   "fs124 content",
+   "fs124 content",
+   "fs127 empty"
+  ]
+ },
+ {
+  "name": "el-script",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><script>alert(1)</script></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "el-unknown",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><foo>x</foo></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "el-upper",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><P>x</P></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "em-in-em-deep",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><em><b><em>x</em></b></em></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "empty",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"></div>",
+  "java": 1,
+  "ours": [
+   "fs127 empty"
+  ]
+ },
+ {
+  "name": "empty-selfclosed",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"/>",
+  "java": 1,
+  "ours": [
+   "fs127 empty"
+  ]
+ },
+ {
+  "name": "ent-nosemi",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a &amp b</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "ent-unknown",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a &foo; b</p></div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "frag-in-bundle-na",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#other-text-id\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "gt-raw",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a > b</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-cid",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"cid:abc\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-empty",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"\">x</a></div>",
+  "java": 2,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-frag-aname",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#n1\">x</a><a name=\"n1\">t</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-frag-contained",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#org1\">x</a></div>",
+  "java": 0,
+  "ours": [],
+  "rest": {
+   "contained": [
+    {
+     "resourceType": "Organization",
+     "id": "org1",
+     "name": "O"
+    }
+   ],
+   "managingOrganization": {
+    "reference": "#org1"
+   }
+  }
+ },
+ {
+  "name": "href-frag-divid",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#d1\">x</a><p id=\"d1\">t</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-frag-elid",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#nm1\">x</a></div>",
+  "java": 0,
+  "ours": [],
+  "rest": {
+   "name": [
+    {
+     "id": "nm1",
+     "family": "F"
+    }
+   ]
+  }
+ },
+ {
+  "name": "href-frag-encoded",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#a%20b\">x</a><p id=\"a b\">t</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-frag-missing",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#nope\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "href-frag-resid",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#href-frag-resid\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-frag-two",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#d1\">x</a><p id=\"d1\">t</p><p id=\"d1\">u</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-ftp",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"ftp://example.org/a\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-hash-only",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"#\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-hash-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"# x\">t</a></div>",
+  "java": 2,
+  "ours": [
+   "fs125 url",
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "href-js",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"javascript:alert(1)\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-js-tab",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"java&#9;script:alert(1)\">t</a></div>",
+  "java": 2,
+  "ours": [
+   "fs125 url",
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-js-upper-ws",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\" JavaScript:alert(1)\">x</a></div>",
+  "java": 2,
+  "ours": [
+   "fs125 url",
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-lt",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://example.org/a&lt;b\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-mailto",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"mailto:a@example.org\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-on-root",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\" href=\"a b\">x</div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "href-pipe-braces",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://example.org/a|b{c}\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-quote",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://example.org/a&quot;b\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-rel",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"Patient/1\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://example.org/a b\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-unicode",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://example.org/é\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-urn",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"urn:uuid:0c3151bd-1cbf-4d64-b04d-cd9187a4c6e0\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "href-urn-rel",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"URN:x:y\">t</a><a href=\"tel:+123\">u</a><a href=\"x:y\">v</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "href-vbs",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"vbscript:x\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "img-data-badb64",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:image/png;base64,***\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "img-data-badmime",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:not a mime;base64,iVBORw0KGgo=\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "img-data-nocomma",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:image/png;base64\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "img-data-ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "img-data-twocomma",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"data:image/png;base64,iVBOR,w0KGgo=\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "img-frag-missing",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"#nope\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "img-frag-ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"#b1\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": [],
+  "rest": {
+   "contained": [
+    {
+     "resourceType": "Binary",
+     "id": "b1",
+     "contentType": "image/png",
+     "data": "iVBORw0KGgo="
+    }
+   ]
+  }
+ },
+ {
+  "name": "img-hash-only",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"#\" alt=\"c\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs126 link"
+  ]
+ },
+ {
+  "name": "img-only",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"http://example.org/a.png\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "img-src-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"http://example.org/a b.png\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "img-ws-child",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"http://x.org/a.png\" alt=\"a\"> </img></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "inner-ns",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p xmlns=\"http://example.org/x\">x</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "inner-ns-same",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p xmlns=\"http://www.w3.org/1999/xhtml\">x</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "js-newline",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"java&#10;script:alert(1)\">x</a></div>",
+  "java": 2,
+  "ours": [
+   "fs125 url",
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "js-on-area",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><map name=\"m\"><area href=\"javascript:x\" alt=\"a\"/></map>t</div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "js-on-img",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"javascript:x\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "js-space-inside",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"java script:x\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "lang-mixed",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><div xml:lang=\"en\">a</div><p>b</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "lead-ws",
+  "div": "  <div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "li-no-list",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><li>x</li></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "longdesc",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"http://x.org/a.png\" longdesc=\"a b\" alt=\"a\"/></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "mal-lt",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a < b</p></div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "mal-mismatch",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>x</b></div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "mal-notag",
+  "div": "hello",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "mal-text-after",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>tail",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "mal-two-roots",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">x</div><div xmlns=\"http://www.w3.org/1999/xhtml\">y</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "mal-unclosed",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>x</div>",
+  "java": 3,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "nbsp",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a&nbsp;b</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "nbsp-only",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">&#160;</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "no-ns",
+  "div": "<div><p>x</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "num-ent",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a&#160;b&#xA0;c</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "num-ent-upper",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>a&#XA0;c</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "num-zero",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">&#0;x</div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>hello</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "p-blockquote",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p><blockquote>x</blockquote></p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "p-in-b",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><b><p>x</p></b></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "p-in-p",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p><p>x</p></p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "p-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p space=\"preserve\">y</p></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "pi-inner",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><?php x ?><p>x</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "pre-in-h1",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><h1><pre>x</pre></h1></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "pre-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><pre space=\"preserve\">x</pre></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "prefix-children",
+  "div": "<h:div xmlns:h=\"http://www.w3.org/1999/xhtml\"><h:p>x</h:p><p>z</p></h:div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "prefix-no-decl",
+  "div": "<h:div xmlns=\"http://www.w3.org/1999/xhtml\">x</h:div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "prefix-root",
+  "div": "<h:div xmlns:h=\"http://www.w3.org/1999/xhtml\">x</h:div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "q-cite-frag",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><q cite=\"#nope\">q</q></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "q-cite-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><q cite=\"http://example.org/a b\">x</q></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "root-attr-ok",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\" class=\"x\" xml:lang=\"en\" lang=\"en\"><p>t</p></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "root-p",
+  "div": "<p xmlns=\"http://www.w3.org/1999/xhtml\">x</p>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "root-span",
+  "div": "<span xmlns=\"http://www.w3.org/1999/xhtml\">x</span>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "span-in-span",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><span><span>x</span></span></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "span-p",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><span><p>x</p></span></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "table-in-p-deep",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p><b><table><tr><td>x</td></tr></table></b></p></div>",
+  "java": 4,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "table-text",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table>text<tr><td>x</td></tr></table></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "table-ws",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">\n <table>\n  <thead>\n   <tr>\n    <th>a</th>\n   </tr>\n  </thead>\n  <tbody>\n   <tr>\n    <td>b</td>\n   </tr>\n  </tbody>\n </table>\n</div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "td-in-table",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table><td>x</td></table></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "td-in-thead",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table><thead><td>a</td></thead></table></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "th-nowrap",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table><tr><th nowrap=\"nowrap\">y</th></tr></table></div>",
+  "java": 2,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "tr-no-table",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><tr><td>x</td></tr></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "tr-text",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><table><tr>x<td>a</td></tr></table></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "ul-in-p",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p><ul><li>x</li></ul></p></div>",
+  "java": 3,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "ul-text",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><ul>x<li>a</li></ul></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "ul-with-p",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><ul><p>x</p></ul></div>",
+  "java": 1,
+  "ours": [
+   "fs124 content"
+  ]
+ },
+ {
+  "name": "ul-ws",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">\n<ul>\n <li>a</li>\n</ul>\n<dl>\n <dt>a</dt>\n <dd>b</dd>\n</dl></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "url-backslash",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://x.org/a\\b\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "url-emoji",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"http://x.org/😀\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "urn-empty",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"urn:\">x</a></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "urn-on-img",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><img src=\"urn:uuid:1\" alt=\"a\"/></div>",
+  "java": 0,
+  "ours": []
+ },
+ {
+  "name": "urn-space",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><a href=\"urn:x y\">x</a></div>",
+  "java": 1,
+  "ours": [
+   "fs125 url"
+  ]
+ },
+ {
+  "name": "wrong-ns",
+  "div": "<div xmlns=\"http://example.org/x\"><p>x</p></div>",
+  "java": 1,
+  "ours": [
+   "fs123 syntax"
+  ]
+ },
+ {
+  "name": "ws-only",
+  "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\">   </div>",
+  "java": 1,
+  "ours": [
+   "fs127 empty"
+  ]
+ },
+ {
+  "name": "xmldecl",
+  "div": "<?xml version=\"1.0\"?><div xmlns=\"http://www.w3.org/1999/xhtml\">x</div>",
+  "java": 0,
+  "ours": []
+ }
+]

@@ -43,6 +43,7 @@ import {
   PRIMITIVE_TYPES,
 } from './primitives.js';
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
+import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
 
 export type {
   ConstraintReplacement,
@@ -381,6 +382,8 @@ interface Ctx {
   // extension is (`checkExtensionContext`). One for the whole validation.
   nodesOf: WeakMap<object, SchemaNode[]>;
   shadowOf: WeakMap<object, SchemaNode[]>;
+  // Narratives already read in this call, by their text: a trial walk reads none twice.
+  narratives: Map<string, NarrativeReport>;
 }
 
 type ResourceState = {
@@ -637,6 +640,7 @@ export async function validate(
     now: (options?.now ?? new Date()).getTime(),
     nodesOf: new WeakMap(),
     shadowOf: new WeakMap(),
+    narratives: new Map(),
   };
   if (!Number.isFinite(session.now))
     throw new Error('fhirschema validator: options.now is not a date');
@@ -829,6 +833,104 @@ function noteInternalReference(ctx: Ctx, type: string, value: unknown): void {
   } else if (value.startsWith('#') && INTERNAL_REFERENCE_TYPES.has(type)) {
     ctx.own.refs.add(value);
   }
+}
+
+// The narrative: the text is read as XHTML and held to what FHIR allows in it
+// (`checkNarrative`), and its links into the resource have to lead somewhere.
+// DESIGN.md §5.19.
+const NARRATIVE_CODE = {
+  syntax: FS.INVALID_XHTML,
+  content: FS.NARRATIVE_CONTENT,
+  url: FS.NARRATIVE_URL,
+  empty: FS.NARRATIVE_EMPTY,
+} as const;
+
+function checkNarrativeText(ctx: Ctx, text: string, path: (string | number)[]): void {
+  // Skipped as a whole: the text is not read.
+  if (ruleOff(ctx, { rule: 'narrative' })) return;
+  let report = ctx.narratives.get(text);
+  if (!report) {
+    report = checkNarrative(text);
+    ctx.narratives.set(text, report);
+  }
+  for (const finding of report.findings) {
+    addIssue(ctx, {
+      code: NARRATIVE_CODE[finding.key],
+      path,
+      rule: { rule: 'narrative', key: finding.key },
+      message: finding.message,
+      ...(finding.got !== undefined && { got: finding.got }),
+    });
+  }
+  const missing = new Set<string>();
+  for (const link of report.links) {
+    if (missing.has(link.raw) || narrativeLinkResolves(ctx, link.raw.slice(1), link.image))
+      continue;
+    missing.add(link.raw);
+    addIssue(ctx, {
+      code: FS.NARRATIVE_LINK,
+      path,
+      rule: { rule: 'narrative', key: 'link' },
+      message: `${link.image ? 'the image' : 'the link'} ${link.raw} leads to nothing in the resource`,
+      expected: 'the id of an element of the resource, or an id in its narrative',
+      got: link.raw,
+    });
+  }
+}
+
+// What `#x` in a narrative can point to: the `id` of any element of the resource — its
+// own, an element's, a contained resource's — and, in any narrative of it, the `id` of an
+// element or the `name` of an `<a>`.
+type LinkTargets = { ids: Set<string>; names: Set<string> };
+const linkTargets = new WeakMap<object, LinkTargets>();
+
+function linkTargetsOf(resource: object): LinkTargets {
+  let targets = linkTargets.get(resource);
+  if (targets) return targets;
+  targets = { ids: new Set(), names: new Set() };
+  linkTargets.set(resource, targets);
+  const todo: unknown[] = [resource];
+  while (todo.length > 0) {
+    const value = todo.pop();
+    if (value === null || typeof value !== 'object') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) todo.push(item);
+      continue;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === 'string') {
+        if (key === 'id') targets.ids.add(child);
+        else if (key === 'div') {
+          const anchors = narrativeAnchors(child);
+          for (const id of anchors.ids) targets.ids.add(id);
+          for (const name of anchors.names) targets.names.add(name);
+        }
+      } else if (child !== null && typeof child === 'object') {
+        todo.push(child);
+      }
+    }
+  }
+  return targets;
+}
+
+// The name is looked up as written, then percent-decoded. An image is found by an id
+// only: the name of an anchor is a place in the text, not something to show. A link
+// that leads nowhere in its resource may lead into a Bundle around it.
+function narrativeLinkResolves(ctx: Ctx, name: string, image: boolean): boolean {
+  const names = [name];
+  try {
+    const decoded = decodeURIComponent(name);
+    if (decoded !== name) names.push(decoded);
+  } catch {
+    // not percent-encoding: the name as written is all there is
+  }
+  const within = (holder: unknown): boolean => {
+    if (holder === null || typeof holder !== 'object') return false;
+    const targets = linkTargetsOf(holder);
+    return names.some((n) => targets.ids.has(n) || (!image && targets.names.has(n)));
+  };
+  if (within(ctx.resource) || within(ctx.container)) return true;
+  return !image && bundlesAround(ctx).some(within);
 }
 
 // dom-3: a contained resource is referred to from elsewhere in the resource, or itself
@@ -1341,6 +1443,7 @@ async function walk(
     if (ctx.fhirpath) {
       await checkConstraints(ctx, resolvedSchemas, value, path, { type });
     }
+    if (type === 'xhtml' && typeof value === 'string') checkNarrativeText(ctx, value, path);
     return;
   }
 

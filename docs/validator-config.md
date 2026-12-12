@@ -117,6 +117,7 @@ What "not run" means for each type:
 | `extension` | the extension definition is not looked up — so where it may be used is not checked either; the element is still checked as a base `Extension` |
 | `bundle` | the Bundle integrity pass is not run |
 | `attachment` | the data of an attachment is not measured and not hashed |
+| `narrative` | the text is not read; with a `key` (`syntax`, `content`, `url`, `link`, `empty`) only that kind of finding is not made |
 | `type`, `empty`, `value-limit`, `slicing`, `primitive-extension`, `unknown-element`, `profile` | the check is cheap and still runs; its issue is not reported |
 
 ## `severity`
@@ -177,7 +178,7 @@ Every issue code belongs to exactly one type.
 | `rule` | Codes | Checks | Addressed by |
 |---|---|---|---|
 | `type` | fs101–fs103, fs202–fs204 | JSON type; object / array / primitive shape | schema, path |
-| `format` | fs104–fs123 | lexical form of a primitive: date, id, code, non-empty string | schema, path |
+| `format` | fs104–fs122 | lexical form of a primitive: date, id, code, non-empty string | schema, path |
 | `unknown-element` | fs201 | key that no schema knows | — |
 | `pattern` | fs205 | `pattern[x]` | schema, path |
 | `fixed` | fs206 | `fixed[x]` | schema, path |
@@ -197,6 +198,7 @@ Every issue code belongs to exactly one type.
 | `reference-target` | fs1006 | the schema of a target is not found, so the list cannot be judged; once per target and validation | schema, path |
 | `bundle` | fs1003–fs1005, fs1008, fs1202 | Bundle integrity: `fullUrl` (absolute; the address of the resource in the entry when it reads as one on a server), references between entries, the first entry of a document or message | — |
 | `attachment` | fs215, fs216 | `Attachment.size` and `Attachment.hash` against `Attachment.data` (DESIGN.md §5.17) | — |
+| `narrative` | fs123–fs127 | the XHTML of a narrative: read as XML (fs123), what HTML may be in it (fs124), its addresses (fs125), its links into the resource (fs126), not empty (fs127) — DESIGN.md §5.19 | key: `syntax`, `content`, `url`, `link`, `empty` |
 | `extension` | fs1101–fs1105 | extension definition, understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
 
 ## Default configuration
@@ -215,7 +217,8 @@ it into every element, so it would cost a FHIRPath call per node.
 skipped: nothing else checks an extension whose definition is not loaded.
 `txt-1` and `txt-2` (on `Narrative.div`) call `htmlChecks()`, which the default
 FHIRPath engine does not have: evaluated, each is an `fs602` warning on every
-resource with a narrative. The XHTML of a narrative is not checked.
+resource with a narrative. What they say is checked in code by the rule
+`narrative` (DESIGN.md §5.19).
 `system-value` (`fs403`: `_id` / `_url`) follows from the type but is not what
 implementations do — [system-types.md](system-types.md).
 

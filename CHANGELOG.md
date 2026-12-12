@@ -19,6 +19,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| The `div` of a narrative | only "a non-empty string" (`fs123`, rule `format`) | read as XHTML: `fs123`–`fs127`, rule `narrative` (an empty string is `fs123` of that rule). Two published US Core 6.1.0 Bundles get `fs126` — links into the Bundle that lead nowhere; Java reports the same | to keep the old behaviour, `skip: [{ rule: 'narrative' }]` |
 | A profile row that names a child its type does not have (`Patient.dateOfBirth` 1..1) | taken at its word: the child was required of every resource (`fs301`), and with a type in the row a value under that name passed | not applied, as in the Java validator: the child is not required (`notChecked` lists the `required` rule), a value under that name is `fs201`. A logical model, a variant of a choice the type has and a profile whose type is not loaded are untouched (DESIGN.md §5.16) | fix the profile: none of the 2089 profiles of the 17 measured packages has such a row |
 | An element with `elementReference` (`Consent.provision.provision`, `TestScript.test.action.operation`, `ExampleScenario…operation.request`) | replaced by its target as a whole: the target's `array` / `min` / `max` applied (a false `fs203` on every nested `Consent.provision`), the element's own invariants never evaluated | the content is the target's; how many there may be and the element's own invariants (`tst-8`, `tst-9`, `tst-11`) are its own. DESIGN.md §5.15 | data that was wrongly accepted (one value where the element is a list, a broken `tst-8`) is now reported |
 | A reference whose element allows the type of the target only through profiles (`us-core-observation-lab.subject`: `Reference(us-core-patient)`) | the type was checked, the profile never | a target in the same Bundle or contained is validated against those profiles: conforms to none → `fs1007`. The type of such a target is its own `resourceType`, not the text of the reference (`urn:uuid:…` to an Organization is `fs1001`). A target elsewhere is deferred with `targetProfiles` | make the target conform, or `skip: [{ rule: 'reference', schema, path }]` |
@@ -170,6 +171,14 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **The XHTML of a narrative.** `text.div` is read as XHTML and held to the rules of FHIR:
+  fs123 — it cannot be read, an unknown entity, the root is not a `div` in the XHTML
+  namespace; fs124 — an element or attribute not allowed, or not allowed there (a
+  `div` in a `p`, `li` outside a list); fs125 — an address that is not valid, runs a
+  script or is a `urn:` / `cid:` name; fs126 — a link or image `#x` that leads to
+  nothing in the resource; fs127 — no text and no image. Rule `narrative`, key — the
+  kind. Compared with the Java validator on 161 resources: the same verdict in all.
+  DESIGN.md §5.19.
 - **Where an extension may be used.** The `context` of its definition — an element by
   path, by type or by its place in a type (`Patient.name`, `HumanName`,
   `HumanName.family`, `Observation.value[x]`), another extension, a FHIRPath

@@ -1743,6 +1743,48 @@ primitive element.
 
 Tests: `test/unit/extension-context.test.ts`.
 
+### 5.19 The text of a resource: `Narrative.div`
+
+A value of type `xhtml` — the `div` of a narrative — is read as XHTML and held to
+the rules FHIR gives it. The reader is our own (`src/validator/xhtml.ts`); nothing
+of the platform is used. Every finding is at the place of the value
+(`text.div`), rule `narrative`, with the kind of the problem as the key:
+
+| Key | Code | What |
+|---|---|---|
+| `syntax` | **fs123** | the text cannot be read as XML (an `&` or a `<` written as is, a tag not closed, a closing tag of another element, a DOCTYPE with declarations of its own, nesting deeper than 500); an entity XML does not know (`&nbsp;`, `&copy;`, no `;`, `&#X…`); a CDATA section; a repeated attribute; a DOCTYPE inside the text; the root is not `div` or not in the namespace `http://www.w3.org/1999/xhtml`; an element inside in another namespace |
+| `content` | **fs124** | an element or an attribute HTML in FHIR does not allow (`script`, `font`, `onclick`, a name in capitals); a block (`div`, `table`, `ul`, …) inside a paragraph, a heading, `pre`, a phrase element; a phrase element inside itself (`a` in `a`); content in `br`, `img`, `hr`, `area`; an element where its parent does not take it (`li` outside a list, text directly in `table`, `td` outside a row) |
+| `url` | **fs125** | an address (`a.href`, `area.href`, `img.src`, `img.longdesc`, `blockquote.cite`, `q.cite`) that is empty, has a character an address may not have (a space, `"`, `<`, `{`), is a `data:` address without data or with a bad media type; a link that runs a script (`javascript:`, `vbscript:`, read as a browser reads it — case, leading spaces and line breaks do not hide it) or is a `urn:` / `cid:` name |
+| `link` | **fs126** | a link `#x` (of `a` or `area`) or an image `#x` that leads to nothing |
+| `empty` | **fs127** | no text that is not white space, and no image — `txt-2` |
+
+**One finding for one problem.** The same message is given once per text, however
+many times the problem occurs; a text that cannot be read is checked no further.
+The Java validator gives an error of its own and often also `txt-1` for the same
+thing; the numbers of errors differ, the verdict is the same.
+
+**Where a link may lead.** `#x` is looked up among the `id` of any element of the
+resource (the resource itself, a contained one, any data type), the `id` of any
+element of any narrative in it, and — for a link, not for an image — the `name` of
+an anchor `<a name>`. As written, then percent-decoded. Not found there: in the
+resource that contains this one, and — for a link — in the Bundles around it.
+
+**What is not checked.** A link to another place (`Patient/1`, `http://…`), the
+language sections of a text and repeated ids (warnings of the Java validator), the
+extensions a profile may put on a narrative (`xhtml-ctrl-*` of the official suite).
+`txt-1` and `txt-2` stay off by default (§5.7): what they say is said here, in code.
+
+**Settings.** `skip: [{ rule: 'narrative' }]` — the text is not read at all;
+`skip` / `severity` with `key` — one kind (`url`, `link`, …).
+
+**Compared with the Java validator** (7.0.10, run on 161 resources made for it —
+every rule above, right and wrong): the same verdict in all. On the 583 published
+examples of US Core and mCODE the only findings are `fs126` in two US Core 6.1.0
+Bundles, where Java reports the same links.
+
+Tests: `test/unit/narrative-xhtml.test.ts` (with the table of the 161 resources and the
+answer of Java, `test/cases/narrative/java-7.0.10.json`).
+
 ---
 
 ## 6. Primitives
@@ -2584,7 +2626,11 @@ Literal validation (JSON type correct, value invalid):
 | fs120 | invalid-uri          | Invalid URI |
 | fs121 | invalid-url          | Invalid URL (must be absolute) |
 | fs122 | invalid-uuid         | Does not match `urn:uuid:...` |
-| fs123 | invalid-xhtml        | Invalid XHTML narrative |
+| fs123 | invalid-xhtml        | The narrative is not the XHTML FHIR asks for: it cannot be read, an entity XML does not know, the root is not a `div` in the XHTML namespace (§5.19). Rule `narrative`, key `syntax` |
+| fs124 | narrative-content    | An element or attribute HTML in FHIR does not allow, or one in a place it may not be (§5.19). Rule `narrative`, key `content` |
+| fs125 | narrative-url        | An address in the narrative is not valid, runs a script, or is a `urn:` / `cid:` name (§5.19). Rule `narrative`, key `url` |
+| fs126 | narrative-link       | A link or an image `#x` in the narrative leads to nothing in the resource (§5.19). Rule `narrative`, key `link` |
+| fs127 | narrative-empty      | The narrative has no text and no image (§5.19). Rule `narrative`, key `empty` |
 
 ### fs2xx — Structure
 
@@ -3069,6 +3115,7 @@ expected outcome:
 | openAtEnd slicing (fs904) | done | hand-crafted (5) |
 | modifierExtension MU rule (fs1102) | done | hand-crafted (3) |
 | Where an extension may be used: `context`, `contextInvariant`, FHIR versions (fs1103–fs1105, §5.18) | done | `test/unit/extension-context.test.ts` (136); the Java validator run on 300 resources |
+| The XHTML of a narrative (fs123–fs127, §5.19) | done | `test/unit/narrative-xhtml.test.ts` (353); the Java validator run on 161 resources |
 | Configurable rules (`settings.skip` / `settings.severity`, §5.7) | done | `test/unit/validator-config.test.ts` (71) |
 | The FHIRPath engine is told the type of the value (§5.1, `fhirpath`) | done | `test/unit/fhirpath-node-type.test.ts` (13) |
 | Schema paths in issues (§5.8) | done | `test/unit/validator-schema-paths.test.ts` (31) |

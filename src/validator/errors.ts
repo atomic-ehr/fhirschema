@@ -28,7 +28,18 @@ export const FS = {
   INVALID_URI: 'fs120',
   INVALID_URL: 'fs121',
   INVALID_UUID: 'fs122',
+  // The narrative (`Narrative.div`) — rule `narrative`, DESIGN.md §5.19.
+  // fs123: the text is not the XHTML FHIR asks for — not well-formed, an entity XML does
+  // not have, a wrong namespace or root.
   INVALID_XHTML: 'fs123',
+  // An element, an attribute or a nesting FHIR does not allow in a narrative.
+  NARRATIVE_CONTENT: 'fs124',
+  // An address in the narrative (href, src, cite, longdesc) that is not one, or runs a script.
+  NARRATIVE_URL: 'fs125',
+  // A link or an image of the narrative points to `#id`, and nothing has that id.
+  NARRATIVE_LINK: 'fs126',
+  // The narrative says nothing: no text and no image.
+  NARRATIVE_EMPTY: 'fs127',
 
   // fs2xx — structure
   UNKNOWN_ELEMENT: 'fs201',
