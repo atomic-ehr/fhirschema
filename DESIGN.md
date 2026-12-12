@@ -1867,16 +1867,28 @@ servers:                         # the chain, asked in order
     systems: [http://my.org/cs]  # optional: ask it only about these systems
     valueSets: [http://my.org/vs] #   or these value sets (prefixes; either is enough)
     timeoutMs: 5000              # default 10 000
+    batchSize: 100               # default 100; 1 — one question per request
     headers: { Authorization: Bearer … }
   - url: https://tx.fhir.org/r4  # the default when `servers` is not given
 cache: fileTerminologyCache('.cache/tx')   # optional; in memory always, `false` — none
+ttlMs: 86400000                  # optional: an answer older than this is asked again
 concurrency: 8
 ```
 
-- **One question per distinct value.** `POST <url>/ValueSet/$validate-code` with
-  `Parameters`: `url` (the value set), and the value as `code` + `inferSystem` (a `code`),
-  `coding` (a `Coding`) or `codeableConcept`. A `Coding` without a `system` is not asked
-  (the server cannot judge it).
+- **One question per distinct value.** The `Parameters` of `ValueSet/$validate-code`:
+  `url` (the value set), and the value as `code` + `inferSystem` (a `code`), `coding`
+  (a `Coding`) or `codeableConcept`. A `Coding` without a `system` is not asked (the
+  server cannot judge it).
+- **Questions in batches.** Only the questions the cache cannot answer go out, the same
+  question once, `batchSize` to a request: `POST <url>/ValueSet/$batch-validate-code`, a
+  `validation` parameter per question (its `resource` — the `Parameters` above); the
+  answer is a `validation` per question, in order, each a `Parameters` or an
+  `OperationOutcome` (unknown). This is how the Java validator and the IG Publisher ask
+  tx.fhir.org. A server without the operation (`400`, `404`, `405`, `501`) or with an
+  answer of another length is asked one question at a time —
+  `POST <url>/ValueSet/$validate-code` — for the rest of the life of the engine. A
+  `Bundle` of type `batch` is not used: tx.fhir.org and tx-dev.fhir.org answer it with
+  `404` (checked by running, 2026-12; a 2024 chat thread says it worked then).
 - **The answer.** `result: true` — in the value set. `result: false` — not in it when
   the server says so (`not-in-vs`) or names no error; with other errors only (an
   unknown code system, a version the server does not have) the answer is *unknown*.
@@ -1888,9 +1900,11 @@ concurrency: 8
   that throws or says `unknown` pass the question on. No one can tell — the check stays
   in `deferred`.
 - **The cache.** A definite answer is kept by value set + type + value, with the server
-  that gave it. In memory for the life of the engine; `fileTerminologyCache(dir)` keeps a
-  file per question and a new engine reads it — runs without the network. An unknown
-  answer is not kept.
+  that gave it and the time it was given; every answer of a batch is kept on its own. In
+  memory for the life of the engine; `fileTerminologyCache(dir)` keeps a file per
+  question and a new engine reads it — runs without the network. An unknown answer is
+  not kept. With `ttlMs` an answer older than that is asked again and replaced; without
+  it an answer is kept for good.
 - **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is
   bound to `mimetypes`, which holds none of them. Those three are not asked about there,
   as in Java (`isFormatShortcut`); a mime type in the same list and the same word under
@@ -1898,7 +1912,8 @@ concurrency: 8
 
 **Compared with the Java validator** (7.0.10; the official suite run against
 `tx-dev.fhir.org`, the server of the Java tests): the verdict agrees in 1131 of 1480 runs,
-was 1116; the misses went down from 350 to 334. Two known differences: a profile that
+was 1116; the misses went down from 350 to 334. Asking in batches (a fresh cache) gives
+the same findings in every run as asking one question at a time. Two known differences: a profile that
 binds an element to a value set of its own which accepts a `display` — the binding of
 the base still applies here and the server reports the display (Java replaces the base
 binding); a code system version the server does not have — unknown here, an error in Java.

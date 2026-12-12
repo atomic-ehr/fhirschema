@@ -1,6 +1,7 @@
 // A terminology engine that asks FHIR terminology servers, like the Java validator does
-// (`-tx`, `-txCache`): `ValueSet/$validate-code` for each distinct question, a chain of
-// engines asked in order, an answer cache in memory and, when it is turned on, on disk.
+// (`-tx`, `-txCache`): `ValueSet/$batch-validate-code` — or `$validate-code` one by one — for
+// the questions not answered yet, a chain of engines asked in order, an answer cache in memory
+// and, when it is turned on, on disk, with a time to live.
 // It answers what `validate` deferred — through `resolveDeferred`. DESIGN.md §5.20.
 
 import type { TerminologyEvaluator, TerminologyResult, TerminologyVerdict } from './index.js';
@@ -23,6 +24,13 @@ export interface TerminologyServer {
   systems?: string[];
   /** Headers sent with every request: authorization, for example. */
   headers?: Record<string, string>;
+  /**
+   * How many questions go in one request of `ValueSet/$batch-validate-code`. Default 100;
+   * `1` — one `$validate-code` per question. A server that turns the batch operation down
+   * (it is not in the FHIR specification: tx.fhir.org has it, other servers may not) is asked
+   * one question at a time from then on.
+   */
+  batchSize?: number;
 }
 
 /** An answer that is kept: what the engine said, and which engine said it. */
@@ -31,6 +39,8 @@ export interface CachedAnswer {
   displayMismatch?: { provided: string; canonical: string };
   /** The url of the server, or `engine` for an engine of the chain that is not a server. */
   by: string;
+  /** When it was said, in milliseconds since 1970: what `ttlMs` is counted from. */
+  at?: number;
 }
 
 /** Where answers are kept between questions — and, on disk, between runs. */
@@ -52,13 +62,23 @@ export interface TerminologyOptions {
    * or a cache of your own. `false` — nothing is kept, every question goes to the chain.
    */
   cache?: TerminologyCache | false;
-  /** How many questions are in flight at once. Default 8. */
+  /**
+   * How long a kept answer holds, in milliseconds — in memory and in `cache` alike. An older
+   * one is asked again and replaced. Default: an answer holds until the cache is cleared.
+   */
+  ttlMs?: number;
+  /** How many requests are in flight at once. Default 8. */
   concurrency?: number;
+  /** The clock `ttlMs` is counted by. Default `Date.now`. */
+  now?: () => number;
   /** The `fetch` to use. Default: the global one. */
   fetch?: typeof fetch;
 }
 
 export const DEFAULT_TERMINOLOGY_SERVER = 'https://tx.fhir.org/r4';
+const DEFAULT_BATCH_SIZE = 100;
+
+type CodeRequest = { valueSet: string; value: unknown; type?: string; strength: string };
 
 type Coding = { system?: string; code?: string; display?: string; version?: string };
 type Json = Record<string, unknown>;
@@ -80,64 +100,139 @@ export function createTerminology(options: TerminologyOptions = {}): Terminology
   const store = options.cache === false ? undefined : options.cache;
   const doFetch = options.fetch ?? globalThis.fetch;
   const limit = Math.max(1, options.concurrency ?? 8);
+  const now = options.now ?? Date.now;
+  // Servers that turned the batch operation down: asked one question at a time from then on.
+  const oneByOne = new Set<TerminologyServer>();
 
-  async function ask(
-    valueSet: string,
-    value: unknown,
-    ctx: { type?: string; strength: string },
-  ): Promise<TerminologyResult> {
-    const key = terminologyKey(valueSet, ctx.type, value);
-    // With \`cache: false\` nothing is ever kept, so there is nothing to find here.
-    const kept = memory.get(key) ?? (await store?.get(key));
-    if (kept) {
+  // An answer older than `ttlMs` is not an answer any more: the question is asked again.
+  const fresh = (kept: CachedAnswer | undefined): CachedAnswer | undefined => {
+    if (!kept) return undefined;
+    if (options.ttlMs === undefined) return kept;
+    return kept.at !== undefined && now() - kept.at <= options.ttlMs ? kept : undefined;
+  };
+
+  async function lookup(key: string): Promise<CachedAnswer | undefined> {
+    // With `cache: false` nothing is ever kept, so there is nothing to find here.
+    const inMemory = fresh(memory.get(key));
+    if (inMemory) return inMemory;
+    const onDisk = fresh(await store?.get(key));
+    if (onDisk) memory.set(key, onDisk);
+    return onDisk;
+  }
+
+  async function keep(
+    key: string,
+    result: Exclude<TerminologyResult, TerminologyVerdict>,
+    by: string,
+  ) {
+    // Only a definite answer is kept: an engine that could not tell today may tomorrow.
+    const kept: CachedAnswer = { ...result, by, at: now() };
+    if (options.cache !== false) {
       memory.set(key, kept);
-      return withoutSource(kept);
+      await store?.set(key, kept);
     }
+    return kept;
+  }
+
+  async function answerAll(requests: CodeRequest[]): Promise<TerminologyResult[]> {
+    const answers: TerminologyResult[] = new Array(requests.length).fill('unknown');
+    // The same question asked twice is one question.
+    const open = new Map<string, number[]>();
+    for (let i = 0; i < requests.length; i++) {
+      const r = requests[i] as CodeRequest;
+      const key = terminologyKey(r.valueSet, r.type, r.value);
+      const waiting = open.get(key);
+      if (waiting) {
+        waiting.push(i);
+        continue;
+      }
+      const kept = await lookup(key);
+      if (kept) answers[i] = withoutSource(kept);
+      else open.set(key, [i]);
+    }
+
     for (const engine of chain) {
-      let answer: TerminologyResult;
-      let by: string;
-      if (isEngine(engine)) {
-        try {
-          answer = await engine.validateCode(valueSet, value, ctx);
-        } catch {
-          continue;
-        }
-        by = 'engine';
-      } else {
-        if (!asks(engine, valueSet, value)) continue;
-        answer = await askServer(engine, valueSet, ctx.type, value, doFetch);
-        by = engine.url;
+      if (open.size === 0) break;
+      const keys = [...open.keys()].filter((key) => {
+        const r = requests[(open.get(key) as number[])[0] as number] as CodeRequest;
+        return isEngine(engine) || asks(engine, r.valueSet, r.value);
+      });
+      const asked = keys.map(
+        (key) => requests[(open.get(key) as number[])[0] as number] as CodeRequest,
+      );
+      const said = isEngine(engine)
+        ? await inParallel(asked, limit, async (r) => {
+            try {
+              return await engine.validateCode(r.valueSet, r.value, {
+                type: r.type,
+                strength: r.strength,
+              });
+            } catch {
+              return 'unknown' as const;
+            }
+          })
+        : await askServerAll(engine, asked);
+      for (let k = 0; k < keys.length; k++) {
+        const raw = said[k] ?? 'unknown';
+        const result = typeof raw === 'string' ? { verdict: raw } : raw;
+        if (result.verdict === 'unknown') continue;
+        const key = keys[k] as string;
+        const kept = await keep(key, result, isEngine(engine) ? 'engine' : engine.url);
+        for (const i of open.get(key) as number[]) answers[i] = withoutSource(kept);
+        open.delete(key);
       }
-      const result = typeof answer === 'string' ? { verdict: answer } : answer;
-      if (result.verdict === 'unknown') continue;
-      // Only a definite answer is kept: an engine that could not tell today may tomorrow.
-      const kept: CachedAnswer = { ...result, by };
-      if (options.cache !== false) {
-        memory.set(key, kept);
-        await store?.set(key, kept);
-      }
-      return withoutSource(kept);
     }
-    return 'unknown';
+    return answers;
+  }
+
+  // The questions a server is asked: in batches of `batchSize` through
+  // `ValueSet/$batch-validate-code`, or one at a time.
+  async function askServerAll(
+    server: TerminologyServer,
+    asked: CodeRequest[],
+  ): Promise<TerminologyResult[]> {
+    const size = server.batchSize ?? DEFAULT_BATCH_SIZE;
+    const single = (r: CodeRequest) => askServer(server, r.valueSet, r.type, r.value, doFetch);
+    if (size <= 1 || asked.length <= 1 || oneByOne.has(server)) {
+      return inParallel(asked, limit, single);
+    }
+    const batches: CodeRequest[][] = [];
+    for (let i = 0; i < asked.length; i += size) batches.push(asked.slice(i, i + size));
+    const answered = await inParallel(batches, limit, async (batch) => {
+      if (!oneByOne.has(server)) {
+        const said = await askServerBatch(server, batch, doFetch);
+        if (said !== 'not supported') return said;
+        oneByOne.add(server);
+      }
+      return inParallel(batch, limit, single);
+    });
+    return answered.flat();
   }
 
   return {
-    validateCode: ask,
-    async validateCodes(requests) {
-      const answers: TerminologyResult[] = new Array(requests.length);
-      let next = 0;
-      const worker = async () => {
-        while (next < requests.length) {
-          const i = next++;
-          const r = requests[i];
-          if (!r) continue;
-          answers[i] = await ask(r.valueSet, r.value, { type: r.type, strength: r.strength });
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(limit, requests.length) }, worker));
-      return answers;
-    },
+    validateCode: async (valueSet, value, ctx) =>
+      (await answerAll([{ valueSet, value, type: ctx.type, strength: ctx.strength }]))[0] ??
+      'unknown',
+    validateCodes: answerAll,
   };
+}
+
+// Run `work` over `items`, at most `limit` at once; the answers keep the order of the items.
+async function inParallel<T, R>(
+  items: T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 function withoutSource(kept: CachedAnswer): TerminologyResult {
@@ -223,6 +318,63 @@ async function askServer(
     clearTimeout(timer);
   }
 }
+
+// Several questions in one request: `ValueSet/$batch-validate-code` takes `Parameters` with one
+// `validation` per question — the `Parameters` of `$validate-code` — and answers with one
+// `validation` per question, in order: the `Parameters` of the answer, or an `OperationOutcome`
+// for a question it has no answer to. `not supported` — the server does not have the operation.
+async function askServerBatch(
+  server: TerminologyServer,
+  asked: CodeRequest[],
+  doFetch: typeof fetch,
+): Promise<TerminologyResult[] | 'not supported'> {
+  const answers: TerminologyResult[] = asked.map(() => 'unknown');
+  const sent: number[] = [];
+  const parameter: Json[] = [];
+  asked.forEach((r, i) => {
+    const body = validateCodeParameters(r.valueSet, r.type, r.value);
+    if (!body) return;
+    sent.push(i);
+    parameter.push({ name: 'validation', resource: body });
+  });
+  if (sent.length === 0) return answers;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
+  try {
+    const response = await doFetch(
+      `${server.url.replace(/\/$/, '')}/ValueSet/$batch-validate-code`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/fhir+json',
+          Accept: 'application/fhir+json',
+          ...(server.headers ?? {}),
+        },
+        body: JSON.stringify({ resourceType: 'Parameters', parameter }),
+        signal: abort.signal,
+      },
+    );
+    if (!response.ok) return NOT_SUPPORTED.has(response.status) ? 'not supported' : answers;
+    const out = (await response.json()) as { resourceType?: string; parameter?: Json[] } | null;
+    const said =
+      out?.resourceType === 'Parameters'
+        ? (out.parameter ?? []).filter((p) => p.name === 'validation')
+        : undefined;
+    if (!said || said.length !== sent.length) return 'not supported';
+    sent.forEach((i, k) => {
+      answers[i] = readValidateCode((said[k] as Json).resource, (asked[i] as CodeRequest).value);
+    });
+    return answers;
+  } catch {
+    // No connection, a timeout: no answer this time, the operation is not to blame.
+    return answers;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The statuses of a server that does not know the operation.
+const NOT_SUPPORTED = new Set([400, 404, 405, 501]);
 
 /** The answer of `ValueSet/$validate-code`, read the way the Java validator reads it. */
 export function readValidateCode(out: unknown, value: unknown): TerminologyResult {

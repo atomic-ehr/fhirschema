@@ -178,6 +178,12 @@ Version 11 and the validator change that came with it remove the last of this ki
   validator: a chain of servers (default `https://tx.fhir.org/r4`) or engines of your
   own, the first definite answer counts; answers kept in memory, and on disk with
   `fileTerminologyCache(dir)`. A wrong display is the server's `invalid-display` only.
+- **Terminology questions in batches, and an age for the cache.** The questions the cache
+  cannot answer go to a server `batchSize` at a time (default 100) through
+  `ValueSet/$batch-validate-code`, as the Java validator asks tx.fhir.org; a server
+  without that operation is asked one question at a time. Every answer is cached on its
+  own. `ttlMs` — an answer older than that is asked again. The official suite gives the
+  same findings either way. DESIGN.md §5.20.
   `CapabilityStatement.format` `xml` / `json` / `ttl` are not asked about under
   `mimetypes`, as in Java. DESIGN.md §5.20.
 - **An unknown extension can be an error.** `settings.errorOnUnknownExtension: true` makes

@@ -152,20 +152,24 @@ instead (DESIGN.md §5.10).
 
 ## A ready terminology engine
 
-`createTerminology` asks FHIR terminology servers (`ValueSet/$validate-code`), like the
-Java validator's `-tx`. Servers are a chain: the first definite answer counts; a
-server that cannot tell passes the question on. Answers are kept in memory, and on disk
-with `fileTerminologyCache` — a later run needs no network. DESIGN.md §5.20.
+`createTerminology` asks FHIR terminology servers, like the Java validator's `-tx`:
+the questions the cache cannot answer go out in batches (`ValueSet/$batch-validate-code`,
+`batchSize` per request), one at a time (`ValueSet/$validate-code`) to a server without
+that operation. Servers are a chain: the first definite answer counts; a server that
+cannot tell passes the question on. Answers are kept in memory, and on disk with
+`fileTerminologyCache` — a later run needs no network; `ttlMs` makes an older answer be
+asked again. DESIGN.md §5.20.
 
 ```ts
 import { createTerminology, fileTerminologyCache, resolveDeferred } from '@atomic-ehr/fhirschema';
 
 const terminology = createTerminology({
   servers: [
-    { url: 'https://tx.my.org/fhir', systems: ['http://my.org/cs'] },
+    { url: 'https://tx.my.org/fhir', systems: ['http://my.org/cs'], batchSize: 1 },
     { url: 'https://tx.fhir.org/r4' },               // the default
   ],
   cache: fileTerminologyCache('.cache/tx'),           // optional
+  ttlMs: 24 * 60 * 60 * 1000,                         // optional: ask again after a day
 });
 const done = await resolveDeferred(results, { terminology });
 ```

@@ -443,11 +443,17 @@ describe('createTerminology: answers kept', () => {
     const kept = new Map<string, CachedAnswer>();
     const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
     const s = server(() => parameters(result(true)));
-    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      cache,
+      now: () => 1000,
+    });
     await ask(engine, 'male', 'code');
     expect(kept.get(terminologyKey(VS, 'code', 'male'))).toEqual({
       verdict: 'in',
       by: 'https://tx',
+      at: 1000,
     });
     // Another engine with the same cache: no question to the server.
     const again = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
@@ -464,9 +470,9 @@ describe('createTerminology: answers kept', () => {
         displayMismatch: { provided: 'a', canonical: 'b' },
       }),
     };
-    await ask(createTerminology({ servers: [own], cache }), 'x', 'code');
+    await ask(createTerminology({ servers: [own], cache, now: () => 7 }), 'x', 'code');
     expect([...kept.values()]).toEqual([
-      { verdict: 'in', displayMismatch: { provided: 'a', canonical: 'b' }, by: 'engine' },
+      { verdict: 'in', displayMismatch: { provided: 'a', canonical: 'b' }, by: 'engine', at: 7 },
     ]);
   });
 
@@ -511,6 +517,23 @@ describe('fileTerminologyCache: on disk, between runs', () => {
     });
     expect(await ask(second, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(offline.calls).toHaveLength(0);
+  });
+
+  it('an answer read from the cache is kept in memory: the cache is read once', async () => {
+    let reads = 0;
+    const cache = {
+      get: async (_key: string) => {
+        reads++;
+        return { verdict: 'in' as const, by: 'https://tx' };
+      },
+      set: async () => {},
+    };
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(reads).toBe(1);
+    expect(s.calls).toHaveLength(0);
   });
 
   it('nothing kept — undefined; a missing folder is not an error', async () => {
@@ -562,7 +585,7 @@ describe('validateCodes: a batch', () => {
       return new Response(JSON.stringify(parameters(result(code !== 'foo'))), { status: 200 });
     }) as unknown as typeof fetch;
     const engine = createTerminology({
-      servers: [{ url: 'https://tx' }],
+      servers: [{ url: 'https://tx', batchSize: 1 }],
       fetch: doFetch,
       concurrency: 2,
     });
@@ -620,5 +643,266 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
       content: [{ attachment: { contentType: 'json' } }],
     };
     expect(await asked(doc)).toEqual(['content.0.attachment.contentType json']);
+  });
+});
+
+// `ValueSet/$batch-validate-code` as tx.fhir.org answers it (run 12 Dec 2026): Parameters with one
+// `validation` per question — the Parameters of the answer, or an OperationOutcome.
+describe('createTerminology: questions in batches', () => {
+  type Validation = {
+    name: string;
+    resource: { parameter: Array<{ name: string; [k: string]: unknown }> };
+  };
+  const codeOf = (v: Validation) =>
+    (v.resource.parameter.find((p) => p.name === 'code')?.valueCode as string | undefined) ??
+    (
+      v.resource.parameter.find((p) => p.name === 'coding')?.valueCoding as
+        | { code?: string }
+        | undefined
+    )?.code;
+  const answerFor = (code: string | undefined) =>
+    code === 'nope'
+      ? notFound
+      : code === 'foo'
+        ? parameters(result(false), issues('not-in-vs'))
+        : parameters(result(true));
+  // The batch endpoint answers each validation; $validate-code answers one question.
+  function batchServer(opts: { batch?: 'ok' | 404 | 'short' | 'throw' } = {}) {
+    const calls: Array<{ url: string; size: number }> = [];
+    const doFetch = (async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { parameter: Validation[] };
+      if (url.endsWith('$batch-validate-code')) {
+        calls.push({ url, size: body.parameter.length });
+        if (opts.batch === 'throw') throw new Error('no connection');
+        if (opts.batch === 404) return new Response(JSON.stringify(notFound), { status: 404 });
+        const said = body.parameter.map((v) => ({
+          name: 'validation',
+          resource: answerFor(codeOf(v)),
+        }));
+        if (opts.batch === 'short') said.pop();
+        return new Response(JSON.stringify(parameters(...said)), { status: 200 });
+      }
+      calls.push({ url, size: 1 });
+      const code = (body.parameter as unknown as Array<{ name: string; valueCode?: string }>).find(
+        (p) => p.name === 'code',
+      )?.valueCode;
+      const out = answerFor(code);
+      return new Response(JSON.stringify(out), { status: out === notFound ? 404 : 200 });
+    }) as unknown as typeof fetch;
+    return { calls, fetch: doFetch };
+  }
+  const requests = (...codes: string[]) =>
+    codes.map((value) => ({ valueSet: VS, value, type: 'code', strength: 'required' }));
+  const verdicts = (answers: unknown[] | undefined) =>
+    answers?.map((a) => (typeof a === 'string' ? a : (a as { verdict: string }).verdict));
+
+  it('several questions go in one request, each answered in order', async () => {
+    const s = batchServer();
+    const engine = createTerminology({ servers: [{ url: 'https://tx/r4/' }], fetch: s.fetch });
+    const answers = await engine.validateCodes?.(requests('male', 'foo', 'female', 'nope'));
+    expect(verdicts(answers)).toEqual(['in', 'not-in', 'in', 'unknown']);
+    expect(s.calls).toEqual([{ url: 'https://tx/r4/ValueSet/$batch-validate-code', size: 4 }]);
+  });
+
+  it('a batch carries the headers of the server', async () => {
+    const seen: Array<Record<string, string>> = [];
+    const doFetch = (async (_url: string, init: RequestInit) => {
+      seen.push(init.headers as Record<string, string>);
+      const body = JSON.parse(String(init.body)) as { parameter: unknown[] };
+      const said = body.parameter.map(() => ({
+        name: 'validation',
+        resource: parameters(result(true)),
+      }));
+      return new Response(JSON.stringify(parameters(...said)), { status: 200 });
+    }) as unknown as typeof fetch;
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx', headers: { Authorization: 'Bearer t' } }],
+      fetch: doFetch,
+    });
+    await engine.validateCodes?.(requests('male', 'female'));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.Authorization).toBe('Bearer t');
+    expect(seen[0]?.['Content-Type']).toBe('application/fhir+json');
+  });
+
+  it('batchSize splits the questions; 1 — one $validate-code each', async () => {
+    const s = batchServer();
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx', batchSize: 2 }],
+      fetch: s.fetch,
+    });
+    await engine.validateCodes?.(requests('a', 'b', 'c', 'd', 'e'));
+    expect(s.calls.map((c) => c.size).sort()).toEqual([1, 2, 2]);
+    const one = batchServer();
+    const single = createTerminology({
+      servers: [{ url: 'https://tx', batchSize: 1 }],
+      fetch: one.fetch,
+    });
+    await single.validateCodes?.(requests('a', 'b'));
+    expect(one.calls.map((c) => c.url)).toEqual([
+      'https://tx/ValueSet/$validate-code',
+      'https://tx/ValueSet/$validate-code',
+    ]);
+  });
+
+  it('only what is not kept is asked; the same question twice is asked once', async () => {
+    const s = batchServer();
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    await ask(engine, 'male', 'code');
+    const answers = await engine.validateCodes?.(requests('male', 'female', 'female', 'foo'));
+    expect(verdicts(answers)).toEqual(['in', 'in', 'in', 'not-in']);
+    expect(s.calls.map((c) => c.size)).toEqual([1, 2]);
+  });
+
+  it('each answer of a batch is kept on its own', async () => {
+    const kept = new Map<string, CachedAnswer>();
+    const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
+    const s = batchServer();
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      cache,
+      now: () => 5,
+    });
+    await engine.validateCodes?.(requests('male', 'foo', 'nope'));
+    expect(kept.get(terminologyKey(VS, 'code', 'male'))).toEqual({
+      verdict: 'in',
+      by: 'https://tx',
+      at: 5,
+    });
+    expect(kept.get(terminologyKey(VS, 'code', 'foo'))).toEqual({
+      verdict: 'not-in',
+      by: 'https://tx',
+      at: 5,
+    });
+    // No answer is not kept.
+    expect(kept.has(terminologyKey(VS, 'code', 'nope'))).toBe(false);
+  });
+
+  it('a server without the operation is asked one by one from then on', async () => {
+    const s = batchServer({ batch: 404 });
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(verdicts(await engine.validateCodes?.(requests('male', 'foo')))).toEqual([
+      'in',
+      'not-in',
+    ]);
+    expect(verdicts(await engine.validateCodes?.(requests('a', 'b')))).toEqual(['in', 'in']);
+    expect(s.calls.filter((c) => c.url.endsWith('$batch-validate-code'))).toHaveLength(1);
+    expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(4);
+  });
+
+  it('an answer that does not match the questions counts as no batch operation', async () => {
+    const s = batchServer({ batch: 'short' });
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(verdicts(await engine.validateCodes?.(requests('male', 'foo')))).toEqual([
+      'in',
+      'not-in',
+    ]);
+    expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(2);
+  });
+
+  it('no connection: no answer, and the batch operation is still tried next time', async () => {
+    const s = batchServer({ batch: 'throw' });
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    expect(verdicts(await engine.validateCodes?.(requests('male', 'foo')))).toEqual([
+      'unknown',
+      'unknown',
+    ]);
+    await engine.validateCodes?.(requests('male', 'foo'));
+    expect(s.calls.filter((c) => c.url.endsWith('$batch-validate-code'))).toHaveLength(2);
+    expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(0);
+  });
+
+  it('what the first server could not tell goes, in a batch, to the next', async () => {
+    const first = batchServer();
+    const second = batchServer();
+    const doFetch = ((url: string, init: RequestInit) =>
+      url.startsWith('https://one')
+        ? first.fetch(url, init)
+        : second.fetch(url, init)) as unknown as typeof fetch;
+    const engine = createTerminology({
+      servers: [{ url: 'https://one', valueSets: ['http://other'] }, { url: 'https://two' }],
+      fetch: doFetch,
+    });
+    await engine.validateCodes?.(requests('male', 'foo'));
+    expect(first.calls).toHaveLength(0);
+    expect(second.calls).toEqual([{ url: 'https://two/ValueSet/$batch-validate-code', size: 2 }]);
+    const both = createTerminology({
+      servers: [{ url: 'https://one' }, { url: 'https://two' }],
+      fetch: doFetch,
+    });
+    const answers = await both.validateCodes?.(requests('nope', 'male'));
+    expect(verdicts(answers)).toEqual(['unknown', 'in']);
+    expect(second.calls.at(-1)).toEqual({
+      url: 'https://two/ValueSet/$validate-code',
+      size: 1,
+    });
+  });
+
+  it('a value with nothing to ask is not sent', async () => {
+    const s = batchServer();
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    const answers = await engine.validateCodes?.([
+      { valueSet: VS, value: 'male', type: 'code', strength: 'required' },
+      { valueSet: VS, value: { code: 'male' }, type: 'Coding', strength: 'required' },
+      { valueSet: VS, value: 'female', type: 'code', strength: 'required' },
+    ]);
+    expect(verdicts(answers)).toEqual(['in', 'unknown', 'in']);
+    expect(s.calls).toEqual([{ url: 'https://tx/ValueSet/$batch-validate-code', size: 2 }]);
+  });
+});
+
+describe('createTerminology: ttlMs', () => {
+  it('an answer older than ttlMs is asked again and replaced', async () => {
+    let clock = 0;
+    let said = true;
+    const kept = new Map<string, CachedAnswer>();
+    const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
+    const s = server(() => parameters(result(said)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx', batchSize: 1 }],
+      fetch: s.fetch,
+      cache,
+      ttlMs: 100,
+      now: () => clock,
+    });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    clock = 100;
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(1);
+    clock = 101;
+    said = false;
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'not-in' });
+    expect(s.calls).toHaveLength(2);
+    expect(kept.get(terminologyKey(VS, 'code', 'male'))).toEqual({
+      verdict: 'not-in',
+      by: 'https://tx',
+      at: 101,
+    });
+  });
+
+  it('it holds for a cache on disk too — and for an answer kept without a time', async () => {
+    const kept = new Map<string, CachedAnswer>([
+      [terminologyKey(VS, 'code', 'male'), { verdict: 'not-in', by: 'old' }],
+    ]);
+    const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
+    const s = server(() => parameters(result(true)));
+    const withTtl = createTerminology({
+      servers: [{ url: 'https://tx', batchSize: 1 }],
+      fetch: s.fetch,
+      cache,
+      ttlMs: 1000,
+      now: () => 50,
+    });
+    expect(await ask(withTtl, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(1);
+    kept.set(terminologyKey(VS, 'code', 'female'), { verdict: 'not-in', by: 'old' });
+    const without = createTerminology({
+      servers: [{ url: 'https://tx', batchSize: 1 }],
+      fetch: s.fetch,
+      cache,
+    });
+    expect(await ask(without, 'female', 'code')).toEqual({ verdict: 'not-in' });
+    expect(s.calls).toHaveLength(1);
   });
 });
