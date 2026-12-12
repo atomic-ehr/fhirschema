@@ -1,5 +1,5 @@
 import { buildSliceMatch, isEmptyMatch } from './slice-match';
-import type { FHIRSchema, FHIRSchemaElement } from './types';
+import type { FHIRSchema, FHIRSchemaElement, FHIRSchemaElementReference } from './types';
 
 export interface FHIRSchemaMergeOptions {
   // `required` / `excluded` are unioned: a requirement or prohibition of the base holds
@@ -220,6 +220,23 @@ const mergeNode = (
     const additional = mergeAdditionalBindings(baseBinding.additional, overlayBinding.additional);
     if (additional) binding.additional = additional;
     (result as Record<string, unknown>).binding = binding;
+  }
+
+  // `elementReference` is written in parts by different layers: the type gives what the
+  // element is made like (`schema`, `path`), a profile adds what it is held to (`profile`).
+  // They are put together key by key; a layer that states `schema` / `path` replaces both.
+  const baseRef = (base as { elementReference?: FHIRSchemaElementReference }).elementReference;
+  const overlayRef = (overlay as { elementReference?: FHIRSchemaElementReference })
+    .elementReference;
+  if (baseRef && overlayRef) {
+    const made =
+      overlayRef.schema !== undefined || overlayRef.path !== undefined ? overlayRef : baseRef;
+    const reference: FHIRSchemaElementReference = {};
+    if (made.schema !== undefined) reference.schema = made.schema;
+    if (made.path !== undefined) reference.path = made.path;
+    const profile = overlayRef.profile ?? baseRef.profile;
+    if (profile) reference.profile = profile;
+    (result as Record<string, unknown>).elementReference = reference;
   }
 
   // The profiles belong to the type. A layer that restates the type states them too:

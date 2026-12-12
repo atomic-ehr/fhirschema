@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
 import {
   formatSchemaPath,
+  mergeFHIRSchema,
   toOperationOutcome,
   toStructureDefinition,
   translate,
@@ -11,10 +12,18 @@ import {
 import { ruleOfCode } from '../../src/validator/config';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
+// The value of contentReferenceProfile as the schema keeps it: `url#Type.a.b` → { schema, path: 'a.b' }.
+const ref = (value: string): { schema: string; path?: string } => {
+  const parts = value.split('#');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return { schema: value };
+  const path = parts[1].split('.').slice(1).join('.');
+  return path ? { schema: parts[0], path } : { schema: parts[0] };
+};
+
 // The FHIR extension `contentReferenceProfile` on a row of a profile — value
 // `<profile url>#<element id>` — says: validate this element against that element of that
 // profile as well. It is how a profile carries a rule to every depth of a nested element
-// (a section in a section). In a schema it is `elementReferenceProfile` (DESIGN.md §5.15).
+// (a section in a section). In a schema it is `elementReference.profile` (DESIGN.md §5.15).
 //
 // Java 7.0.10 was run on the shapes of the last two blocks; its answers are in the comments.
 
@@ -45,7 +54,7 @@ const profileOf = (row: Record<string, unknown>): StructureDefinition =>
       ],
     },
   }) as unknown as StructureDefinition;
-type Row = Record<string, unknown> & { elementReferenceProfile?: string };
+type Row = Record<string, unknown> & { elementReference?: { profile?: unknown } };
 const nestedRow = (schema: FHIRSchema) =>
   schema.elements?.section?.elements?.section as Row | undefined;
 // Without `index`, the converter's note of the order of rows.
@@ -58,9 +67,11 @@ const nested = (schema: FHIRSchema): Row | undefined => {
 const held = (value: string, key = 'valueUri') => ({ extension: [{ url: EXT, [key]: value }] });
 
 describe('contentReferenceProfile: translate()', () => {
-  it('the value of the extension becomes elementReferenceProfile', () => {
+  it('the value of the extension becomes elementReference.profile', () => {
     const value = `${SECTIONS}#Composition.section`;
-    expect(nested(translate(profileOf(held(value))))).toEqual({ elementReferenceProfile: value });
+    expect(nested(translate(profileOf(held(value))))).toEqual({
+      elementReference: { profile: ref(value) },
+    });
   });
 
   it('next to what the row states itself', () => {
@@ -69,21 +80,29 @@ describe('contentReferenceProfile: translate()', () => {
     expect(nested(translate(profileOf(row)))).toEqual({
       array: true,
       max: 3,
-      elementReference: [COMPOSITION, 'elements', 'section'],
-      elementReferenceProfile: value,
+      elementReference: { schema: COMPOSITION, path: 'section', profile: ref(value) },
     });
   });
 
   it('a value that is not `url#id` is kept as written: the validator reports it', () => {
-    for (const value of ['Composition.section', '#Composition.section', `${SECTIONS}#`]) {
-      expect(nested(translate(profileOf(held(value))))?.elementReferenceProfile).toBe(value);
+    for (const value of [
+      'Composition.section',
+      '#Composition.section',
+      `${SECTIONS}#`,
+      `${SECTIONS}#Composition.section#x`,
+    ]) {
+      expect(nested(translate(profileOf(held(value))))?.elementReference).toEqual({
+        profile: { schema: value },
+      });
     }
   });
 
   it('any primitive value is read, as the reference validator does', () => {
     const value = `${SECTIONS}#Composition.section`;
     for (const key of ['valueUri', 'valueCanonical', 'valueString']) {
-      expect(nested(translate(profileOf(held(value, key))))?.elementReferenceProfile).toBe(value);
+      expect(nested(translate(profileOf(held(value, key))))?.elementReference).toEqual({
+        profile: ref(value),
+      });
     }
   });
 
@@ -106,7 +125,7 @@ describe('contentReferenceProfile: translate()', () => {
       { url: EXT, valueUri: value },
     ];
     const schema = translate(profileOf({ extension }), { mode: 'all' });
-    expect(nested(schema)?.elementReferenceProfile).toBe(value);
+    expect(nested(schema)?.elementReference).toEqual({ profile: ref(value) });
     const back = toStructureDefinition(schema);
     const row = back.differential?.element.find((e) => e.path === 'Composition.section.section');
     expect(row?.extension).toEqual(extension);
@@ -117,7 +136,7 @@ describe('contentReferenceProfile: translate()', () => {
     const schema = translate(profileOf({ extension: [{ url: `${U}other`, valueString: 'x' }] }), {
       mode: 'all',
     });
-    (nestedRow(schema) as Row).elementReferenceProfile = value;
+    (nestedRow(schema) as Row).elementReference = { profile: ref(value) };
     const back = toStructureDefinition(schema);
     const row = back.differential?.element.find((e) => e.path === 'Composition.section.section');
     expect(row?.extension).toEqual([
@@ -147,7 +166,7 @@ const Thing = {
       elements: {
         name: { type: 'string' },
         text: { type: 'string' },
-        child: { array: true, elementReference: [THING, 'elements', 'node'] },
+        child: { array: true, elementReference: { schema: THING, path: 'node' } },
       },
     },
   },
@@ -178,7 +197,10 @@ const profile = (
     elements: { node },
     ...over,
   }) as unknown as FHIRSchema;
-const to = (name: string, id = 'Thing.node') => `${U}${name}#${id}`;
+const to = (name: string, id = 'Thing.node') => ref(`${U}${name}#${id}`);
+// The key of the rule `profile` for an entry: `<schema>#<path>`, or the schema alone.
+const keyOf = (r: { schema: string; path?: string }) =>
+  r.path ? `${r.schema}#${r.path}` : r.schema;
 
 const PROFILES: FHIRSchema[] = [
   // A name is required at the top, and nowhere else: nothing carries the rule inward.
@@ -186,15 +208,17 @@ const PROFILES: FHIRSchema[] = [
   // …and at every depth: the nested row is held to the outer element of this profile.
   profile('titled', {
     required: ['name'],
-    elements: { child: { elementReferenceProfile: to('titled') } },
+    elements: { child: { elementReference: { profile: to('titled') } } },
   }),
   // The rule lives in another profile; the row adds one of its own (no `text` there).
   profile('guide', {
-    elements: { child: { elementReferenceProfile: to('titled'), excluded: ['text'] } },
+    elements: { child: { elementReference: { profile: to('titled') }, excluded: ['text'] } },
   }),
   // The element is stated by what the named profile is based on.
   profile('derived', {}, { base: `${U}titled`, elements: {} }),
-  profile('through-base', { elements: { child: { elementReferenceProfile: to('derived') } } }),
+  profile('through-base', {
+    elements: { child: { elementReference: { profile: to('derived') } } },
+  }),
   // The named element is `1..1` at its own place and sliced there.
   profile('placed', {
     min: 1,
@@ -214,32 +238,32 @@ const PROFILES: FHIRSchema[] = [
       },
     },
   }),
-  profile('to-placed', { elements: { child: { elementReferenceProfile: to('placed') } } }),
+  profile('to-placed', { elements: { child: { elementReference: { profile: to('placed') } } } }),
   profile('to-slice', {
-    elements: { child: { elementReferenceProfile: to('placed', 'Thing.node:main') } },
+    elements: { child: { elementReference: { profile: to('placed', 'Thing.node:main') } } },
   }),
   // Two profiles that hold their rows to each other.
   profile('cyc-a', {
-    elementReferenceProfile: to('cyc-b', 'Thing.node.child'),
+    elementReference: { profile: to('cyc-b', 'Thing.node.child') },
     required: ['name'],
-    elements: { child: { elementReferenceProfile: to('cyc-a') } },
+    elements: { child: { elementReference: { profile: to('cyc-a') } } },
   }),
   profile('cyc-b', {
-    elements: { child: { elementReferenceProfile: to('cyc-a'), excluded: ['text'] } },
+    elements: { child: { elementReference: { profile: to('cyc-a') }, excluded: ['text'] } },
   }),
   // A version in the reference.
   profile('versioned', {
-    elements: { child: { elementReferenceProfile: `${U}titled|0.1.0#Thing.node` } },
+    elements: { child: { elementReference: { profile: ref(`${U}titled|0.1.0#Thing.node`) } } },
   }),
   profile('own-version', {
     required: ['name'],
-    elements: { child: { elementReferenceProfile: `${U}own-version|0.1.0#Thing.node` } },
+    elements: { child: { elementReference: { profile: ref(`${U}own-version|0.1.0#Thing.node`) } } },
   }),
   // A sliced row whose reference leads nowhere.
   profile('no-profile-sliced', {
     elements: {
       child: {
-        elementReferenceProfile: to('missing'),
+        elementReference: { profile: to('missing') },
         slicing: { slices: { a: { match: { name: 'a' }, schema: {} } } },
       },
     },
@@ -247,21 +271,22 @@ const PROFILES: FHIRSchema[] = [
   // What cannot be followed.
   ...(
     [
-      ['no-hash', 'Thing.node'],
-      ['hash-first', '#Thing.node'],
-      ['hash-last', `${U}titled#`],
+      ['no-hash', ref('Thing.node')],
+      ['hash-first', ref('#Thing.node')],
+      ['hash-last', ref(`${U}titled#`)],
       ['no-profile', to('missing')],
-      ['other-version', `${U}titled|9.9.9#Thing.node`],
+      ['other-version', ref(`${U}titled|9.9.9#Thing.node`)],
       ['no-element', to('titled', 'Thing.nope')],
       ['no-slice', to('placed', 'Thing.node:nope')],
       ['root', to('titled', 'Thing')],
       ['choice', to('titled', 'Thing.value[x]')],
+      ['root-empty', { schema: `${U}titled`, path: '' }],
     ] as const
   ).map(([name, value]) =>
     profile(name, {
       elements: {
         child: {
-          elementReferenceProfile: value,
+          elementReference: { profile: value },
           constraint: { 'own-1': rule("name.empty() or name != 'x'") },
         },
       },
@@ -289,7 +314,7 @@ const run = async (name: string, node: unknown, settings?: ValidateSettings) =>
 // name ── child (no name) ── child (no name)
 const untitledInside = { name: 'a', child: [{ text: 't', child: [{ text: 't' }] }] };
 
-describe('elementReferenceProfile: the rules of the named element hold on the value', () => {
+describe('elementReference.profile: the rules of the named element hold on the value', () => {
   it('without it a rule of the profile holds for the outer element only', async () => {
     expect(await run('plain', untitledInside)).toEqual([]);
     expect(await run('plain', { text: 't' })).toEqual(['fs301 node.0.name']);
@@ -398,20 +423,24 @@ describe('elementReferenceProfile: the rules of the named element hold on the va
   });
 });
 
-describe('elementReferenceProfile: a reference that leads nowhere is fs703', () => {
+describe('elementReference.profile: a reference that leads nowhere is fs703', () => {
   const nestedTwice = { child: [{ name: 'b', child: [{ name: 'c' }] }, { name: 'd' }] };
 
   for (const [name, value, why] of [
-    ['no-hash', 'Thing.node', 'is not an element of a profile'],
-    ['hash-first', '#Thing.node', 'is not an element of a profile'],
-    ['hash-last', `${U}titled#`, 'is not an element of a profile'],
+    ['no-hash', ref('Thing.node'), 'the profile Thing.node is not found'],
+    ['hash-first', ref('#Thing.node'), 'the profile #Thing.node is not found'],
+    ['hash-last', ref(`${U}titled#`), `the profile ${U}titled# is not found`],
     ['no-profile', to('missing'), `the profile ${U}missing is not found`],
-    ['other-version', `${U}titled|9.9.9#Thing.node`, `the profile ${U}titled|9.9.9 is not found`],
-    ['no-element', to('titled', 'Thing.nope'), `the profile ${U}titled has no element Thing.nope`],
+    [
+      'other-version',
+      ref(`${U}titled|9.9.9#Thing.node`),
+      `the profile ${U}titled|9.9.9 is not found`,
+    ],
+    ['no-element', to('titled', 'Thing.nope'), `the profile ${U}titled has no element nope`],
     [
       'no-slice',
       to('placed', 'Thing.node:nope'),
-      `the profile ${U}placed has no element Thing.node:nope`,
+      `the profile ${U}placed has no element node:nope`,
     ],
   ] as const) {
     it(`${name}: an error on the first value, once`, async () => {
@@ -422,8 +451,8 @@ describe('elementReferenceProfile: a reference that leads nowhere is fs703', () 
       expect(issue).toMatchObject({
         code: 'fs703',
         path: ['node', 0, 'child', 0],
-        expected: value,
-        rule: { rule: 'profile', key: value },
+        expected: keyOf(value),
+        rule: { rule: 'profile', key: keyOf(value) },
       });
       expect(issue?.severity ?? 'error').toBe('error');
       expect(issue?.message).toContain(why);
@@ -463,21 +492,21 @@ describe('elementReferenceProfile: a reference that leads nowhere is fs703', () 
   });
 
   it('rule `profile`: skipped by key — not applied, and the result says so', async () => {
-    const value = to('titled');
+    const value = keyOf(to('titled'));
     const skip = [{ rule: 'profile' as const, key: value }];
     const result = await check('titled', untitledInside, { skip });
     expect(result.issues).toEqual([]);
     expect(result.notChecked).toContainEqual({ rule: 'profile', key: value, count: 1 });
     // A broken one is silenced the same way.
     const broken = await check('no-profile', nestedTwice, {
-      skip: [{ rule: 'profile', key: to('missing') }],
+      skip: [{ rule: 'profile', key: keyOf(to('missing')) }],
     });
     expect(broken.issues).toEqual([]);
   });
 
   it('its level is configurable', async () => {
     const result = await check('no-profile', nestedTwice, {
-      severity: [{ rule: 'profile', key: to('missing'), level: 'warning' }],
+      severity: [{ rule: 'profile', key: keyOf(to('missing')), level: 'warning' }],
     });
     expect(result.valid).toBe(true);
     expect(result.issues.map((i) => `${i.code} ${i.severity}`)).toEqual(['fs703 warning']);
@@ -496,10 +525,11 @@ describe('elementReferenceProfile: a reference that leads nowhere is fs703', () 
     for (const [name, value] of [
       ['root', to('titled', 'Thing')],
       ['choice', to('titled', 'Thing.value[x]')],
+      ['root-empty', { schema: `${U}titled`, path: '' }],
     ] as const) {
       const result = await check(name, { child: [{ text: 't' }] });
       expect(result.issues).toEqual([]);
-      expect(result.notChecked).toContainEqual({ rule: 'profile', key: value, count: 1 });
+      expect(result.notChecked).toContainEqual({ rule: 'profile', key: keyOf(value), count: 1 });
     }
   });
 });
@@ -642,5 +672,44 @@ describe.skipIf(!available)('contentReferenceProfile on Composition.section (R5)
     expect(await errors('own', [{ title: 'A', section: [{ code: { text: 'c' }, text }] }])).toEqual(
       ['fs301 section.0.section.0.title'],
     );
+  });
+});
+
+// ─── layers: the type gives what the element is made like, a profile what it is held to ───
+
+describe('elementReference: layers are put together key by key', () => {
+  const T = 'http://example.org/StructureDefinition/T';
+  const P = { schema: `${U}p`, path: 'node' };
+  const Q = { schema: `${U}q`, path: 'node' };
+  const merged = (base: unknown, overlay: unknown) =>
+    (
+      mergeFHIRSchema(
+        { elements: { child: { elementReference: base } } } as unknown as FHIRSchema,
+        { elements: { child: { elementReference: overlay } } } as unknown as FHIRSchema,
+      ) as FHIRSchema
+    ).elements?.child?.elementReference;
+
+  it('a profile adds its part to what the type says', () => {
+    expect(merged({ schema: T, path: 'node' }, { profile: P })).toEqual({
+      schema: T,
+      path: 'node',
+      profile: P,
+    });
+  });
+
+  it('a layer that names its own profile replaces the one below', () => {
+    expect(merged({ schema: T, path: 'node', profile: P }, { profile: Q })).toEqual({
+      schema: T,
+      path: 'node',
+      profile: Q,
+    });
+  });
+
+  it('a layer that restates where the element is made from keeps the profile below', () => {
+    expect(merged({ schema: T, path: 'node', profile: P }, { schema: T, path: 'item' })).toEqual({
+      schema: T,
+      path: 'item',
+      profile: P,
+    });
   });
 });

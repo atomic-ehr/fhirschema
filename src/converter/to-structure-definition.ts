@@ -18,6 +18,7 @@ import {
 import { typeMustSupportExtension } from './type-must-support.js';
 import type {
   FHIRSchema,
+  FHIRSchemaElementRef,
   FHIRSchemaElement,
   StructureDefinition,
   StructureDefinitionElement,
@@ -223,30 +224,30 @@ function appendExcludedRows(
 
 const buildBinding = bindingToFhir;
 
+// A FHIR contentReference is always within the same resource, so the target path is
+// local: `#<type>.<path>`, whatever schema `elementReference.schema` names (the definition
+// of the type, for a profile too).
 function buildContentReference(
   elementReference: FHIRSchemaElement['elementReference'],
   rootType: string,
 ): string | undefined {
-  // A FHIR contentReference is always within the same resource, so the target
-  // path is local. The first entry is the defining SD's url (the *base* for a
-  // profile, not the profile itself) — accept any url and rebuild the local
-  // `#ResourceType.path` from the `elements`/name markers.
-  if (!elementReference || elementReference.length < 3 || typeof elementReference[0] !== 'string') {
-    return undefined;
-  }
+  if (!elementReference?.schema || !elementReference.path) return undefined;
+  return `#${elementIdOf(rootType, elementReference.path)}`;
+}
 
-  const path: string[] = [rootType];
-  for (let i = 1; i < elementReference.length; i += 2) {
-    if (elementReference[i] === 'elements' && typeof elementReference[i + 1] === 'string') {
-      path.push(elementReference[i + 1]);
-    }
-  }
+// The id of the FHIR element at a place of a schema of that type: `section:codeA` →
+// `Composition.section:codeA`. The converter looks into no other schema, so the type is
+// the type of the schema being written (DESIGN.md §3.9).
+function elementIdOf(rootType: string, path: string): string {
+  return `${rootType}.${path}`;
+}
 
-  if (path.length <= 1) {
-    return undefined;
-  }
-
-  return `#${path.join('.')}`;
+// `elementReference.profile` → the value of the extension `contentReferenceProfile`. A value
+// the converter could not read as `<url>#<id>` was kept as the schema, as written.
+function contentReferenceProfileValue(profile: FHIRSchemaElementRef, rootType: string): string {
+  return profile.path === undefined
+    ? profile.schema
+    : `${profile.schema}#${elementIdOf(rootType, profile.path)}`;
 }
 
 // Cardinality of a row. A base definition (`definition`) states min and max on every
@@ -297,8 +298,11 @@ function buildType(
   source: FHIRSchemaElement,
   ownerType?: string,
   marked = true,
+  // The type of the schema being written: an entry of `profiles` with a `path` names the
+  // element `<rootType>.<path>` (the extension `profile-element`).
+  rootType?: string,
 ): StructureDefinitionElement['type'] {
-  const entries = typeEntriesOf(source, ownerType);
+  const entries = typeEntriesOf(source, ownerType, rootType);
   if (!entries || !marked || source.typeMustSupport === undefined) return entries;
   const [{ extension, ...rest }, ...others] = entries;
   return [
@@ -313,6 +317,7 @@ function buildType(
 function typeEntriesOf(
   source: FHIRSchemaElement,
   ownerType?: string,
+  rootType?: string,
 ): StructureDefinitionElement['type'] {
   if (!source.type) {
     return undefined;
@@ -342,7 +347,7 @@ function typeEntriesOf(
     const referenceType: NonNullable<StructureDefinitionElement['type']>[number] = {
       code: 'Reference',
     };
-    writeProfiles(referenceType, source.profiles);
+    writeProfiles(referenceType, source.profiles, rootType);
     writeTargets(referenceType, source.refers);
     return [referenceType];
   }
@@ -355,30 +360,49 @@ function typeEntriesOf(
   const typeEntry: NonNullable<StructureDefinitionElement['type']>[number] = {
     code: source.type as string,
   };
-  writeProfiles(typeEntry, source.profiles);
+  writeProfiles(typeEntry, source.profiles, rootType);
   writeTargets(typeEntry, source.refers);
   return [typeEntry];
 }
 
 type TypeEntry = NonNullable<StructureDefinitionElement['type']>[number];
 
-// `profiles` -> `profile`; an entry that names an element (`<profile>#<id>`) -> the
-// profile, and the id in the extension `profile-element` of the parallel `_profile`
-// (written only when an entry names one; `null` where one does not).
-function writeProfiles(entry: TypeEntry, profiles: FHIRSchemaElement['profiles']): void {
+// `profiles` -> `profile`; an entry with a `path` names an element of the profile: its id
+// goes to the extension `profile-element` of the parallel `_profile` (written only when an
+// entry names one; `null` where one does not).
+// The id named by \`profile-element\` starts with the type the profile is a profile of:
+// \`type.profile\` is always a profile of the type in \`code\`. A backbone element has no
+// definition of its own — its library is a profile of the resource the schema is about.
+function profileElementType(
+  code: string | undefined,
+  rootType: string | undefined,
+): string | undefined {
+  if (code && code !== 'BackboneElement' && code !== 'Element') return code;
+  return rootType;
+}
+
+function writeProfiles(
+  entry: TypeEntry,
+  profiles: FHIRSchemaElement['profiles'],
+  rootType: string | undefined,
+): void {
   if (!profiles || profiles.length === 0) return;
-  const parts = profiles.map((profile) => {
-    const hash = profile.indexOf('#');
-    return hash > 0 && hash < profile.length - 1
-      ? { profile: profile.slice(0, hash), id: profile.slice(hash + 1) }
-      : { profile };
-  });
-  entry.profile = parts.map((part) => part.profile);
-  if (parts.some((part) => part.id !== undefined)) {
-    entry._profile = parts.map((part) =>
-      part.id === undefined
+  entry.profile = profiles.map((profile) => profile.schema);
+  if (profiles.some((profile) => profile.path !== undefined)) {
+    entry._profile = profiles.map((profile) =>
+      profile.path === undefined
         ? null
-        : { extension: [{ url: PROFILE_ELEMENT_EXT, valueString: part.id }] },
+        : {
+            extension: [
+              {
+                url: PROFILE_ELEMENT_EXT,
+                valueString: (() => {
+                  const type = profileElementType(entry.code, rootType);
+                  return type ? elementIdOf(type, profile.path) : profile.path;
+                })(),
+              },
+            ],
+          },
     );
   }
 }
@@ -416,7 +440,6 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
     isModifierReason,
     isSummary,
     elementReference,
-    elementReferenceProfile,
     minLength,
     slicing,
   } = element;
@@ -439,8 +462,7 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
       isModifier !== undefined ||
       isModifierReason ||
       isSummary !== undefined ||
-      (elementReference && elementReference.length > 0) ||
-      elementReferenceProfile !== undefined ||
+      (elementReference !== undefined && Object.keys(elementReference).length > 0) ||
       minLength !== undefined ||
       element.mustHaveValue !== undefined ||
       element.valueAlternatives !== undefined ||
@@ -473,8 +495,7 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   if (element.isModifier === true) return true;
   if (element.isModifierReason) return true;
   if (element.isSummary === true) return true;
-  if (element.elementReference && element.elementReference.length > 0) return true;
-  if (element.elementReferenceProfile !== undefined) return true;
+  if (element.elementReference && Object.keys(element.elementReference).length > 0) return true;
   if (element.minLength !== undefined) return true;
   if (element.mustHaveValue !== undefined) return true;
   if (element.valueAlternatives !== undefined) return true;
@@ -553,7 +574,7 @@ function buildBaseElement(
 
   applyCardinality(element, source, required, definition);
 
-  const type = buildType(source);
+  const type = buildType(source, undefined, true, rootType);
   if (type) {
     element.type = type;
   }
@@ -603,11 +624,12 @@ function buildBaseElement(
   // below): the extension is written here only when it is not among them.
   const kept = (source.fhir?.extension as StructureDefinitionExtension[] | undefined) ?? [];
   const restored: StructureDefinitionExtension[] = [];
-  if (
-    typeof source.elementReferenceProfile === 'string' &&
-    !kept.some((e) => e.url === CONTENT_REFERENCE_PROFILE_EXT)
-  ) {
-    restored.push({ url: CONTENT_REFERENCE_PROFILE_EXT, valueUri: source.elementReferenceProfile });
+  const heldTo = source.elementReference?.profile;
+  if (heldTo && !kept.some((e) => e.url === CONTENT_REFERENCE_PROFILE_EXT)) {
+    restored.push({
+      url: CONTENT_REFERENCE_PROFILE_EXT,
+      valueUri: contentReferenceProfileValue(heldTo, rootType),
+    });
   }
   if (typeof source.minLength === 'number' && !kept.some((e) => e.url === MIN_LENGTH_EXT)) {
     restored.push({ url: MIN_LENGTH_EXT, valueInteger: source.minLength });
@@ -804,7 +826,7 @@ function addElementTree(
         choiceElement.type = declaredChoices.map((choiceName) => {
           const variant = elementMap[choiceName];
           return (
-            (variant ? buildType(variant)?.[0] : undefined) ?? {
+            (variant ? buildType(variant, undefined, true, rootType)?.[0] : undefined) ?? {
               code: choiceVariantToType(name, choiceName),
             }
           );
@@ -853,7 +875,9 @@ function addElementTree(
         // In a merged schema the base's variants are still there: they are the types
         // the (prohibited) row lists, as in a shipped snapshot.
         const types = choiceVariantNames.flatMap((choiceName) =>
-          elementMap[choiceName] ? (buildType(elementMap[choiceName]) ?? []) : [],
+          elementMap[choiceName]
+            ? (buildType(elementMap[choiceName], undefined, true, rootType) ?? [])
+            : [],
         );
         if (types.length > 0) choiceElement.type = types;
       }
@@ -887,6 +911,7 @@ function addElementTree(
           choiceVariant,
           undefined,
           Boolean(options.completeCardinality) || !declaredChoices.includes(choiceName),
+          rootType,
         );
         const shouldEmitVariant =
           emitMode === 'strict'
@@ -988,7 +1013,7 @@ function addElementTree(
           // A slice constrains the sliced element, so it carries the same FHIR type.
           // FHIRSchema keeps the type on the parent only; restore it on the slice row.
           if (!sliceElement.type || sliceElement.type.length === 0) {
-            const inheritedType = buildType(child);
+            const inheritedType = buildType(child, undefined, true, rootType);
             if (inheritedType) {
               // On an extension slot the node's `url` is ONE specific extension folded
               // onto it; another slice must not take that profile — only the type code.
@@ -1110,7 +1135,7 @@ export function toStructureDefinition(
       true,
       fhirVersion,
     );
-    const type = buildType(schema.value, schema.type);
+    const type = buildType(schema.value, schema.type, true, schema.type);
     if (type) valueRow.type = type;
     differential.push(valueRow);
   }

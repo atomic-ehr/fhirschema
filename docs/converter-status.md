@@ -2160,3 +2160,36 @@ read from them), as before. In mode `all` the keys of a `context` entry may come
 another order.
 
 The validator: DESIGN.md §5.18.
+
+## 31. Change: a reference to an element is `{ schema, path }` (`CONVERTER_VERSION = 28`)
+
+Three things in a schema point at an element of another schema, and each had its own
+shape: `elementReference` was a list of keys (`[url, 'elements', 'item']`), its profile a
+string as written (`elementReferenceProfile: '<url>#Questionnaire.item'`), and an entry of
+`profiles` that named an element a string with `#` (`'<url>#Composition.section:codeA'`).
+Now all three are one shape, decided with Nikolai Ryzhikov on 11 December ("мы дизайним
+начисто" — no compatibility with the old shape):
+
+| FHIR | Schema |
+| --- | --- |
+| `contentReference: '#Questionnaire.item'` | `elementReference: { schema: …/Questionnaire, path: item }` |
+| extension `contentReferenceProfile`, `<url>#Questionnaire.item` | `elementReference: { profile: { schema: <url>, path: item } }` |
+| `type.profile` + `_profile` `profile-element` = `Composition.section:codeA` | `profiles: [{ schema: <url>, path: 'section:codeA' }]` |
+| `type.profile` alone | `profiles: [{ schema: <url> }]` |
+
+- `path` is the element id without its first segment — the path inside the schema, as in
+  the addresses of rules; the root has no `path`.
+- The profile of a reference is nested in it and there is one: the extension may stand
+  once on an element. A profile that restates the row only to add it has
+  `elementReference: { profile }` alone; `merge` adds it to what the type states, key by key.
+- A value of the extension that does not parse (no `#`, an empty side) is kept as
+  `{ schema: <value> }`: no schema has that url, the validator says fs703, as Java does.
+- The reverse writes `#<type>.<path>` and `<schema>#<type>.<path>` with the type of the
+  schema written, and `_profile` with the code of the type entry — `BackboneElement` /
+  `Element` take the type of the schema. Before, a `profile-element` on a `Reference`
+  came back with the resource's name instead of `Reference`.
+
+What the validator does is unchanged: the official suite (1548 runs), the 583 published
+examples and the 1148 resources of the invariant measure give the same findings as with
+version 27. The key of a rule `profile` for an entry with a path is `<schema>#<path>`.
+

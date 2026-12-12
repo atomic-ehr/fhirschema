@@ -209,7 +209,7 @@ describe('validate(): a resource slot narrowed to several types', () => {
 
   it('what a variant says beyond the type is not applied, and the result says so', async () => {
     const profile = narrowed('resource', ['Practitioner', 'Organization'], {
-      Practitioner: { profiles: [`${T}ActivePractitioner`] },
+      Practitioner: { profiles: [{ schema: `${T}ActivePractitioner` }] },
     });
     const { result, issues } = await run(profile, { resource: practitioner });
     expect(issues).toEqual([]);

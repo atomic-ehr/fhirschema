@@ -215,7 +215,7 @@ tests:
       elements:
         item:
           elements:
-            item: { array: true, elementReference: [http://test/T, elements, item] }
+            item: { array: true, elementReference: {schema: http://test/T, path: item} }
 
   - desc: short text on the root row
     sd:
@@ -270,7 +270,7 @@ tests:
       elements:
         amount:
           type: Quantity
-          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+          profiles: [{schema: http://hl7.org/fhir/StructureDefinition/SimpleQuantity}]
 
   - desc: a choice with a profile on one of its types
     sd:
@@ -290,7 +290,7 @@ tests:
         valueQuantity:
           type: Quantity
           choiceOf: value
-          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+          profiles: [{schema: http://hl7.org/fhir/StructureDefinition/SimpleQuantity}]
         valueMoney: { type: Money, choiceOf: value }
 
   - desc: a Reference with a profile of the type and target profiles
@@ -309,7 +309,7 @@ tests:
       elements:
         who:
           type: Reference
-          profiles: [http://test/RestReference]
+          profiles: [{schema: http://test/RestReference}]
           refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
 
   - desc: several profiles on one type are all kept
@@ -327,7 +327,7 @@ tests:
       elements:
         item:
           type: Resource
-          profiles: [http://test/A, http://test/B]
+          profiles: [{schema: http://test/A}, {schema: http://test/B}]
 
   - desc: documentation fields are dropped by default
     sd:

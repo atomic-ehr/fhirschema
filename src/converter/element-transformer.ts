@@ -8,6 +8,8 @@ import {
 import { typeMustSupportOf } from './type-must-support.js';
 import type {
   FHIRSchemaElement,
+  FHIRSchemaElementRef,
+  FHIRSchemaElementReference,
   FHIRSchemaReferenceTarget,
   StructureDefinition,
   StructureDefinitionElement,
@@ -52,7 +54,7 @@ interface ProcessingElement extends Record<string, unknown> {
   choiceOf?: string;
   choices?: string[];
   refers?: FHIRSchemaReferenceTarget[];
-  profiles?: string[];
+  profiles?: FHIRSchemaElementRef[];
   url?: string;
   array?: boolean;
   _required?: boolean;
@@ -284,12 +286,11 @@ function buildElementTypeProfiles(element: ProcessingElement): ProcessingElement
   const profiles = firstType.profile;
   if (!Array.isArray(profiles) || profiles.length === 0) return element;
   // The extension `profile-element` on an entry names ONE element of that profile, by its
-  // id: the value is that element, not the whole profile. Kept as `<profile>#<id>`.
-  const named = profiles.map((profile, at) => {
+  // id: the value is that element, not the whole profile.
+  const named = profiles.map((profile, at): FHIRSchemaElementRef => {
     const id = getExtension(firstType._profile?.[at]?.extension, PROFILE_ELEMENT_EXT)?.valueString;
-    return typeof id === 'string' && id !== '' && !profile.includes('#')
-      ? `${profile}#${id}`
-      : profile;
+    const path = typeof id === 'string' ? pathOfElementId(id) : undefined;
+    return path === undefined ? { schema: profile } : { schema: profile, path };
   });
   return { ...element, profiles: named };
 }
@@ -408,18 +409,35 @@ function contentReferenceHome(structureDefinition: StructureDefinition): string 
 function contentReferenceToElementReference(
   ref: string,
   structureDefinition: StructureDefinition,
-): string[] {
+): FHIRSchemaElementReference {
   const parts = ref.split('#');
   if (parts.length !== 2) throw new Error(`Invalid content reference: ${ref}`);
   // `url#X.y` names the definition itself; `#X.y` leaves it to the context.
   const [named, localRef] = parts as [string, string];
+  const schema = named || contentReferenceHome(structureDefinition);
+  const path = pathOfElementId(localRef);
+  return path === undefined ? { schema } : { schema, path };
+}
 
-  const pathParts = localRef.split('.');
-  const result = [named || contentReferenceHome(structureDefinition)];
-  for (const part of pathParts.slice(1)) {
-    result.push('elements', part);
+// The place of an element in its schema: the id of the FHIR element without its first
+// segment, the name of the type (`Composition.section:codeA` → `section:codeA`). The root
+// has no place.
+export function pathOfElementId(id: string): string | undefined {
+  const dot = id.indexOf('.');
+  if (dot < 0 || dot === id.length - 1) return undefined;
+  return id.slice(dot + 1);
+}
+
+// The value of the extension `contentReferenceProfile`: `<profile url>#<element id>`. A value
+// of another shape is kept as written, as a schema nobody has (DESIGN.md §3.9).
+function profileOfContentReference(value: string): FHIRSchemaElementRef {
+  const hash = value.indexOf('#');
+  if (hash <= 0 || hash === value.length - 1 || value.indexOf('#', hash + 1) >= 0) {
+    return { schema: value };
   }
-  return result;
+  const schema = value.slice(0, hash);
+  const path = pathOfElementId(value.slice(hash + 1));
+  return path === undefined ? { schema } : { schema, path };
 }
 
 function buildElementContentReference(
@@ -545,7 +563,10 @@ export function transformElement(
   transformed = processPatterns(transformed);
   if (typeMustSupport !== undefined) transformed.typeMustSupport = typeMustSupport;
   if (typeof elementReferenceProfile === 'string') {
-    transformed.elementReferenceProfile = elementReferenceProfile;
+    transformed.elementReference = {
+      ...(transformed.elementReference as FHIRSchemaElementReference | undefined),
+      profile: profileOfContentReference(elementReferenceProfile),
+    };
   }
   if (typeof minLength === 'number') transformed.minLength = minLength;
   if (typeof mustHaveValue === 'boolean') transformed.mustHaveValue = mustHaveValue;

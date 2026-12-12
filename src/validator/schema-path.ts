@@ -26,7 +26,7 @@ export type SchemaStep =
   | { step: 'slice'; name: string }
   /** The element is defined elsewhere (`elementReference`). */
   | { step: 'elementReference'; schema: string; path: string }
-  /** The element is held to an element of a profile as well (`elementReferenceProfile`). */
+  /** The element is held to an element of a profile as well (`elementReference.profile`). */
   | { step: 'elementReferenceProfile'; schema: string; path: string };
 
 export type SchemaPath = SchemaStep[];

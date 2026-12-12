@@ -44,7 +44,7 @@ tests:
         tag: { type: Coding, array: true }
         amount:
           type: Quantity
-          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+          profiles: [{schema: http://hl7.org/fhir/StructureDefinition/SimpleQuantity}]
         part:
           array: true
           required: [size]

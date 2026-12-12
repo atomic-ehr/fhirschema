@@ -99,11 +99,13 @@ function scopeOfType(type: string | undefined, resolve: Resolve): Scope {
 // Where the children of an element are defined: in the element itself (a backbone
 // element), in the element it refers to (`Questionnaire.item.item`), and in its type.
 function scopeOfElement(el: FHIRSchemaElement, resolve: Resolve): Scope {
-  const reference = (el as { elementReference?: string[] }).elementReference;
-  if (reference && reference.length > 0) {
-    let target: unknown = resolve(reference[0] as string);
-    for (const segment of reference.slice(1)) {
-      target = (target as Record<string, unknown> | undefined)?.[segment];
+  const reference = (el as { elementReference?: { schema?: string; path?: string } })
+    .elementReference;
+  if (reference?.schema !== undefined && reference.path) {
+    let target: unknown = resolve(reference.schema);
+    for (const segment of reference.path.split('.')) {
+      const name = segment.split(':')[0] as string;
+      target = (target as { elements?: Record<string, unknown> } | undefined)?.elements?.[name];
     }
     if (target && typeof target === 'object') {
       return scopeOfElement(target as FHIRSchemaElement, resolve);

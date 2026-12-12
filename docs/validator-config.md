@@ -191,7 +191,7 @@ Every issue code belongs to exactly one type.
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
-| `profile` | fs701, fs703, fs704 | profile, base, type or profile of a type not found (fs701); an `elementReferenceProfile`, or an entry of `profiles` that names an element (`…/p#Type.element`), that leads nowhere (fs703); a value that conforms to none of the several profiles its element allows (fs704 — addressed by schema and path, the element that lists them; skipping it turns the choice off, see DESIGN.md §5.3). Skipping the key of an `elementReferenceProfile` also keeps the rules it names from being applied | key (canonical, as written: `…/p\|1.0.0` keeps its version; for `elementReferenceProfile` and for an entry of `profiles` that names an element the whole value, `…/p#Type.element` — except fs701, where the key is the profile that is not found) |
+| `profile` | fs701, fs703, fs704 | profile, base, type or profile of a type not found (fs701); an `elementReference.profile`, or an entry of `profiles` that names an element (`{ schema, path }`), that leads nowhere (fs703); a value that conforms to none of the several profiles its element allows (fs704 — addressed by schema and path, the element that lists them; skipping it turns the choice off, see DESIGN.md §5.3). Skipping the key of an `elementReference.profile` also keeps the rules it names from being applied | key (canonical, as written: `…/p\|1.0.0` keeps its version; for `elementReference.profile` and for an entry of `profiles` that names an element, `<schema>#<path>` — `…/p#section:codeA`, the path without the type — except fs701, where the key is the profile that is not found) |
 | `choice` | fs801, fs802 | `value[x]` variants; the types of a resource slot | schema, path |
 | `slicing` | fs901–fs904 | slice matching, order, cardinality | schema, path, key (slice name) |
 | `reference` | fs1001, fs1002, fs1007 | reference target type and profile — one rule per list of targets (`refers`); resolver | schema, path |
@@ -353,7 +353,7 @@ published. Absent when there were none.
   for a profile of a primitive type, which the validator does not apply. See
   DESIGN.md §5.3. The candidates of an element with several profiles on its type
   are listed the same way when the choice between them is skipped. The same entry, with the whole value as the key, stands for an
-  `elementReferenceProfile` that names the root of a profile or goes through a
+  `elementReference.profile` that names the root of a profile or goes through a
   choice: it is not followed (DESIGN.md §5.15). So does an entry of `profiles` that
   names such an element, and a profile of a resource put on a backbone element
   without naming the element it means (DESIGN.md §5.3).

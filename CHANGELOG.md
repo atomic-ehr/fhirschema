@@ -4,7 +4,7 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 27. Earlier `v2` work is not listed here.
+Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 28. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
 
@@ -69,7 +69,7 @@ A schema made by `CONVERTER_VERSION` 16 or older has strings in `refers`. `valid
 throws `` fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema ``
 when it meets one: regenerate the schemas, or map each string to `{ profile }`.
 
-### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 27)
+### Breaking: `translate()` output (`CONVERTER_VERSION` 1 → 28)
 
 Schemas produced by an older version must be regenerated. In this repo
 `bun run prepare-fixtures` does it: the fixtures record the version they were built with.
@@ -97,6 +97,7 @@ the package.
 | 15 | a primitive type | header only; its `value` row dropped | the row is kept under `value`: `{ type: 'System.Date', regex, … }` |
 | 16 | `refers` (the targets of a Reference / canonical) | sorted alphabetically | in the order of the source (`Account.subject`: Patient, Device, Practitioner, …). The set is the same |
 | 27 | `context` and `contextInvariant` of an extension definition; the extension `version-specific-use` on the definition or on one context | mode `all` only, verbatim under `fhir`; the version range dropped | header fields in both modes: `context: [{ type, expression, startFhirVersion?, endFhirVersion? }]`, `contextInvariant`, `startFhirVersion`, `endFhirVersion`. The STU3 form (`contextType` + strings, `*`) is brought to the same shape; `toStructureDefinition()` writes each version its own. All 1578 extension definitions of the 17 measured packages get the field |
+| 28 | a reference to an element: `contentReference`, the extension `contentReferenceProfile`, an entry of `type.profile` with `profile-element` | `elementReference: [url, 'elements', 'item']`; `elementReferenceProfile: '<url>#Questionnaire.item'`; `profiles: ['<url>#Composition.section:codeA']` | one shape, `{ schema, path? }` — `path` is the element id without its type (`item`, `section:codeA`); `elementReference: { schema, path, profile? }`, the profile nested and one; `profiles: [{ schema, path? }]`. Layers merge `elementReference` key by key: a profile adds `profile` without restating the reference. A value of the extension that does not parse is `{ schema: <value> }`. The field `elementReferenceProfile` is gone. `toStructureDefinition()` writes `_profile` ids with the code of the type entry (`Reference.identifier` was written `<resource>.identifier`) |
 | 24 | the extension `minLength` on a row (`valueInteger`) | dropped | `minLength: n` on the element, next to `maxLength`; `toStructureDefinition()` writes the extension back. No definition of the 17 measured packages has the extension on a row, so their schemas do not change |
 | 26 | the extension `elementdefinition-profile-element` on an entry of `type.profile` (in `_profile`): the element of the profile a backbone element is built like | dropped: `profiles: ['…/library']` | the entry names the element, `profiles: ['…/library#Composition.section:codeA']`; `toStructureDefinition()` writes `profile` and `_profile` back. In the 17 measured packages: `example-composition` of the core (R4, R4B, R5, R6), three slices each |
 | 25 | `mustHaveValue` / `valueAlternatives` stated with the cross-version extensions (a definition before R5) | dropped; the R5 fields passed through | the fields `mustHaveValue`, `valueAlternatives` of the element in every version; `toStructureDefinition()` writes the fields for R5 and later and the extensions otherwise. No definition of the 17 measured packages states either |

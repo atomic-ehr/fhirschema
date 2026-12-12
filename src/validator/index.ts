@@ -1,6 +1,11 @@
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
-import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
+import type {
+  FHIRSchema,
+  FHIRSchemaElement,
+  FHIRSchemaElementRef,
+  FHIRSchemaElementReference,
+} from '../converter/types.js';
 import {
   type CompiledConfig,
   compileConfig,
@@ -333,7 +338,7 @@ interface Ctx {
   // call. A missing schema is a fault of the registry, not of one reference: it is
   // reported once per target, at the first reference it left unjudged.
   targetsNotResolved: Set<string>;
-  // Rows whose `elementReferenceProfile` leads nowhere, already reported (fs703) in this
+  // Rows whose `elementReference.profile` (or element of a profile) leads nowhere, already reported (fs703) in this
   // call: a fault of the profile, reported once, like a missing target schema.
   elementProfilesNotResolved: Set<string>;
   // Rules the configuration skipped in this call. Like `notEvaluated`, shared
@@ -1295,7 +1300,7 @@ async function walk(
   if (schemaSet.length === 0) return;
 
   // An element may take its content from another element (`elementReference`) and be
-  // held to an element of a profile as well (`elementReferenceProfile`): DESIGN.md §5.15.
+  // held to an element of a profile as well (`elementReference.profile`): DESIGN.md §5.15.
   // Cyclic references work because resolution happens fresh on each walk-in.
   const resolvedSchemas = resolveElementReferences(
     ctx,
@@ -2702,17 +2707,26 @@ function addSharedChoiceRules(
 const contentOfTarget = new WeakMap<object, FHIRSchemaElement>();
 const ownOfReferrer = new WeakMap<object, FHIRSchemaElement>();
 
-type Referring = FHIRSchemaElement & {
-  elementReference?: string[];
-  elementReferenceProfile?: string;
-};
+type Referring = FHIRSchemaElement & { elementReference?: FHIRSchemaElementReference };
 
 function refersElsewhere(el: FHIRSchemaElement): boolean {
-  const { elementReference, elementReferenceProfile } = el as Referring;
-  return (
-    (elementReference !== undefined && elementReference.length > 0) ||
-    elementReferenceProfile !== undefined
-  );
+  const ref = (el as Referring).elementReference;
+  return ref !== undefined && (ref.schema !== undefined || ref.profile !== undefined);
+}
+
+// How a reference to a node of a schema is named where one string is needed — the key of
+// a rule \`profile\`, an \`expected\`: \`<schema>#<path>\`, or the schema alone.
+function refKey(ref: FHIRSchemaElementRef): string {
+  return ref.path ? `${ref.schema}#${ref.path}` : ref.schema;
+}
+
+// The place a path names inside its schema: \`section:codeA.code\` → ['section:codeA', 'code'].
+// Empty — the root: the schema as a whole. \`undefined\` — through a choice (\`value[x]\`),
+// which a schema does not address this way.
+function placeOf(path: string | undefined): string[] | undefined {
+  if (path === undefined || path === '') return [];
+  const segments = path.split('.');
+  return segments.some((segment) => segment.includes('[x]')) ? undefined : segments;
 }
 
 // What an element holds, without its place: no `array`, `min`, `max`.
@@ -2744,11 +2758,7 @@ function contentWithoutSlicing(target: object): FHIRSchemaElement {
 function ownOf(el: FHIRSchemaElement): FHIRSchemaElement {
   let own = ownOfReferrer.get(el);
   if (!own) {
-    const {
-      elementReference: _reference,
-      elementReferenceProfile: _profile,
-      ...rest
-    } = el as Referring;
+    const { elementReference: _reference, ...rest } = el as Referring;
     own = rest as FHIRSchemaElement;
     ownOfReferrer.set(el, own);
   }
@@ -2792,37 +2802,24 @@ function resolveElementReferences(
   return out;
 }
 
-// `elementReference: [url, 'elements', 'item']` — the element `item` of that schema.
+// `elementReference: { schema, path: item }` — the element \`item\` of that schema.
 function elementReferenceTarget(ctx: Ctx, o: SchemaNode): SchemaNode | undefined {
   const ref = (o.el as Referring).elementReference;
-  if (!ref || ref.length === 0) return undefined;
-  const [schemaUrl, ...segments] = ref;
-  if (!schemaUrl) return undefined;
-  const schema = ctx.resolve(schemaUrl, o.owner);
+  if (ref?.schema === undefined) return undefined;
+  const segments = placeOf(ref.path);
+  if (!segments || segments.length === 0) return undefined;
+  const schema = ctx.resolve(ref.schema, o.owner);
   if (!schema) return undefined;
-  let cursor: unknown = schema;
-  for (const seg of segments) {
-    if (
-      cursor !== null &&
-      typeof cursor === 'object' &&
-      seg in (cursor as Record<string, unknown>)
-    ) {
-      cursor = (cursor as Record<string, unknown>)[seg];
-    } else {
-      return undefined;
-    }
-  }
-  if (!cursor || typeof cursor !== 'object') return undefined;
-
-  // `[url, 'elements', 'item', 'elements', 'code']` → place `item.code`.
-  const at = segments.filter((_, i) => i % 2 === 1).join('.');
+  const target = elementById(schema, segments);
+  if (!target) return undefined;
+  const at = segments.join('.');
   return {
-    el: contentOf(cursor),
-    def: cursor,
+    el: contentOf(target),
+    def: target,
     origins: [
       {
         parent: o,
-        step: { step: 'elementReference', schema: schema.url ?? schemaUrl, path: at },
+        step: { step: 'elementReference', schema: schema.url ?? ref.schema, path: at },
       },
     ],
     source: o.source,
@@ -2832,8 +2829,7 @@ function elementReferenceTarget(ctx: Ctx, o: SchemaNode): SchemaNode | undefined
   };
 }
 
-// The element with this id (`Composition.section.section`, `Observation.component:Flow.code`)
-// in one schema: `undefined` when the schema says nothing about it.
+// The element at this place (`section.section`, `component:Flow.code`) in one schema: `undefined` when the schema says nothing about it.
 function elementById(schema: FHIRSchema, segments: string[]): object | undefined {
   let cursor: FHIRSchemaElement | undefined = schema as unknown as FHIRSchemaElement;
   for (const segment of segments) {
@@ -2853,29 +2849,30 @@ function elementById(schema: FHIRSchema, segments: string[]): object | undefined
   return cursor;
 }
 
-// `elementReferenceProfile: '<profile url>#<element id>'` (the FHIR extension
-// `contentReferenceProfile`): the value is validated against that element of that profile
+// \`elementReference.profile: { schema, path }\` (the FHIR extension
+// \`contentReferenceProfile\`): the value is validated against that element of that profile
 // as well — its content, as the profile and every schema it is based on state it. This is
 // how a profile carries a rule to every depth of a nested element (DESIGN.md §5.15).
 //
-// A value that leads nowhere is a fault of the profile, reported on the data it left
+// A profile that leads nowhere is a fault of the profile, reported on the data it left
 // unjudged: fs703, once per validation for each such row.
 function elementProfileTargets(
   ctx: Ctx,
   o: SchemaNode,
   path: (string | number)[] | undefined,
 ): SchemaNode[] {
-  const value = (o.el as Referring).elementReferenceProfile;
-  if (value === undefined) return [];
-  // Addressed like every rule `profile`: by key — here the value as written.
-  const rule: RuleAddress = { rule: 'profile', key: value };
+  const ref = (o.el as Referring).elementReference?.profile;
+  if (ref === undefined) return [];
+  const key = refKey(ref);
+  // Addressed like every rule \`profile\`: by key — \`<schema>#<path>\`.
+  const rule: RuleAddress = { rule: 'profile', key };
   ruleNodes.set(rule, [o]);
   if (isSkipped(ctx.config, rule)) {
     if (path) noteNotChecked(ctx, rule);
     return [];
   }
   const fail = (message: string): SchemaNode[] => {
-    const seen = `${o.declared ?? ''}\u0000${o.at ?? ''}\u0000${value}`;
+    const seen = `${o.declared ?? ''}\u0000${o.at ?? ''}\u0000${key}`;
     if (!path || ctx.elementProfilesNotResolved.has(seen)) return [];
     ctx.elementProfilesNotResolved.add(seen);
     addIssue(ctx, {
@@ -2883,26 +2880,22 @@ function elementProfileTargets(
       path,
       schema: o.source,
       rule,
-      expected: value,
+      expected: key,
       message,
     });
     return [];
   };
 
-  const hash = value.indexOf('#');
-  if (hash <= 0 || hash === value.length - 1) {
-    return fail(`'${value}' is not an element of a profile: expected '<profile url>#<element id>'`);
-  }
-  const url = value.slice(0, hash);
-  const id = value.slice(hash + 1);
+  const url = ref.schema;
   const profile =
     o.owner && (url === o.owner.url || url === `${o.owner.url}|${o.owner.version}`)
       ? o.owner
       : ctx.resolve(url, o.owner);
+  // A value the converter could not read as \`<profile>#<element id>\` is kept as written,
+  // as the schema: no schema has that address.
   if (!profile) return fail(`the profile ${url} is not found`);
 
-  // The id starts with the name of the type; the rest is the place.
-  const segments = placeOfElementId(id);
+  const segments = placeOf(ref.path);
   if (segments === undefined || segments.length === 0) {
     // The root of a profile, or an element of a choice: not an element a schema
     // addresses this way. Nothing is applied, and the result says so.
@@ -2911,7 +2904,7 @@ function elementProfileTargets(
   }
   const nodes = nodesOfProfileElement(ctx, o, profile, segments, 'elementReferenceProfile');
   if (nodes.length === 0) {
-    return fail(`the profile ${profile.url ?? url} has no element ${id}`);
+    return fail(`the profile ${profile.url ?? url} has no element ${ref.path}`);
   }
   return nodes;
 }
@@ -2947,22 +2940,6 @@ function nodesOfProfileElement(
     });
   }
   return nodes;
-}
-
-// An entry of `profiles`: a profile, or one element of it — `<profile>#<element id>`.
-function splitProfileElement(canonical: string): { url: string; id?: string } {
-  const hash = canonical.indexOf('#');
-  return hash > 0 && hash < canonical.length - 1
-    ? { url: canonical.slice(0, hash), id: canonical.slice(hash + 1) }
-    : { url: canonical };
-}
-
-// The place an element id names inside its profile: `Composition.section:codeA` →
-// ['section:codeA']. `undefined` — through a choice (`value[x]`), which a schema does not
-// address this way. Empty — the root: the profile as a whole.
-function placeOfElementId(id: string): string[] | undefined {
-  const segments = id.split('.').slice(1);
-  return segments.some((segment) => segment.includes('[x]')) ? undefined : segments;
 }
 
 function expandTypeSchemas(
@@ -3083,7 +3060,7 @@ function withoutUndefinedChildren(ctx: Ctx, schemaSet: SchemaNode[]): SchemaNode
 // followed by what each candidate found. DESIGN.md §5.3.
 //
 // By the definition of the element that lists the profiles → the schemas to apply.
-type ProfileChoice = Map<object, string[]>;
+type ProfileChoice = Map<object, FHIRSchemaElementRef[]>;
 
 // What makes two findings the same one: the place, the rule and the code. The code is
 // there to err on the side of counting a finding as the candidate's own.
@@ -3142,14 +3119,13 @@ async function chooseTypeProfiles(
     // Skipped: no candidate is applied, and addTypeProfiles lists them as not checked.
     if (isSkipped(ctx.config, rule)) continue;
 
-    const canonicals = o.el.profiles as string[];
-    const candidates: Array<{ canonical: string; sch: FHIRSchema; whole: boolean }> = [];
+    const entries = o.el.profiles ?? [];
+    const candidates: Array<{ entry: FHIRSchemaElementRef; sch: FHIRSchema; whole: boolean }> = [];
     let unresolved = false;
-    for (const canonical of canonicals) {
-      const { url, id } = splitProfileElement(canonical);
-      // A candidate skipped by its entry, as written, is not tried: the value may conform
-      // to it.
-      if (ruleOff(ctx, { rule: 'profile', key: canonical })) {
+    for (const entry of entries) {
+      const url = entry.schema;
+      // A candidate skipped by its entry is not tried: the value may conform to it.
+      if (ruleOff(ctx, { rule: 'profile', key: refKey(entry) })) {
         unresolved = true;
         continue;
       }
@@ -3157,7 +3133,7 @@ async function chooseTypeProfiles(
       const missing: RuleAddress = { rule: 'profile', key: url };
       const sch = ctx.resolve(url, o.owner);
       if (sch) {
-        candidates.push({ canonical, sch, whole: id === undefined });
+        candidates.push({ entry, sch, whole: entry.path === undefined });
         continue;
       }
       // Like a single profile that is not found: a missing part of the schemas.
@@ -3177,20 +3153,20 @@ async function chooseTypeProfiles(
     if (candidates.length > 0 && without === undefined) {
       without = new Set((await trialErrors(ctx, schemaSet, obj, path, atRoot, none)).map(issueKey));
     }
-    const conforming: string[] = [];
+    const conforming: FHIRSchemaElementRef[] = [];
     // By issueKey: one rule broken at one place is one finding, whichever candidates
     // led to it — it is kept once, with the schema paths of each.
     const found = new Map<string, ValidationIssue>();
-    for (const { canonical, sch, whole } of candidates) {
+    for (const { entry, sch, whole } of candidates) {
       // A profile of another resource type says nothing about this resource.
       if (whole && typeof obj.resourceType === 'string' && sch.type !== obj.resourceType) continue;
       const decided: ProfileChoice = new Map(none);
-      decided.set(o.def, [canonical]);
+      decided.set(o.def, [entry]);
       const own = (await trialErrors(ctx, schemaSet, obj, path, atRoot, decided)).filter(
         (issue) => !without?.has(issueKey(issue)),
       );
       if (own.length === 0) {
-        conforming.push(canonical);
+        conforming.push(entry);
         continue;
       }
       for (const issue of own) {
@@ -3214,7 +3190,7 @@ async function chooseTypeProfiles(
       path,
       schema: o.source,
       rule,
-      expected: canonicals,
+      expected: entries.map(refKey),
     });
     // Why: what each candidate found, once. Pushed directly — skip and severity were
     // applied in the trial. Left out when fs704 itself is not an error any more.
@@ -3229,10 +3205,10 @@ async function chooseTypeProfiles(
 // definition (logical models write `code` with profile `…/StructureDefinition/code`).
 function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: string): void {
   for (const o of schemaSet) {
-    for (const canonical of o.el.profiles ?? []) {
-      const sch = ctx.resolve(canonical, o.owner);
+    for (const entry of o.el.profiles ?? []) {
+      const sch = entry.path === undefined ? ctx.resolve(entry.schema, o.owner) : undefined;
       if (sch && sch.type === type && sch.derivation !== 'constraint') continue;
-      noteNotChecked(ctx, { rule: 'profile', key: canonical });
+      noteNotChecked(ctx, { rule: 'profile', key: refKey(entry) });
     }
   }
 }
@@ -3256,28 +3232,29 @@ function addTypeProfiles(
       // skipped — none is, and the result says so.
       const taken = choice?.get(o.def);
       if (!taken) {
-        for (const canonical of profiles) noteNotChecked(ctx, { rule: 'profile', key: canonical });
+        for (const entry of profiles) noteNotChecked(ctx, { rule: 'profile', key: refKey(entry) });
         continue;
       }
-      for (const canonical of taken) addTypeProfile(ctx, o, canonical, out, path);
+      for (const entry of taken) addTypeProfile(ctx, o, entry, out, path);
       continue;
     }
-    addTypeProfile(ctx, o, profiles[0] as string, out, path);
+    addTypeProfile(ctx, o, profiles[0] as FHIRSchemaElementRef, out, path);
   }
 }
 
-// One entry of `profiles`, applied. `…/SimpleQuantity` — the profile joins the set.
-// `…/library#Composition.section:codeA` — the element of that profile does: what the
+// One entry of `profiles`, applied. `{ schema: …/SimpleQuantity }` — the profile joins the
+// set. `{ schema: …/library, path: section:codeA }` — the element of that profile does: what the
 // profile and its bases say the element holds (DESIGN.md §5.3). The value is not a
 // resource of that profile, so nothing else of the profile applies.
 function addTypeProfile(
   ctx: Ctx,
   o: SchemaNode,
-  canonical: string,
+  entry: FHIRSchemaElementRef,
   out: SchemaNode[],
   path: (string | number)[],
 ): void {
-  const { url, id } = splitProfileElement(canonical);
+  const url = entry.schema;
+  const key = refKey(entry);
   const sch = ctx.resolve(url, o.owner);
   if (!sch) {
     // The node is still validated against its type. A missing profile is a missing
@@ -3295,9 +3272,9 @@ function addTypeProfile(
     });
     return;
   }
-  const segments = id === undefined ? [] : placeOfElementId(id);
+  const segments = placeOf(entry.path);
   if (segments === undefined) {
-    noteNotChecked(ctx, { rule: 'profile', key: canonical });
+    noteNotChecked(ctx, { rule: 'profile', key });
     return;
   }
   if (segments.length === 0) {
@@ -3305,7 +3282,7 @@ function addTypeProfile(
     // element it means, it is not applied (the reference validator refuses such a profile).
     const type = fhirTypeOf(o.el);
     if ((type === 'BackboneElement' || type === 'Element') && sch.kind === 'resource') {
-      noteNotChecked(ctx, { rule: 'profile', key: canonical });
+      noteNotChecked(ctx, { rule: 'profile', key });
       return;
     }
     const step: SchemaStep = { step: 'typeProfile', schema: sch.url ?? url };
@@ -3315,19 +3292,19 @@ function addTypeProfile(
   const nodes = nodesOfProfileElement(ctx, o, sch, segments, 'typeProfile');
   if (nodes.length === 0) {
     // A fault of the schema that names the element, reported on the data it left
-    // unjudged — once per validation for each such row, like `elementReferenceProfile`.
-    const seen = `${o.declared ?? ''}\u0000${o.at ?? ''}\u0000${canonical}`;
+    // unjudged — once per validation for each such row, like `elementReference.profile`.
+    const seen = `${o.declared ?? ''}\u0000${o.at ?? ''}\u0000${key}`;
     if (ctx.elementProfilesNotResolved.has(seen)) return;
     ctx.elementProfilesNotResolved.add(seen);
-    const rule: RuleAddress = { rule: 'profile', key: canonical };
+    const rule: RuleAddress = { rule: 'profile', key };
     ruleNodes.set(rule, [o]);
     addIssue(ctx, {
       code: FS.ELEMENT_PROFILE_NOT_RESOLVED,
       path,
       schema: o.source,
       rule,
-      expected: canonical,
-      message: `the profile ${sch.url ?? url} has no element ${id}`,
+      expected: key,
+      message: `the profile ${sch.url ?? url} has no element ${entry.path}`,
     });
     return;
   }
@@ -3802,10 +3779,10 @@ function matchOfNamedElement(
   discriminator: Discriminator,
 ): unknown {
   if (schema.profiles?.length !== 1) return undefined;
-  const { url, id } = splitProfileElement(schema.profiles[0] as string);
-  const segments = id === undefined ? undefined : placeOfElementId(id);
+  const entry = schema.profiles[0] as FHIRSchemaElementRef;
+  const segments = placeOf(entry.path);
   if (!segments || segments.length === 0) return undefined;
-  const profile = ctx.resolve(url, o.owner);
+  const profile = ctx.resolve(entry.schema, o.owner);
   if (!profile) return undefined;
   const nodes = nodesOfProfileElement(ctx, o, profile, segments, 'typeProfile');
   for (const node of nodes.reverse()) {
@@ -4007,8 +3984,10 @@ function resourceAlternatives(
     const schema = el?.type ? ctx.resolve(el.type, owner) : undefined;
     if (schema?.kind !== 'resource' || schema.derivation === 'constraint') return undefined;
     const profiles: FHIRSchema[] = [];
-    for (const canonical of byProfile ? (el?.profiles ?? []) : []) {
-      const profile = ctx.resolve(canonical, owner);
+    for (const entry of byProfile ? (el?.profiles ?? []) : []) {
+      // An element of a profile says nothing about which resource a target is.
+      if (entry.path !== undefined) return undefined;
+      const profile = ctx.resolve(entry.schema, owner);
       if (!profile) return undefined;
       profiles.push(profile);
     }

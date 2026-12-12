@@ -137,11 +137,10 @@
         "link": {
           "short": "Links related to this entry",
           "isSummary": true,
-          "elementReference": [
-            "http://hl7.org/fhir/StructureDefinition/Bundle",
-            "elements",
-            "link"
-          ],
+          "elementReference": {
+            "schema": "http://hl7.org/fhir/StructureDefinition/Bundle",
+            "path": "link"
+          },
           "array": true,
           "index": 8
         },

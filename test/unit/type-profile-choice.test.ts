@@ -87,7 +87,7 @@ const model = (
       elements: { amount: { type: 'Quantity' }, name: { type: 'string' } },
     },
     profileOf('Box', BOX_A, 'BoxA', {
-      elements: { amount: { type: 'Quantity', profiles: [SQ, POS] } },
+      elements: { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: POS }] } },
     }),
     profileOf('Box', BOX_B, 'BoxB', { required: ['name'] }),
     {
@@ -95,9 +95,11 @@ const model = (
       name: 'Pair',
       type: 'Pair',
       kind: 'complex-type',
-      elements: { a: { type: 'Quantity', profiles: [POS] }, b: { type: 'Quantity' } },
+      elements: { a: { type: 'Quantity', profiles: [{ schema: POS }] }, b: { type: 'Quantity' } },
     },
-    profileOf('Pair', PAIR_B, 'PairB', { elements: { b: { type: 'Quantity', profiles: [POS] } } }),
+    profileOf('Pair', PAIR_B, 'PairB', {
+      elements: { b: { type: 'Quantity', profiles: [{ schema: POS }] } },
+    }),
     profileOf('Pair', PAIR_C, 'PairC', { excluded: ['a'] }),
     primitive('decimal'),
     primitive('code'),
@@ -161,7 +163,7 @@ async function check(
   };
 }
 
-const EITHER = { amount: { type: 'Quantity', profiles: [SQ, POS] } };
+const EITHER = { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: POS }] } };
 const NONE = { amount: { comparator: '<' } }; // SQ prohibits it, Positive wants a value
 const AT_AMOUNT = { rule: 'profile', schema: T, path: 'amount' } as const;
 
@@ -245,7 +247,7 @@ describe('several profiles of a type: the value conforms to at least one', () =>
 
   it('… nor the same rule broken at another place', async () => {
     // `a` breaks Positive with or without a candidate; `b` breaks it under PairB only.
-    const pair = { pair: { type: 'Pair', profiles: [PAIR_B, PAIR_C] } };
+    const pair = { pair: { type: 'Pair', profiles: [{ schema: PAIR_B }, { schema: PAIR_C }] } };
     const r = await check(pair, { pair: { a: { unit: 'mg' }, b: { unit: 'mg' } } });
     expect(r.issues).toEqual([
       'fs704/error pair',
@@ -262,7 +264,7 @@ describe('several profiles of a type: the value conforms to at least one', () =>
       constraint: { 'qty-x': { expression: 'strict-x', human: 'strict-x', severity: 'error' } },
     });
     const r = await check(
-      { amount: { type: 'Quantity', profiles: [SQ, STRICT] } },
+      { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: STRICT }] } },
       { amount: { value: 1, comparator: '<' } },
       { more: [strict], fail: ['qty-x', 'strict-x'] },
     );
@@ -293,7 +295,7 @@ describe('several profiles of a type: the value conforms to at least one', () =>
         kind: 'resource',
         derivation: 'constraint',
         base: T,
-        elements: { amount: { type: 'Quantity', profiles: [UNIT, POS] } },
+        elements: { amount: { type: 'Quantity', profiles: [{ schema: UNIT }, { schema: POS }] } },
       },
     ];
     const options = { more, against: TP, fail: ['sq-w', 'unit-w'] };
@@ -321,7 +323,7 @@ describe('several profiles of a type: the value conforms to at least one', () =>
       base: SQ,
     };
     const r = await check(
-      { amount: { type: 'Quantity', profiles: [SQ, UNIT] } },
+      { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: UNIT }] } },
       { amount: { value: 1, comparator: '<' } },
       { more: [unit] },
     );
@@ -348,7 +350,9 @@ describe('several profiles of a type: the value conforms to at least one', () =>
   });
 
   it('each value of a list is judged by itself', async () => {
-    const list = { amount: { type: 'Quantity', array: true, profiles: [SQ, POS] } };
+    const list = {
+      amount: { type: 'Quantity', array: true, profiles: [{ schema: SQ }, { schema: POS }] },
+    };
     const r = await check(
       list,
       { amount: [{ unit: 'mg' }, { value: 1, comparator: '<' }, { comparator: '<' }] },
@@ -410,16 +414,16 @@ describe('several profiles of a type: a candidate that leads to a schema not fou
       type: 'Slot',
       kind: 'complex-type',
       elements: {
-        amount: { type: 'Quantity', profiles: ['http://test/Gone1'] },
+        amount: { type: 'Quantity', profiles: [{ schema: 'http://test/Gone1' }] },
         name: { type: 'string' },
       },
     },
     profileOf('Slot', SLOT_A, 'SlotA', {
-      elements: { amount: { type: 'Quantity', profiles: ['http://test/Gone2'] } },
+      elements: { amount: { type: 'Quantity', profiles: [{ schema: 'http://test/Gone2' }] } },
     }),
     profileOf('Slot', SLOT_B, 'SlotB', { required: ['name'] }),
   ];
-  const slot = { slot: { type: 'Slot', profiles: [SLOT_A, SLOT_B] } };
+  const slot = { slot: { type: 'Slot', profiles: [{ schema: SLOT_A }, { schema: SLOT_B }] } };
   const data = { slot: { amount: { value: 1 } } };
 
   it('with `strict` such a candidate does not fit', async () => {
@@ -470,7 +474,7 @@ describe('several profiles of a type: settings', () => {
   });
 
   it('the address has to name an element with several profiles', async () => {
-    const single = { amount: { type: 'Quantity', profiles: [SQ] } };
+    const single = { amount: { type: 'Quantity', profiles: [{ schema: SQ }] } };
     await expect(check(single, {}, { settings: { skip: [AT_AMOUNT] } })).rejects.toThrow(
       'no profile at "amount" in schema T',
     );
@@ -508,7 +512,7 @@ describe('several profiles of a type: settings', () => {
 });
 
 describe('several profiles of a type: a list inside a candidate', () => {
-  const OUTER = { box: { type: 'Box', profiles: [BOX_A, BOX_B] } };
+  const OUTER = { box: { type: 'Box', profiles: [{ schema: BOX_A }, { schema: BOX_B }] } };
 
   it('the inner list is decided inside the trial of the outer candidate', async () => {
     const r = await check(OUTER, { box: { amount: { unit: 'mg' } } }, { fail: ['sq-w'] });
@@ -539,7 +543,7 @@ describe('several profiles of a type: a list inside a candidate', () => {
   });
 
   it('a list inside a single profile works the same', async () => {
-    const single = { box: { type: 'Box', profiles: [BOX_A] } };
+    const single = { box: { type: 'Box', profiles: [{ schema: BOX_A }] } };
     const r = await check(single, { box: { amount: { comparator: '<' } } });
     expect(r.issues).toEqual([
       'fs704/error box.amount',
@@ -606,11 +610,11 @@ describe.skipIf(!REAL)('several profiles of a type: on R4 core, as compared with
   it('translate() keeps the several profiles next to the type', () => {
     expect(local.get('http://t/P')?.elements?.address).toMatchObject({
       type: 'Address',
-      profiles: ['http://t/A1', 'http://t/A2'],
+      profiles: [{ schema: 'http://t/A1' }, { schema: 'http://t/A2' }],
     });
     expect(local.get('http://t/B')?.elements?.entry?.elements?.resource).toMatchObject({
       type: 'Patient',
-      profiles: ['http://t/PA', 'http://t/PB'],
+      profiles: [{ schema: 'http://t/PA' }, { schema: 'http://t/PB' }],
     });
   });
 

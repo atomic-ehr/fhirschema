@@ -1,7 +1,7 @@
 suite: 'recursive schemas via elementReference (aidbox L198)'
 # Questionnaire.item is array<BackboneElement>; jQuestionnaire.item.item
-# is `elementReference: [http://hl7.org/fhir/StructureDefinition/Questionnaire,
-# elements, item]` — cyclic. The validator must follow the reference on
+# is `elementReference: { schema: http://hl7.org/fhir/StructureDefinition/Questionnaire,
+# path: item }` — cyclic. The validator must follow the reference on
 # walk-in so deep nested items get validated against the same shape.
 #
 # Aidbox also exercises this via the SDC IG (sdc-questionnaire profile).

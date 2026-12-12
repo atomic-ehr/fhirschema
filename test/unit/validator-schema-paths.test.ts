@@ -83,7 +83,7 @@ const schemas: Record<string, FHIRSchema> = {
         array: true,
         elements: {
           size: { type: 'integer' },
-          part: { array: true, elementReference: [THING, 'elements', 'part'] },
+          part: { array: true, elementReference: { schema: THING, path: 'part' } },
         },
       },
       extension: { type: 'Extension', array: true },

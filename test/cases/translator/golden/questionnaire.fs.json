@@ -685,11 +685,10 @@
         },
         "item": {
           "short": "Nested questionnaire items",
-          "elementReference": [
-            "http://hl7.org/fhir/StructureDefinition/Questionnaire",
-            "elements",
-            "item"
-          ],
+          "elementReference": {
+            "schema": "http://hl7.org/fhir/StructureDefinition/Questionnaire",
+            "path": "item"
+          },
           "array": true,
           "index": 74
         }

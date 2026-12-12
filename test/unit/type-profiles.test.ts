@@ -33,7 +33,7 @@ describe('translate: a profile of the type', () => {
         { path: 'T.amount', min: 0, max: '1', type: [{ code: 'Quantity', profile: [SQ] }] },
       ]),
     );
-    expect(schema.elements?.amount).toMatchObject({ type: 'Quantity', profiles: [SQ] });
+    expect(schema.elements?.amount).toMatchObject({ type: 'Quantity', profiles: [{ schema: SQ }] });
   });
 
   it('on a choice it lands on the variant of that type only', () => {
@@ -47,7 +47,7 @@ describe('translate: a profile of the type', () => {
         },
       ]),
     );
-    expect(schema.elements?.valueQuantity?.profiles).toEqual([SQ]);
+    expect(schema.elements?.valueQuantity?.profiles).toEqual([{ schema: SQ }]);
     expect(schema.elements?.valueMoney?.profiles).toBeUndefined();
     expect(schema.elements?.value?.profiles).toBeUndefined();
   });
@@ -67,7 +67,7 @@ describe('translate: a profile of the type', () => {
     );
     expect(schema.elements?.who).toMatchObject({
       type: 'Reference',
-      profiles: ['http://test/Rest'],
+      profiles: [{ schema: 'http://test/Rest' }],
       refers: [{ profile: `${H}Patient` }],
     });
   });
@@ -138,7 +138,9 @@ describe('toStructureDefinition: `profiles` goes back to type.profile', () => {
 });
 
 describe('merge: the profiles belong to the type', () => {
-  const base = { elements: { q: { type: 'Quantity', profiles: [SQ] } } } as unknown as FHIRSchema;
+  const base = {
+    elements: { q: { type: 'Quantity', profiles: [{ schema: SQ }] } },
+  } as unknown as FHIRSchema;
   const q = (overlay: unknown) =>
     (mergeFHIRSchema(base, { elements: { q: overlay } } as unknown as FHIRSchema) as FHIRSchema)
       .elements?.q;
@@ -146,7 +148,7 @@ describe('merge: the profiles belong to the type', () => {
   it('a layer that does not restate the type inherits them', () => {
     expect(q({ mustSupport: true })).toEqual({
       type: 'Quantity',
-      profiles: [SQ],
+      profiles: [{ schema: SQ }],
       mustSupport: true,
     });
   });
@@ -156,15 +158,15 @@ describe('merge: the profiles belong to the type', () => {
   });
 
   it('a layer that states other profiles replaces them', () => {
-    expect(q({ type: 'Quantity', profiles: ['http://test/Mine'] })).toEqual({
+    expect(q({ type: 'Quantity', profiles: [{ schema: 'http://test/Mine' }] })).toEqual({
       type: 'Quantity',
-      profiles: ['http://test/Mine'],
+      profiles: [{ schema: 'http://test/Mine' }],
     });
   });
 
   it('the base schema is not modified', () => {
     q({ type: 'Quantity' });
-    expect(base.elements?.q?.profiles).toEqual([SQ]);
+    expect(base.elements?.q?.profiles).toEqual([{ schema: SQ }]);
   });
 });
 
@@ -253,7 +255,7 @@ async function check(
 }
 
 describe('validate: a profile of the type', () => {
-  const withProfile = { type: 'Quantity', profiles: [SQ] };
+  const withProfile = { type: 'Quantity', profiles: [{ schema: SQ }] };
 
   it('without `profiles` the rules of the profile do not apply', async () => {
     const r = await check({ type: 'Quantity' }, { value: 1, comparator: '<' });
@@ -292,7 +294,7 @@ describe('validate: a profile of the type', () => {
 
   // The whole behaviour: test/unit/type-profile-choice.test.ts.
   it('several profiles mean "at least one of": the ones the value conforms to apply', async () => {
-    const profiles = [SQ, 'http://test/Positive'];
+    const profiles = [{ schema: SQ }, { schema: 'http://test/Positive' }];
     const fits = await check({ type: 'Quantity', profiles }, { value: 1, comparator: '<' });
     expect(fits.issues).toEqual([]);
     expect(fits.notChecked).toEqual([]);
@@ -315,8 +317,8 @@ describe('validate: a profile of a primitive type', () => {
       kind: 'resource',
       elements: {
         resourceType: { type: 'code' },
-        short: { type: 'string', profiles: ['http://test/ShortString'] },
-        plain: { type: 'string', profiles: [`${H}string`] },
+        short: { type: 'string', profiles: [{ schema: 'http://test/ShortString' }] },
+        plain: { type: 'string', profiles: [{ schema: `${H}string` }] },
       },
     },
     {
@@ -361,7 +363,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core)', () => {
 
   it('Observation.referenceRange.low carries the SimpleQuantity profile', () => {
     const low = map.get(`${H}Observation`)?.elements?.referenceRange?.elements?.low;
-    expect(low).toMatchObject({ type: 'Quantity', profiles: [SQ] });
+    expect(low).toMatchObject({ type: 'Quantity', profiles: [{ schema: SQ }] });
   });
 
   it('a comparator there is reported, with the invariant of the profile', async () => {

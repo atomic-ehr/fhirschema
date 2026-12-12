@@ -111,7 +111,9 @@ const sliced = (by: 'type' | 'profile', slices: Record<string, unknown>, rules =
 // a choice with one variant per type.
 const of = (types: Array<string | [string, ...string[]]>, more: Record<string, unknown> = {}) => {
   const el = (t: string | [string, ...string[]]) =>
-    typeof t === 'string' ? { type: t } : { type: t[0], profiles: t.slice(1) };
+    typeof t === 'string'
+      ? { type: t }
+      : { type: t[0], profiles: t.slice(1).map((schema) => ({ schema })) };
   const typeOf = (t: string | [string, ...string[]]) => (typeof t === 'string' ? t : t[0]);
   if (types.length === 1) {
     return { match: {}, schema: { elements: { resource: el(types[0] as string) } }, ...more };

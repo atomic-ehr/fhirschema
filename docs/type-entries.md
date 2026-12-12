@@ -22,7 +22,7 @@ are 7547 of them:
 | extensions `fhir-type`, `regex` (system types) | 23, 19 | `fhirType`, `regex` — [system-types.md](system-types.md) |
 | extension `structuredefinition-hierarchy` | 8 | not carried |
 | `aggregation` | 2 | not carried |
-| extension `profile-element` in `_profile` — which element of the profile is meant | 3 | the entry of `profiles` is `<profile>#<element id>` |
+| extension `profile-element` in `_profile` — which element of the profile is meant | 3 | `path` of the entry of `profiles`: `{ schema, path }` |
 
 ## `refers`: the targets of a reference
 
@@ -180,14 +180,16 @@ many document profiles.
 
 ```json
 { "type": "BackboneElement",
-  "profiles": ["http://hl7.org/fhir/StructureDefinition/example-section-library#Composition.section:procedure"] }
+  "profiles": [{ "schema": "http://hl7.org/fhir/StructureDefinition/example-section-library",
+                 "path": "section:procedure" }] }
 ```
 
-- The id is joined to the canonical with `#`, each entry with its own. An entry without
-  the extension, with an empty id or with a value that is not a string stays the profile
-  alone; a canonical that already has a fragment is left as written.
-- `toStructureDefinition()` splits the entry at the `#` and writes `_profile` only when an
-  entry names an element (`null` where one does not).
+- Every entry of `profiles` is `{ schema, path? }`; the id becomes `path` without its first
+  segment (`Composition.section:procedure` → `section:procedure`). An entry without the
+  extension, with an empty id, the root id or a value that is not a string has no `path`.
+- `toStructureDefinition()` writes `_profile` only when an entry has a `path` (`null` where
+  one does not), the id being `<code>.<path>` — the code of the type entry; for
+  `BackboneElement` / `Element`, the type of the schema written.
 - What the validator does with it: DESIGN.md §5.3, "An entry that names an element".
 
 In the 17 measured packages: 15 entries, all of them the `example-composition` profile of

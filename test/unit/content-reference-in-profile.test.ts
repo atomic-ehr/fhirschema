@@ -40,33 +40,30 @@ const profileOf = (
   }) as unknown as StructureDefinition;
 
 const nestedReference = (schema: FHIRSchema) =>
-  (schema.elements?.item?.elements?.item as { elementReference?: string[] } | undefined)
+  (schema.elements?.item?.elements?.item as { elementReference?: unknown } | undefined)
     ?.elementReference;
 
 describe('contentReference restated in a profile: where elementReference leads', () => {
   it('the local form leads to the definition of the type, not to the profile', () => {
-    expect(nestedReference(translate(profileOf('#Questionnaire.item')))).toEqual([
-      QUESTIONNAIRE,
-      'elements',
-      'item',
-    ]);
+    expect(nestedReference(translate(profileOf('#Questionnaire.item')))).toEqual({
+      schema: QUESTIONNAIRE,
+      path: 'item',
+    });
   });
 
   it('the full form leads to the definition it names', () => {
-    expect(nestedReference(translate(profileOf(`${QUESTIONNAIRE}#Questionnaire.item`)))).toEqual([
-      QUESTIONNAIRE,
-      'elements',
-      'item',
-    ]);
+    expect(nestedReference(translate(profileOf(`${QUESTIONNAIRE}#Questionnaire.item`)))).toEqual({
+      schema: QUESTIONNAIRE,
+      path: 'item',
+    });
   });
 
   it('a full form naming another definition is kept as written', () => {
     const other = 'http://example.org/StructureDefinition/other';
-    expect(nestedReference(translate(profileOf(`${other}#Questionnaire.item`)))).toEqual([
-      other,
-      'elements',
-      'item',
-    ]);
+    expect(nestedReference(translate(profileOf(`${other}#Questionnaire.item`)))).toEqual({
+      schema: other,
+      path: 'item',
+    });
   });
 
   it('a profile of a type named by a canonical leads to that canonical', () => {
@@ -92,9 +89,9 @@ describe('contentReference restated in a profile: where elementReference leads',
       },
     } as unknown as StructureDefinition);
     expect(
-      (schema.elements?.select?.elements?.select as { elementReference?: string[] })
+      (schema.elements?.select?.elements?.select as { elementReference?: unknown })
         .elementReference,
-    ).toEqual([view, 'elements', 'select']);
+    ).toEqual({ schema: view, path: 'select' });
   });
 
   it('in the definition of a type the local form still leads to that definition', () => {
@@ -128,7 +125,7 @@ describe('contentReference restated in a profile: where elementReference leads',
         ],
       },
     } as unknown as StructureDefinition);
-    expect(nestedReference(schema)).toEqual([QUESTIONNAIRE, 'elements', 'item']);
+    expect(nestedReference(schema)).toEqual({ schema: QUESTIONNAIRE, path: 'item' });
   });
 
   it('a type defined outside FHIR: the local form leads to its own address', () => {
@@ -165,8 +162,8 @@ describe('contentReference restated in a profile: where elementReference leads',
       },
     } as unknown as StructureDefinition);
     expect(
-      (schema.elements?.part?.elements?.part as { elementReference?: string[] }).elementReference,
-    ).toEqual([thing, 'elements', 'part']);
+      (schema.elements?.part?.elements?.part as { elementReference?: unknown }).elementReference,
+    ).toEqual({ schema: thing, path: 'part' });
   });
 
   it('a reference with no element part is refused', () => {

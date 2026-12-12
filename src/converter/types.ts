@@ -430,6 +430,17 @@ export type FhirSchemaSlicing = {
   slices?: { [key in string]: FHIRSchemaElement };
 };
 
+// A reference to a node of a schema (DESIGN.md §4.2): the schema, and the place in it —
+// names of elements joined by `.`, a slice by `:` (`section:codeA.code`). No `path` — the
+// schema as a whole.
+export type FHIRSchemaElementRef = { schema: string; path?: string };
+
+export type FHIRSchemaElementReference = {
+  schema?: string;
+  path?: string;
+  profile?: FHIRSchemaElementRef;
+};
+
 // One target of a reference (docs/type-entries.md).
 export type FHIRSchemaReferenceTarget = {
   // The canonical of the resource definition or of the profile the target conforms to.
@@ -451,12 +462,12 @@ export type FHIRSchemaElement = {
   // The `regex` extension of the type entry (the `value` of a primitive type).
   regex?: string;
   // Profiles of the type the value must conform to (ElementDefinition.type.profile):
-  // `type: 'Quantity', profiles: ['…/SimpleQuantity']`. Several mean "at least one of
-  // them". An extension keeps its definition in `url`, not here.
-  // `…/library#Composition.section:codeA` — one element of the profile, by its id (the
-  // FHIR extension `elementdefinition-profile-element`): how an element without a type of
-  // its own (a backbone element) is said to be built like an element of another profile.
-  profiles?: string[];
+  // `type: 'Quantity', profiles: [{ schema: '…/SimpleQuantity' }]`. Several mean "at least
+  // one of them". An extension keeps its definition in `url`, not here.
+  // `{ schema: '…/library', path: 'section:codeA' }` — one element of the profile (the FHIR
+  // extension `elementdefinition-profile-element`): how an element without a type of its
+  // own (a backbone element) is said to be built like an element of another profile.
+  profiles?: FHIRSchemaElementRef[];
   array?: boolean;
   min?: number;
   max?: number;
@@ -518,10 +529,10 @@ export type FHIRSchemaElement = {
   isModifier?: boolean;
   isModifierReason?: string;
   isSummary?: boolean;
-  elementReference?: string[];
-  // `<profile url>#<element id>` (the FHIR extension `contentReferenceProfile`): the value
-  // is validated against that element of that profile as well.
-  elementReferenceProfile?: string;
+  // Made like another element (FHIR `contentReference`), and held to an element of a
+  // profile as well (the FHIR extension `contentReferenceProfile`). Each layer writes its
+  // own part: the type gives `schema` and `path`, a profile adds `profile` (DESIGN.md §5.15).
+  elementReference?: FHIRSchemaElementReference;
   // The least number of characters of a primitive value (the FHIR extension `minLength`).
   minLength?: number;
   // A primitive element has to have a value: extensions alone are not enough (R5

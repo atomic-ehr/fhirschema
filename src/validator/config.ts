@@ -815,7 +815,7 @@ type Node = {
   required?: string[];
   excluded?: string[];
   choices?: string[];
-  profiles?: string[];
+  profiles?: unknown[];
   refers?: unknown[];
   binding?: { valueSet?: string; strength?: string };
   constraint?: Record<string, unknown>;

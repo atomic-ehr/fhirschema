@@ -65,7 +65,7 @@ const typeBack = (rows: unknown[]) =>
 describe('profile-element: translate()', () => {
   it('the entry of `profiles` names the element: <profile>#<id>', () => {
     const rows = [section(backbone([`${U}lib`], [named('Composition.section:codeA')]))];
-    expect(profilesOf(rows)).toEqual([`${U}lib#Composition.section:codeA`]);
+    expect(profilesOf(rows)).toEqual([{ schema: `${U}lib`, path: 'section:codeA' }]);
     expect(translate(profileOf(rows)).elements?.section?.type).toBe('BackboneElement');
   });
 
@@ -73,7 +73,10 @@ describe('profile-element: translate()', () => {
     const rows = [
       section(backbone([`${U}a`, `${U}lib`], [null, named('Composition.section:codeB')])),
     ];
-    expect(profilesOf(rows)).toEqual([`${U}a`, `${U}lib#Composition.section:codeB`]);
+    expect(profilesOf(rows)).toEqual([
+      { schema: `${U}a` },
+      { schema: `${U}lib`, path: 'section:codeB' },
+    ]);
   });
 
   it('two entries of one profile, two elements', () => {
@@ -86,13 +89,13 @@ describe('profile-element: translate()', () => {
       ),
     ];
     expect(profilesOf(rows)).toEqual([
-      `${U}lib#Composition.section:codeA`,
-      `${U}lib#Composition.section:codeB`,
+      { schema: `${U}lib`, path: 'section:codeA' },
+      { schema: `${U}lib`, path: 'section:codeB' },
     ]);
   });
 
   it('without the extension the entry is the profile', () => {
-    expect(profilesOf([section(backbone([`${U}lib`]))])).toEqual([`${U}lib`]);
+    expect(profilesOf([section(backbone([`${U}lib`]))])).toEqual([{ schema: `${U}lib` }]);
   });
 
   it('an empty id, a value that is not a string, another extension: the profile alone', () => {
@@ -101,13 +104,15 @@ describe('profile-element: translate()', () => {
       named(5, 'valueInteger'),
       { extension: [{ url: 'http://example.org/other', valueString: 'Composition.section' }] },
     ]) {
-      expect(profilesOf([section(backbone([`${U}lib`], [entry]))])).toEqual([`${U}lib`]);
+      expect(profilesOf([section(backbone([`${U}lib`], [entry]))])).toEqual([
+        { schema: `${U}lib` },
+      ]);
     }
   });
 
-  it('a canonical that already has a fragment is left as written', () => {
+  it('a canonical that already has a fragment keeps it; the id is the path', () => {
     const rows = [section(backbone([`${U}lib#x`], [named('Composition.section:codeA')]))];
-    expect(profilesOf(rows)).toEqual([`${U}lib#x`]);
+    expect(profilesOf(rows)).toEqual([{ schema: `${U}lib#x`, path: 'section:codeA' }]);
   });
 
   it('on a slice the entry is in the schema of the slice', () => {
@@ -128,7 +133,7 @@ describe('profile-element: translate()', () => {
       ]),
     );
     expect(schema.elements?.section?.slicing?.slices?.one?.schema?.profiles).toEqual([
-      `${U}lib#Composition.section:codeA`,
+      { schema: `${U}lib`, path: 'section:codeA' },
     ]);
   });
 
@@ -151,7 +156,7 @@ describe('profile-element: translate()', () => {
     );
     expect(schema.elements?.subject).toMatchObject({
       type: 'Reference',
-      profiles: [`${U}ref#Reference.identifier`],
+      profiles: [{ schema: `${U}ref`, path: 'identifier' }],
       refers: [{ profile: 'http://hl7.org/fhir/StructureDefinition/Patient' }],
     });
   });
@@ -170,7 +175,7 @@ describe('profile-element: translate()', () => {
       ]),
     );
     const relatesTo = schema.elements?.relatesTo?.elements;
-    expect(relatesTo?.targetIdentifier?.profiles).toEqual([`${U}lib#X.y`]);
+    expect(relatesTo?.targetIdentifier?.profiles).toEqual([{ schema: `${U}lib`, path: 'y' }]);
     expect(relatesTo?.targetReference?.profiles).toBeUndefined();
   });
 });
@@ -216,7 +221,9 @@ describe('profile-element: toStructureDefinition()', () => {
       kind: 'resource',
       derivation: 'constraint',
       base: COMPOSITION,
-      elements: { section: { type: 'BackboneElement', profiles: [`${U}lib#Composition.section`] } },
+      elements: {
+        section: { type: 'BackboneElement', profiles: [{ schema: `${U}lib`, path: 'section' }] },
+      },
     } as unknown as FHIRSchema;
     const type = toStructureDefinition(schema).differential?.element?.find(
       (e) => e.path === 'Composition.section',
@@ -235,7 +242,7 @@ describe('profile-element: toStructureDefinition()', () => {
         kind: 'resource',
         derivation: 'constraint',
         base: COMPOSITION,
-        elements: { section: { type: 'BackboneElement', profiles: [profile] } },
+        elements: { section: { type: 'BackboneElement', profiles: [{ schema: profile }] } },
       } as unknown as FHIRSchema;
       const type = toStructureDefinition(schema).differential?.element?.find(
         (e) => e.path === 'Composition.section',
@@ -311,7 +318,7 @@ const Thing = {
         title: { type: 'string' },
         focus: { type: 'string' },
         text: { type: 'string' },
-        child: { array: true, elementReference: [THING, 'elements', 'node'] },
+        child: { array: true, elementReference: { schema: THING, path: 'node' } },
       },
     },
     extra: { type: 'BackboneElement', array: true, elements: {} },
@@ -477,8 +484,8 @@ const byHand = (name: string, profiles: string[]) => {
   } as unknown as FHIRSchema;
   registry.set(schema.url as string, schema);
 };
-byHand('hash-last', [`${U}plain#`]);
-byHand('hash-first', ['#Thing.node']);
+byHand('hash-last', [{ schema: `${U}plain#` }]);
+byHand('hash-first', [{ schema: '#Thing.node' }]);
 
 type Options = { strict?: boolean; settings?: ValidateSettings; drop?: string };
 async function run(profile: string, data: object, options: Options = {}) {
@@ -514,7 +521,11 @@ describe('profile-element: a slice built like an element of a library', () => {
     const slices = registry.get(`${U}s`)?.elements?.node?.slicing?.slices;
     expect(slices?.one).toEqual({
       match: {},
-      schema: { type: 'BackboneElement', profiles: [`${U}lib#${A}`], index: 1 },
+      schema: {
+        type: 'BackboneElement',
+        profiles: [{ schema: `${U}lib`, path: 'node:codeA' }],
+        index: 1,
+      },
       min: 1,
     });
   });
@@ -697,13 +708,13 @@ describe('profile-element: several entries — at least one of them', () => {
       'fs301 node.0.title',
       'fs206 node.0.code',
     ]);
-    expect(r.expected[0]).toEqual([`${U}lib#${A}`, `${U}lib#${B}`]);
+    expect(r.expected[0]).toEqual([`${U}lib#node:codeA`, `${U}lib#node:codeB`]);
   });
 });
 
 describe('profile-element: several entries and the configuration', () => {
   it('an entry skipped by its whole value is not tried, and fs704 is not claimed', async () => {
-    const key = `${U}lib#${A}`;
+    const key = `${U}lib#node:codeA`;
     const r = await run(
       'two',
       { node: [{ code: 'c' }] },
@@ -740,9 +751,9 @@ describe('profile-element: an entry that leads nowhere', () => {
     const r = await run('noel', { node: [a, b] });
     expect(r.issues).toEqual(['fs703 node.0']);
     expect(r.valid).toBe(false);
-    expect(r.rules).toEqual([{ rule: 'profile', key: `${U}lib#Thing.node:nope` }]);
-    expect(r.expected).toEqual([`${U}lib#Thing.node:nope`]);
-    expect(r.messages).toEqual([`the profile ${U}lib has no element Thing.node:nope`]);
+    expect(r.rules).toEqual([{ rule: 'profile', key: `${U}lib#node:nope` }]);
+    expect(r.expected).toEqual([`${U}lib#node:nope`]);
+    expect(r.messages).toEqual([`the profile ${U}lib has no element node:nope`]);
     expect(r.paths).toEqual([['noel (argument) → node']]);
   });
 
@@ -751,7 +762,7 @@ describe('profile-element: an entry that leads nowhere', () => {
   });
 
   it('fs703 follows skip and severity, by the whole entry', async () => {
-    const key = `${U}lib#Thing.node:nope`;
+    const key = `${U}lib#node:nope`;
     const skipped = await run(
       'noel',
       { node: [a] },
@@ -802,12 +813,12 @@ describe('profile-element: what is not applied is said so', () => {
 
   it('an id that goes through a choice', async () => {
     expect(await notChecked('choice')).toEqual([
-      { rule: 'profile', key: `${U}lib#Thing.value[x]`, count: 1 },
+      { rule: 'profile', key: `${U}lib#value[x]`, count: 1 },
     ]);
   });
 
   it('an id that names the root of the profile', async () => {
-    expect(await notChecked('root')).toEqual([{ rule: 'profile', key: `${U}lib#Thing`, count: 1 }]);
+    expect(await notChecked('root')).toEqual([{ rule: 'profile', key: `${U}lib`, count: 1 }]);
   });
 
   it('a profile of the type itself, without an id, is applied as before', async () => {
@@ -877,7 +888,7 @@ describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () =>
     const slices = map.get(DOCUMENT)?.elements?.section?.slicing?.slices;
     expect(Object.keys(slices ?? {})).toEqual(['procedure', 'medications', 'plan']);
     expect(slices?.procedure?.schema?.profiles).toEqual([
-      `${LIBRARY}#Composition.section:procedure`,
+      { schema: LIBRARY, path: 'section:procedure' },
     ]);
     expect(slices?.procedure?.match).toEqual({});
   });

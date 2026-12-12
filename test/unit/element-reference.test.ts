@@ -12,7 +12,7 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 const U = 'http://example.org/StructureDefinition/';
 const THING = `${U}Thing`;
 const rule = (expression: string) => ({ expression, human: expression, severity: 'error' });
-const to = (...path: string[]) => [THING, ...path.flatMap((name) => ['elements', name])];
+const to = (...path: string[]) => ({ schema: THING, path: path.join('.') });
 
 const Thing = {
   url: THING,

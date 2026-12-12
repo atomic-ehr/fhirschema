@@ -20,7 +20,7 @@ const Thing = schema({
     meta: { type: 'Meta' },
     code: { type: 'code' },
     note: { type: 'string' },
-    amount: { type: 'Money', profiles: [`${U}SmallMoney|2.0.0`] },
+    amount: { type: 'Money', profiles: [{ schema: `${U}SmallMoney|2.0.0` }] },
     extension: { type: 'Extension', array: true },
   },
 });

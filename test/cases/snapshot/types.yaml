@@ -98,7 +98,7 @@ tests:
       elements:
         amount:
           type: Quantity
-          profiles: [http://hl7.org/fhir/StructureDefinition/SimpleQuantity]
+          profiles: [{schema: http://hl7.org/fhir/StructureDefinition/SimpleQuantity}]
           mustSupport: true
 
   - desc: a profile that restates the type without the profile drops the inherited profile

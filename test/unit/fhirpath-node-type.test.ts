@@ -61,7 +61,7 @@ const schemas: Record<string, FHIRSchema> = {
             constraint: { 'room-1': rule('from <= to') },
           },
           // Typed by reference to another place, like Questionnaire.item.item.
-          inner: { elementReference: [`${U}Thing`, 'elements', 'stays'], array: true },
+          inner: { elementReference: { schema: `${U}Thing`, path: 'stays' }, array: true },
         },
         constraint: {
           'stay-1': rule('start <= end'),

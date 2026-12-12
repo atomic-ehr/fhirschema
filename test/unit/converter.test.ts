@@ -910,11 +910,10 @@ describe('Converter Algorithm Tests', () => {
             array: true,
             elements: {
               link: {
-                elementReference: [
-                  'http://hl7.org/fhir/StructureDefinition/Bundle',
-                  'elements',
-                  'link',
-                ],
+                elementReference: {
+                  schema: 'http://hl7.org/fhir/StructureDefinition/Bundle',
+                  path: 'link',
+                },
                 array: true,
               },
               fullUrl: { type: 'uri', index: 5 },
@@ -987,19 +986,17 @@ describe('Converter Algorithm Tests', () => {
             index: 0,
             elements: {
               select: {
-                elementReference: [
-                  'https://sql-on-fhir.org/ig/StructureDefinition/ViewDefinition',
-                  'elements',
-                  'select',
-                ],
+                elementReference: {
+                  schema: 'https://sql-on-fhir.org/ig/StructureDefinition/ViewDefinition',
+                  path: 'select',
+                },
                 array: true,
               },
               unionAll: {
-                elementReference: [
-                  'https://sql-on-fhir.org/ig/StructureDefinition/ViewDefinition',
-                  'elements',
-                  'select',
-                ],
+                elementReference: {
+                  schema: 'https://sql-on-fhir.org/ig/StructureDefinition/ViewDefinition',
+                  path: 'select',
+                },
                 array: true,
               },
             },

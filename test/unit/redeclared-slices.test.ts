@@ -167,7 +167,7 @@ describe('one statement of a slice reached by two ways is one statement', () => 
     kind: 'resource',
     elements: {
       resourceType: { type: 'code' },
-      part: { type: 'Thing', profiles: [`${T}Leaf`] },
+      part: { type: 'Thing', profiles: [{ schema: `${T}Leaf` }] },
     },
   };
   const Leaf = profile('Leaf', 'Base', sliced({ main: { match: {}, min: 1, max: 1 } }));

@@ -189,8 +189,8 @@ function translate(sd):
 |-------------------|--------------------|-------|
 | `type[0].code` | `type` | first-type fast path; multi-type → choice expansion (§3.6) |
 | `type[0].code` = `http://hl7.org/fhirpath/System.X` | `type: 'System.X'`, `fhirType?`, `regex?` | a FHIRPath system type — a bare value with no `id` / `extension` — stays the type. `fhirType` is the FHIR type from the `structuredefinition-fhir-type` extension, written only when it is not the obvious one (`Extension.url`: `uri`); `null` when the source has no such extension. The validator checks the value as that FHIR type. [docs/system-types.md](docs/system-types.md) |
-| `type[0].profile` (type other than Extension) | `profiles: [canonical, ...]` | profiles of the type the value must conform to; `type` keeps naming the FHIR type. On a `value[x]` row each profile goes to the variant of its own type. An Extension's profile is its definition and is kept as `url` (§3.8) |
-| extension `elementdefinition-profile-element` on an entry of `type[0].profile` (in `_profile`, by position; `valueString` = an element id) | the entry of `profiles` becomes `"<profile>#<element id>"` | the value is built like that ONE element of the profile — how a backbone element is profiled (a library of sections). The reverse splits the entry at the `#` and writes `_profile` (§5.3) |
+| `type[0].profile` (type other than Extension) | `profiles: [{ schema: canonical }, ...]` | profiles of the type the value must conform to (§4.2: a reference to a node of a schema); `type` keeps naming the FHIR type. On a `value[x]` row each profile goes to the variant of its own type. An Extension's profile is its definition and is kept as `url` (§3.8) |
+| extension `elementdefinition-profile-element` on an entry of `type[0].profile` (in `_profile`, by position; `valueString` = an element id) | the entry of `profiles` gets `path` — the element id without its first segment: `Composition.section:codeA` → `{ schema: <profile>, path: 'section:codeA' }`; an empty id — no `path` | the value is built like that ONE element of the profile — how a backbone element is profiled (a library of sections). The reverse writes `_profile` back, `<type>.<path>`: `<type>` is the code of that type entry (`Reference.identifier`), and for `BackboneElement` / `Element`, which have no profile of their own, the type of the schema being written (§5.3) |
 | `min > 0` | parent's `required[]` adds name | required is hoisted to parent (JSON-schema style); any min, not only 1 — an array with `min: 2` is both `required` and `min: 2` |
 | `max === '*'` or `max > 1` | `array: true` | scalar otherwise |
 | `min > 0 && array` | `min: N` | array-cardinality |
@@ -202,8 +202,8 @@ function translate(sd):
 | `fixed[X]` | `fixed: { type: 'X', value }` | kept apart from `pattern`; comes back as `fixed[X]` |
 | `binding` | `binding: { strength, valueSet?, description?, bindingName?, isCommonBinding?, additional?, extension? }` | the whole binding, in both modes, in the R6 shape whatever the FHIR version of the source: every further value set is an entry of `additional` — R4 `maxValueSet` is `{ purpose: 'maximum' }`, `minValueSet` is `{ purpose: 'minimum' }`, the tools `additional-binding` extension is an entry with the same fields. Any other extension stays under `extension` (`src/converter/binding.ts`). A profile may state the strength alone, leaving the value set to its base (§5.9). In a merge the profile's binding replaces the base's, except that a missing value set and the `additional` entries of the base are inherited — an entry is overridden by one with the same `key`, never withdrawn |
 | `constraint[]` | `constraint: { [key]: {expression, human, severity} }` | xpath dropped |
-| `contentReference: "#X.y"`, `"url#X.y"` | `elementReference: [url, "elements", "y"]` | the url named before `#`; for the local form — the definition of the type, also in a profile (§3.9) |
-| extension `contentReferenceProfile` on a row, value `url#X.y` | `elementReferenceProfile: "url#X.y"` | the value as written; the validator holds the element to that element of that profile as well (§3.9, §5.15) |
+| `contentReference: "#X.y"`, `"url#X.y"` | `elementReference: { schema: url, path: 'y' }` | the url named before `#`; for the local form — the definition of the type, also in a profile (§3.9) |
+| extension `contentReferenceProfile` on a row, value `url#X.y` | `elementReference: { profile: { schema: url, path: 'y' } }` | inside `elementReference`, next to what `contentReference` gives — usually in another schema (§3.9); the validator holds the element to that element of that profile as well (§5.15) |
 | extension `minLength` on a row (`valueInteger`) | `minLength: n` | next to `maxLength`, which is a field of ElementDefinition; the reverse writes the extension back (§5.11) |
 | `mustHaveValue`, `valueAlternatives` — fields of the row in R5; before R5 the cross-version extensions `…/5.0/StructureDefinition/extension-ElementDefinition.mustHaveValue` (`valueBoolean`) and `….valueAlternatives` (`valueCanonical`, one per alternative) | `mustHaveValue: true`, `valueAlternatives: [url, …]` | one shape for every version; in an R5 definition the extensions are not read; the reverse writes fields for R5 and later, extensions otherwise (§7) |
 | `mustSupport`, `isModifier`, `isSummary` | passthrough | |
@@ -291,8 +291,8 @@ checks an extension against them (§5.18).
 ### 3.9 Content references
 
 `contentReference: "#Bundle.link"` becomes
-`elementReference: ["http://hl7.org/fhir/StructureDefinition/Bundle", "elements", "link"]`:
-the address of a definition, then the way to the element in it.
+`elementReference: { schema: 'http://hl7.org/fhir/StructureDefinition/Bundle', path: 'link' }`:
+a reference to a node of a schema (§4.2) — the definition, and the element in it.
 
 | Written as | In | The address |
 |---|---|---|
@@ -306,10 +306,33 @@ outer element (§5.15).
 
 A profile that does want its rules on the nested element says so with the extension
 `http://hl7.org/fhir/StructureDefinition/contentReferenceProfile` on the row, value
-`<profile url>#<element id>`. It becomes `elementReferenceProfile`, the value as
-written — also a value that is not `url#id`: the validator reports that (`fs703`), the
-converter does not refuse the profile. `valueUri`, `valueCanonical` and `valueString`
-are read. The reverse writes the extension back with `valueUri`.
+`<profile url>#<element id>`. It becomes `elementReference.profile`:
+
+```yaml
+# the type (core Questionnaire)          # the profile — states only its own part
+item:                                     item:
+  elements:                                 required: [text]
+    item:                                   elements:
+      elementReference:                       item:
+        schema: …/Questionnaire                 elementReference:
+        path: item                                profile: { schema: …/my-q, path: item }
+```
+
+The two parts are one idea — what the element is made of, and what it is held to as
+well — so they are one field. Each layer writes its own part, and the merge of the layers
+puts them together key by key (§3.11). The extension may be on an element only once, so
+there is one `profile`.
+
+A value that is not `<url>#<element id>` (no `#`, nothing on one side of it) is kept as
+`{ schema: <the value as written> }`: no schema has that url, so the validator reports
+the profile as not found (`fs703`); the converter does not refuse the profile.
+`valueUri`, `valueCanonical` and `valueString` are read.
+
+The reverse writes `contentReference: "#<type>.<path>"` from `schema` and `path`, and
+the extension, `valueUri: "<schema>#<type>.<path>"`, from `profile`. `<type>` is the type
+of the schema being written: the converter looks into no other schema. A row in FHIR
+cannot have both `type` and `contentReference`, so `elementReference` and `type` never
+meet on one element.
 
 The validator resolves at validation time: the element takes the content of the target
 and keeps its own cardinality and invariants (§5.15).
@@ -414,7 +437,7 @@ constraints at the parent level too.
 interface FHIRSchemaElement {
   // type
   type?: string                   // FHIR type name; resolved at runtime
-  profiles?: string[]             // profiles of that type the value must conform to
+  profiles?: ElementRef[]         // profiles of that type the value must conform to
   typeMustSupport?: boolean       // the type-must-support mark of the type entry (docs/type-entries.md)
   array?: boolean
 
@@ -433,8 +456,10 @@ interface FHIRSchemaElement {
 
   // references
   refers?: { profile: string; mustSupport?: boolean }[]  // Reference targets, in the order of the source
-  elementReference?: string[]     // navigation path to another element def
-  elementReferenceProfile?: string // '<profile url>#<element id>': held to that element too (§5.15)
+  elementReference?: {            // made like another element (FHIR contentReference)
+    schema?: string; path?: string  // that element
+    profile?: ElementRef            // and held to this one as well (contentReferenceProfile)
+  }
   minLength?: number              // least number of characters of a primitive value (§5.11)
   mustHaveValue?: boolean         // a primitive element has to have a value (§7)
   valueAlternatives?: string[]    // …or, without one, one of these extensions (§7)
@@ -476,7 +501,21 @@ interface FHIRSchemaElement {
   isModifierReason?: string
   isSummary?: boolean
 }
+
+// A reference to a node of a schema.
+interface ElementRef {
+  schema: string                  // canonical, as written: may pin a version (`url|1.0.0`)
+  path?: string                   // the element in it; none — the schema as a whole
+}
 ```
+
+**A reference to a node of a schema** is one shape wherever it is used —
+`elementReference`, its `profile`, an entry of `profiles` — and it is the shape of the
+address of a rule (§5.7): `schema` and `path`. `path` is the place inside the schema,
+names of elements joined by `.`, a slice by `:` — `section:codeA.code`. It is the id of
+the FHIR element without its first segment: `Composition.section:codeA` →
+`section:codeA`. A path through a choice keeps `[x]` as written (`value[x].system`) and
+is not followed by the validator.
 
 ### 4.3 Slicing block
 
@@ -805,7 +844,7 @@ walkObject(obj, overlays, path):
 ```
 
 **Profiles of the type** (`profiles`, from `ElementDefinition.type.profile`):
-`amount: { type: 'Quantity', profiles: ['…/SimpleQuantity'] }`.
+`amount: { type: 'Quantity', profiles: [{ schema: '…/SimpleQuantity' }] }`.
 
 - The schema of the profile joins the set at that node. Through its `base` it
   leads to the type, and a definition is in the set once (§5.2), so the type's
@@ -815,7 +854,7 @@ walkObject(obj, overlays, path):
   a version while another version is loaded is an **error** in both modes
   (§5.1).
 - Several profiles mean "at least one of them" — see below.
-- An entry may name one element of a profile, `<profile>#<element id>` — see
+- An entry may name one element of a profile, `{ schema, path }` — see
   "An entry that names an element" below.
 - A profile of a **primitive** type is not applied either (a primitive value is
   checked in code, without a node set) and is listed the same way — unless it is
@@ -824,7 +863,7 @@ walkObject(obj, overlays, path):
   profile's schema, so `skip` / `severity` select them by that schema.
 
 **Several profiles of the type: at least one.**
-`amount: { type: 'Quantity', profiles: ['…/SimpleQuantity', '…/Positive'] }` — the
+`amount: { type: 'Quantity', profiles: [{ schema: '…/SimpleQuantity' }, { schema: '…/Positive' }] }` — the
 value has to conform to one of them at least. Which ones it conforms to is found by
 walking the value on the side: once with none of the candidates, once with each. A
 candidate **fits** when it brings no error of its own — no error that is not there
@@ -866,7 +905,7 @@ a match"; and a resource of another type in the slot is reported as a type that 
 valid, where we say `fs704`. Tests: `test/unit/type-profile-choice.test.ts`.
 
 **An entry that names an element.**
-`section: { type: 'BackboneElement', profiles: ['…/section-library#Composition.section:codeA'] }`
+`section: { type: 'BackboneElement', profiles: [{ schema: '…/section-library', path: 'section:codeA' }] }`
 — from the FHIR extension `elementdefinition-profile-element` (§3.4). A backbone element
 has no type of its own to profile, so the row says which element of which profile it is
 built like. The value is not a resource of that profile: only that element applies.
@@ -891,13 +930,14 @@ built like. The value is not a resource of that profile: only that element appli
 | The entry | Result |
 |---|---|
 | the profile is not found | `fs701` with the **profile** as the key — a warning, an error with `strict` — on every value, as for a profile without an element |
-| the profile has no such element | `fs703`, an error, with the **whole entry** as the key, on the first value, once per validation for each such row — a fault of the schema, like an `elementReferenceProfile` that leads nowhere (§5.15) |
-| the id goes through a choice (`…#Thing.value[x]`) or names the root (`…#Thing`) | not applied; `notChecked` lists `{ rule: 'profile', key }` with the whole entry |
+| the profile has no such element | `fs703`, an error, with `<schema>#<path>` as the key, on the first value, once per validation for each such row — a fault of the schema, like an `elementReference.profile` that leads nowhere (§5.15) |
+| the path goes through a choice (`value[x]`) | not applied; `notChecked` lists `{ rule: 'profile', key: '<schema>#<path>' }` |
 | a profile of a **resource** on a `BackboneElement` / `Element`, no element named | not applied, listed the same way: it does not say which element is meant. A profile of the type itself (`kind` other than `resource`) is applied as before |
-| a `#` at either end (`…/p#`, `#Thing.node`) | names no element: the entry is a canonical as written |
+| the id in the extension is empty, or names the root (`Thing`) | no `path`: the entry is the profile as a whole, as if there were no extension |
 
-`skip` / `severity` by `{ rule: 'profile', key }` take the whole entry. Skipping the
-profile alone does not skip an entry that names an element of it.
+`skip` / `severity` by `{ rule: 'profile', key }` take `<schema>#<path>` for an entry with
+a path, the schema for one without. Skipping the profile alone does not skip an entry
+that names an element of it.
 
 **Compared with the Java validator** (7.0.10, run on 56 pairs — 4 profiles of a
 Composition, 14 documents: a slice and a plain element built like a slice or like a
@@ -1028,7 +1068,7 @@ Decisions:
 
 To support this each SchemaNode knows its address: `declared` (schema url) and
 `at` (path inside it), extended on every step down — child key, slice
-(`:name`), `elementReference` and `elementReferenceProfile` (the referenced place),
+(`:name`), `elementReference` and its `profile` (the referenced place),
 type (a new schema, path starts over).
 
 `constraint.suppress` inside a schema is a different thing: it is the
@@ -1502,7 +1542,7 @@ a row: `shareablecodesystem` (R4, R4B, R5), `artifactassessment-content`,
 profile without the row — the three shapes above for each): the same verdict in all.
 Tests: `test/unit/content-reference-in-profile.test.ts`.
 
-#### `elementReferenceProfile`: held to an element of a profile as well
+#### `elementReference.profile`: held to an element of a profile as well
 
 The extension `contentReferenceProfile` on a row (§3.9) asks for the opposite: validate
 the element against the named element of a profile **as well**. It is how a profile
@@ -1511,7 +1551,7 @@ profile, whose nested row names it again:
 
 ```
 Composition.section.title    1..1
-Composition.section.section  held to  <this profile>#Composition.section
+Composition.section.section  elementReference.profile: { schema: <this profile>, path: section }
 ```
 
 The node of such a row becomes up to three: the content of the `elementReference`
@@ -1520,28 +1560,29 @@ profile **and every schema it is based on** state it, each at its own address.
 
 | Profile | Data | Result |
 |---|---|---|
-| `title` 1..1 on `section`; `section.section` held to `…#Composition.section` | a section without `title` at depth 2 and at depth 3 | `fs301` on each |
+| `title` 1..1 on `section`; `section.section` held to `{ schema: <this profile>, path: section }` | a section without `title` at depth 2 and at depth 3 | `fs301` on each |
 | another profile holds its `section.section` to that element and adds `entry` 0..0 on the row | an `entry` at depth 2 and at depth 3 | `fs207` at depth 2 only: what a row states itself holds where the row is |
 | the named element is `0..1` at its own place | two nested sections | fine: the value keeps its own place |
 | the named element is sliced, with a required slice | a nested list without a member of that slice | fine: slices divide the list at the element's own place |
-| the reference names a slice, `…#Composition.section:main` | any nested section | the rules of that slice hold on it; it is not matched against the slice first |
+| the reference names a slice, `path: section:main` | any nested section | the rules of that slice hold on it; it is not matched against the slice first |
 | two profiles hold their rows to each other | — | every rule once; a definition is in the set once, which ends the cycle |
 
 **A reference that leads nowhere** is a fault of the profile. It is reported on the data
 it left unjudged: `fs703`, an error, on the first value of the row, **once per
-validation for each such row**; rule `profile`, the key is the value as written.
+validation for each such row**; rule `profile`, the key is `<schema>#<path>` (the schema alone when there is no path).
 
-| Value | `fs703` says |
-|---|---|
-| `Composition.section`, `#Composition.section`, `…/p#` | not `<profile url>#<element id>` |
-| `…/missing#Composition.section`, or a version that is not loaded | the profile is not found |
-| `…/p#Composition.nope`, `…/p#Composition.section:nope` | the profile has no such element |
+| In the profile | In the schema | `fs703` says |
+|---|---|---|
+| `Composition.section`, `#Composition.section`, `…/p#` | `{ schema: <the value as written> }` | the profile is not found |
+| `…/missing#Composition.section`, or a version that is not loaded | `{ schema: '…/missing', path: 'section' }` | the profile is not found |
+| `…/p#Composition.nope`, `…/p#Composition.section:nope` | `{ schema: '…/p', path: 'nope' }` | the profile has no such element |
 
 What the row states itself still holds, and nothing is said while the element is absent.
 The profile that names itself (with or without its version) is not looked up.
 
-**Not followed, and listed in `notChecked`** (`{ rule: 'profile', key }`): an id that
-names the root of a profile, and an id through a choice (`…value[x]…`).
+**Not followed, and listed in `notChecked`** (`{ rule: 'profile', key }`): a `profile`
+without a `path` (the root of a profile is not an element), and a path through a choice
+(`value[x]`).
 
 **Compared with the Java validator** (7.0.10): the 23 runs of `content-reference-profile`
 in the official suite that validate an instance — the same number of errors in 21 — and
@@ -2193,7 +2234,7 @@ Where `match` comes from, by discriminator:
 | `type`, alone, on a slot that holds a resource (`Bundle.entry` by `resource`, `contained` by `$this`) | no `match`: the item belongs to the slice when its `resourceType` is a type the slice's schema names. A slice may name several (`resource` of type Practitioner \| PractitionerRole). Only when no type is named by two slices. Done by the validator (it needs `ctx.resolve` to know the type is a resource) |
 | `profile`, alone, on a slot that holds a resource | no `match`: the item belongs to the slice when it is of the type and **conforms to a profile** the slice names — see below. A slice that names a type and no profile is recognised by the type. A profile that is not loaded leaves the slice unrecognised |
 | an extension slice | `{ url }` from the slice's schema, else the slice name |
-| `value` / `pattern`, and the slice states nothing but ONE entry of `profiles` that names an element (`…/library#Composition.section:codeA`) | computed by the validator from what that element fixes at the path, in the latest schema of the profile's chain that states such a value (§5.3). Two entries, an entry without an element, the root of a profile: none — the slice is listed as not checked |
+| `value` / `pattern`, and the slice states nothing but ONE entry of `profiles` that names an element (`{ schema: '…/library', path: 'section:codeA' }`) | computed by the validator from what that element fixes at the path, in the latest schema of the profile's chain that states such a value (§5.3). Two entries, an entry without an element, the root of a profile: none — the slice is listed as not checked |
 | `value` / `pattern` at an element for which the slice states no value, only a **required binding** | none, whatever the other discriminators give: the item is in the slice when its code is in the value set, and that is not asked here. (fhir-test-cases `patient-au-5`: `identifier` sliced by `system` and `type`; an identifier with the Medicare `system` and a `type` of another code system got the rules of the Medicare slice.) |
 | `type`, alone, through a reference: `item.resolve()`, `resolve()` | no `match`: the item belongs to the slice when the resource the reference **leads to** is of a type the slice allows as a target (`refers`) — see "The target of a reference" below |
 | `profile`, alone, through a reference | no `match`: … when the target conforms to a profile the slice allows as a target. A target written as a resource type is recognised by the type |
@@ -2699,7 +2740,7 @@ fs504.
 |-------|-------------------|-------------|
 | fs701 | profile-not-found | Referenced profile/base URL not resolvable. When the url is loaded in another version than the one pinned, `got` names it and the issue is an error in every mode |
 | fs702 | profile-violation | Data does not conform to declared profile. **Reserved: not in the code** — a violation is reported by the code of the rule that was broken |
-| fs703 | element-profile-not-resolved | `elementReferenceProfile` of a schema element leads nowhere: not `url#id`, the profile is not found, the profile has no such element (§5.15). Also an entry of `profiles` that names an element the profile does not have (§5.3; a profile that is not found is `fs701` there). On the first value of the row, once per validation for each row |
+| fs703 | element-profile-not-resolved | `elementReference.profile` of a schema element leads nowhere: the profile is not found (also a value the converter could not read as `url#id`, kept as written), the profile has no such element (§5.15). Also an entry of `profiles` whose `path` the profile does not have (§5.3; a profile that is not found is `fs701` there). On the first value of the row, once per validation for each row |
 | fs704 | no-profile-matched | The element allows several profiles of its type and the value conforms to none. At the value; `expected` lists the profiles; followed by what each of them found (§5.3). In an OperationOutcome: `structure` |
 
 ### fs8xx — Choice types
