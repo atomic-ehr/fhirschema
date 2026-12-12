@@ -1,0 +1,46 @@
+{
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000CodeableConcept\u0000{\"coding\":[{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"female\"}]}": {
+  "verdict": "in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114057617
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000CodeableConcept\u0000{\"coding\":[{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"xxx-bad\"},{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"yyy-bad\"}]}": {
+  "verdict": "not-in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114057880
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"male\",\"display\":\"Male\"}": {
+  "verdict": "in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114058261
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"male\",\"display\":\"NotMale\"}": {
+  "verdict": "in",
+  "displayMismatch": {
+   "provided": "NotMale",
+   "canonical": "Male"
+  },
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114058387
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"male\"}": {
+  "verdict": "in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114057359
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"xxx-not-a-real-code\"}": {
+  "verdict": "not-in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114057488
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000code\u0000\"male\"": {
+  "verdict": "in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114058006
+ },
+ "http://hl7.org/fhir/ValueSet/administrative-gender\u0000code\u0000\"xxx\"": {
+  "verdict": "not-in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1797114058134
+ }
+}

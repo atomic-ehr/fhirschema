@@ -7,6 +7,7 @@ import {
   createTerminology,
   DEFAULT_TERMINOLOGY_SERVER,
   fileTerminologyCache,
+  jsonTerminologyCache,
   readValidateCode,
   type TerminologyCache,
   terminologyKey,
@@ -904,5 +905,71 @@ describe('createTerminology: ttlMs', () => {
     });
     expect(await ask(without, 'female', 'code')).toEqual({ verdict: 'not-in' });
     expect(s.calls).toHaveLength(1);
+  });
+});
+
+describe('jsonTerminologyCache: one file, read into memory', () => {
+  const dirs: string[] = [];
+  afterAll(async () => {
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+  });
+  const folder = async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fs-tx-json-'));
+    dirs.push(dir);
+    return dir;
+  };
+  it('answers from the file without the server; the file is read once', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const s = server(() => parameters(result(true)));
+    const recording = jsonTerminologyCache(file, { record: true });
+    const first = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      cache: recording,
+    });
+    await ask(first, 'male', 'code');
+    await ask(first, 'female', 'code');
+    await recording.save();
+    const kept = JSON.parse(await readFile(file, 'utf8'));
+    expect(Object.keys(kept)).toHaveLength(2);
+    expect(Object.keys(kept)).toEqual([...Object.keys(kept)].sort());
+    const offline = server(() => new Error('offline'));
+    const second = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: offline.fetch,
+      cache: jsonTerminologyCache(file),
+    });
+    expect(await ask(second, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(await ask(second, 'female', 'code')).toEqual({ verdict: 'in' });
+    expect(offline.calls).toHaveLength(0);
+  });
+
+  it('without record the file is not written', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const s = server(() => parameters(result(true)));
+    const cache = jsonTerminologyCache(file);
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    await ask(engine, 'male', 'code');
+    await cache.save();
+    expect(await readdir(dir)).toEqual([]);
+    expect(await cache.get(terminologyKey(VS, 'code', 'male'))).toMatchObject({ verdict: 'in' });
+  });
+
+  it('a missing or broken file is an empty cache', async () => {
+    const dir = await folder();
+    expect(await jsonTerminologyCache(join(dir, 'none.json')).get('k')).toBeUndefined();
+    await writeFile(join(dir, 'bad.json'), '{ not json');
+    expect(await jsonTerminologyCache(join(dir, 'bad.json')).get('k')).toBeUndefined();
+  });
+
+  it('a burst of answers is one write; save waits for it', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const cache = jsonTerminologyCache(file, { record: true });
+    for (const code of ['a', 'b', 'c']) await cache.set(code, { verdict: 'in', by: 'x' });
+    await cache.save();
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a', 'b', 'c']);
   });
 });

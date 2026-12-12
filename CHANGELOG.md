@@ -184,6 +184,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   without that operation is asked one question at a time. Every answer is cached on its
   own. `ttlMs` — an answer older than that is asked again. The official suite gives the
   same findings either way. DESIGN.md §5.20.
+- **Recorded terminology answers for tests.** `jsonTerminologyCache(file, { record })` —
+  all answers in one JSON file, read into memory on the first question, written back
+  sorted with `record`. The tx suite (`terminology-tx.yaml`) now answers from
+  `terminology-tx.answers.json` without the network; `TX_RECORD=1` records it again.
+  `official-suite --tx-cache <file.json>` keeps a file per FHIR version.
   `CapabilityStatement.format` `xml` / `json` / `ttl` are not asked about under
   `mimetypes`, as in Java. DESIGN.md §5.20.
 - **An unknown extension can be an error.** `settings.errorOnUnknownExtension: true` makes

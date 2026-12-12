@@ -5,7 +5,7 @@
 //   bun run official-suite [--root <fhir-test-cases>] [--out <file.json>] [--only <name,…>]
 //                          [--skip <suite/version/name/run,…>] [--progress <file>]
 //                          [--versions <3.0,4.3,…>]
-//                          [--tx <https://tx-dev.fhir.org>] [--tx-cache <dir>]
+//                          [--tx <https://tx-dev.fhir.org>] [--tx-cache <dir | file.json>]
 //
 // A manifest entry is one or two runs: the resource against its own type ("base"), and —
 // when the entry has `profile` — against that profile ("profile"). Each run has an
@@ -28,6 +28,7 @@ import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
   createTerminology,
   fileTerminologyCache,
+  jsonTerminologyCache,
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
@@ -96,13 +97,22 @@ const TX_CACHE = arg('--tx-cache') ?? join(import.meta.dir, '..', '.cache', 'tx'
 // The path of the server for a FHIR version (tx.fhir.org serves R4B as R4).
 const TX_PATH: Record<string, string> = { '3.0': 'r3', '4.0': 'r4', '4.3': 'r4', '5.0': 'r5' };
 const txEngines = new Map<string, TerminologyEvaluator>();
+const txFiles: Array<{ save(): Promise<void> }> = [];
+function txFile(file: string) {
+  const cache = jsonTerminologyCache(file, { record: true });
+  txFiles.push(cache);
+  return cache;
+}
 function txFor(version: string): TerminologyEvaluator | undefined {
   if (!TX) return undefined;
   let engine = txEngines.get(version);
   if (!engine) {
     engine = createTerminology({
       servers: [{ url: `${TX.replace(/\/$/, '')}/${TX_PATH[version] ?? 'r4'}`, timeoutMs: 30_000 }],
-      cache: fileTerminologyCache(join(TX_CACHE, TX_PATH[version] ?? 'r4')),
+      // A .json path is one file read into memory (and written back); a folder — a file per answer.
+      cache: TX_CACHE.endsWith('.json')
+        ? txFile(TX_CACHE.replace(/\.json$/, `-${TX_PATH[version] ?? 'r4'}.json`))
+        : fileTerminologyCache(join(TX_CACHE, TX_PATH[version] ?? 'r4')),
     });
     txEngines.set(version, engine);
   }
@@ -483,6 +493,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   const results = await runOfficialSuite();
+  for (const file of txFiles) await file.save();
   if (unpackedAt) rmSync(unpackedAt, { recursive: true, force: true });
   const out = arg('--out');
   if (out) writeFileSync(out, JSON.stringify(results));

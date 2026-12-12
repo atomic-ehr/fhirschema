@@ -61,6 +61,7 @@ export {
   createTerminology,
   DEFAULT_TERMINOLOGY_SERVER,
   fileTerminologyCache,
+  jsonTerminologyCache,
   readValidateCode,
   type TerminologyCache,
   type TerminologyOptions,

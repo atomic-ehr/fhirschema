@@ -1902,7 +1902,11 @@ concurrency: 8
 - **The cache.** A definite answer is kept by value set + type + value, with the server
   that gave it and the time it was given; every answer of a batch is kept on its own. In
   memory for the life of the engine; `fileTerminologyCache(dir)` keeps a file per
-  question and a new engine reads it — runs without the network. An unknown answer is
+  question and a new engine reads it — runs without the network;
+  `jsonTerminologyCache(file, { record })` keeps them all in one JSON file, read into
+  memory on the first question and, with `record`, written back sorted — the recorded
+  answers of the tests live in the repository this way
+  (`test/cases/validator/terminology-tx.answers.json`; `TX_RECORD=1` asks the server again). An unknown answer is
   not kept. With `ttlMs` an answer older than that is asked again and replaced; without
   it an answer is kept for good.
 - **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is

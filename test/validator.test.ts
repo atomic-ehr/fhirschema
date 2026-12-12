@@ -36,7 +36,7 @@
 //
 // A case that runs states what it expects: `valid` or `issues`.
 
-import { describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import { relative } from 'node:path';
 import type { FHIRSchema } from '../src/converter/types.js';
@@ -46,14 +46,24 @@ import type {
   ValidateContext,
   ValidationIssue,
 } from '../src/validator/index.js';
-import { createTerminology } from '../src/validator/terminology.js';
+import { createTerminology, jsonTerminologyCache } from '../src/validator/terminology.js';
 
 const TEST_VALUESETS: Record<string, Set<string>> = {
   'urn:vs:colors': new Set(['red', 'green', 'blue']),
 };
 
-// Shared engine — re-used across all tx-tests so the in-memory cache hits between cases.
-const txAdapter = createTerminology({ servers: [{ url: 'https://tx.health-samurai.io/fhir' }] });
+// The tx suite answers from recorded answers, without the network: a question the file
+// does not hold is asked of the server. TX_RECORD=1 asks and writes the answers back.
+const TX_RECORD = process.env.TX_RECORD === '1';
+const txAnswers = jsonTerminologyCache(
+  join(import.meta.dir, 'cases', 'validator', 'terminology-tx.answers.json'),
+  { record: TX_RECORD },
+);
+const txAdapter = createTerminology({
+  servers: [{ url: 'https://tx.health-samurai.io/fhir' }],
+  cache: txAnswers,
+});
+afterAll(() => txAnswers.save());
 
 const terminologyAdapter: TerminologyEvaluator = {
   validateCode: (valueSet, value) => {

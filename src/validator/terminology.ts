@@ -414,6 +414,73 @@ export function readValidateCode(out: unknown, value: unknown): TerminologyResul
 }
 
 /**
+ * Answers kept in one JSON file, read into memory as a whole on the first question —
+ * for answers that live next to tests, in the repository. `record: true` writes the file
+ * back (sorted by question, so that a diff reads) after answers were added; `save()`
+ * waits for that. Without `record` the file is only read: a question it does not hold
+ * goes to the server, and the answer is kept in memory only.
+ */
+export function jsonTerminologyCache(
+  file: string,
+  options: { record?: boolean } = {},
+): TerminologyCache & { save(): Promise<void> } {
+  let loaded: Promise<Map<string, CachedAnswer>> | undefined;
+  let pending: Promise<void> | undefined;
+  let dirty = false;
+  const load = () => {
+    loaded ??= (async () => {
+      const fs = await import('node:fs/promises');
+      try {
+        const kept = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, CachedAnswer>;
+        return new Map(Object.entries(kept));
+      } catch {
+        return new Map<string, CachedAnswer>();
+      }
+    })();
+    return loaded;
+  };
+  const write = async () => {
+    const answers = await load();
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    const sorted = Object.fromEntries(
+      [...answers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, `${JSON.stringify(sorted, null, 1)}\n`);
+  };
+  const save = async () => {
+    while (dirty || pending) {
+      if (pending) await pending;
+      else {
+        dirty = false;
+        pending = write().finally(() => {
+          pending = undefined;
+        });
+      }
+    }
+  };
+  return {
+    async get(key) {
+      return (await load()).get(key);
+    },
+    async set(key, answer) {
+      (await load()).set(key, answer);
+      if (!options.record) return;
+      dirty = true;
+      // One write for a burst of answers: the batch of a run, say.
+      if (!pending) {
+        pending = new Promise<void>((done) => setTimeout(done, 0)).then(async () => {
+          pending = undefined;
+          await save();
+        });
+      }
+    },
+    save,
+  };
+}
+
+/**
  * Answers kept on disk, one file per question in `dir` — like the Java validator's
  * `-txCache`. Delete the folder to ask again. Needs a file system (Bun, Node, Deno).
  */

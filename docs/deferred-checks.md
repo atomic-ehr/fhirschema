@@ -176,6 +176,10 @@ const done = await resolveDeferred(results, { terminology });
 
 An element of `servers` may also be an engine of your own (`{ validateCode }`).
 
+For tests, `jsonTerminologyCache(file, { record })` keeps the answers in one JSON file
+that is read into memory on the first question: commit the file and the tests run
+without the network; with `record: true` new answers are written back, sorted.
+
 ## Findings
 
 | Answer | Finding |

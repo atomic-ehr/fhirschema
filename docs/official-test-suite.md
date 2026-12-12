@@ -235,7 +235,7 @@ It does not:
   is not among the files of the case stays deferred and the case is a miss. With
   `--tx https://tx-dev.fhir.org` (the server of the Java tests) the case files are asked
   first, then the server (`r3`, `r4` — also for R4B —, `r5`), through an answer cache on
-  disk (`--tx-cache <dir>`, default `.cache/tx`): 1131 of 1480 runs agree, 334 misses.
+  disk (`--tx-cache <dir>`, default `.cache/tx`; or `--tx-cache <file.json>` — one file per FHIR version, read into memory): 1131 of 1480 runs agree, 334 misses.
   Two known differences: `patient-translated-codes` (profile) — the base binding
   still applies and the server reports the display the profile's own value set accepts;
   `ext-context1` — a code system version the server does not have is unknown here, an
