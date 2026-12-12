@@ -13,6 +13,7 @@ Which rules the validator runs, and how loud each one is.
 - [What the result reports](#what-the-result-reports)
 - [Errors in the configuration](#errors-in-the-configuration)
 - [`metaProfiles`](#metaprofiles)
+- [Unknown extensions: a warning or an error](#unknown-extensions-a-warning-or-an-error)
 - [`versions`](#versions)
 - [`replace`: another expression for an invariant](#replace-another-expression-for-an-invariant)
 - [Recipes](#recipes)
@@ -425,6 +426,63 @@ Profiles the data claims in `meta.profile` are not applied. This is a choice of
 input schemas, not a rule, so it is a setting of its own and not part of `skip`.
 Each profile left out is listed in `notChecked` as
 `{ "rule": "profile", "key": "<canonical>" }`.
+
+## Unknown extensions: a warning or an error
+
+An extension whose definition is not found is `fs1101`. Its content cannot be checked,
+and by default that is a **warning**: a missing part of the schemas, not a fault of the
+data. A system that must know every extension it receives turns it into an error:
+
+```json
+{
+  "errorOnUnknownExtension": true,
+  "allowedExtensionDomains": ["https://fhir.nhs.uk/"],
+  "allowExampleExtensions": true
+}
+```
+
+| Setting | Default | Effect |
+|---|---|---|
+| `errorOnUnknownExtension` | `false` | `true`: `fs1101` is an error |
+| `allowedExtensionDomains` | `[]` | url prefixes under which an unknown extension stays a warning; `"any"` — every url |
+| `allowExampleExtensions` | `false` | `true`: `example.org` and `acme.com` urls stay warnings |
+
+Whatever the settings, these stay warnings, as in the Java validator: `nema.org`
+(DICOM), `http://hl7.org/fhir/tools/StructureDefinition/…`, and
+`http://hl7.org/fhir/StructureDefinition/structuredefinition-expression`.
+
+`fs1101` is rule `extension`, addressed by the url of the extension, so `severity` and
+`skip` still work per extension and win over the flag:
+
+```json
+{
+  "errorOnUnknownExtension": true,
+  "severity": [{ "rule": "extension", "key": "http://acme.org/ext/legacy", "level": "information" }],
+  "skip": [{ "rule": "extension", "key": "http://acme.org/ext/internal" }]
+}
+```
+
+| Data | Default | `errorOnUnknownExtension: true` |
+|---|---|---|
+| `extension: [{ url: "http://other.org/x" }]` | `fs1101` warning | `fs1101` **error** |
+| `url: "https://fhir.nhs.uk/x"`, domain allowed | warning | warning |
+| `url: "http://example.org/x"` | warning | **error**; warning with `allowExampleExtensions` |
+| `url: "http://nema.org/x"` | warning | warning |
+| the definition is loaded | — | — (validated against it) |
+
+The Java validator: `fs1101` with the flag is its "The extension … could not be found
+so is not allowed here"; `allowedExtensionDomains` is its `-extension <domain>` (or
+`any`), `allowExampleExtensions` its `-allow-example-urls`. Checked by running it
+7.0.10.
+
+A **modifier** extension is a separate matter: not knowing what a `modifierExtension`
+means is not about its definition being loaded. `errorOnUnknownModifierExtension: true`
+with `understoodModifierExtensions: [url, …]` reports every modifier extension not in
+the list as `fs1102`.
+
+Tests: [`test/cases/validator/unknown-extension.yaml`](../test/cases/validator/unknown-extension.yaml),
+[`test/cases/validator/modifier-extension.yaml`](../test/cases/validator/modifier-extension.yaml).
+DESIGN.md §5.18.
 
 ## `versions`
 

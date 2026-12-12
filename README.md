@@ -175,6 +175,11 @@ const ctx = {
 };
 ```
 
+An extension whose definition is not found is a warning (`fs1101`);
+`settings.errorOnUnknownExtension: true` makes it an error, with
+`allowedExtensionDomains` and `allowExampleExtensions` for the urls that may stay
+unknown — see [docs/validator-config.md](docs/validator-config.md#unknown-extensions-a-warning-or-an-error).
+
 An invariant whose published expression is wrong can be given another one:
 `settings.replace: [{ rule: 'constraint', schema: 'url|version', key, expression }]`.
 The defaults replace `ref-1`, `bdl-8`, `per-1` and US Core `pd-1`, which are
