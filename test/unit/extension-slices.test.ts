@@ -758,3 +758,53 @@ describe.skipIf(!available)('extension slices: found in review, on the R4 core',
     expect(r.issues.filter((i) => i.startsWith('fs1106'))).toEqual(['fs1106/error extension']);
   });
 });
+
+// cgnq, third review: a `patternUri` on the url row of a slice is a row as well — the
+// converter makes up neither a profile nor a `fixedUri` for it, and the validator matches
+// the slice by it.
+describe('a url row with patternUri', () => {
+  for (const value of ['http://abc.org/a', 'a']) {
+    it(`patternUri ${value}: kept as the row, no profile, no fixedUri`, () => {
+      const s = sd('http://example.org/StructureDefinition/pattern', 'Patient', `${H}Patient`, [
+        { id: 'Patient', path: 'Patient' },
+        {
+          id: 'Patient.extension',
+          path: 'Patient.extension',
+          slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'closed' },
+        },
+        { id: 'Patient.extension:a', path: 'Patient.extension', sliceName: 'a' },
+        { id: 'Patient.extension:a.url', path: 'Patient.extension.url', patternUri: value },
+      ]);
+      const a = (s.elements?.extension as { slices: Record<string, Record<string, unknown>> })
+        .slices.a;
+      expect(a?.url).toBeUndefined();
+      expect(a?.elements).toMatchObject({ url: { pattern: { type: 'uri', value } } });
+      const rows = (toStructureDefinition(s).differential?.element ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const slice = rows.find((e) => e.sliceName === 'a') as
+        | { type?: Array<{ profile?: unknown }> }
+        | undefined;
+      expect(slice?.type?.[0]?.profile).toBeUndefined();
+      const urlRow = rows.find((e) => e.path === 'Patient.extension.url');
+      expect(urlRow).toMatchObject({ patternUri: value });
+      expect(urlRow && 'fixedUri' in urlRow).toBe(false);
+    });
+  }
+
+  it('the validator matches the slice by patternUri', async () => {
+    const ABS = 'http://example.org/ext/by-pattern';
+    const ROW = 'http://example.org/StructureDefinition/by-pattern';
+    const profile = sd(ROW, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      { id: 'Patient.extension:x', path: 'Patient.extension', sliceName: 'x', min: 1, max: '1' },
+      { id: 'Patient.extension:x.url', path: 'Patient.extension.url', patternUri: ABS },
+    ]);
+    const ok = await run([profile], patient({ url: ABS, valueString: 'v' }), [ROW], { skip: [] });
+    expect(ok.issues.filter((i) => /^fs(902|1106)/.test(i))).toEqual([]);
+    const other = await run([profile], patient({ url: 'http://example.org/ext/other' }), [ROW], {
+      skip: [],
+    });
+    expect(other.issues.filter((i) => i.startsWith('fs902'))).toEqual(['fs902/error extension']);
+  });
+});

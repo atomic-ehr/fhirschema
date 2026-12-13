@@ -396,6 +396,10 @@ The `url` row of a nested extension gives its `fixedUri` to the field `url` only
 value is relative (`ombCategory`). What else the row states (`mustSupport`) stays under
 `elements.url` and comes back on the row. An absolute `fixedUri` is a url like any other,
 and the row is kept as written: it goes back as the row, not as a profile of the type.
+A `patternUri` on the row is always a row, relative or absolute: it stays
+`elements.url.pattern`, the slice gets no `url` field, and the reverse writes the row
+back as `patternUri` — without a profile and without a `fixedUri` next to it. The
+validator matches such a slice by the value of the row, `fixed` or `pattern`.
 
 The slicing form stays where FHIR slices `extension` by more than the url — `ordered:
 true`, a discriminator other than `value` on `url`: the element then keeps an ordinary

@@ -133,15 +133,26 @@ function extensionSlices(element: ProcessingObject): ProcessingObject {
         : undefined;
     // A nested extension states its url as a row `url` with `fixedUri`: it is the field.
     const elements = schema.elements as Record<string, ProcessingObject> | undefined;
-    const urlRow = elements?.url as { fixed?: { value?: unknown } } | undefined;
+    const urlRow = elements?.url as
+      | { fixed?: { value?: unknown }; pattern?: { value?: unknown } }
+      | undefined;
     const fixedUrl = typeof urlRow?.fixed?.value === 'string' ? urlRow.fixed.value : undefined;
+    const patternUrl =
+      typeof urlRow?.pattern?.value === 'string' ? urlRow.pattern.value : undefined;
     // The url of the slice: the extension definition it names (type.profile), or the short
     // url of a nested extension. An absolute `fixedUri` without a profile is a row, not a
     // definition: the slice states no url, the row stays (and matches the data, §10.2).
     const shortUrl = fixedUrl !== undefined && !fixedUrl.includes(':') ? fixedUrl : undefined;
     // With the discriminator stated on the slicing, `match` is computed from that same row:
     // an absolute `fixedUri` there is still a row, not the definition the slice names.
-    const matchUrl = fromMatch !== undefined && fromMatch === fixedUrl ? shortUrl : fromMatch;
+    // A `patternUri` on the row is a row too, whatever the url: it stays as stated, and the
+    // validator matches by it (§10.2).
+    const matchUrl =
+      fromMatch !== undefined && fromMatch === fixedUrl
+        ? shortUrl
+        : fromMatch !== undefined && fromMatch === patternUrl
+          ? undefined
+          : fromMatch;
     const url = (schema.url as string | undefined) ?? matchUrl ?? shortUrl;
     delete schema.url;
     // The row is lifted into the field only when it says nothing else, and only for a short
