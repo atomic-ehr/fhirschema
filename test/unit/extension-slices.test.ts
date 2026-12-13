@@ -428,3 +428,205 @@ describe.skipIf(!available)('fs1106 is reported once per slice in a validation',
     ]);
   });
 });
+
+// What the review of this form found (Astra 6.3): each case broke before it was fixed.
+describe('extension slices: found in review', () => {
+  it('a base in the slicing form and a layer in the slices form merge without losing either', () => {
+    const P = 'http://example.org/StructureDefinition/';
+    const base = sd(`${P}b`, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension',
+        path: 'Patient.extension',
+        slicing: {
+          discriminator: [{ type: 'value', path: 'url' }],
+          ordered: true,
+          rules: 'closed',
+        },
+      },
+      {
+        id: 'Patient.extension:a',
+        path: 'Patient.extension',
+        sliceName: 'a',
+        max: '*',
+        type: [{ code: 'Extension', profile: ['http://example.org/ext/a'] }],
+      },
+    ]);
+    const layer = sd(`${P}d`, 'Patient', `${P}b`, [
+      { id: 'Patient', path: 'Patient' },
+      { id: 'Patient.extension:a', path: 'Patient.extension', sliceName: 'a', min: 1, max: '1' },
+    ]);
+    const rows = (toStructureDefinition(mergeFHIRSchema(base, layer) as FHIRSchema).differential
+      ?.element ?? []) as Array<Record<string, unknown>>;
+    const slot = rows.find((e) => e.path === 'Patient.extension' && !e.sliceName);
+    const a = rows.find((e) => e.sliceName === 'a');
+    expect(slot?.slicing).toMatchObject({ ordered: true, rules: 'closed' });
+    expect(a).toMatchObject({
+      min: 1,
+      max: '1',
+      type: [{ code: 'Extension', profile: ['http://example.org/ext/a'] }],
+    });
+  });
+
+  it('a base in the slices form and a layer in the slicing form merge without losing either', () => {
+    const P = 'http://example.org/StructureDefinition/';
+    const base = sd(`${P}sb`, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension:a',
+        path: 'Patient.extension',
+        sliceName: 'a',
+        max: '*',
+        type: [{ code: 'Extension', profile: ['http://example.org/ext/a'] }],
+      },
+    ]);
+    const layer = sd(`${P}sl`, 'Patient', `${P}sb`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension',
+        path: 'Patient.extension',
+        slicing: {
+          discriminator: [{ type: 'value', path: 'url' }],
+          ordered: true,
+          rules: 'closed',
+        },
+      },
+      { id: 'Patient.extension:a', path: 'Patient.extension', sliceName: 'a', min: 1 },
+    ]);
+    const rows = (toStructureDefinition(mergeFHIRSchema(base, layer) as FHIRSchema).differential
+      ?.element ?? []) as Array<Record<string, unknown>>;
+    const slot = rows.find((e) => e.path === 'Patient.extension' && !e.sliceName);
+    const a = rows.find((e) => e.sliceName === 'a');
+    expect(slot?.slicing).toMatchObject({ ordered: true, rules: 'closed' });
+    expect(a).toMatchObject({
+      min: 1,
+      type: [{ code: 'Extension', profile: ['http://example.org/ext/a'] }],
+    });
+  });
+
+  it('two layers in the slices form: max 1 of the layer takes away array of the base', () => {
+    const P = 'http://example.org/StructureDefinition/';
+    const base = sd(`${P}mb`, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension:a',
+        path: 'Patient.extension',
+        sliceName: 'a',
+        max: '*',
+        type: [{ code: 'Extension', profile: ['http://example.org/ext/a'] }],
+      },
+    ]);
+    const layer = sd(`${P}ml`, 'Patient', `${P}mb`, [
+      { id: 'Patient', path: 'Patient' },
+      { id: 'Patient.extension:a', path: 'Patient.extension', sliceName: 'a', max: '1' },
+    ]);
+    const a = (
+      (mergeFHIRSchema(base, layer) as FHIRSchema).elements?.extension as {
+        slices: Record<string, Record<string, unknown>>;
+      }
+    ).slices.a;
+    expect(a).toMatchObject({ url: 'http://example.org/ext/a', max: 1 });
+    expect(a?.array).toBeUndefined();
+  });
+
+  const nestedUrl = (fixedUri: string, more: Record<string, unknown> = {}) =>
+    sd('http://example.org/StructureDefinition/nested', 'Extension', `${H}Extension`, [
+      { id: 'Extension', path: 'Extension' },
+      { id: 'Extension.extension:a', path: 'Extension.extension', sliceName: 'a', max: '1' },
+      { id: 'Extension.extension:a.url', path: 'Extension.extension.url', fixedUri, ...more },
+    ]);
+  const partA = (s: FHIRSchema) =>
+    (s.elements?.extension as { slices: Record<string, Record<string, unknown>> }).slices.a;
+
+  it('a nested url row keeps what it states beside fixedUri, and gives it back', () => {
+    const s = nestedUrl('a', { mustSupport: true });
+    expect(partA(s)).toMatchObject({ url: 'a', elements: { url: { mustSupport: true } } });
+    const row = (toStructureDefinition(s).differential?.element ?? []).find(
+      (e) => e.path === 'Extension.extension.url',
+    ) as Record<string, unknown> | undefined;
+    expect(row).toMatchObject({ fixedUri: 'a', mustSupport: true });
+  });
+
+  it('an absolute fixedUri on a nested url row is the url, and the row stays', () => {
+    const s = nestedUrl('http://example.org/abs');
+    expect(partA(s)?.url).toBe('http://example.org/abs');
+    expect(partA(s)?.elements).toMatchObject({
+      url: { fixed: { type: 'uri', value: 'http://example.org/abs' } },
+    }); // Back: the row stays a row; the slice is not written as a profile of its type.
+    const rows = (toStructureDefinition(s).differential?.element ?? []) as Array<
+      Record<string, unknown>
+    >;
+    expect(rows.find((e) => e.path === 'Extension.extension.url')).toMatchObject({
+      fixedUri: 'http://example.org/abs',
+    });
+    const slice = rows.find((e) => e.sliceName === 'a') as
+      | { type?: Array<{ profile?: unknown }> }
+      | undefined;
+    expect(slice?.type?.[0]?.profile).toBeUndefined();
+  });
+
+  it('an address of settings with no path finds a rule inside a slice of extension', () => {
+    const K = 'http://example.org/StructureDefinition/keyed';
+    const keyed = sd(K, 'Extension', `${H}Extension`, [
+      { id: 'Extension', path: 'Extension' },
+      {
+        id: 'Extension.extension:a',
+        path: 'Extension.extension',
+        sliceName: 'a',
+        max: '1',
+        constraint: [{ key: 'k-1', severity: 'error', human: 'k', expression: 'true' }],
+      },
+      { id: 'Extension.extension:a.url', path: 'Extension.extension.url', fixedUri: 'a' },
+      { id: 'Extension.url', path: 'Extension.url', fixedUri: K },
+    ]);
+    const resolve = (ref: string) => (ref === K ? keyed : undefined);
+    expect(() =>
+      validate(
+        { resolve, settings: { skip: [{ rule: 'constraint', schema: K, key: 'k-1' }] } },
+        [],
+        {
+          resourceType: 'Basic',
+        },
+      ),
+    ).not.toThrow();
+  });
+});
+
+describe.skipIf(!available)('extension slices: found in review, on the R4 core', () => {
+  it('a url with a version in the data is the slice of that url', async () => {
+    const V = 'http://example.org/StructureDefinition/versioned';
+    const profile = sd(V, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension:p',
+        path: 'Patient.extension',
+        sliceName: 'p',
+        min: 1,
+        max: '1',
+        type: [{ code: 'Extension', profile: [EXT] }],
+      },
+    ]);
+    const r = await run(
+      [profile, pair('open')],
+      patient({ url: `${EXT}|1.0`, extension: [{ url: 'a', valueString: 'x' }] }),
+      [V],
+    );
+    expect(r.issues.filter((i) => i.startsWith('fs902'))).toEqual([]);
+  });
+
+  it('fs1106 is reported also when the array is not in the data', async () => {
+    const MISSING = 'http://example.org/StructureDefinition/missing';
+    const profile = sd(MISSING, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension:mystery',
+        path: 'Patient.extension',
+        sliceName: 'mystery',
+        min: 1,
+        max: '1',
+      },
+    ]);
+    const r = await run([profile], { resourceType: 'Patient' }, [MISSING], { skip: [] });
+    expect(r.issues.filter((i) => i.startsWith('fs1106'))).toEqual(['fs1106/error extension']);
+  });
+});

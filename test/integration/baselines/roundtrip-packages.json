@@ -124,8 +124,8 @@
     "definitions": 67,
     "lostRows": 4,
     "extraRows": 13,
-    "fieldDistance": 213,
-    "detailDistance": 231,
+    "fieldDistance": 202,
+    "detailDistance": 220,
     "rowsDiffer": [
       "us-core-adi-documentreference",
       "us-core-condition-encounter-diagnosis",
@@ -164,8 +164,8 @@
     "definitions": 59,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDistance": 137,
-    "detailDistance": 144,
+    "fieldDistance": 129,
+    "detailDistance": 136,
     "rowsDiffer": [
       "us-core-condition-encounter-diagnosis",
       "us-core-condition-problems-health-concerns",

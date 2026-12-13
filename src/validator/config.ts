@@ -896,6 +896,9 @@ function anywhere(node: Node, test: (node: Node) => boolean): boolean {
     for (const slice of Object.values(child.slicing?.slices ?? {})) {
       if (slice.schema && anywhere(slice.schema, test)) return true;
     }
+    for (const slice of Object.values(child.slices ?? {})) {
+      if (anywhere(slice, test)) return true;
+    }
   }
   return false;
 }

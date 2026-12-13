@@ -4189,10 +4189,24 @@ async function classifyItem(
     }
     const effective = effectiveMatch(def, name, ofExtensions);
     if (effective === undefined) continue;
-    if (!matchPattern(effective, item)) continue;
+    if (!matchPattern(effective, item) && !sameExtensionUrl(effective, item, ofExtensions)) {
+      continue;
+    }
     if ((def.alsoMatch ?? []).every((match) => matchPattern(match, item))) out.push(name);
   }
   return out;
+}
+
+// The slice of an extension names a canonical, which may carry a version (`…|1.0`); the
+// extension in the data names the url. They are the same extension: the version is left
+// out on both sides when they are compared (DESIGN.md §3.8).
+function sameExtensionUrl(effective: unknown, item: unknown, ofExtensions: boolean): boolean {
+  if (!ofExtensions) return false;
+  const want = (effective as { url?: unknown } | undefined)?.url;
+  const have = (item as { url?: unknown } | undefined)?.url;
+  if (typeof want !== 'string' || typeof have !== 'string') return false;
+  if (Object.keys(effective as object).length !== 1) return false;
+  return splitCanonical(want).url === splitCanonical(have).url;
 }
 
 // Can the validator tell which items belong to the slice?
@@ -4314,9 +4328,17 @@ async function walkArrayItems(
   }
   // The url of the extension this array is in, when it has a definition: a nested
   // extension with a relative url must be one of its slices (fs1107).
+  // Only an Extension is "around": a resource or a datatype with a field `url` (ValueSet.url)
+  // defines no sub-extensions.
   const around = ofExtensions ? valueAt(ctx.resource, path.slice(0, -1)) : undefined;
+  const aroundIsExtension =
+    around !== null &&
+    typeof around === 'object' &&
+    (ctx.nodesOf.get(around as object) ?? []).some(
+      (o) => o.el.type === 'Extension' || (o.owner?.type === 'Extension' && !o.at),
+    );
   const aroundUrl =
-    around && typeof around === 'object' && typeof (around as { url?: unknown }).url === 'string'
+    aroundIsExtension && typeof (around as { url?: unknown }).url === 'string'
       ? ((around as { url: string }).url as string)
       : undefined;
 
@@ -4492,6 +4514,12 @@ function checkAbsentSlices(
       if (excluded.has(key)) continue;
       const nodes = resolveElementReferences(ctx, findChildSchemas(ctx, schemaSet, key));
       const slicing = mergeSlicing(ctx, nodes);
+      // A slice that names no extension is a fault of the profile, data or no data (fs1106).
+      if (slicing && (key === 'extension' || key === 'modifierExtension')) {
+        for (const [name, slice] of Object.entries(slicing.slices ?? {})) {
+          if (name !== '@default') reportSliceWithoutUrl(ctx, slice, name, slicing, [...path, key]);
+        }
+      }
       for (const [name, slice] of Object.entries(slicing?.slices ?? {})) {
         if (name === '@default' || typeof slice.min !== 'number' || slice.min < 1) continue;
         addIssue(ctx, {

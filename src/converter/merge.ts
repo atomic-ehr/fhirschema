@@ -1,3 +1,4 @@
+import { extensionSlicesAsSlicing } from './extension-slices';
 import { buildSliceMatch, isEmptyMatch } from './slice-match';
 import type { FHIRSchema, FHIRSchemaElement, FHIRSchemaElementReference } from './types';
 
@@ -32,6 +33,9 @@ function mergeSlices(
   slicedElement?: FHIRSchemaNode,
   // The discriminator in effect for these slices, when a match can be computed from it.
   discriminator?: Array<{ type?: string; path: string }>,
+  // The slices of an extension slot: a slice restated by a layer keeps what the base says
+  // of it (its url, its profile) — the schemas of the two merge.
+  mergeSchemas?: boolean,
 ): Record<string, unknown> | undefined {
   const names = [...new Set([...Object.keys(base ?? {}), ...Object.keys(overlay ?? {})])];
   if (names.length === 0) return undefined;
@@ -50,6 +54,16 @@ function mergeSlices(
         ? ((a as { schema?: FHIRSchemaNode }).schema ?? {})
         : inheritableFromSlicedElement(slicedElement);
       merged.schema = mergeNode(inherited, own, options, true);
+    }
+    if (merged && a && b && mergeSchemas && !slicedElement) {
+      const inherited = (a as { schema?: FHIRSchemaNode }).schema;
+      const own = (b as { schema?: FHIRSchemaNode }).schema;
+      if (inherited && own) {
+        const schema = mergeNode(inherited, own, options, true) as Record<string, unknown>;
+        // Narrowed to one: not an array any more.
+        if (schema.max === 1 || (b as { max?: unknown }).max === 1) delete schema.array;
+        merged.schema = schema as FHIRSchemaNode;
+      }
     }
     if (merged && a && b && isEmptyMatch(b.match) && !isEmptyMatch(a.match)) {
       merged.match = a.match;
@@ -123,14 +137,28 @@ function mergeAdditionalBindings(
 // base→leaf profile chain into one effective schema. Overlay scalar fields win;
 // `elements` and `slicing.slices` merge recursively, `constraint` merges by key.
 const mergeNode = (
-  base: FHIRSchemaNode | undefined,
-  overlay: FHIRSchemaNode | undefined,
+  baseNode: FHIRSchemaNode | undefined,
+  overlayNode: FHIRSchemaNode | undefined,
   options: FHIRSchemaMergeOptions,
   nested: boolean,
   name?: string,
 ): FHIRSchemaNode | undefined => {
-  if (base === undefined) return overlay;
-  if (overlay === undefined) return base;
+  if (baseNode === undefined) return overlayNode;
+  if (overlayNode === undefined) return baseNode;
+  let base = baseNode;
+  let overlay = overlayNode;
+
+  // One side of an extension slot in the form of its own (`slices`), the other in ordinary
+  // slicing (ordered, or sliced on more than `url`): both become slicing, so that nothing
+  // the ordinary side states (ordered, rules, the profile of a slice) is lost.
+  if (name && EXTENSION_SLOTS.has(name)) {
+    const hasSlices = (n: FHIRSchemaNode) => (n as { slices?: unknown }).slices !== undefined;
+    if (base.slicing && hasSlices(overlay)) {
+      overlay = extensionSlicesAsSlicing(overlay as FHIRSchemaElement) as FHIRSchemaNode;
+    } else if (overlay.slicing && hasSlices(base)) {
+      base = extensionSlicesAsSlicing(base as FHIRSchemaElement) as FHIRSchemaNode;
+    }
+  }
 
   const deepMerge = (obj1: any, obj2: any) => {
     const keys = [...new Set(Object.keys(obj1 || {}).concat(Object.keys(obj2 || {})))];
@@ -152,7 +180,11 @@ const mergeNode = (
   const extensionSlices = deepMerge(
     (base as { slices?: unknown }).slices,
     (overlay as { slices?: unknown }).slices,
-  );
+  ) as Record<string, Record<string, unknown>> | undefined;
+  // A layer that narrows a slice to one (`max: 1`) takes away `array` of the base.
+  for (const entry of Object.values(extensionSlices ?? {})) {
+    if (entry && typeof entry === 'object' && entry.max === 1) delete entry.array;
+  }
   // `rules` can only close: closed wins over openAtEnd, openAtEnd over open.
   const RULES_ORDER = ['open', 'openAtEnd', 'closed'];
   const baseRules = (base as { rules?: string }).rules;
@@ -173,6 +205,7 @@ const mergeNode = (
     name && EXTENSION_SLOTS.has(name)
       ? undefined
       : (overlay.slicing?.discriminator ?? base.slicing?.discriminator),
+    Boolean(name && EXTENSION_SLOTS.has(name)),
   );
 
   // Constraints are keyed invariants: a derived layer adds or overrides single keys, it

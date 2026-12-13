@@ -48,11 +48,11 @@ function valueThroughRequiredSlices(node: SchemaNode, path: string[]): unknown {
   if (!child) return undefined;
   const direct = valueThroughRequiredSlices(child, rest);
   if (direct !== undefined) return direct;
-  const required = Object.values(child.slicing?.slices ?? {}).filter(
-    (slice) => (slice.min ?? 0) >= 1 && slice.schema,
-  );
+  const required = Object.values(child.slicing?.slices ?? {})
+    .filter((slice) => (slice.min ?? 0) >= 1 && slice.schema)
+    .map((slice) => slice.schema as SchemaNode);
   if (required.length !== 1) return undefined;
-  return valueThroughRequiredSlices(required[0]?.schema as SchemaNode, rest);
+  return valueThroughRequiredSlices(required[0] as SchemaNode, rest);
 }
 
 // The value at `path` inside a fixed / pattern value the slice states as a whole

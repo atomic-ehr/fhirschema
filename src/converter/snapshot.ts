@@ -790,6 +790,8 @@ export function keepSliceDeclaredVariants(schema: FHIRSchema): FHIRSchema {
   type Node = Record<string, unknown> & {
     elements?: Record<string, Node>;
     slicing?: { slices?: Record<string, { schema?: Node }> };
+    // The slices of `extension` / `modifierExtension`: each entry is the element itself.
+    slices?: Record<string, Node>;
   };
   const visit = (node: Node, insideSlice: boolean): void => {
     for (const child of Object.values(node.elements ?? {})) {
@@ -799,6 +801,7 @@ export function keepSliceDeclaredVariants(schema: FHIRSchema): FHIRSchema {
     for (const slice of Object.values(node.slicing?.slices ?? {})) {
       if (slice.schema) visit(slice.schema, true);
     }
+    for (const slice of Object.values(node.slices ?? {})) visit(slice, true);
   };
   visit(schema as unknown as Node, false);
   return schema;
@@ -991,8 +994,28 @@ async function mergeTypesIntoReachedElements(
       }
       slicing = { ...slicing, slices } as typeof slicing;
     }
-    if (elements === current.elements && slicing === current.slicing) return current;
-    return { ...current, ...(elements && { elements }), ...(slicing && { slicing }) };
+    // The slices of `extension` / `modifierExtension` are elements of their own form.
+    const ownSlices = (current as { slices?: Record<string, FHIRSchemaElement> }).slices;
+    let extensionSlices = ownSlices;
+    if (ownSlices) {
+      extensionSlices = {};
+      for (const [name, slice] of Object.entries(ownSlices)) {
+        extensionSlices[name] = await visit(slice, depth + 1, 'Extension', undefined);
+      }
+    }
+    if (
+      elements === current.elements &&
+      slicing === current.slicing &&
+      extensionSlices === ownSlices
+    ) {
+      return current;
+    }
+    return {
+      ...current,
+      ...(elements && { elements }),
+      ...(slicing && { slicing }),
+      ...(extensionSlices && { slices: extensionSlices }),
+    } as FHIRSchemaElement;
   };
   return (await visit(schema as unknown as FHIRSchemaElement, 0)) as unknown as FHIRSchema;
 }

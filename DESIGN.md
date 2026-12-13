@@ -388,15 +388,32 @@ elements:
 ```
 
 Not written any more: `slicing.discriminator` (it is always `value` on `url`), `match`,
-the `schema` wrapper of a slice, `type: Extension` of a slice, the `url` row with
-`fixedUri` inside a nested extension. There is no `extensions` map next to `elements`.
+the `schema` wrapper of a slice, `type: Extension` of a slice, the `url` row with a
+relative `fixedUri` inside a nested extension. There is no `extensions` map next to
+`elements`.
+
+The `url` row of a nested extension gives its `fixedUri` to the field `url` only when the
+value is relative (`ombCategory`). What else the row states (`mustSupport`) stays under
+`elements.url` and comes back on the row. An absolute `fixedUri` is a url like any other,
+and the row is kept as written: it goes back as the row, not as a profile of the type.
+
+The slicing form stays where FHIR slices `extension` by more than the url — `ordered:
+true`, a discriminator other than `value` on `url`: the element then keeps an ordinary
+`slicing` (0 such elements in the 35 packages of the fixtures).
 
 **Layers** merge by the slice name (§3.11): a profile that restates a slice by name only
-gets `url` from its base; `required` and `excluded` are unions; `rules` can only close.
+gets `url` from its base; `required` and `excluded` are unions; `rules` can only close; a
+layer's `max: 1` takes away `array` of the base. When one layer has `slices` and the other
+an ordinary `slicing` of the same element, the `slices` side is turned into slicing by
+`url` first and the two merge as slicing: the `ordered` / `rules` of one and the url, the
+profile and the cardinality of the other all survive (found in review: before, the
+`slicing` side was dropped).
+
 A slice whose `url` is not found anywhere in the chain is an error of the profile, not of
 the data: `fs1106`, rule `extension-slice` (address — the schema, the path of the element,
 the slice name as key), skipped by default (it is then in `notChecked`); `settings` can
-turn it on and set its level.
+turn it on and set its level. It is reported once per slice in a validation, also when
+the array is not in the data at all (a required slice of an absent `extension`).
 
 **Matching.** An extension in the data belongs to the slice whose `url` equals its `url`,
 the version of a canonical (`…|1.2`) left out on both sides. One url under two names
@@ -404,7 +421,10 @@ the version of a canonical (`…|1.2`) left out on both sides. One url under two
 puts the extension in both. A nested extension with a relative `url` that no slice of
 the definition around it names is `fs1107` whatever `rules` say — as Java ("Sub-extension
 url 'c' is not defined by the Extension …"); one with an absolute `url` is checked by its
-own definition (§5.18).
+own definition (§5.18). "Around" is an Extension only: a resource or a datatype that has
+a field `url` of its own (`ValueSet.url`, `Endpoint.address`) defines no sub-extensions,
+and a relative url in its `extension` is not `fs1107`. A relative url outside any
+complex extension is not judged by this rule either.
 
 **The reverse** writes the element row with `slicing: { discriminator: [{ type: value,
 path: url }], rules }`, then one row per slice, in the order of `index`:

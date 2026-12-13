@@ -19,14 +19,26 @@ export function extensionSlicesAsSlicing(element: FHIRSchemaElement): FHIRSchema
     // (a profile over a profile) states nothing about its type, and neither does its row.
     const sliceSchema: FHIRSchemaElement =
       url !== undefined ? { type: 'Extension', ...schema } : { ...schema };
-    if (url !== undefined && isAbsolute(url)) {
+    // An absolute url stated as the row `url` (`fixedUri`) is kept as that row: it is not
+    // the url of an extension definition.
+    const urlRow = schema.elements?.url as { fixed?: { value?: unknown } } | undefined;
+    const statedAsRow = urlRow?.fixed?.value === url;
+    if (url !== undefined && isAbsolute(url) && !statedAsRow) {
       sliceSchema.url = url;
-    } else if (url !== undefined) {
+    } else if (url !== undefined && !statedAsRow) {
       // A nested extension: its url is the row `url` with `fixedUri`. That `url` is
       // required and single is said by the type Extension, not by the row.
+      // The row `url` goes first: rows without `index` keep the order of the keys, and in
+      // the source `url` precedes `value[x]`.
+      const { url: stated, ...others } = schema.elements ?? {};
       sliceSchema.elements = {
-        url: { type: 'uri', fixed: { type: 'uri', value: url } } as FHIRSchemaElement,
-        ...(schema.elements ?? {}),
+        // What else the row stated (mustSupport) comes back with it.
+        url: {
+          type: 'uri',
+          fixed: { type: 'uri', value: url },
+          ...(stated ?? {}),
+        } as FHIRSchemaElement,
+        ...others,
       };
     }
     if (max !== undefined) sliceSchema.max = max;

@@ -137,8 +137,21 @@ function extensionSlices(element: ProcessingObject): ProcessingObject {
     const fixedUrl = typeof urlRow?.fixed?.value === 'string' ? urlRow.fixed.value : undefined;
     const url = (schema.url as string | undefined) ?? fromMatch ?? fixedUrl;
     delete schema.url;
-    if (elements && urlRow && fixedUrl !== undefined && fixedUrl === url) {
+    // The row is lifted into the field only when it says nothing else, and only for a short
+    // (relative) url: an absolute `fixedUri` is a constraint of its own, not the url of an
+    // extension definition, and stays a row (the reverse writes it back as a row).
+    const {
+      fixed: _fixed,
+      type: _type,
+      index: _index,
+      ...restOfRow
+    } = (urlRow ?? {}) as Record<string, unknown>;
+    const liftRow =
+      elements && urlRow && fixedUrl !== undefined && fixedUrl === url && !fixedUrl.includes(':');
+    if (liftRow && elements) {
       const { url: _url, ...others } = elements;
+      // What else the row states (mustSupport) stays on it.
+      if (Object.keys(restOfRow).length > 0) others.url = restOfRow as ProcessingObject;
       if (Object.keys(others).length > 0) schema.elements = others;
       else delete schema.elements;
       const req = schema.required as string[] | undefined;
