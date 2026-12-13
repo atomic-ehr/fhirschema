@@ -70,7 +70,7 @@ timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 | option | default | |
 |---|---|---|
 | `canonical` | `http://example.org` | canonical of the definitions in the FSH |
-| `fhirVersion` | `4.0.1` | its `defaultPackages` of the configuration (the core, the HL7 extensions) are loaded |
+| `fhirVersion` | `4.0.1` | its `defaultPackages` of the configuration are loaded — by default the core, the HL7 extensions (`hl7.fhir.uv.extensions.rN#5.2.0`) and the HL7 terminology package (`hl7.terminology.rN#6.2.0`), as the Java validator; all three must be in `packagesDir`, or replace the list in `settings.defaultPackages` |
 | `dependencies` | `[]` | `name#version` of the packages the FSH builds on; their own dependencies follow |
 | `packagesDir` | `~/.fhir/packages` | unpacked packages, `<name>#<version>/package` |
 | `cacheDir` | `~/.fhir/fhirschema-cache` | translated schemas of the dependencies, per package directory and converter version, checked against a hash of the package's definitions (an edited `#current` or local package is translated again); `false` — none |
