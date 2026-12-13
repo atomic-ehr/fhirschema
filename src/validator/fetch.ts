@@ -130,10 +130,23 @@ type Spend = () => boolean;
 
 export async function fetchMissing(opts: {
   resolve: (ref: string, from?: FHIRSchema) => FHIRSchema | undefined;
+  /**
+   * The package a schema `resolve` answers with comes from — `registry.packageOf`. Without
+   * it the schema's own `package_name` / `package_version` are read; a schema made by
+   * `translate()` has none, so a dependency on another version of its package would not be
+   * seen.
+   */
+  packageOf?: (schema: FHIRSchema) => { name: string; version: string } | undefined;
   resource: unknown;
   fetcher: Fetcher;
 }): Promise<FetchResult> {
   const { resolve, resource, fetcher } = opts;
+  const ownerOf =
+    opts.packageOf ??
+    ((schema: FHIRSchema) =>
+      schema.package_name && schema.package_version
+        ? { name: schema.package_name, version: schema.package_version }
+        : undefined);
   const o = fetcher.options;
   let left = o.maxRequests;
   // Charged before every request; what is already at hand costs nothing.
@@ -293,9 +306,9 @@ export async function fetchMissing(opts: {
       let known = false;
       try {
         const schema = resolve(ref);
-        const name = schema?.package_name?.toLowerCase();
-        const pin = name ? lowerKeys(deps).get(name) : undefined;
-        known = schema !== undefined && (!pin || pin === schema.package_version);
+        const owner = schema ? ownerOf(schema) : undefined;
+        const pin = owner ? lowerKeys(deps).get(owner.name.toLowerCase()) : undefined;
+        known = schema !== undefined && (!pin || pin === owner?.version);
       } catch {
         known = false;
       }

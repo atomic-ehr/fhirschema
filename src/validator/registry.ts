@@ -46,6 +46,12 @@ export interface Registry {
   /** Dependencies a loaded package names that are not loaded themselves. */
   missing: Array<{ package: string; dependency: string }>;
   /**
+   * The package a schema of this registry was loaded from (`fetchMissing` checks it
+   * against the dependencies of a reference). The schema is not changed: a schema
+   * `translate()` made carries no package; the registry keeps it on the side.
+   */
+  packageOf: (schema: FHIRSchema) => { name: string; version: string } | undefined;
+  /**
    * A new registry with these packages added (`fetchMissing`, DESIGN.md §11.2); this one
    * is not changed. A package already loaded (same name and version) is not added twice.
    */
@@ -158,6 +164,10 @@ export function createRegistry(options: RegistryOptions): Registry {
     resolve,
     versions: (ref) => latest(byKey.get(ref) ?? [], undefined).map((e) => e.schema),
     missing,
+    packageOf: (schema) => {
+      const pkg = packageOf(schema);
+      return pkg ? { name: pkg.def.name, version: pkg.def.version } : undefined;
+    },
     with: (more) => {
       const have = new Set(options.packages.map((p) => packageKey(p.name, p.version)));
       const fresh = more.filter((p) => !have.has(packageKey(p.name, p.version)));

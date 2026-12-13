@@ -1229,3 +1229,46 @@ describe('fetchMissing: redirects cost requests; allow is by origin and path', (
     expect(r.notFound).toEqual([SIBLING, UP, HOST]);
   });
 });
+
+describe('fetchMissing: resolve of a real registry — the package is kept on the side', () => {
+  const setup = () => {
+    const s = server({
+      catalog: {
+        [PROFILE]: [{ name: 'my.ig', version: '2.0.0', fhirVersion: '4.0.1' }],
+        [BASE]: [{ name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' }],
+      },
+      packages: {
+        'my.ig#2.0.0': tgzOf(
+          pkgFiles('my.ig', '2.0.0', { 'base.ig': '1.0.0' }, [profileSd, extSd]),
+        ),
+        'base.ig#1.0.0': tgzOf(pkgFiles('base.ig', '1.0.0', {}, [baseSd])),
+      },
+    });
+    // A schema straight from translate(): no package_name / package_version on it.
+    const base9 = translate(sd({ ...baseSd, version: '9.0.0' }));
+    const registry = createRegistry({
+      packages: [{ name: 'base.ig', version: '9.0.0', schemas: [base9] }],
+    });
+    const resolve = (ref: string) => registry.resolve(ref) ?? nothingKnown(ref);
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    return { base9, registry, resolve, fetcher };
+  };
+  const resource = { resourceType: 'Patient', meta: { profile: [PROFILE] } };
+
+  it('packageOf names the package without touching the schema', () => {
+    const { base9, registry } = setup();
+    expect(registry.packageOf(base9)).toEqual({ name: 'base.ig', version: '9.0.0' });
+    expect(base9.package_name).toBeUndefined();
+    expect(registry.packageOf(translate(baseSd))).toBeUndefined();
+  });
+
+  it('with packageOf: my.ig depends on base.ig 1.0.0, the registry has 9.0.0 — 1.0.0 is fetched', async () => {
+    const { registry, resolve, fetcher } = setup();
+    const r = await fetchMissing({ resolve, packageOf: registry.packageOf, resource, fetcher });
+    expect(r.packages.map((p) => `${p.name}#${p.version}`)).toEqual([
+      'my.ig#2.0.0',
+      'base.ig#1.0.0',
+    ]);
+    expect(registry.with(r.packages).missing).toEqual([]);
+  });
+});

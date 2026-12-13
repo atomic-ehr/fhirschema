@@ -139,7 +139,12 @@ when asked for, with `allow` prefixes — run one step before validation (DESIGN
 
 ```ts
 const fetcher = createFetcher({ fhirVersion: '4.0.1', cache: '.cache/fhir-packages' });
-const { packages, notFound } = await fetchMissing({ resolve: registry.resolve, resource, fetcher });
+const { packages, notFound } = await fetchMissing({
+  resolve: registry.resolve,
+  packageOf: registry.packageOf,
+  resource,
+  fetcher,
+});
 const result = await validate({ resolve: registry.with(packages).resolve }, [], resource);
 ```
 

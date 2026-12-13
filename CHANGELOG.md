@@ -182,7 +182,8 @@ Version 11 and the validator change that came with it remove the last of this ki
   found, for `base`, type profiles, `elementReference.profile` and extension slices — the
   package catalog (`packages2.fhir.org`) names a package, the `.tgz` is downloaded (in
   memory, or in a cache folder) and its StructureDefinitions are returned as packages;
-  `registry.with(packages)` makes a new registry. A reference takes the version the package
+  `registry.with(packages)` makes a new registry; `registry.packageOf(schema)` names the
+  package a schema was loaded from (pass it to `fetchMissing`). A reference takes the version the package
   it is written in depends on; a chain inside a fetched package is followed without a
   download. Also, when asked for with `allow` prefixes, the address itself (`direct`, off by
   default — the url comes from the data); a function of the caller. Off unless called;

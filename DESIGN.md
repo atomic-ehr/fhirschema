@@ -2865,7 +2865,12 @@ caller who wants missing definitions found on the web runs one step **before**
 
 ```ts
 const fetcher = createFetcher({ fhirVersion: '4.0.1', cache: '.cache/fhir-packages' });
-const { packages, notFound } = await fetchMissing({ resolve: registry.resolve, resource, fetcher });
+const { packages, notFound } = await fetchMissing({
+  resolve: registry.resolve,
+  packageOf: registry.packageOf,
+  resource,
+  fetcher,
+});
 const more = registry.with(packages);            // a new registry; the old one is unchanged
 const result = await validate({ resolve: more.resolve }, [], resource);
 ```
@@ -2918,7 +2923,10 @@ The same url written in two packages with different dependencies is looked for i
 versions; the order of `meta.profile` does not change which version each one gets. What
 `resolve` already knows is not fetched again — unless the reference is written in a package
 whose dependencies name the package of that definition in another version: then the named
-version is looked for.
+version is looked for. Which package a known definition is from is asked of `packageOf`
+(`registry.packageOf`: the registry keeps it on the side, the schema is not changed); without
+it the schema's own `package_name` / `package_version` are read — a schema straight from
+`translate()` has none, and the check is then blind.
 
 **What it walks.** A fetched package brings all its StructureDefinitions; a reference that
 one of them answers is walked from there without a download, so a chain inside a package
