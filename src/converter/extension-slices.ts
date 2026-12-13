@@ -19,11 +19,11 @@ export function extensionSlicesAsSlicing(element: FHIRSchemaElement): FHIRSchema
     // (a profile over a profile) states nothing about its type, and neither does its row.
     const sliceSchema: FHIRSchemaElement =
       url !== undefined ? { type: 'Extension', ...schema } : { ...schema };
-    // An absolute url stated as the row `url` (`fixedUri`) is kept as that row: it is not
-    // the url of an extension definition.
     const urlRow = schema.elements?.url as { fixed?: { value?: unknown } } | undefined;
     const statedAsRow = urlRow?.fixed?.value === url;
-    if (url !== undefined && isAbsolute(url) && !statedAsRow) {
+    // An absolute url is the extension definition, also when a row states it as well: the
+    // slice names its profile, and the row (if any) stays a row.
+    if (url !== undefined && isAbsolute(url)) {
       sliceSchema.url = url;
     } else if (url !== undefined && !statedAsRow) {
       // A nested extension: its url is the row `url` with `fixedUri`. That `url` is

@@ -135,7 +135,11 @@ function extensionSlices(element: ProcessingObject): ProcessingObject {
     const elements = schema.elements as Record<string, ProcessingObject> | undefined;
     const urlRow = elements?.url as { fixed?: { value?: unknown } } | undefined;
     const fixedUrl = typeof urlRow?.fixed?.value === 'string' ? urlRow.fixed.value : undefined;
-    const url = (schema.url as string | undefined) ?? fromMatch ?? fixedUrl;
+    // The url of the slice: the extension definition it names (type.profile), or the short
+    // url of a nested extension. An absolute `fixedUri` without a profile is a row, not a
+    // definition: the slice states no url, the row stays (and matches the data, §10.2).
+    const shortUrl = fixedUrl !== undefined && !fixedUrl.includes(':') ? fixedUrl : undefined;
+    const url = (schema.url as string | undefined) ?? fromMatch ?? shortUrl;
     delete schema.url;
     // The row is lifted into the field only when it says nothing else, and only for a short
     // (relative) url: an absolute `fixedUri` is a constraint of its own, not the url of an

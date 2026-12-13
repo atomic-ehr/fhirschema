@@ -240,7 +240,21 @@ const mergeNode = (
     constraint && { constraint: constraint },
     // A re-declared slicing block restates only what changes (often just new slices):
     // the inherited discriminator / rules / ordered stay unless the overlay sets them.
-    overlay.slicing && { slicing: { ...base.slicing, ...overlay.slicing, slices: slices } },
+    overlay.slicing && {
+      slicing: {
+        ...base.slicing,
+        ...overlay.slicing,
+        // As for `rules` above: a layer may close the slicing, never open it.
+        ...(base.slicing?.rules &&
+          overlay.slicing.rules && {
+            rules:
+              RULES_ORDER.indexOf(overlay.slicing.rules) >= RULES_ORDER.indexOf(base.slicing.rules)
+                ? overlay.slicing.rules
+                : base.slicing.rules,
+          }),
+        slices: slices,
+      },
+    },
   );
 
   // The preserveSource `fhir` sidecar is documentation: shallow-merge it key-wise so a

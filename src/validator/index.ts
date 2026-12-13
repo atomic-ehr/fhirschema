@@ -4225,6 +4225,17 @@ function isRecognisable(def: SliceDef, name: string, ofExtensions: boolean): boo
  *    names). In that case, the slice name conventionally equals the
  *    sub-extension's `url` value, so fall back to `{url: <sliceName>}`.
  */
+// The url a layer of an extension slice names: the field `url` of the form, or — for an
+// extension whose definition fixes an absolute url without a profile — the row `url` with
+// `fixed` that the form keeps as an element (DESIGN.md §3.8).
+function sliceUrlOf(schema: FHIRSchemaElement | undefined): string | undefined {
+  const url = (schema as { url?: unknown } | undefined)?.url;
+  if (typeof url === 'string') return url;
+  const fixed = (schema?.elements?.url as { fixed?: { value?: unknown } } | undefined)?.fixed
+    ?.value;
+  return typeof fixed === 'string' ? fixed : undefined;
+}
+
 function effectiveMatch(
   def: SliceDef,
   sliceName: string | undefined,
@@ -4237,8 +4248,8 @@ function effectiveMatch(
   if (!ofExtensions) return undefined;
   // A profile may re-declare the slice without the url: the nearest statement that has it.
   for (const layer of sliceLayers(def, undefined).reverse()) {
-    const url = (layer.schema as { url?: unknown } | undefined)?.url;
-    if (typeof url === 'string') return { url };
+    const url = sliceUrlOf(layer.schema);
+    if (url !== undefined) return { url };
   }
   if (sliceName) return { url: sliceName };
   return undefined;
@@ -4258,7 +4269,7 @@ function reportSliceWithoutUrl(
 ): void {
   if (!isEmptyMatch(def.match)) return;
   for (const layer of sliceLayers(def, undefined)) {
-    if (typeof (layer.schema as { url?: unknown } | undefined)?.url === 'string') return;
+    if (sliceUrlOf(layer.schema) !== undefined) return;
   }
   const origin = slicing.origins?.get(name);
   const seen = slicesWithoutUrlReported.get(ctx.issues) ?? new Set<string>();

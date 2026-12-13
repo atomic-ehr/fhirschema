@@ -1048,7 +1048,10 @@ function addElementTree(
 
           if (sliceNode.match !== undefined) {
             const matchPattern = sliceNode.match as Record<string, unknown>;
-            if (Object.hasOwn(matchPattern, 'url')) {
+            // An extension is matched by its url, which its rows state (type.profile or the
+            // row `url`): a pattern on the slice row of an Extension would be wrong.
+            const ofExtension = name === 'extension' || name === 'modifierExtension';
+            if (Object.hasOwn(matchPattern, 'url') && !ofExtension) {
               sliceElement.patternUri = matchPattern.url as string;
             }
           }
