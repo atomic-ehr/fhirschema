@@ -369,25 +369,32 @@ describe('Converter Algorithm Tests', () => {
         ]),
       );
 
-      expect(result.extensions).toBeDefined();
-      expect(result.extensions?.race).toMatchObject({
+      // Extensions are written as slices of `extension`, keyed by the slice name
+      // (DESIGN.md §3.8): `url` names the definition, `required` the slices with min ≥ 1.
+      const extension = result.elements?.extension as unknown as {
+        required?: string[];
+        slices: Record<string, Record<string, unknown>>;
+      };
+      expect(extension.required).toEqual(['race']);
+      expect(extension.slices.race).toMatchObject({
         url: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-race',
-        min: 1,
         max: 1,
       });
-      expect(result.extensions?.ethnicity).toMatchObject({
+      expect(extension.slices.ethnicity).toMatchObject({
         url: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity',
         max: 1,
       });
-      expect(result.extensions?.tribal).toMatchObject({
+      expect(extension.slices.tribal).toMatchObject({
         url: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-tribal-affiliation',
+        array: true,
         max: 8,
       });
-      expect(result.extensions?.birthsex).toMatchObject({
+      expect(extension.slices.birthsex).toMatchObject({
         url: 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex',
         max: 1,
         short: 'Birth Sex Extension',
       });
+      expect((result as Record<string, unknown>).extensions).toBeUndefined();
       expect(result.elements?.name?.mustSupport).toBe(true);
     });
 
@@ -1210,9 +1217,10 @@ describe('Converter Algorithm Tests', () => {
           },
         ]),
       );
+    // The slot is `extension` itself: what it states besides its slices.
     const slot = (schema: ReturnType<typeof translate>) => {
       const {
-        slicing: _slicing,
+        slices: _slices,
         index: _index,
         ...own
       } = (schema.elements?.extension ?? {}) as Record<string, unknown>;
@@ -1220,32 +1228,31 @@ describe('Converter Algorithm Tests', () => {
     };
     const slice = (schema: ReturnType<typeof translate>) =>
       (
-        schema.elements?.extension?.slicing as unknown as {
-          slices: Record<string, { min?: number; max?: number; schema: Record<string, unknown> }>;
+        schema.elements?.extension as unknown as {
+          slices: Record<string, { url?: string; array?: boolean; max?: number }>;
         }
       ).slices.adherence;
 
-    it('an unbounded slice: no bound on the slice, nothing on the slot', () => {
+    it('an unbounded slice: an array with no bound, nothing on the slot', () => {
       const result = adherence({ min: 0, max: '*' });
       expect(slot(result)).toEqual({});
+      expect(slice(result)?.array).toBe(true);
       expect(slice(result)?.max).toBeUndefined();
-      expect(slice(result)?.schema.url).toBe('http://test.org/StructureDefinition/adherence');
+      expect(slice(result)?.url).toBe('http://test.org/StructureDefinition/adherence');
     });
 
     it('a slice bounded at 5: the bound is on the slice, not on the slot', () => {
       const result = adherence({ max: '5' });
       expect(slot(result)).toEqual({});
+      expect(slice(result)?.array).toBe(true);
       expect(slice(result)?.max).toBe(5);
     });
 
-    it('a slice bounded at 1: the bound is on the slice, not on the slot', () => {
+    it('a slice bounded at 1: one value, the bound stated on the slice', () => {
       const result = adherence({ max: '1' });
       expect(slot(result)).toEqual({});
+      expect(slice(result)?.array).toBeUndefined();
       expect(slice(result)?.max).toBe(1);
-      expect(result.extensions?.adherence).toMatchObject({
-        url: 'http://test.org/StructureDefinition/adherence',
-        max: 1,
-      });
     });
 
     it('two different extensions do not constrain each other', () => {
@@ -1260,7 +1267,9 @@ describe('Converter Algorithm Tests', () => {
         ),
       );
       expect(slot(result)).toEqual({});
-      expect(Object.keys(result.extensions ?? {})).toEqual(['adherence', 'other']);
+      const slices = (result.elements?.extension as unknown as { slices: Record<string, unknown> })
+        .slices;
+      expect(Object.keys(slices)).toEqual(['adherence', 'other']);
     });
   });
 });

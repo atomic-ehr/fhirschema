@@ -181,12 +181,14 @@ describe('translate() of a definition in the STU3 shape', () => {
       },
     ]),
   ) as unknown as {
-    extensions: Record<string, { url?: string }>;
-    elements: Record<string, { refers?: unknown; binding?: unknown }>;
+    elements: Record<
+      string,
+      { refers?: unknown; binding?: unknown; slices?: Record<string, { url?: string }> }
+    >;
   };
 
   it('a slice of extensions has the url of its extension (it was "h")', () => {
-    expect(schema.extensions.place?.url).toBe(`${CORE}birthPlace`);
+    expect(schema.elements.extension?.slices?.place?.url).toBe(`${CORE}birthPlace`);
   });
 
   it('the targets of a reference, in order', () => {
@@ -244,9 +246,9 @@ describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as tran
 
   it('a slice of extensions in a profile of the core has its url', () => {
     const questionnaire = map.get(`${CORE}cqif-questionnaire`) as unknown as {
-      extensions: Record<string, { url?: string }>;
+      elements: { extension: { slices: Record<string, { url?: string }> } };
     };
-    expect(questionnaire.extensions.library?.url).toBe(`${CORE}cqif-library`);
+    expect(questionnaire.elements.extension.slices.library?.url).toBe(`${CORE}cqif-library`);
   });
 
   it('the validator defers a STU3 binding with its value set', async () => {

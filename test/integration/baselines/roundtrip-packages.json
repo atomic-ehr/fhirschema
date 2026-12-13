@@ -3,8 +3,8 @@
     "definitions": 651,
     "lostRows": 28,
     "extraRows": 54,
-    "fieldDistance": 703,
-    "detailDistance": 813,
+    "fieldDistance": 716,
+    "detailDistance": 920,
     "rowsDiffer": [
       "DiagnosticReport-geneticsAnalysis",
       "DiagnosticReport-geneticsReferences",
@@ -124,8 +124,8 @@
     "definitions": 67,
     "lostRows": 4,
     "extraRows": 13,
-    "fieldDistance": 183,
-    "detailDistance": 185,
+    "fieldDistance": 213,
+    "detailDistance": 231,
     "rowsDiffer": [
       "us-core-adi-documentreference",
       "us-core-condition-encounter-diagnosis",
@@ -164,8 +164,8 @@
     "definitions": 59,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDistance": 118,
-    "detailDistance": 117,
+    "fieldDistance": 137,
+    "detailDistance": 144,
     "rowsDiffer": [
       "us-core-condition-encounter-diagnosis",
       "us-core-condition-problems-health-concerns",
@@ -193,8 +193,8 @@
     "definitions": 53,
     "lostRows": 42,
     "extraRows": 14,
-    "fieldDistance": 249,
-    "detailDistance": 274,
+    "fieldDistance": 284,
+    "detailDistance": 329,
     "rowsDiffer": [
       "mcode-ALL-risk-assessment",
       "mcode-cancer-patient",
@@ -246,19 +246,14 @@
       "mcode-tumor-morphology",
       "mcode-tumor-size"
     ],
-    "notStable": [
-      "mcode-cancer-patient",
-      "mcode-genomic-region-studied",
-      "mcode-genomic-variant",
-      "mcode-radiotherapy-dose-delivered-to-volume"
-    ]
+    "notStable": ["mcode-cancer-patient", "mcode-genomic-region-studied", "mcode-genomic-variant"]
   },
   "hl7.fhir.us.davinci-hrex@1.1.0": {
     "definitions": 14,
     "lostRows": 10,
     "extraRows": 13,
-    "fieldDistance": 123,
-    "detailDistance": 138,
+    "fieldDistance": 125,
+    "detailDistance": 140,
     "rowsDiffer": [
       "HRexWellknownDefinition",
       "hrex-organization",
@@ -280,8 +275,8 @@
     "definitions": 8,
     "lostRows": 0,
     "extraRows": 4,
-    "fieldDistance": 54,
-    "detailDistance": 50,
+    "fieldDistance": 56,
+    "detailDistance": 60,
     "rowsDiffer": [
       "cdex-sdc-questionnaireresponse",
       "cdex-task-attachment-request",

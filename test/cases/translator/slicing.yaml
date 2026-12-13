@@ -187,48 +187,28 @@ tests:
               mustSupport: true
               elements:
                 value:
-                  extensions:
-                    requiredExpression: {index: 2, max: 1, url: http://test/required-expression}
                   elements:
                     extension:
                       index: 1
-                      slicing:
-                        discriminator: [{type: value, path: url}]
-                        rules: open
-                        slices:
-                          requiredExpression:
-                            match: {}
-                            max: 1
-                            schema: {index: 2, max: 1, type: Extension, url: http://test/required-expression}
+                      rules: open
+                      slices:
+                        requiredExpression: {index: 2, max: 1, url: http://test/required-expression}
             repeats:
               elements:
                 value:
-                  extensions:
-                    repeatsExpression: {index: 4, max: 1, url: http://test/repeats-expression}
                   elements:
                     extension:
                       index: 3
-                      slicing:
-                        discriminator: [{type: value, path: url}]
-                        rules: open
-                        slices:
-                          repeatsExpression:
-                            match: {}
-                            max: 1
-                            schema: {index: 4, max: 1, type: Extension, url: http://test/repeats-expression}
-            # No `…readOnly.value.extension` row of its own: the slicing block of the
-            # sibling's extension is not handed over either.
+                      rules: open
+                      slices:
+                        repeatsExpression: {index: 4, max: 1, url: http://test/repeats-expression}
+            # No `…readOnly.value.extension` row of its own: the rules of the sibling's
+            # extension are not handed over either.
             readOnly:
               elements:
                 value:
-                  extensions:
-                    readOnlyExpression: {index: 5, max: 1, url: http://test/read-only-expression}
                   elements:
                     extension:
                       index: 5
-                      slicing:
-                        slices:
-                          readOnlyExpression:
-                            match: {}
-                            max: 1
-                            schema: {index: 5, max: 1, type: Extension, url: http://test/read-only-expression}
+                      slices:
+                        readOnlyExpression: {index: 5, max: 1, url: http://test/read-only-expression}

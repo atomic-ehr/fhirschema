@@ -1,0 +1,430 @@
+import { describe, expect, it } from 'bun:test';
+import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import { mergeFHIRSchema } from '../../src/converter/merge';
+import { toStructureDefinition, translate, validate } from '../../src/index';
+import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+
+// The slices of `extension` in the form of their own (DESIGN.md §3.8): what the validator
+// says about a slice that names no extension (fs1106, off by default) and about a nested
+// extension whose relative url the extension around it does not define (fs1107).
+
+const H = 'http://hl7.org/fhir/StructureDefinition/';
+const EXT = 'http://example.org/StructureDefinition/pair';
+
+const sd = (url: string, type: string, base: string, element: unknown[], more = {}) =>
+  translate({
+    resourceType: 'StructureDefinition',
+    url,
+    name: url.split('/').pop(),
+    status: 'active',
+    kind: type === 'Extension' ? 'complex-type' : 'resource',
+    abstract: false,
+    type,
+    baseDefinition: base,
+    derivation: 'constraint',
+    differential: { element },
+    ...more,
+  } as unknown as StructureDefinition);
+
+// A complex extension with two parts, `a` and `b`; `rules` of its slicing as given.
+const pair = (rules: 'open' | 'closed') =>
+  sd(EXT, 'Extension', `${H}Extension`, [
+    { id: 'Extension', path: 'Extension' },
+    {
+      id: 'Extension.extension',
+      path: 'Extension.extension',
+      slicing: { discriminator: [{ type: 'value', path: 'url' }], rules },
+    },
+    ...['a', 'b'].flatMap((name) => [
+      {
+        id: `Extension.extension:${name}`,
+        path: 'Extension.extension',
+        sliceName: name,
+        max: '1',
+      },
+      {
+        id: `Extension.extension:${name}.url`,
+        path: 'Extension.extension.url',
+        fixedUri: name,
+      },
+      {
+        id: `Extension.extension:${name}.value[x]`,
+        path: 'Extension.extension.value[x]',
+        type: [{ code: 'string' }],
+      },
+    ]),
+    { id: 'Extension.url', path: 'Extension.url', fixedUri: EXT },
+    { id: 'Extension.value[x]', path: 'Extension.value[x]', max: '0' },
+  ]);
+
+// A profile of Patient that restates a slice of `extension` by its name only: no profile
+// in the chain says which extension it is.
+const NAMELESS = 'http://example.org/StructureDefinition/nameless';
+const nameless = () =>
+  sd(NAMELESS, 'Patient', `${H}Patient`, [
+    { id: 'Patient', path: 'Patient' },
+    {
+      id: 'Patient.extension',
+      path: 'Patient.extension',
+      slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+    },
+    { id: 'Patient.extension:mystery', path: 'Patient.extension', sliceName: 'mystery', max: '1' },
+  ]);
+
+const R4 = 'hl7.fhir.r4.core';
+const available = packageFixturesAvailable(R4);
+const core = available ? loadPackageFixtures(R4) : [];
+
+const run = async (
+  extra: FHIRSchema[],
+  data: unknown,
+  schemas: string[] = [],
+  settings: Record<string, unknown> = {},
+) => {
+  const map = buildResolverMap([...core, ...extra]);
+  const resolve = (ref: string) => map.get(ref);
+  const result = await validate(
+    { resolve, settings },
+    schemas.map((url) => resolve(url) as FHIRSchema),
+    data,
+  );
+  // dom-6 (a resource should have a narrative) is a warning on every bare resource here.
+  result.issues = result.issues.filter((i) => i.expected !== 'dom-6');
+  return {
+    issues: result.issues.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`),
+    rules: result.issues.map((i) => i.rule),
+    raw: result.issues,
+    notChecked: result.notChecked ?? [],
+  };
+};
+
+const patient = (...extension: unknown[]) => ({ resourceType: 'Patient', extension });
+
+describe.skipIf(!available)(
+  'fs1107: a nested extension the extension around does not define',
+  () => {
+    for (const rules of ['open', 'closed'] as const) {
+      it(`a relative url no slice names is fs1107 — slicing ${rules}`, async () => {
+        const r = await run(
+          [pair(rules)],
+          patient({
+            url: EXT,
+            extension: [
+              { url: 'a', valueString: 'x' },
+              { url: 'c', valueString: 'y' },
+            ],
+          }),
+        );
+        expect(r.issues).toEqual(['fs1107/error extension.0.extension.1']);
+        expect(r.rules[0]).toEqual({ rule: 'extension', key: EXT });
+        expect(r.raw[0]?.expected).toEqual(['a', 'b']);
+        expect(r.raw[0]?.got).toBe('c');
+        expect(r.raw[0]?.message).toBe(
+          `Sub-extension url 'c' is not defined by the extension ${EXT}`,
+        );
+      });
+    }
+
+    it('the parts the extension defines pass', async () => {
+      const r = await run(
+        [pair('closed')],
+        patient({
+          url: EXT,
+          extension: [
+            { url: 'a', valueString: 'x' },
+            { url: 'b', valueString: 'y' },
+          ],
+        }),
+      );
+      expect(r.issues).toEqual([]);
+    });
+
+    it('a nested extension with an absolute url is judged by its own definition, not fs1107', async () => {
+      const r = await run(
+        [pair('open')],
+        patient({
+          url: EXT,
+          extension: [
+            { url: 'a', valueString: 'x' },
+            { url: `${H}data-absent-reason`, valueCode: 'unknown' },
+          ],
+        }),
+      );
+      expect(r.issues.filter((i) => i.startsWith('fs1107'))).toEqual([]);
+    });
+
+    it('the rule is the extension rule: skipping it by key keeps fs1107 out', async () => {
+      const r = await run(
+        [pair('open')],
+        patient({ url: EXT, extension: [{ url: 'c', valueString: 'y' }] }),
+        [],
+        { skip: [{ rule: 'extension', key: EXT }] },
+      );
+      expect(r.issues.filter((i) => i.startsWith('fs1107'))).toEqual([]);
+    });
+
+    it('the item is still walked against the base element', async () => {
+      const r = await run(
+        [pair('open')],
+        patient({ url: EXT, extension: [{ url: 'c', valueString: 1 }] }),
+      );
+      expect(r.issues).toContain('fs1107/error extension.0.extension.0');
+      expect(r.issues.some((i) => i.includes('extension.0.extension.0.valueString'))).toBe(true);
+    });
+  },
+);
+
+describe.skipIf(!available)('fs1106: a slice of extension that names no extension', () => {
+  const data = patient({ url: 'http://example.org/other', valueString: 'x' });
+
+  it('is off by default: nothing is reported, the result lists the rule as not checked', async () => {
+    const r = await run([nameless()], data, [NAMELESS]);
+    expect(r.issues.filter((i) => i.startsWith('fs1106'))).toEqual([]);
+    expect(r.notChecked).toContainEqual(
+      expect.objectContaining({ rule: 'extension-slice', schema: NAMELESS, key: 'mystery' }),
+    );
+  });
+
+  it('turned on, it is an error at the array, addressed by the slice', async () => {
+    const r = await run([nameless()], data, [NAMELESS], { skip: [] });
+    expect(r.issues).toContain('fs1106/error extension');
+    const at = r.issues.indexOf('fs1106/error extension');
+    expect(r.rules[at]).toEqual({
+      rule: 'extension-slice',
+      schema: NAMELESS,
+      path: 'extension',
+      key: 'mystery',
+    });
+    expect(r.raw[at]?.got).toBe('mystery');
+  });
+
+  it('reported once however many items the array has', async () => {
+    const r = await run(
+      [nameless()],
+      patient(
+        { url: 'http://example.org/one', valueString: 'x' },
+        { url: 'http://example.org/two', valueString: 'y' },
+      ),
+      [NAMELESS],
+      { skip: [] },
+    );
+    expect(r.issues.filter((i) => i.startsWith('fs1106'))).toEqual(['fs1106/error extension']);
+  });
+
+  it('its level is set like any rule', async () => {
+    const r = await run([nameless()], data, [NAMELESS], {
+      skip: [],
+      severity: [{ rule: 'extension-slice', level: 'warning' }],
+    });
+    expect(r.issues).toContain('fs1106/warning extension');
+  });
+
+  it('a slice whose url a profile below names is not fs1106', async () => {
+    const BASE = 'http://example.org/StructureDefinition/named';
+    const named = sd(BASE, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension',
+        path: 'Patient.extension',
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+      },
+      {
+        id: 'Patient.extension:mystery',
+        path: 'Patient.extension',
+        sliceName: 'mystery',
+        max: '1',
+        type: [{ code: 'Extension', profile: [`${H}patient-birthPlace`] }],
+      },
+    ]);
+    const over = sd(NAMELESS, 'Patient', BASE, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension:mystery',
+        path: 'Patient.extension',
+        sliceName: 'mystery',
+        mustSupport: true,
+      },
+    ]);
+    const r = await run([named, over], data, [NAMELESS], { skip: [] });
+    expect(r.issues.filter((i) => i.startsWith('fs1106'))).toEqual([]);
+  });
+});
+
+// What the form keeps of a slice and what the reverse writes from it.
+describe('extension slices: the form and the reverse', () => {
+  const PROFILE = 'http://example.org/StructureDefinition/many';
+  const profile = (rows: unknown[]) =>
+    sd(PROFILE, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.extension',
+        path: 'Patient.extension',
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+      },
+      ...rows,
+    ]);
+  const slice = (name: string, more: Record<string, unknown>) => ({
+    id: `Patient.extension:${name}`,
+    path: 'Patient.extension',
+    sliceName: name,
+    type: [{ code: 'Extension', profile: [`http://example.org/ext/${name}`] }],
+    ...more,
+  });
+  const slices = (s: FHIRSchema) =>
+    (s.elements?.extension as { slices?: Record<string, Record<string, unknown>> }).slices ?? {};
+
+  it('min 2 or more is written on the slice; min 1 is `required`', () => {
+    const s = profile([slice('two', { min: 2, max: '*' }), slice('one', { min: 1, max: '1' })]);
+    expect(slices(s).two?.min).toBe(2);
+    expect(slices(s).one?.min).toBeUndefined();
+    expect([...((s.elements?.extension as { required?: string[] }).required ?? [])].sort()).toEqual(
+      ['one', 'two'],
+    );
+  });
+
+  it('max 1 is a single value: no `array`', () => {
+    const s = profile([slice('single', { min: 0, max: '1' })]);
+    expect(slices(s).single?.array).toBeUndefined();
+    expect(slices(s).single?.max).toBe(1);
+  });
+
+  it('an excluded slice comes back as a row with max 0', () => {
+    const s = profile([slice('gone', { max: '0' })]);
+    expect((s.elements?.extension as { excluded?: string[] }).excluded).toEqual(['gone']);
+    const rows = toStructureDefinition(s).differential?.element ?? [];
+    expect(rows.find((e) => e.sliceName === 'gone')?.max).toBe('0');
+  });
+});
+
+describe('extension slices: layers', () => {
+  it('a layer cannot open what its base closed', () => {
+    const base = {
+      elements: { extension: { rules: 'closed', slices: {} } },
+    } as unknown as FHIRSchema;
+    const overlay = {
+      elements: { extension: { rules: 'open', slices: {} } },
+    } as unknown as FHIRSchema;
+    const merged = mergeFHIRSchema(base, overlay) as FHIRSchema;
+    expect((merged.elements?.extension as { rules?: string }).rules).toBe('closed');
+  });
+});
+
+describe.skipIf(!available)('extension slices: matching', () => {
+  // A part whose slice name is not its url: `first` is the part with url `a`.
+  const RENAMED = 'http://example.org/StructureDefinition/renamed';
+  const renamed = () =>
+    sd(RENAMED, 'Extension', `${H}Extension`, [
+      { id: 'Extension', path: 'Extension' },
+      {
+        id: 'Extension.extension',
+        path: 'Extension.extension',
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'closed' },
+      },
+      {
+        id: 'Extension.extension:first',
+        path: 'Extension.extension',
+        sliceName: 'first',
+        max: '1',
+      },
+      { id: 'Extension.extension:first.url', path: 'Extension.extension.url', fixedUri: 'a' },
+      {
+        id: 'Extension.extension:first.value[x]',
+        path: 'Extension.extension.value[x]',
+        type: [{ code: 'string' }],
+      },
+      { id: 'Extension.url', path: 'Extension.url', fixedUri: RENAMED },
+      { id: 'Extension.value[x]', path: 'Extension.value[x]', max: '0' },
+    ]);
+
+  it('a nested part is found by its url, not by the slice name', async () => {
+    const r = await run(
+      [renamed()],
+      patient({ url: RENAMED, extension: [{ url: 'a', valueString: 'x' }] }),
+    );
+    expect(r.issues).toEqual([]);
+  });
+
+  it('inside a part of a complex extension a relative url is not judged: fs1107 is only under a definition', async () => {
+    const DEEP = 'http://example.org/StructureDefinition/deep';
+    const deep = sd(DEEP, 'Extension', `${H}Extension`, [
+      { id: 'Extension', path: 'Extension' },
+      {
+        id: 'Extension.extension',
+        path: 'Extension.extension',
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'closed' },
+      },
+      { id: 'Extension.extension:a', path: 'Extension.extension', sliceName: 'a', max: '1' },
+      {
+        id: 'Extension.extension:a.extension',
+        path: 'Extension.extension.extension',
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+      },
+      {
+        id: 'Extension.extension:a.extension:x',
+        path: 'Extension.extension.extension',
+        sliceName: 'x',
+        max: '1',
+      },
+      {
+        id: 'Extension.extension:a.extension:x.url',
+        path: 'Extension.extension.extension.url',
+        fixedUri: 'x',
+      },
+      { id: 'Extension.extension:a.url', path: 'Extension.extension.url', fixedUri: 'a' },
+      { id: 'Extension.extension:a.value[x]', path: 'Extension.extension.value[x]', max: '0' },
+      { id: 'Extension.url', path: 'Extension.url', fixedUri: DEEP },
+      { id: 'Extension.value[x]', path: 'Extension.value[x]', max: '0' },
+    ]);
+    const r = await run(
+      [deep],
+      patient({
+        url: DEEP,
+        extension: [{ url: 'a', extension: [{ url: 'z', valueString: '1' }] }],
+      }),
+    );
+    expect(r.issues.filter((i) => i.startsWith('fs1107'))).toEqual([]);
+  });
+
+  it('a relative url outside any complex extension is not fs1107', async () => {
+    const r = await run([], patient({ url: 'c', valueString: 'x' }));
+    expect(r.issues.filter((i) => i.startsWith('fs1107'))).toEqual([]);
+  });
+});
+
+describe.skipIf(!available)('fs1106 is reported once per slice in a validation', () => {
+  const NAMES = 'http://example.org/StructureDefinition/names';
+  const names = () =>
+    sd(NAMES, 'Patient', `${H}Patient`, [
+      { id: 'Patient', path: 'Patient' },
+      {
+        id: 'Patient.name.extension',
+        path: 'Patient.name.extension',
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+      },
+      {
+        id: 'Patient.name.extension:mystery',
+        path: 'Patient.name.extension',
+        sliceName: 'mystery',
+        max: '1',
+      },
+    ]);
+
+  it('two names, each with an extension: one fs1106', async () => {
+    const ext = { url: 'http://example.org/x', valueString: 'v' };
+    const r = await run(
+      [names()],
+      {
+        resourceType: 'Patient',
+        name: [
+          { family: 'A', extension: [ext] },
+          { family: 'B', extension: [ext] },
+        ],
+      },
+      [NAMES],
+      { skip: [] },
+    );
+    expect(r.issues.filter((i) => i.startsWith('fs1106'))).toEqual([
+      'fs1106/error name.0.extension',
+    ]);
+  });
+});

@@ -279,10 +279,175 @@ Two pieces are written in separate rows and may be in separate definitions: the
 
 ### 3.8 Extensions
 
-A slice on the `extension` element is *additionally* materialised as a
-convenience map `extensions: { [sliceName]: FHIRSchemaElement }` on the parent
-of the `extension` element; each entry carries the extension's `url`. The full
-slicing block is preserved, and it is what the validator reads. See §10.2.
+`extension` and `modifierExtension` are sliced by `url` and by nothing else — FHIR says so
+("extensions are always sliced by the url element", profiling). So a schema writes the
+slices of these two elements in a form of their own: a map `slices` under the element,
+keyed by the slice name, where each entry is an ordinary element and `url` is one of its
+fields.
+
+```yaml
+# us-core-patient (US Core 6.1.0), as translate() writes it
+elements:
+  extension:
+    slices:
+      race:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race
+        max: 1                 # stated by the profile: one at most
+      ethnicity:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-ethnicity
+        max: 1
+      tribalAffiliation:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-tribal-affiliation
+        array: true            # max *
+      birthsex:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-birthsex
+        max: 1
+      sex:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-sex
+        max: 1
+      genderIdentity:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-genderIdentity
+        array: true
+```
+
+The other fields, when a profile states them:
+
+```yaml
+elements:
+  extension:
+    min: 1                     # the element itself: at least one extension
+    rules: closed              # open when absent; a layer may only close
+    required: [race]           # slices with min ≥ 1
+    excluded: [legacy]         # slices with max 0
+    slices:
+      race:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race
+        min: 2                 # only 2 or more: min 1 is `required`
+        array: true
+        max: 3                 # max 2..n is `array` + `max`
+        mustSupport: true      # true only: false is the default
+  modifierExtension:
+    slices: {}                 # the same form, a map of its own
+```
+
+`min` and `max` of the element itself (`Patient.extension 1..*`) say how many extensions
+there are at all, as on any element. A slice states `min` only when it is 2 or more —
+`min 1` is `required`. `max` of a slice is written as the profile states it: `max 1` stays
+`max: 1` (a slice of an array is open-ended unless it says so), `max *` is `array: true`,
+`max 2..n` is both.
+
+In the definition of a complex extension the nested extensions are written the same way;
+their `url` is the short name:
+
+```yaml
+# us-core-race (US Core 6.1.0), as translate() writes it — `short` left out
+url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race
+required: [extension, url]
+elements:
+  extension:
+    min: 1
+    rules: open                # stated in the source, kept
+    required: [text]
+    slices:
+      ombCategory:
+        url: ombCategory
+        array: true
+        max: 5
+        mustSupport: true
+        required: [value]
+        elements:
+          value: { choices: [valueCoding], max: 1 }
+          valueCoding:
+            type: Coding
+            choiceOf: value
+            max: 1
+            binding:
+              strength: required
+              valueSet: http://hl7.org/fhir/us/core/ValueSet/omb-race-category
+      detailed:
+        url: detailed
+        array: true
+        required: [value]
+        elements:
+          value: { choices: [valueCoding], max: 1 }
+          valueCoding:
+            type: Coding
+            choiceOf: value
+            max: 1
+            binding:
+              strength: required
+              valueSet: http://hl7.org/fhir/us/core/ValueSet/detailed-race
+      text:
+        url: text
+        max: 1
+        mustSupport: true
+        required: [value]
+        elements:
+          value: { choices: [valueString], max: 1 }
+          valueString: { type: string, choiceOf: value, max: 1 }
+```
+
+Not written any more: `slicing.discriminator` (it is always `value` on `url`), `match`,
+the `schema` wrapper of a slice, `type: Extension` of a slice, the `url` row with
+`fixedUri` inside a nested extension. There is no `extensions` map next to `elements`.
+
+**Layers** merge by the slice name (§3.11): a profile that restates a slice by name only
+gets `url` from its base; `required` and `excluded` are unions; `rules` can only close.
+A slice whose `url` is not found anywhere in the chain is an error of the profile, not of
+the data: `fs1106`, rule `extension-slice` (address — the schema, the path of the element,
+the slice name as key), skipped by default (it is then in `notChecked`); `settings` can
+turn it on and set its level.
+
+**Matching.** An extension in the data belongs to the slice whose `url` equals its `url`,
+the version of a canonical (`…|1.2`) left out on both sides. One url under two names
+(`publishablevalueset` R5: `composeCreatedBy` and `composeCreationDate` → the same url)
+puts the extension in both. A nested extension with a relative `url` that no slice of
+the definition around it names is `fs1107` whatever `rules` say — as Java ("Sub-extension
+url 'c' is not defined by the Extension …"); one with an absolute `url` is checked by its
+own definition (§5.18).
+
+**The reverse** writes the element row with `slicing: { discriminator: [{ type: value,
+path: url }], rules }`, then one row per slice, in the order of `index`:
+
+- `X.extension:<name>` — `min` only when `required` or `min` says so, `max` only when
+  `excluded`, `max` or `array` says so;
+- an absolute `url` → `type: [{ code: Extension, profile: [<url>] }]`;
+- a relative `url` (a nested extension) → `type: [{ code: Extension }]` and the row
+  `X.extension:<name>.url` with `type: uri` and `fixedUri: <url>`;
+- no `url` (a slice restated by name) → a row without `type`.
+
+```yaml
+# us-core-race back to rows (differential, abridged; what toStructureDefinition() writes)
+- id: Extension.extension
+  slicing: { discriminator: [{ type: value, path: url }], rules: open }
+  min: 0                       # the source says 1 — lost on the way back, as before
+  max: "*"
+  type: [{ code: Extension }]
+- id: Extension.extension:ombCategory
+  min: 0
+  max: "5"
+  mustSupport: true
+  type: [{ code: Extension }]
+- id: Extension.extension:ombCategory.url
+  type: [{ code: uri }]
+  fixedUri: ombCategory
+```
+
+**What does not come back** — values the form does not keep because they are the
+defaults: an explicit `min: 0` of a slice, `mustSupport: false`, `ordered: false` of the
+slicing, and `type` on the rows of a nested slice where the source left it out. No row is
+lost and none is added. The roundtrip of the six measured packages, the field distance
+before → after: R4 core 703 → 716, US Core 8.0.0-ballot 183 → 213, US Core 6.1.0
+118 → 137, mCODE 4.0.0 249 → 284, HRex 123 → 125, CDex 54 → 56 (test/integration/baselines).
+
+**Compared with the Java validator** (7.0.10): a nested extension with a relative `url`
+that its definition does not name — the same finding ("Sub-extension url 'c' is not
+defined by the Extension …") with `rules: open` and `rules: closed`, on own resources and
+on `patient-extension-complex-bad2` of the official suite. The 583 published examples
+give the same findings as with the old form.
+
+The validator turns `slices` into ordinary slicing by `url` (§10) and walks as for any
+other slicing.
 
 The definition of an extension keeps where it may be used — `context`,
 `contextInvariant`, the FHIR versions it is for — in the header (§3.2); the validator
@@ -403,7 +568,6 @@ interface FHIRSchema {
   elements?: Record<string, FHIRSchemaElement>
   required?: string[]
   excluded?: string[]
-  extensions?: Record<string, FHIRSchemaElement>  // url-keyed sugar
   constraint?: Record<string, Constraint>
 
   // what the root row (`Patient`, `Extension`) says about the type itself — the top of
@@ -452,7 +616,9 @@ interface FHIRSchemaElement {
   elements?: Record<string, FHIRSchemaElement>
   required?: string[]
   excluded?: string[]
-  extensions?: Record<string, FHIRSchemaElement>
+  // on `extension` / `modifierExtension` only (§3.8)
+  slices?: Record<string, FHIRSchemaElement>   // by slice name; each entry has `url`
+  rules?: 'closed' | 'openAtEnd'
 
   // references
   refers?: { profile: string; mustSupport?: boolean }[]  // Reference targets, in the order of the source
@@ -2461,25 +2627,13 @@ target of another type that holds the value is in the slice for both — and the
 reference itself is then the wrong target (`fs1001`; Java: "Invalid Resource
 target type"). Tests: `test/unit/slices-by-reference-target.test.ts`.
 
-### 10.2 Extension slicing sugar
+### 10.2 Extension slices
 
-The translator also writes a flat `extensions` map for the `extension` element,
-next to `elements` on its parent, keyed by slice name:
-
-```jsonc
-{
-  "elements": {
-    "extension": { "slicing": { /* full slicing block */ } }
-  },
-  "extensions": {                              // sugar derived from slicing
-    "race": { "url": "http://.../us-core-race", "max": 1 },
-    "ethnicity": { "url": "http://.../us-core-ethnicity", "max": 1 }
-  }
-}
-```
-
-The validator routes extensions by the `slicing` block and does not read this
-map (§15).
+`extension` and `modifierExtension` carry their slices as `slices` keyed by name (§3.8),
+not as a slicing block. Before the walk the validator reads them as slicing by `url`:
+each entry becomes a slice whose `match` is `{ url }` (without the version), `required`
+gives `min 1`, `excluded` gives `max 0`, `array` / `min` / `max` of the entry are the
+slice's bounds, and the entry itself is the slice's schema. From there it is §10.1.
 
 ### 10.3 `@default` slice (fallback overlay)
 
@@ -2961,6 +3115,8 @@ Notes:
 | fs1103 | extension-not-allowed-here        | error    | No `context` of the definition allows the element the extension stands on (§5.18). `expected` — the contexts in force, `got` — what the element is. A warning for a cross-version extension, like the two below |
 | fs1104 | extension-context-invariant       | error    | A `contextInvariant` of the definition is not true where the extension stands. `expected` — the expression |
 | fs1105 | extension-fhir-version            | error    | The definition is for other versions of FHIR than the one of the resource. `expected` — the range, `got` — the version |
+| fs1106 | extension-slice-without-url       | error    | A slice of `extension` / `modifierExtension` has no `url` anywhere in the chain of the profile (§3.8). A fault of the profile; skipped by default (`notChecked`), `settings` turn it on. Rule `extension-slice` (schema, path, key — the slice name) |
+| fs1107 | sub-extension-not-defined         | error    | A nested extension has a relative `url` that no slice of the definition around it names (§3.8), whatever `rules` say — as Java. Key — the url of the definition around |
 
 ### 13.1 Stability rules
 
@@ -3043,12 +3199,6 @@ implementation.
 Not yet implemented in [src/validator/index.ts](src/validator/index.ts), in
 priority order:
 
-- **Slicing — extensions sugar.** Core slicing flavors all work
-  (open/closed/openAtEnd, ordered, @default, reslicing, deep-partial
-  match, per-slice cardinality, slice schema overlays). The
-  `extensions: { [url]: ... }` convenience map (sibling to `slicing`) is
-  still TODO — validator currently uses the full `slicing` block for
-  extension URL routing.
 - **A result that checked nothing.** With `strict: false` an unknown
   `resourceType` and no schemas gives `{ valid: true, issues: [] }`. With
   `{ fhirpath: false }`, or without a terminology hook, invariants and bindings

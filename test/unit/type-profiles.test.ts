@@ -84,7 +84,10 @@ describe('translate: a profile of the type', () => {
         },
       ]),
     );
-    expect(schema.extensions?.race?.url).toBe('http://test/race');
+    const extension = schema.elements?.extension as unknown as {
+      slices: Record<string, { url?: string }>;
+    };
+    expect(extension.slices.race?.url).toBe('http://test/race');
     expect(JSON.stringify(schema)).not.toContain('"profiles"');
   });
 });

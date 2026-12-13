@@ -138,6 +138,11 @@ export const FS = {
   EXTENSION_CONTEXT_INVARIANT: 'fs1104',
   // … is for other versions of FHIR than the one of the resource.
   EXTENSION_FHIR_VERSION: 'fs1105',
+  // A slice of extension / modifierExtension with no url anywhere in the chain: a fault of
+  // the profile. Skipped by default (DEFAULT_CONFIG.skip).
+  EXTENSION_SLICE_WITHOUT_URL: 'fs1106',
+  // A nested extension with a relative url that no slice of its definition names.
+  SUB_EXTENSION_NOT_DEFINED: 'fs1107',
 } as const;
 
 export type FSCode = (typeof FS)[keyof typeof FS];

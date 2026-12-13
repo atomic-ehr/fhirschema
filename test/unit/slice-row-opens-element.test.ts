@@ -50,12 +50,19 @@ const extension = (name: string, more: Record<string, unknown> = {}) => ({
 describe('translate: a slice row that opens its element', () => {
   it('an extension slice leaves the slot empty', () => {
     const schema = translate(profile([extension('race', { mustSupport: true })]));
-    expect(own(schema, 'extension')).toEqual({});
-    expect(slices(schema, 'extension').race).toMatchObject({
+    // The slot is `extension` itself: it states nothing besides its slices.
+    const {
+      slices: extensionSlices,
+      index: _index,
+      ...slot
+    } = (schema.elements?.extension ?? {}) as Record<string, unknown>;
+    expect(slot).toEqual({});
+    expect((extensionSlices as Record<string, unknown>).race).toEqual({
+      url: 'http://test/race',
       max: 1,
-      schema: { type: 'Extension', url: 'http://test/race', mustSupport: true },
+      mustSupport: true,
+      index: 0,
     });
-    expect(schema.extensions?.race).toMatchObject({ url: 'http://test/race', max: 1 });
   });
 
   it('a slice with a pattern leaves the pattern on the slice', () => {
@@ -172,10 +179,12 @@ describe('translate: a child row that repeats the name of its slice', () => {
         },
       ]),
     );
-    const inner = slices(schema, 'extension').x?.schema as { elements?: FHIRSchema['elements'] };
-    expect(Object.keys((inner.elements?.extension?.slicing as { slices: object }).slices)).toEqual([
-      'x',
-    ]);
+    const outer = (
+      schema.elements?.extension as unknown as {
+        slices: Record<string, { elements?: Record<string, { slices?: object }> }>;
+      }
+    ).slices;
+    expect(Object.keys(outer.x?.elements?.extension?.slices ?? {})).toEqual(['x']);
   });
 });
 
@@ -283,7 +292,8 @@ describe.skipIf(!REAL)('on real schemas (US Core 5.0.1)', () => {
 
   it('us-core-patient: the extension slot carries nothing of its first slice', () => {
     const slot = map.get(`${U}us-core-patient`)?.elements?.extension as Record<string, unknown>;
-    expect(Object.keys(slot).filter((key) => key !== 'slicing' && key !== 'index')).toEqual([]);
+    // The slot holds its slices and nothing of the first slice row (`max: 1` of race).
+    expect(Object.keys(slot).filter((key) => key !== 'slices' && key !== 'index')).toEqual([]);
   });
 
   it('us-core-patient: race and ethnicity together are valid', async () => {

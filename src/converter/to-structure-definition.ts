@@ -1,5 +1,6 @@
 import { bindingToFhir, majorVersion } from './binding.js';
 import { contextToFhir } from './extension-context.js';
+import { extensionSlicesAsSlicing } from './extension-slices.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
 import {
   CONTENT_REFERENCE_PROFILE_EXT,
@@ -707,7 +708,8 @@ function buildBaseElement(
     'mustHaveValue',
     'valueAlternatives',
     'slicing',
-    'extensions',
+    'slices',
+    'rules',
     'required',
     'excluded',
     '_required',
@@ -742,7 +744,12 @@ function addElementTree(
   const requiredSet = new Set(required || []);
   const excludedSet = new Set(excluded || []);
 
-  for (const [name, child] of Object.entries(elementMap)) {
+  for (const [name, stated] of Object.entries(elementMap)) {
+    const child =
+      (name === 'extension' || name === 'modifierExtension') &&
+      (stated as { slices?: unknown }).slices !== undefined
+        ? extensionSlicesAsSlicing(stated)
+        : stated;
     if (child.choiceOf) {
       continue;
     }

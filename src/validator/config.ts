@@ -33,6 +33,7 @@ export const RULE_TYPES = [
   'attachment',
   'narrative',
   'extension',
+  'extension-slice',
   'code',
 ] as const;
 
@@ -188,7 +189,11 @@ export const DEFAULT_CONFIG: {
   severity: SeverityOverride[];
   replace: ConstraintReplacement[];
 } = {
-  skip: [{ rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
+  skip: [
+    { rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] },
+    { rule: 'system-value' },
+    { rule: 'extension-slice' },
+  ],
   severity: [],
   replace: [
     {
@@ -412,6 +417,8 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.EXTENSION_NOT_ALLOWED_HERE]: 'extension',
   [FS.EXTENSION_CONTEXT_INVARIANT]: 'extension',
   [FS.EXTENSION_FHIR_VERSION]: 'extension',
+  [FS.EXTENSION_SLICE_WITHOUT_URL]: 'extension-slice',
+  [FS.SUB_EXTENSION_NOT_DEFINED]: 'extension',
 };
 
 /** The rule type an issue code belongs to. Every `fs…` code has exactly one. */
@@ -481,6 +488,7 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   // syntax | content | url | link | empty
   narrative: ['key'],
   extension: ['key'],
+  'extension-slice': ['schema', 'path', 'key'],
   code: [],
 };
 
@@ -828,6 +836,8 @@ type Node = {
   binding?: { valueSet?: string; strength?: string };
   constraint?: Record<string, unknown>;
   slicing?: { slices?: Record<string, { schema?: Node }> };
+  // `extension` / `modifierExtension`: the slices by name (DESIGN.md §3.8).
+  slices?: Record<string, Node>;
   [field: string]: unknown;
 };
 
@@ -854,9 +864,10 @@ function hasRule(rule: RuleType, node: Node, key: string | undefined): boolean |
     case 'cardinality':
       return node.array === true || node.min !== undefined || node.max !== undefined;
     case 'slicing':
+      // `extension` / `modifierExtension` write their slices as `slices` (DESIGN.md §3.8).
       return key === undefined
-        ? node.slicing !== undefined
-        : node.slicing?.slices?.[key] !== undefined;
+        ? node.slicing !== undefined || node.slices !== undefined
+        : node.slicing?.slices?.[key] !== undefined || node.slices?.[key] !== undefined;
     case 'reference':
     case 'reference-target':
       return Array.isArray(node.refers) && node.refers.length > 0;
@@ -865,6 +876,9 @@ function hasRule(rule: RuleType, node: Node, key: string | undefined): boolean |
     case 'profile':
       // With a schema the address is the element that allows several profiles (fs704).
       return Array.isArray(node.profiles) && node.profiles.length > 1;
+    case 'extension-slice':
+      // The address is the extension element; the key names one of its slices (fs1106).
+      return key === undefined ? node.slices !== undefined : node.slices?.[key] !== undefined;
     default:
       return undefined;
   }
@@ -942,7 +956,7 @@ function checkAddress(
     node = next;
     walked.push(segment);
     if (slice !== undefined) {
-      const sliceSchema = node.slicing?.slices?.[slice]?.schema;
+      const sliceSchema = node.slicing?.slices?.[slice]?.schema ?? node.slices?.[slice];
       if (!sliceSchema) {
         return `element "${[...walked.slice(0, -1), element].join('.')}" of schema ${name} has no slice "${slice}"`;
       }

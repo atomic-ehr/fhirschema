@@ -235,31 +235,30 @@ describe('merge: required / excluded are unioned by default', () => {
 
 // `extensions` is the by-name lookup map translate() writes next to the `extension`
 // slices. A derived layer that adds one extension must not drop the inherited entries.
-describe('merge: the extensions map is merged by name', () => {
-  it('keeps inherited entries and merges an entry both layers declare', () => {
-    const base = {
-      extensions: { race: { url: 'http://e/race', max: 1 }, sex: { url: 'http://e/sex' } },
-      // biome-ignore lint/suspicious/noExplicitAny: test fixture
-    } as any;
-    const overlay = {
-      extensions: { race: { mustSupport: true }, tribe: { url: 'http://e/tribe' } },
-      // biome-ignore lint/suspicious/noExplicitAny: test fixture
-    } as any;
+// Slices of `extension` are keyed by the slice name (DESIGN.md §3.8): layers meet by name.
+describe('merge: extension slices are merged by name', () => {
+  const ext = (slices: Record<string, unknown>) => ({ elements: { extension: { slices } } });
 
+  it('keeps inherited slices and merges a slice both layers declare', () => {
+    const base = ext({ race: { url: 'http://e/race', max: 1 }, sex: { url: 'http://e/sex' } });
+    const overlay = ext({ race: { mustSupport: true }, tribe: { url: 'http://e/tribe' } });
     // biome-ignore lint/suspicious/noExplicitAny: test fixture
-    const merged = mergeFHIRSchema(base, overlay) as any;
-    expect(Object.keys(merged.extensions)).toEqual(['race', 'sex', 'tribe']);
-    expect(merged.extensions.race).toEqual({ url: 'http://e/race', max: 1, mustSupport: true });
+    const merged = mergeFHIRSchema(base as any, overlay as any) as any;
+    expect(Object.keys(merged.elements.extension.slices)).toEqual(['race', 'sex', 'tribe']);
+    expect(merged.elements.extension.slices.race).toEqual({
+      url: 'http://e/race',
+      max: 1,
+      mustSupport: true,
+    });
   });
 
   it('on a nested element too', () => {
-    // biome-ignore lint/suspicious/noExplicitAny: test fixture
-    const base = { elements: { q: { extensions: { a: { url: 'http://e/a' } } } } } as any;
-    // biome-ignore lint/suspicious/noExplicitAny: test fixture
-    const overlay = { elements: { q: { extensions: { b: { url: 'http://e/b' } } } } } as any;
-    // biome-ignore lint/suspicious/noExplicitAny: test fixture
-    const merged = mergeFHIRSchema(base, overlay) as any;
-    expect(Object.keys(merged.elements.q.extensions)).toEqual(['a', 'b']);
+    const nested = (slices: Record<string, unknown>) => ({ elements: { q: ext(slices) } });
+    const merged = mergeFHIRSchema(
+      nested({ a: { url: 'http://e/a' } }) as unknown as FHIRSchema,
+      nested({ b: { url: 'http://e/b' } }) as unknown as FHIRSchema,
+    ) as unknown as { elements: { q: { elements: { extension: { slices: object } } } } };
+    expect(Object.keys(merged.elements.q.elements.extension.slices)).toEqual(['a', 'b']);
   });
 });
 

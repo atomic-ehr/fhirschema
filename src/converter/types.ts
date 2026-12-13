@@ -542,7 +542,10 @@ export type FHIRSchemaElement = {
   // `ElementDefinition.valueAlternatives`; before R5 the cross-version extension).
   valueAlternatives?: string[];
   slicing?: FhirSchemaSlicing;
-  extensions?: Record<string, FHIRSchemaElement>;
+  // `extension` / `modifierExtension` only: the slices by name, each an element with its
+  // `url` (DESIGN.md §3.8); `rules` as stated (`open` when absent).
+  slices?: Record<string, FHIRSchemaElement>;
+  rules?: 'open' | 'closed' | 'openAtEnd';
   required?: string[];
   excluded?: string[];
   // Mode `all`: ElementDefinition fields that have no field of their own in the schema
@@ -628,7 +631,6 @@ export interface FHIRSchema {
   elements?: { [key in string]: FHIRSchemaElement };
   required?: string[];
   excluded?: string[];
-  extensions?: Record<string, FHIRSchemaElement>;
   constraint?: Record<
     string,
     {

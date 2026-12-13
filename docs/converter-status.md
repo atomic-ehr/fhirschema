@@ -2193,3 +2193,43 @@ What the validator does is unchanged: the official suite (1548 runs), the 583 pu
 examples and the 1148 resources of the invariant measure give the same findings as with
 version 27. The key of a rule `profile` for an entry with a path is `<schema>#<path>`.
 
+
+## 32. Change: extension slices are `elements.extension.slices` (`CONVERTER_VERSION = 29`)
+
+`extension` and `modifierExtension` are always sliced by `url` (FHIR, profiling: "extensions
+are always sliced by the url element"). The schema wrote them as any other slicing — a
+discriminator, `match`, a `schema` wrapper per slice — and kept a second copy of every
+extension in a map `extensions` next to `elements`. Now one form, decided with Nikolai
+Ryzhikov on 12 December:
+
+```yaml
+# before (us-core-patient, abridged)
+elements:
+  extension:
+    slicing:
+      discriminator: [{ type: value, path: url }]
+      slices:
+        race:
+          match: {}
+          schema: { type: Extension, url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race }
+          max: 1
+extensions:
+  race: { url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race, max: 1 }
+
+# after
+elements:
+  extension:
+    slices:
+      race:
+        url: http://hl7.org/fhir/us/core/StructureDefinition/us-core-race
+        max: 1
+```
+
+Measured in the 35 fixture packages: 884 slicings of `extension` and 7 of
+`modifierExtension`, every one by `url`; 1855 slices, 347 of them restated by name only
+(their `url` comes from the base), 143 nested slicings inside a slice. The roundtrip loses
+only defaults — `min: 0`, `mustSupport: false`, `ordered: false` (field distance R4 core
+703 → 716, US Core 8.0.0-ballot 183 → 213, US Core 6.1.0 118 → 137, mCODE 249 → 284,
+HRex 123 → 125, CDex 54 → 56). The validator turns the form back into slicing by `url`;
+the 583 published examples and the official suite give the same findings, plus `fs1107`
+where Java reports an undefined sub-extension. DESIGN.md §3.8.

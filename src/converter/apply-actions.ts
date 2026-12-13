@@ -67,7 +67,7 @@ function buildSlice(
   // `_required` / `_excluded` are internal hoisting marks for addElement (element ->
   // parent.required[] / parent.excluded[]). A slice is not hoisted — its bounds are
   // `slice.min` / `slice.max` — so the marks must not stay in the slice schema (from
-  // where they were also copied into the `extensions` map).
+  // where `extension` slices are taken from: §3.8).
   const { _required: _r, _excluded: _e, ...publicSliceSchema } = sliceSchema;
   const sliceNode = buildSliceNode(publicSliceSchema, match, action.slice as SliceInfo | undefined);
 
@@ -95,48 +95,76 @@ function buildSlice(
   return updatedParent;
 }
 
-function slicingToExtensions(slicingElement: ProcessingObject): Record<string, ProcessingObject> {
-  const slicing = slicingElement.slicing as SlicingConfig | undefined;
-  if (!slicing?.slices) {
-    return {};
+// `extension` / `modifierExtension` are sliced by `url` and nothing else, so their slices
+// are written in a form of their own (DESIGN.md §3.8): `slices` keyed by the slice name,
+// each an ordinary element with `url` as a field; `required` / `excluded` name the
+// slices with min ≥ 1 / max 0; `rules` only when not open. Slicing on anything but
+// `url` (a reslice, another discriminator, ordered) stays ordinary slicing.
+function isSlicedByUrl(slicing: SlicingConfig): boolean {
+  if ((slicing as { ordered?: boolean }).ordered === true) return false;
+  const discriminator = slicing.discriminator ?? [];
+  return discriminator.every((d) => d.type === 'value' && d.path === 'url');
+}
+
+function extensionSlices(element: ProcessingObject): ProcessingObject {
+  const slicing = element.slicing as (SlicingConfig & { min?: number }) | undefined;
+  if (!slicing || !isSlicedByUrl(slicing)) return element;
+  const { slicing: _slicing, ...rest } = element;
+  const out: ProcessingObject = { ...rest };
+  if (slicing.min !== undefined && slicing.min !== 0 && out.min === undefined)
+    out.min = slicing.min;
+  // `open` is the default; a stated one is kept so that the reverse can write it back.
+  if (slicing.rules) out.rules = slicing.rules;
+  const slices: Record<string, ProcessingObject> = {};
+  const required: string[] = [...((out.required as string[] | undefined) ?? [])];
+  const excluded: string[] = [...((out.excluded as string[] | undefined) ?? [])];
+  for (const [name, slice] of Object.entries(slicing.slices ?? {})) {
+    const node = slice as SliceNode;
+    const schema = { ...(node.schema ?? {}) };
+    const min = node.min ?? (schema.min as number | undefined);
+    const max = node.max ?? (schema.max as number | undefined);
+    delete schema.min;
+    delete schema.max;
+    if (schema.type === 'Extension') delete schema.type;
+    if (schema.mustSupport === false) delete schema.mustSupport;
+    const fromMatch =
+      node.match && typeof node.match === 'object' && 'url' in node.match
+        ? String((node.match as { url: unknown }).url)
+        : undefined;
+    // A nested extension states its url as a row `url` with `fixedUri`: it is the field.
+    const elements = schema.elements as Record<string, ProcessingObject> | undefined;
+    const urlRow = elements?.url as { fixed?: { value?: unknown } } | undefined;
+    const fixedUrl = typeof urlRow?.fixed?.value === 'string' ? urlRow.fixed.value : undefined;
+    const url = (schema.url as string | undefined) ?? fromMatch ?? fixedUrl;
+    delete schema.url;
+    if (elements && urlRow && fixedUrl !== undefined && fixedUrl === url) {
+      const { url: _url, ...others } = elements;
+      if (Object.keys(others).length > 0) schema.elements = others;
+      else delete schema.elements;
+      const req = schema.required as string[] | undefined;
+      if (req) {
+        const left = req.filter((r) => r !== 'url');
+        if (left.length > 0) schema.required = left;
+        else delete schema.required;
+      }
+    }
+    const entry: ProcessingObject = {};
+    if (url !== undefined) entry.url = url;
+    if (max === 0) {
+      if (!excluded.includes(name)) excluded.push(name);
+    }
+    if (min !== undefined && min >= 1 && !required.includes(name)) required.push(name);
+    if (min !== undefined && min >= 2) entry.min = min;
+    // max 1 is stated (a slice of an array is open-ended unless it says so); max * is
+    // `array` with no max; 2..n is both.
+    if (max !== undefined && max !== 0 && max >= 1) entry.max = max;
+    Object.assign(entry, schema);
+    slices[name] = entry;
   }
-
-  const extensions: Record<string, ProcessingObject> = {};
-
-  for (const [sliceName, slice] of Object.entries(slicing.slices)) {
-    const { match, schema, min: sliceMin, max: sliceMax } = slice;
-
-    if (!schema) continue;
-
-    // Clean up schema properties
-    const { slicing: nestedSlicing, elements, type, min: schemaMin, ...cleanSchema } = schema;
-
-    const extension: ProcessingObject = {};
-
-    if (match && typeof match === 'object' && 'url' in match) {
-      extension.url = match.url;
-    }
-
-    // Add slice properties (min, max) - skip min if 0
-    if (sliceMin !== undefined && sliceMin !== 0) {
-      extension.min = sliceMin;
-    }
-    if (sliceMax !== undefined) {
-      extension.max = sliceMax;
-    }
-
-    // Add clean schema properties
-    Object.assign(extension, cleanSchema);
-
-    // Add min from schema if not 0 and not already added from sliceProps
-    if (schemaMin !== undefined && schemaMin !== 0 && extension.min === undefined) {
-      extension.min = schemaMin;
-    }
-
-    extensions[sliceName] = extension;
-  }
-
-  return extensions;
+  if (required.length > 0) out.required = required;
+  if (excluded.length > 0) out.excluded = excluded;
+  out.slices = slices;
+  return out;
 }
 
 // Two rows of a differential for one element: a choice with its types
@@ -174,13 +202,13 @@ export function mergeElementRows(
 function addElement(
   elementName: string,
   parent: ProcessingObject,
-  child: ProcessingObject,
+  sourceChild: ProcessingObject,
 ): ProcessingObject {
+  let child = sourceChild;
   const updated = { ...parent };
 
-  // Special handling for extension elements
-  if (elementName === 'extension') {
-    updated.extensions = slicingToExtensions(child);
+  if (elementName === 'extension' || elementName === 'modifierExtension') {
+    child = extensionSlices(child);
   }
 
   // Initialize elements if needed

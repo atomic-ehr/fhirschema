@@ -41,7 +41,7 @@ describe('translate: no internal marks in the output', () => {
     });
   });
 
-  it('a required extension slice leaves no _required in the extensions map', () => {
+  it('a required extension slice leaves no _required: it is named in `required`', () => {
     const schema = translate(
       profile([
         { path: 'Observation.extension', sliceName: 'a', min: 1, max: '1' },
@@ -49,7 +49,10 @@ describe('translate: no internal marks in the output', () => {
       ]),
     );
     expect(JSON.stringify(schema)).not.toContain('_required');
-    expect(schema.extensions?.a).toMatchObject({ min: 1, max: 1 });
+    expect(schema.elements?.extension).toMatchObject({
+      required: ['a'],
+      slices: { a: { url: 'a', max: 1 } },
+    });
   });
 
   it('a prohibited slice (max 0) leaves no _excluded in its schema; max 0 stays on the slice', () => {

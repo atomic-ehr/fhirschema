@@ -68,8 +68,10 @@ tests:
       - Thing.status
     absent: [Thing.extension:flag.url, 'Thing.extension:flag.value[x]']
     schema:
-      extensions:
-        flag: { url: http://test/ext/flag, max: 1 }
+      elements:
+        extension:
+          slices:
+            flag: { url: http://test/ext/flag, max: 1, mustSupport: true }
 
   - desc: two extensions, without a row for the slicing
     of: http://test/P

@@ -1,3 +1,4 @@
+import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
 import type {
@@ -1292,7 +1293,6 @@ function collectChain(
       elements: schema.elements,
       required: schema.required,
       excluded: schema.excluded,
-      extensions: schema.extensions,
       constraint: schema.constraint,
     } as FHIRSchemaElement,
     def: schema,
@@ -2436,8 +2436,8 @@ function noteRulesUnderValue(ctx: Ctx, schemaSet: SchemaNode[], pair: PrimitiveP
     const value = o.el.elements?.value;
     if (!value) continue;
     for (const name of SHADOW_CHILDREN) {
-      const slices = (value.elements?.[name] as { slicing?: Slicing } | undefined)?.slicing
-        ?.slices as Record<string, SliceDef> | undefined;
+      const slices = (asWalked(name, value.elements?.[name]) as { slicing?: Slicing } | undefined)
+        ?.slicing?.slices as Record<string, SliceDef> | undefined;
       for (const [slice, def] of Object.entries(slices ?? {})) {
         if (slice === '@default') continue;
         if (pair.hasShadow || (def.min ?? 0) > 0) {
@@ -2688,6 +2688,24 @@ function collectStrings(
   return out;
 }
 
+// `extension` / `modifierExtension` write their slices by name with `url` as a field
+// (DESIGN.md §3.8); the walk sees them as ordinary slicing by `url`. Converted once per
+// element, so the node keeps one identity however often it is reached.
+const walkedExtensionSlots = new WeakMap<object, FHIRSchemaElement>();
+function asWalked(
+  key: string,
+  child: FHIRSchemaElement | undefined,
+): FHIRSchemaElement | undefined {
+  if (!child || (key !== 'extension' && key !== 'modifierExtension')) return child;
+  if ((child as { slices?: unknown }).slices === undefined) return child;
+  let walked = walkedExtensionSlots.get(child);
+  if (!walked) {
+    walked = extensionSlicesAsSlicing(child);
+    walkedExtensionSlots.set(child, walked);
+  }
+  return walked;
+}
+
 function findChildSchemas(ctx: Ctx, schemaSet: SchemaNode[], key: string): SchemaNode[] {
   const out: SchemaNode[] = [];
   // `value[x]` is how a schema keys the rules shared by the variants of a choice (below).
@@ -2705,7 +2723,7 @@ function findChildSchemas(ctx: Ctx, schemaSet: SchemaNode[], key: string): Schem
       owner: o.owner,
     });
   for (const o of schemaSet) {
-    const child = o.el.elements?.[key];
+    const child = asWalked(key, o.el.elements?.[key]);
     if (!child) continue;
     // Skip virtual choice parents (e.g. `deceased`, `value`): they exist in
     // the IR only to organize `value[x]` variants, but the literal key is
@@ -2895,7 +2913,7 @@ function elementById(schema: FHIRSchema, segments: string[]): object | undefined
   for (const segment of segments) {
     const colon = segment.indexOf(':');
     const name = colon < 0 ? segment : segment.slice(0, colon);
-    const child: FHIRSchemaElement | undefined = cursor.elements?.[name];
+    const child: FHIRSchemaElement | undefined = asWalked(name, cursor.elements?.[name]);
     if (!child || typeof child !== 'object') return undefined;
     cursor = child;
     if (colon >= 0) {
@@ -4212,6 +4230,39 @@ function effectiveMatch(
   return undefined;
 }
 
+// A slice of `extension` that has no `url` in any layer of the chain: the profile does not
+// say which extension it is. The slice is still matched by its name (the old convention),
+// and the fault of the profile is reported once per slice and validation: fs1106, rule
+// `extension-slice`, skipped by default. DESIGN.md §3.8.
+const slicesWithoutUrlReported = new WeakMap<object, Set<string>>();
+function reportSliceWithoutUrl(
+  ctx: Ctx,
+  def: SliceDef,
+  name: string,
+  slicing: Slicing,
+  path: (string | number)[],
+): void {
+  if (!isEmptyMatch(def.match)) return;
+  for (const layer of sliceLayers(def, undefined)) {
+    if (typeof (layer.schema as { url?: unknown } | undefined)?.url === 'string') return;
+  }
+  const origin = slicing.origins?.get(name);
+  const seen = slicesWithoutUrlReported.get(ctx.issues) ?? new Set<string>();
+  slicesWithoutUrlReported.set(ctx.issues, seen);
+  const rule = addressOf('extension-slice', origin, undefined, name);
+  const id = `${rule.schema ?? ''}\u0000${rule.path ?? ''}\u0000${name}`;
+  if (seen.has(id)) return;
+  seen.add(id);
+  addIssue(ctx, {
+    code: FS.EXTENSION_SLICE_WITHOUT_URL,
+    path,
+    rule,
+    expected: 'a url for the slice',
+    got: name,
+    message: `The slice ${name} of ${rule.path ?? 'extension'} names no extension (no url in the profile or its base)`,
+  });
+}
+
 async function walkArrayItems(
   ctx: Ctx,
   schemaSet: SchemaNode[],
@@ -4259,7 +4310,15 @@ async function walkArrayItems(
       unrecognisable.add(name);
       noteNotChecked(ctx, addressOf('slicing', slicing.origins?.get(name), undefined, name));
     }
+    if (ofExtensions && name !== '@default') reportSliceWithoutUrl(ctx, def, name, slicing, path);
   }
+  // The url of the extension this array is in, when it has a definition: a nested
+  // extension with a relative url must be one of its slices (fs1107).
+  const around = ofExtensions ? valueAt(ctx.resource, path.slice(0, -1)) : undefined;
+  const aroundUrl =
+    around && typeof around === 'object' && typeof (around as { url?: unknown }).url === 'string'
+      ? ((around as { url: string }).url as string)
+      : undefined;
 
   // Slices some item may belong to without the validator being able to tell: the item
   // refers to a resource that is not at hand (`isResourceOf`).
@@ -4302,6 +4361,28 @@ async function walkArrayItems(
           item,
           [...path, i],
         );
+        continue;
+      }
+      // A nested extension with a relative url no slice names: not defined by the extension
+      // around it, whatever the rules say — as Java. Reported instead of fs901.
+      const itemUrl = (valueOfItem(item) as { url?: unknown } | null)?.url;
+      if (
+        aroundUrl?.includes('://') &&
+        typeof itemUrl === 'string' &&
+        !itemUrl.includes(':') &&
+        unrecognisable.size === 0 &&
+        maybe.size === 0
+      ) {
+        addIssue(ctx, {
+          code: FS.SUB_EXTENSION_NOT_DEFINED,
+          path: [...path, i],
+          rule: { rule: 'extension', key: aroundUrl },
+          expected: Object.keys(slicing.slices ?? {}).filter((n) => n !== '@default'),
+          got: itemUrl,
+          message: `Sub-extension url '${itemUrl}' is not defined by the extension ${aroundUrl}`,
+        });
+        sawUnmatched = true;
+        await walk(ctx, itemSchemas, item, [...path, i]);
         continue;
       }
       if (slicing.rules === 'closed' && unrecognisable.size === 0 && maybe.size === 0) {
@@ -4401,7 +4482,8 @@ function checkAbsentSlices(
   for (const o of schemaSet) {
     for (const [key, child] of Object.entries(o.el.elements ?? {})) {
       if (done.has(key) || key in obj || `_${key}` in obj) continue;
-      if (!(child as { slicing?: unknown }).slicing) continue;
+      // `extension` / `modifierExtension` write their slices as `slices` (DESIGN.md §3.8).
+      if (!(asWalked(key, child) as { slicing?: unknown } | undefined)?.slicing) continue;
       // A variant of a choice is absent whenever another variant is chosen.
       if (typeof child.choiceOf === 'string') continue;
       done.add(key);

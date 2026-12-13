@@ -50,10 +50,12 @@ tests:
     issues:
       - { code: fs203, path: [name, 0, given] }
 
-  - desc: 'patient-animal: sub-extension without species → fs902 (species min=1)'
+  - desc: 'patient-animal: sub-extension without species → fs902 (species min=1) and fs1107 (url test)'
     # patient-animal slices its extension into species/breed/genderStatus
     # with species min=1. A sub-ext that doesn't match any slice (here
-    # {url: "test"}) leaves species count = 0 → slice cardinality violation.
+    # {url: "test"}) leaves species count = 0 → slice cardinality violation,
+    # and a relative url the definition does not name is fs1107, as Java
+    # ("Sub-extension url 'test' is not defined by the Extension …").
     schemas: []
     data:
       resourceType: Patient
@@ -63,6 +65,7 @@ tests:
             - { url: test, valueString: qwerty }
     issues:
       - { code: fs902, path: [extension, 0, extension] }
+      - { code: fs1107, path: [extension, 0, extension, 0] }
 
   # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
   - desc: >-

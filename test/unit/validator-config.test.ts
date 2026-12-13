@@ -335,7 +335,7 @@ describe('issue.rule — the address of the broken rule', () => {
       expect(RULE_TYPES).toContain(type);
       perType.set(type, (perType.get(type) ?? 0) + 1);
     }
-    expect(RULE_TYPES).toHaveLength(24);
+    expect(RULE_TYPES).toHaveLength(25);
     expect([...perType.keys()].sort()).toEqual([...RULE_TYPES].sort());
     expect(perType.get('type')).toBe(6);
     expect(perType.get('format')).toBe(19);
@@ -356,7 +356,11 @@ describe('default configuration', () => {
   it('is exported, so a caller can see it and build on it', () => {
     // `replace` has tests of its own: constraint-replace.test.ts.
     expect({ skip: DEFAULT_CONFIG.skip, severity: DEFAULT_CONFIG.severity }).toEqual({
-      skip: [{ rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] }, { rule: 'system-value' }],
+      skip: [
+        { rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] },
+        { rule: 'system-value' },
+        { rule: 'extension-slice' },
+      ],
       severity: [],
     });
     expect(Object.keys(DEFAULT_CONFIG)).toEqual(['skip', 'severity', 'replace']);

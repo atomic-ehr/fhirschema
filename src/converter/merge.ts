@@ -147,11 +147,22 @@ const mergeNode = (
   };
 
   const elements = deepMerge(base.elements, overlay.elements);
-  // `extensions` (by-name lookup next to the `extension` slices) merges like `elements`.
-  const extensions = deepMerge(
-    (base as { extensions?: unknown }).extensions,
-    (overlay as { extensions?: unknown }).extensions,
+  // `extension` / `modifierExtension` slices (DESIGN.md §3.8) merge by the slice name, like
+  // `elements`: a profile that restates a slice by name gets its url from the base.
+  const extensionSlices = deepMerge(
+    (base as { slices?: unknown }).slices,
+    (overlay as { slices?: unknown }).slices,
   );
+  // `rules` can only close: closed wins over openAtEnd, openAtEnd over open.
+  const RULES_ORDER = ['open', 'openAtEnd', 'closed'];
+  const baseRules = (base as { rules?: string }).rules;
+  const overlayRules = (overlay as { rules?: string }).rules;
+  const rules =
+    baseRules && overlayRules
+      ? RULES_ORDER.indexOf(overlayRules) >= RULES_ORDER.indexOf(baseRules)
+        ? overlayRules
+        : baseRules
+      : undefined;
   const slices = mergeSlices(
     base.slicing?.slices,
     overlay.slicing?.slices,
@@ -187,11 +198,12 @@ const mergeNode = (
   };
   const result = Object.assign(
     // Only the schema header is the overlay's own. Below the root, `url` is the
-    // extension url of an element / `extensions` entry and is inherited like any field.
+    // extension url of an element / an `extension` slice and is inherited like any field.
     nested ? { ...base } : cleanFields(base),
     overlay,
     elements && { elements: elements },
-    extensions && { extensions: extensions },
+    extensionSlices && { slices: extensionSlices },
+    rules && { rules },
     constraint && { constraint: constraint },
     // A re-declared slicing block restates only what changes (often just new slices):
     // the inherited discriminator / rules / ordered stay unless the overlay sets them.
