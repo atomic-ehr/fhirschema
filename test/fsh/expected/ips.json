@@ -1,0 +1,181 @@
+{
+  "sushiErrors": ["Element Observation.performer has minimum cardinality 1 but occurs 0 time(s)."],
+  "schemas": [
+    {
+      "name": "LabObs",
+      "type": "Observation",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/lab-obs",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
+      "elements": {
+        "code": {
+          "pattern": {
+            "type": "CodeableConcept",
+            "value": {
+              "coding": [
+                {
+                  "code": "718-7",
+                  "system": "http://loinc.org"
+                }
+              ]
+            }
+          },
+          "type": "CodeableConcept",
+          "index": 0
+        },
+        "performer": {
+          "index": 1
+        },
+        "note": {
+          "max": 1,
+          "index": 2
+        }
+      },
+      "required": ["performer"]
+    },
+    {
+      "name": "DocBundle",
+      "type": "Bundle",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/doc-bundle",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Bundle",
+      "elements": {
+        "entry": {
+          "index": 0,
+          "slicing": {
+            "discriminator": [
+              {
+                "type": "type",
+                "path": "resource"
+              },
+              {
+                "type": "profile",
+                "path": "resource"
+              }
+            ],
+            "rules": "open",
+            "slices": {
+              "lab": {
+                "match": {},
+                "schema": {
+                  "array": true,
+                  "index": 1,
+                  "elements": {
+                    "resource": {
+                      "type": "Observation",
+                      "profiles": [
+                        {
+                          "schema": "http://example.org/StructureDefinition/lab-obs"
+                        }
+                      ],
+                      "index": 2
+                    }
+                  }
+                }
+              },
+              "patient": {
+                "match": {},
+                "schema": {
+                  "index": 3,
+                  "elements": {
+                    "resource": {
+                      "type": "Patient",
+                      "index": 4
+                    }
+                  }
+                },
+                "max": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "terminology": [],
+  "instances": [
+    {
+      "name": "GoodBundle",
+      "resource": {
+        "resourceType": "Bundle",
+        "id": "GoodBundle",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/doc-bundle"]
+        },
+        "type": "collection",
+        "entry": [
+          {
+            "fullUrl": "urn:uuid:5a4b1c2d-0000-4000-8000-000000000001",
+            "resource": {
+              "resourceType": "Observation",
+              "id": "39252",
+              "meta": {
+                "profile": ["http://example.org/StructureDefinition/lab-obs"]
+              },
+              "code": {
+                "coding": [
+                  {
+                    "code": "718-7",
+                    "system": "http://loinc.org"
+                  }
+                ]
+              },
+              "status": "final",
+              "performer": [
+                {
+                  "reference": "Practitioner/doc"
+                }
+              ],
+              "interpretation": [
+                {
+                  "coding": [
+                    {
+                      "code": "N",
+                      "system": "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation",
+                      "version": "2.0.0"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "fullUrl": "urn:uuid:5a4b1c2d-0000-4000-8000-000000000002",
+            "resource": {
+              "resourceType": "Patient",
+              "id": "shadowed",
+              "gender": "female"
+            }
+          }
+        ]
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "NoPerformer",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "NoPerformer",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/lab-obs"]
+        },
+        "code": {
+          "coding": [
+            {
+              "code": "718-7",
+              "system": "http://loinc.org"
+            }
+          ]
+        },
+        "status": "final"
+      },
+      "valid": false,
+      "issues": ["fs301 performer"]
+    }
+  ]
+}

@@ -1,0 +1,224 @@
+{
+  "sushiErrors": ["Element Observation.subject has minimum cardinality 1 but occurs 0 time(s)."],
+  "schemas": [
+    {
+      "name": "TypedObs",
+      "type": "Observation",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/typed-obs",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
+      "constraint": {
+        "obs-value": {
+          "expression": "value.exists() or dataAbsentReason.exists()",
+          "human": "value or dataAbsentReason",
+          "severity": "error"
+        }
+      },
+      "elements": {
+        "status": {
+          "pattern": {
+            "type": "code",
+            "value": "final"
+          },
+          "type": "code",
+          "index": 0
+        },
+        "code": {
+          "pattern": {
+            "type": "CodeableConcept",
+            "value": {
+              "coding": [
+                {
+                  "code": "8302-2",
+                  "system": "http://loinc.org",
+                  "display": "Body height"
+                }
+              ]
+            }
+          },
+          "type": "CodeableConcept",
+          "index": 1
+        },
+        "subject": {
+          "type": "Reference",
+          "refers": [
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
+            },
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Group"
+            }
+          ],
+          "index": 2
+        },
+        "performer": {
+          "type": "Reference",
+          "refers": [
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Practitioner"
+            }
+          ],
+          "index": 3
+        },
+        "value": {
+          "choices": ["valueQuantity", "valueString"],
+          "slicing": {
+            "discriminator": [
+              {
+                "type": "type",
+                "path": "$this"
+              }
+            ],
+            "ordered": false,
+            "rules": "open"
+          },
+          "index": 4
+        },
+        "valueString": {
+          "type": "string",
+          "choiceOf": "value",
+          "index": 5
+        },
+        "valueQuantity": {
+          "type": "Quantity",
+          "choiceOf": "value",
+          "max": 1,
+          "index": 6,
+          "elements": {
+            "system": {
+              "fixed": {
+                "type": "uri",
+                "value": "http://unitsofmeasure.org"
+              },
+              "index": 7
+            },
+            "code": {
+              "binding": {
+                "strength": "extensible",
+                "valueSet": "http://hl7.org/fhir/ValueSet/ucum-units"
+              },
+              "index": 8
+            }
+          }
+        },
+        "method": {
+          "elements": {
+            "text": {
+              "pattern": {
+                "type": "string",
+                "value": "manual"
+              },
+              "type": "string",
+              "index": 10
+            }
+          }
+        },
+        "referenceRange": {
+          "constraint": {
+            "obs-value": {
+              "expression": "value.exists() or dataAbsentReason.exists()",
+              "human": "value or dataAbsentReason",
+              "severity": "error"
+            }
+          },
+          "index": 11
+        }
+      },
+      "required": ["subject"],
+      "excluded": ["interpretation"]
+    }
+  ],
+  "terminology": [],
+  "instances": [
+    {
+      "name": "TypedGood",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "TypedGood",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/typed-obs"]
+        },
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "code": "8302-2",
+              "system": "http://loinc.org",
+              "display": "Body height"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p1"
+        },
+        "valueQuantity": {
+          "value": 180,
+          "code": "cm",
+          "system": "http://unitsofmeasure.org"
+        }
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "TypedBadType",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "TypedBadType",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/typed-obs"]
+        },
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "code": "8302-2",
+              "system": "http://loinc.org",
+              "display": "Body height"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 180,
+          "code": "cm",
+          "system": "http://unitsofmeasure.org"
+        }
+      },
+      "valid": false,
+      "issues": ["fs301 subject"]
+    },
+    {
+      "name": "TypedBadCode",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "TypedBadCode",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/typed-obs"]
+        },
+        "status": "final",
+        "code": {
+          "coding": [
+            {
+              "code": "8302-2",
+              "system": "http://loinc.org",
+              "display": "Body height"
+            }
+          ]
+        },
+        "subject": {
+          "reference": "Patient/p1"
+        },
+        "valueString": "tall",
+        "performer": [
+          {
+            "reference": "Patient/p1"
+          }
+        ]
+      },
+      "valid": false,
+      "issues": ["fs1001 performer.0.reference"]
+    }
+  ]
+}

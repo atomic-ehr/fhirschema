@@ -1,0 +1,118 @@
+{
+  "sushiErrors": [
+    "Element Patient.name.family has minimum cardinality 1 but occurs 0 time(s).",
+    "Element Patient.telecom has minimum cardinality 2 but occurs 1 time(s).",
+    "Element Patient.birthDate has minimum cardinality 1 but occurs 0 time(s)."
+  ],
+  "schemas": [
+    {
+      "name": "CardPatient",
+      "type": "Patient",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/card-patient",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Patient",
+      "elements": {
+        "name": {
+          "mustSupport": true,
+          "index": 0,
+          "elements": {
+            "family": {
+              "index": 1
+            },
+            "given": {
+              "array": true,
+              "min": 1,
+              "max": 2,
+              "index": 2
+            }
+          },
+          "required": ["family", "given"]
+        },
+        "telecom": {
+          "array": true,
+          "min": 2,
+          "index": 3
+        },
+        "gender": {
+          "index": 4
+        },
+        "birthDate": {
+          "index": 5
+        },
+        "address": {
+          "max": 1,
+          "index": 6
+        },
+        "contact": {
+          "elements": {
+            "name": {
+              "index": 8
+            }
+          },
+          "required": ["name"]
+        }
+      },
+      "required": ["birthDate", "gender", "name", "telecom"],
+      "excluded": ["photo"]
+    }
+  ],
+  "terminology": [],
+  "instances": [
+    {
+      "name": "CardGood",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "CardGood",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/card-patient"]
+        },
+        "name": [
+          {
+            "family": "Smith",
+            "given": ["John"]
+          }
+        ],
+        "gender": "male",
+        "birthDate": "1980-01-01",
+        "telecom": [
+          {
+            "system": "phone",
+            "value": "1"
+          },
+          {
+            "system": "phone",
+            "value": "2"
+          }
+        ]
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "CardBad",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "CardBad",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/card-patient"]
+        },
+        "name": [
+          {
+            "given": ["A", "B"]
+          }
+        ],
+        "gender": "male",
+        "telecom": [
+          {
+            "system": "phone",
+            "value": "1"
+          }
+        ]
+      },
+      "valid": false,
+      "issues": ["fs301 birthDate", "fs301 name.0.family", "fs303 telecom"]
+    }
+  ]
+}

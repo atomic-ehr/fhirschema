@@ -1,0 +1,272 @@
+{
+  "sushiErrors": [],
+  "schemas": [
+    {
+      "name": "ExtPatient",
+      "type": "Patient",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/ext-patient",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Patient",
+      "elements": {
+        "extension": {
+          "index": 0,
+          "min": 1,
+          "rules": "open",
+          "required": ["color"],
+          "slices": {
+            "color": {
+              "url": "http://example.org/StructureDefinition/fav-color",
+              "max": 1,
+              "mustSupport": true,
+              "index": 1
+            },
+            "pet": {
+              "url": "http://example.org/StructureDefinition/pet",
+              "array": true,
+              "index": 2
+            },
+            "birthPlace": {
+              "url": "http://hl7.org/fhir/StructureDefinition/patient-birthPlace",
+              "max": 1,
+              "index": 3
+            }
+          }
+        }
+      },
+      "required": ["extension"]
+    },
+    {
+      "name": "FavColor",
+      "type": "Extension",
+      "kind": "complex-type",
+      "class": "extension",
+      "url": "http://example.org/StructureDefinition/fav-color",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Extension",
+      "context": [
+        {
+          "type": "element",
+          "expression": "Element"
+        }
+      ],
+      "elements": {
+        "url": {
+          "fixed": {
+            "type": "uri",
+            "value": "http://example.org/StructureDefinition/fav-color"
+          },
+          "index": 1
+        },
+        "value": {
+          "choices": ["valueCode"],
+          "index": 3
+        },
+        "valueCode": {
+          "type": "code",
+          "binding": {
+            "strength": "required",
+            "valueSet": "http://example.org/ValueSet/color-vs"
+          },
+          "choiceOf": "value",
+          "index": 4
+        }
+      },
+      "excluded": ["extension"]
+    },
+    {
+      "name": "Pet",
+      "type": "Extension",
+      "kind": "complex-type",
+      "class": "extension",
+      "url": "http://example.org/StructureDefinition/pet",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Extension",
+      "context": [
+        {
+          "type": "element",
+          "expression": "Patient"
+        }
+      ],
+      "elements": {
+        "extension": {
+          "index": 0,
+          "required": ["kind"],
+          "slices": {
+            "kind": {
+              "url": "kind",
+              "max": 1,
+              "index": 1,
+              "elements": {
+                "value": {
+                  "choices": ["valueCode"],
+                  "index": 5
+                },
+                "valueCode": {
+                  "type": "code",
+                  "choiceOf": "value",
+                  "index": 6
+                }
+              },
+              "excluded": ["extension"]
+            },
+            "petName": {
+              "url": "petName",
+              "max": 1,
+              "index": 7,
+              "elements": {
+                "value": {
+                  "choices": ["valueString"],
+                  "index": 11
+                },
+                "valueString": {
+                  "type": "string",
+                  "choiceOf": "value",
+                  "index": 12
+                }
+              },
+              "excluded": ["extension"]
+            }
+          }
+        },
+        "url": {
+          "fixed": {
+            "type": "uri",
+            "value": "http://example.org/StructureDefinition/pet"
+          },
+          "index": 13
+        },
+        "value": {
+          "choices": [],
+          "index": 15
+        }
+      },
+      "required": ["extension"]
+    }
+  ],
+  "terminology": [
+    {
+      "resourceType": "ValueSet",
+      "name": "ColorVS",
+      "id": "color-vs",
+      "url": "http://example.org/ValueSet/color-vs",
+      "compose": {
+        "include": [
+          {
+            "system": "http://example.org/CodeSystem/color-cs"
+          }
+        ]
+      }
+    },
+    {
+      "resourceType": "CodeSystem",
+      "content": "complete",
+      "name": "ColorCS",
+      "id": "color-cs",
+      "url": "http://example.org/CodeSystem/color-cs",
+      "concept": [
+        {
+          "code": "red",
+          "display": "Red"
+        },
+        {
+          "code": "green",
+          "display": "Green"
+        }
+      ],
+      "count": 2
+    }
+  ],
+  "instances": [
+    {
+      "name": "ExtGood",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "ExtGood",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/ext-patient"]
+        },
+        "extension": [
+          {
+            "url": "http://example.org/StructureDefinition/fav-color",
+            "valueCode": "red"
+          },
+          {
+            "extension": [
+              {
+                "url": "kind",
+                "valueCode": "dog"
+              },
+              {
+                "url": "petName",
+                "valueString": "Rex"
+              }
+            ],
+            "url": "http://example.org/StructureDefinition/pet"
+          },
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/patient-birthPlace",
+            "valueAddress": {
+              "city": "Lisbon"
+            }
+          }
+        ],
+        "name": [
+          {
+            "family": "Doe"
+          }
+        ]
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "ExtBadColor",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "ExtBadColor",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/ext-patient"]
+        },
+        "extension": [
+          {
+            "url": "http://example.org/StructureDefinition/fav-color",
+            "valueCode": "blue"
+          }
+        ]
+      },
+      "valid": false,
+      "issues": ["fs501 extension.0.valueCode"]
+    },
+    {
+      "name": "ExtBadMissing",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "ExtBadMissing",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/ext-patient"]
+        },
+        "extension": [
+          {
+            "url": "http://example.org/StructureDefinition/fav-color"
+          },
+          {
+            "extension": [
+              {
+                "url": "petName",
+                "valueString": "Rex"
+              },
+              {
+                "url": "kind"
+              }
+            ],
+            "url": "http://example.org/StructureDefinition/pet"
+          }
+        ]
+      },
+      "valid": false,
+      "issues": ["fs601 extension.0", "fs601 extension.1.extension.1"]
+    }
+  ]
+}

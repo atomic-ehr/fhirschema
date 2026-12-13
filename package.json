@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./fsh": {
+      "types": "./dist/fsh/index.d.ts",
+      "import": "./dist/fsh/index.js"
     }
   },
   "files": [
@@ -56,15 +60,22 @@
     "@types/bun": "latest",
     "@types/js-yaml": "^4.0.9",
     "fast-xml-parser": "^5.8.0",
+    "fsh-sushi": "3.21.1",
     "js-yaml": "^4.1.1",
     "turndown": "^7.2.1",
     "typescript": "^5.9.3"
   },
   "peerDependencies": {
-    "typescript": "^5"
+    "typescript": "^5",
+    "fsh-sushi": "^3.21.1"
   },
   "dependencies": {
     "@atomic-ehr/fhirpath": "0.2.4",
     "@atomic-ehr/ucum": "^0.2.5"
+  },
+  "peerDependenciesMeta": {
+    "fsh-sushi": {
+      "optional": true
+    }
   }
 }

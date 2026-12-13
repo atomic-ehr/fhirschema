@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { localTerminology } from '../support/local-terminology';
+import { localTerminology } from '../../src/validator/local-terminology';
 
 // The terminology engine the official-suite runner uses: it knows the value sets a case
 // brings, and says "in" / "not in" only when the value set leaves no doubt.

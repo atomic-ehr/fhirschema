@@ -42,7 +42,7 @@ import {
   validate,
 } from '../src/index';
 import { fhirXmlToJson } from '../test/support/fhir-xml';
-import { localTerminology } from '../test/support/local-terminology';
+import { localTerminology } from '../src/validator/local-terminology';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test/test-helpers';
 
 type Json = Record<string, unknown>;

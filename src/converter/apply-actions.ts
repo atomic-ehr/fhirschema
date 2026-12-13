@@ -106,7 +106,7 @@ function isSlicedByUrl(slicing: SlicingConfig): boolean {
   return discriminator.every((d) => d.type === 'value' && d.path === 'url');
 }
 
-function extensionSlices(element: ProcessingObject): ProcessingObject {
+export function extensionSlices(element: ProcessingObject): ProcessingObject {
   const slicing = element.slicing as (SlicingConfig & { min?: number }) | undefined;
   if (!slicing || !isSlicedByUrl(slicing)) return element;
   const { slicing: _slicing, ...rest } = element;

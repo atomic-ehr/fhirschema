@@ -200,6 +200,16 @@ Version 11 and the validator change that came with it remove the last of this ki
   definition names — an error whatever `rules` say, as Java (rule `extension`, key — the url
   of the definition around). `fs1106`: a slice of `extension` whose `url` no layer states —
   rule `extension-slice`, skipped by default (DESIGN.md §3.8, docs/validator-config.md).
+- **Validation straight from FSH** — `@atomic-ehr/fhirschema/fsh`: `createFshValidator(options)`
+  loads the dependency packages once, `validate(fsh)` compiles the FSH straight to
+  FHIRSchemas (`compileFsh`, no StructureDefinitions, no snapshots) and validates every
+  Instance against the profiles, value sets and code systems of the same FSH (mCODE: 192
+  instances in ~0.7 s warm, ~0.15 s after an edit of one Instance — only the Instances the
+  change touches are validated again, `result.revalidated`). `validateFsh` for one run. Only the
+  parser of `fsh-sushi` is used; it is an optional peer dependency. A dependency missing from
+  `~/.fhir/packages` is an error. `localTerminology` (value sets decided locally) moved from
+  the tests into the library. [fsh-validate](docs/fsh-validate.md),
+  [fsh-corner-cases](docs/fsh-corner-cases.md).
 - **A code is checked against its code system.** A `Coding` that no binding judges is a
   deferred check of its own kind (`type: 'code'`); `createTerminology` asks
   `CodeSystem/$validate-code` (one by one, or in a batch). New code `fs505`, new rule

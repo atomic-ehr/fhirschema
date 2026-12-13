@@ -1,0 +1,103 @@
+{
+  "sushiErrors": [],
+  "schemas": [
+    {
+      "name": "MyModel",
+      "type": "http://example.org/StructureDefinition/my-model",
+      "kind": "logical",
+      "class": "logical",
+      "url": "http://example.org/StructureDefinition/my-model",
+      "derivation": "specialization",
+      "base": "http://hl7.org/fhir/StructureDefinition/Base",
+      "short": "My model",
+      "elements": {
+        "name": {
+          "short": "Name",
+          "type": "string",
+          "index": 0
+        },
+        "tags": {
+          "short": "Tags",
+          "type": "string",
+          "array": true,
+          "index": 1
+        },
+        "address": {
+          "short": "Address",
+          "type": "BackboneElement",
+          "index": 2,
+          "elements": {
+            "city": {
+              "short": "City",
+              "type": "string",
+              "index": 3
+            },
+            "zip": {
+              "short": "Zip",
+              "type": "string",
+              "index": 4
+            }
+          },
+          "required": ["city"]
+        },
+        "status": {
+          "short": "Status",
+          "type": "code",
+          "binding": {
+            "strength": "required",
+            "valueSet": "http://hl7.org/fhir/ValueSet/publication-status"
+          },
+          "index": 5
+        },
+        "ref": {
+          "short": "Who",
+          "type": "Reference",
+          "refers": [
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
+            }
+          ],
+          "index": 6
+        }
+      },
+      "required": ["name", "status"]
+    },
+    {
+      "name": "MyResource",
+      "type": "MyResource",
+      "kind": "resource",
+      "class": "resource",
+      "url": "http://example.org/StructureDefinition/MyResource",
+      "description": "A resource of my own",
+      "derivation": "specialization",
+      "base": "http://hl7.org/fhir/StructureDefinition/DomainResource",
+      "short": "My resource",
+      "elements": {
+        "code": {
+          "short": "Code",
+          "type": "CodeableConcept",
+          "index": 0
+        },
+        "subject": {
+          "short": "Subject",
+          "type": "Reference",
+          "refers": [
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
+            }
+          ],
+          "index": 1
+        },
+        "note": {
+          "short": "Note",
+          "type": "string",
+          "array": true,
+          "index": 2
+        }
+      },
+      "required": ["code"]
+    }
+  ],
+  "terminology": [],
+  "instances": []
+}

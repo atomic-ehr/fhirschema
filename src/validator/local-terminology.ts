@@ -10,7 +10,7 @@
 //
 // Displays and versions of code systems are not looked at. Used by
 // scripts/official-suite.ts through `resolveDeferred`.
-import type { TerminologyEvaluator, TerminologyVerdict } from '../../src/validator/index';
+import type { TerminologyEvaluator, TerminologyVerdict } from './index.js';
 
 type Json = Record<string, unknown>;
 type Codes = 'any' | { codes: Set<string>; fold: boolean };

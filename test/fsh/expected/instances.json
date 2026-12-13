@@ -1,0 +1,163 @@
+{
+  "sushiErrors": [
+    "The type \"Reference(Organization)\" does not match any of the allowed types: Reference(http://hl7.org/fhir/StructureDefinition/Patient)",
+    "Element Observation.subject has minimum cardinality 1 but occurs 0 time(s)."
+  ],
+  "schemas": [
+    {
+      "name": "RefObs",
+      "type": "Observation",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/ref-obs",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
+      "elements": {
+        "subject": {
+          "type": "Reference",
+          "refers": [
+            {
+              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
+            }
+          ],
+          "index": 0
+        }
+      },
+      "required": ["subject"]
+    }
+  ],
+  "terminology": [],
+  "instances": [
+    {
+      "name": "Pat1",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "Pat1",
+        "name": [
+          {
+            "given": ["A", "B"]
+          },
+          {
+            "family": "Second",
+            "use": "official"
+          }
+        ],
+        "multipleBirthInteger": 2,
+        "deceasedBoolean": false,
+        "identifier": [
+          {
+            "system": "http://ids",
+            "value": "42"
+          }
+        ]
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "RefGood",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "RefGood",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/ref-obs"]
+        },
+        "status": "final",
+        "code": {
+          "text": "x"
+        },
+        "subject": {
+          "reference": "Patient/Pat1",
+          "display": "the patient"
+        },
+        "valueRatio": {
+          "numerator": {
+            "value": 1,
+            "code": "mg",
+            "system": "http://unitsofmeasure.org"
+          },
+          "denominator": {
+            "value": 2,
+            "code": "mL",
+            "system": "http://unitsofmeasure.org"
+          }
+        },
+        "note": [
+          {
+            "text": "first"
+          },
+          {
+            "text": "second"
+          }
+        ]
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "RefBadTarget",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "RefBadTarget",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/ref-obs"]
+        },
+        "status": "final",
+        "code": {
+          "text": "x"
+        }
+      },
+      "valid": false,
+      "issues": ["fs301 subject"]
+    },
+    {
+      "name": "Org1",
+      "resource": {
+        "resourceType": "Organization",
+        "id": "Org1",
+        "name": "Org"
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "WithContained",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "WithContained",
+        "status": "final",
+        "code": {
+          "text": "x"
+        },
+        "contained": [
+          {
+            "resourceType": "Patient",
+            "id": "Pat1",
+            "name": [
+              {
+                "given": ["A", "B"]
+              },
+              {
+                "family": "Second",
+                "use": "official"
+              }
+            ],
+            "multipleBirthInteger": 2,
+            "deceasedBoolean": false,
+            "identifier": [
+              {
+                "system": "http://ids",
+                "value": "42"
+              }
+            ]
+          }
+        ],
+        "subject": {
+          "reference": "#Pat1"
+        }
+      },
+      "valid": true,
+      "issues": []
+    }
+  ]
+}

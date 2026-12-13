@@ -1,0 +1,129 @@
+{
+  "sushiErrors": ["Element Patient.identifier has minimum cardinality 1 but occurs 0 time(s)."],
+  "schemas": [
+    {
+      "name": "CaretPatient",
+      "type": "Patient",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/caret-patient",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Patient",
+      "elements": {
+        "identifier": {
+          "index": 0
+        },
+        "active": {
+          "fixed": {
+            "type": "boolean",
+            "value": true
+          },
+          "index": 1
+        },
+        "name": {
+          "short": "The name",
+          "index": 2,
+          "elements": {
+            "family": {
+              "maxLength": 10,
+              "index": 3
+            }
+          }
+        },
+        "telecom": {
+          "array": true,
+          "max": 2,
+          "index": 4
+        },
+        "birthDate": {
+          "mustSupport": true,
+          "index": 5
+        },
+        "maritalStatus": {
+          "binding": {
+            "strength": "required",
+            "valueSet": "http://hl7.org/fhir/ValueSet/marital-status",
+            "description": "The domestic partnership status of a person.",
+            "bindingName": "MaritalStatus",
+            "isCommonBinding": true
+          },
+          "index": 6
+        },
+        "multipleBirth": {
+          "slicing": {
+            "discriminator": [
+              {
+                "type": "type",
+                "path": "$this"
+              }
+            ],
+            "ordered": false,
+            "rules": "open"
+          },
+          "index": 7
+        },
+        "multipleBirthInteger": {
+          "type": "integer",
+          "minValueInteger": 1,
+          "maxValueInteger": 9,
+          "choiceOf": "multipleBirth",
+          "max": 1,
+          "index": 8
+        }
+      },
+      "required": ["identifier"]
+    }
+  ],
+  "terminology": [],
+  "instances": [
+    {
+      "name": "GoodCaret",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "GoodCaret",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/caret-patient"]
+        },
+        "active": true,
+        "identifier": [
+          {
+            "value": "1"
+          }
+        ],
+        "name": [
+          {
+            "family": "Short"
+          }
+        ],
+        "maritalStatus": {
+          "coding": [
+            {
+              "code": "M",
+              "system": "http://terminology.hl7.org/CodeSystem/v3-MaritalStatus"
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "BadCaret",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "BadCaret",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/caret-patient"]
+        },
+        "name": [
+          {
+            "family": "AVeryLongFamilyName"
+          }
+        ],
+        "multipleBirthInteger": 12
+      },
+      "valid": false,
+      "issues": ["fs301 identifier", "fs210 name.0.family", "fs212 multipleBirthInteger"]
+    }
+  ]
+}

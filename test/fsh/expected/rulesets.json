@@ -1,0 +1,65 @@
+{
+  "sushiErrors": ["Element Patient.birthDate has minimum cardinality 1 but occurs 0 time(s)."],
+  "schemas": [
+    {
+      "name": "RsPatient",
+      "type": "Patient",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/rs-patient",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Patient",
+      "elements": {
+        "active": {
+          "pattern": {
+            "type": "boolean",
+            "value": true
+          },
+          "type": "boolean",
+          "index": 0
+        },
+        "gender": {
+          "mustSupport": true,
+          "index": 1
+        },
+        "birthDate": {
+          "mustSupport": true,
+          "index": 2
+        }
+      },
+      "required": ["birthDate", "gender"]
+    }
+  ],
+  "terminology": [],
+  "instances": [
+    {
+      "name": "RsGood",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "RsGood",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/rs-patient"]
+        },
+        "active": true,
+        "gender": "female",
+        "birthDate": "2000-01-01"
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "RsBad",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "RsBad",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/rs-patient"]
+        },
+        "active": true,
+        "gender": "female"
+      },
+      "valid": false,
+      "issues": ["fs301 birthDate"]
+    }
+  ]
+}

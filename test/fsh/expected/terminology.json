@@ -1,0 +1,185 @@
+{
+  "sushiErrors": [],
+  "schemas": [
+    {
+      "name": "ShapeObs",
+      "type": "Observation",
+      "kind": "resource",
+      "class": "profile",
+      "url": "http://example.org/StructureDefinition/shape-obs",
+      "derivation": "constraint",
+      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
+      "elements": {
+        "value": {
+          "slicing": {
+            "discriminator": [
+              {
+                "type": "type",
+                "path": "$this"
+              }
+            ],
+            "ordered": false,
+            "rules": "open"
+          },
+          "index": 0
+        },
+        "valueCodeableConcept": {
+          "type": "CodeableConcept",
+          "binding": {
+            "strength": "required",
+            "valueSet": "http://example.org/ValueSet/shape-vs"
+          },
+          "choiceOf": "value",
+          "max": 1,
+          "index": 1
+        },
+        "method": {
+          "binding": {
+            "strength": "required",
+            "valueSet": "http://example.org/ValueSet/mixed-vs"
+          },
+          "index": 2
+        }
+      }
+    }
+  ],
+  "terminology": [
+    {
+      "resourceType": "ValueSet",
+      "name": "ShapeVS",
+      "id": "shape-vs",
+      "url": "http://example.org/ValueSet/shape-vs",
+      "compose": {
+        "include": [
+          {
+            "system": "http://example.org/CodeSystem/shape-cs"
+          }
+        ],
+        "exclude": [
+          {
+            "system": "http://example.org/CodeSystem/shape-cs",
+            "concept": [
+              {
+                "code": "square"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "resourceType": "ValueSet",
+      "name": "MixedVS",
+      "id": "mixed-vs",
+      "url": "http://example.org/ValueSet/mixed-vs",
+      "compose": {
+        "include": [
+          {
+            "system": "http://example.org/CodeSystem/shape-cs",
+            "concept": [
+              {
+                "code": "square",
+                "display": "Square"
+              }
+            ]
+          },
+          {
+            "system": "http://snomed.info/sct",
+            "concept": [
+              {
+                "code": "22298006",
+                "display": "Myocardial infarction"
+              }
+            ]
+          },
+          {
+            "valueSet": ["http://hl7.org/fhir/ValueSet/administrative-gender"]
+          }
+        ]
+      }
+    },
+    {
+      "resourceType": "CodeSystem",
+      "content": "complete",
+      "name": "ShapeCS",
+      "id": "shape-cs",
+      "url": "http://example.org/CodeSystem/shape-cs",
+      "concept": [
+        {
+          "code": "round",
+          "display": "Round",
+          "definition": "Round things",
+          "concept": [
+            {
+              "code": "circle",
+              "display": "Circle"
+            }
+          ]
+        },
+        {
+          "code": "square",
+          "display": "Square"
+        }
+      ],
+      "count": 3
+    }
+  ],
+  "instances": [
+    {
+      "name": "ShapeGood",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "ShapeGood",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/shape-obs"]
+        },
+        "status": "final",
+        "code": {
+          "text": "shape"
+        },
+        "valueCodeableConcept": {
+          "coding": [
+            {
+              "code": "circle",
+              "system": "http://example.org/CodeSystem/shape-cs"
+            }
+          ]
+        },
+        "method": {
+          "coding": [
+            {
+              "code": "square",
+              "system": "http://example.org/CodeSystem/shape-cs"
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "issues": []
+    },
+    {
+      "name": "ShapeBad",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "ShapeBad",
+        "meta": {
+          "profile": ["http://example.org/StructureDefinition/shape-obs"]
+        },
+        "status": "final",
+        "code": {
+          "text": "shape"
+        },
+        "valueCodeableConcept": {
+          "coding": [
+            {
+              "code": "square",
+              "system": "http://example.org/CodeSystem/shape-cs"
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "issues": []
+    }
+  ]
+}
