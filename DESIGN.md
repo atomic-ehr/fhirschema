@@ -3002,8 +3002,9 @@ what fhirschema needs of a manager (`resolveEntry`, `resolve`); fcm is not a dep
 The Java validator does the same only when given a fetcher (`"fetch-canonicals": true` in
 the official suite). Its one case, `patient-auto-profile`, names
 `us-quality-core-patient|0.5.0` (package `fhir.onc.us-quality-core` 0.5.0, base
-`us-core-patient|6.1.0`); Java reports three errors. The suite runner does not use a
-package manager yet, so the case is a miss (docs/official-test-suite.md).
+`us-core-patient|6.1.0`); Java reports three errors. The suite runner with `--fetch-canonicals` uses fcm 0.0.31
+with `resolveMissing` and `loadReferenced` as above, and has the same three errors
+(docs/official-test-suite.md).
 
 ### 11.3 Inner-resource walk
 

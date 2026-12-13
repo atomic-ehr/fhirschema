@@ -6,6 +6,7 @@
 //                          [--skip <suite/version/name/run,…>] [--progress <file>]
 //                          [--versions <3.0,4.3,…>]
 //                          [--tx <https://tx-dev.fhir.org>] [--tx-cache <dir | file.json>]
+//                          [--fetch-canonicals [<dir>]]
 //
 // A manifest entry is one or two runs: the resource against its own type ("base"), and —
 // when the entry has `profile` — against that profile ("profile"). Each run has an
@@ -23,14 +24,17 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
+  type CanonicalSource,
   createTerminology,
   DEFAULT_CONFIG,
   defaultPackagesFor,
   fileTerminologyCache,
   jsonTerminologyCache,
+  loadReferenced,
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
@@ -123,9 +127,34 @@ function txFor(version: string): TerminologyEvaluator | undefined {
 }
 
 // A case with `"fetch-canonicals": true` gives the Java validator a fetcher: a profile in
-// `meta.profile` that no package of the case has is downloaded. The runner does not: that
-// is the package manager's job (@atomic-ehr/fhir-canonical-manager with resolveMissing,
-// DESIGN.md §11.2), and the runner does not use one yet — such a case is run without.
+// `meta.profile` that no package of the case has is downloaded. With --fetch-canonicals
+// the runner does the same through the package manager — @atomic-ehr/fhir-canonical-manager
+// with resolveMissing asks the package catalog and installs what it finds — and
+// loadReferenced (DESIGN.md §11.2) gives the definitions to the validator. The network,
+// so off by default; without the flag such a case is run without.
+const FETCH_AT = args.indexOf('--fetch-canonicals');
+const FETCH = FETCH_AT >= 0;
+const FETCH_DIR =
+  FETCH && args[FETCH_AT + 1] && !args[FETCH_AT + 1]?.startsWith('--')
+    ? (args[FETCH_AT + 1] as string)
+    : join(import.meta.dir, '..', '.cache', 'fetch');
+const PACKAGE_CATALOG = 'https://packages2.fhir.org/packages';
+const managers = new Map<string, Promise<CanonicalSource>>();
+function managerFor(version: string): Promise<CanonicalSource> {
+  let manager = managers.get(version);
+  if (!manager) {
+    // fcm joins its working directory to the current one: a relative path keeps it there.
+    const dir = relative(process.cwd(), join(FETCH_DIR, version));
+    const fcm = createCanonicalManager({
+      packages: [],
+      workingDir: dir,
+      resolveMissing: { catalog: PACKAGE_CATALOG, fhirVersion: version },
+    });
+    manager = fcm.init().then(() => fcm);
+    managers.set(version, manager);
+  }
+  return manager;
+}
 
 // The settings of every run: DEFAULT_CONFIG.defaultPackages with the version of the HL7
 // extensions the manifest names (`versions.extensions`), as ValidationTests does.
@@ -442,6 +471,14 @@ async function runOne(
   };
   const started = performance.now();
   try {
+    if (FETCH && test['fetch-canonicals'] === true) {
+      const found = await loadReferenced({
+        manager: await managerFor(version),
+        resource: data,
+        have: (url) => ctx.resolve(url) !== undefined,
+      });
+      layers.push(indexSchemas(found.packages.flatMap((p) => p.schemas)));
+    }
     let answer = await validate(ctx, profile ? [profile] : [], data);
     // Bindings are answered from the value sets of the case, then — with --tx — by a
     // terminology server. A question neither can answer stays unanswered.

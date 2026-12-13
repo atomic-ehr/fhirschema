@@ -57,16 +57,16 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1178 — 79.6 %** |
-| Match | 1024 — 69 % |
+| **Agree** | **1179 — 79.7 %** |
+| Match | 1025 — 69 % |
 | Both clean | 787 |
-| Both with errors | 391 (the same number in 237) |
+| Both with errors | 392 (the same number in 238) |
 | We report an error, Java none | 15 |
-| Java reports an error, we none | 287 |
+| Java reports an error, we none | 286 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 1021 | 259 | 11 |
+| the resource against its type (`base`) | 1291 | 1022 | 258 | 11 |
 | against the profile of the case (`profile`) | 189 | 157 | 28 | 4 |
 
 **The runner sets the validator up as the Java suite does.** An unknown extension is an
@@ -239,11 +239,16 @@ It does not:
   the core one in R4 (no error) and the package one in R4B (an error); we take the
   package one in both, so `standards-status-r4` is an error only we report. Why Java
   differs between R4 and R4B is not found yet.
-- **Missing profiles: not fetched.** A case with `"fetch-canonicals": true` (one:
-  `patient-auto-profile`) names a profile that is in none of its files; Java downloads it.
-  Finding a missing definition is the package manager's job (`@atomic-ehr/fhir-canonical-manager`
-  with `resolveMissing`, DESIGN.md §11.2); the runner does not use one yet, so the case is a
-  miss (Java 3 errors, we 0).
+- **Missing profiles: fetched only with `--fetch-canonicals`.** A case with
+  `"fetch-canonicals": true` (one: `patient-auto-profile`) names a profile that is in none of
+  its files; Java downloads it. With `--fetch-canonicals [<dir>]` the runner does the same
+  through the package manager: `@atomic-ehr/fhir-canonical-manager` 0.0.31 with
+  `resolveMissing` (catalog `https://packages2.fhir.org/packages`, one manager per FHIR
+  version, working directory `<dir>/<version>`) installs what the catalog names, and
+  `loadReferenced` (DESIGN.md §11.2) gives the definitions to the validator. The case then
+  has Java's three errors (`gender` and `identifier` required by `us-quality-core-patient`,
+  `us-core-6` on `name`). Without the flag nothing goes to the network and the case is a
+  miss. The numbers above are with `--tx` and `--fetch-canonicals`.
 - **A profile is validated as any other resource.** Java has checks of a
   StructureDefinition of its own; 7 `sd-*` runs of `content-reference-profile` are
   misses for one of them (a `contentReferenceProfile` that leads nowhere, reported on

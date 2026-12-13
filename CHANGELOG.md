@@ -310,6 +310,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   in `notChecked`. DESIGN.md §9.5. The Java validator gives the same answers on
   fhir-test-cases `profile-parameters-complex` and four changes of it. In the official
   suite that case agrees now (1045 of 1489 runs); no other run changed.
+- `bun run official-suite --fetch-canonicals [<dir>]`: a case with `"fetch-canonicals": true`
+  gets the definitions it names but has no file of through `@atomic-ehr/fhir-canonical-manager`
+  0.0.31 (a dev dependency) with `resolveMissing` and `loadReferenced`. `patient-auto-profile`
+  has Java's three errors; with `--tx` the suite agrees in 1179 of 1480 runs. Without the
+  flag nothing goes to the network.
 - `bun run official-suite`: a case the manifest marks `"use-test": false` is not run and
   not compared — the Java suite skips such a case, so the outcome recorded for it is
   nobody's answer (17 cases, 20 runs; 9 of them were compared before). At fhir-test-cases
