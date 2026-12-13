@@ -2884,24 +2884,50 @@ Where it looks, in order (`sources`):
 1. **packages** — the package catalog (`https://packages2.fhir.org/packages/catalog?canonical=<url>`)
    names the packages that hold the url; the package is downloaded (`.tgz`), its
    StructureDefinitions translated and added as a package with the `dependencies` of its
-   `package.json`. Which version: `url|version` — the package whose definition has that
-   version; no version, written in a fetched package that depends on one of the
-   candidates — that dependency's version; else the latest for the FHIR version.
-2. **direct** — `GET <url>` with `Accept: application/fhir+json` (redirects followed):
-   a StructureDefinition with that url is added on its own.
+   `package.json`.
+2. **direct** — `GET <url>` with `Accept: application/fhir+json`: a StructureDefinition
+   with that url is added on its own. **Off by default**: the url comes from the data, so a
+   server would be made to call any address a client writes. It is turned on by naming it
+   together with `allow` — the url prefixes it may call; without `allow` `createFetcher`
+   throws. Redirects are followed by hand, at most 5, each inside `allow`.
 3. a function of the caller: `(url) => Promise<StructureDefinition[] | undefined>`.
 
-`sources` is `[packages, direct]` by default. Only the StructureDefinitions at the top of
-`package/` are taken; a definition the converter cannot read is left out. Each package
-downloaded, and each definition fetched directly or from the caller, counts against
-`maxDownloads` (20 by default); a url already asked is not asked again, so a cycle ends,
-and a url two fetched definitions point to is asked once. A core package
-(`hl7.fhir.r4.core` …) is never downloaded — the core must be loaded. A fetcher keeps
-every package it downloaded for its next calls; the `.tgz` files are also written to
-`cache` when it is a folder (`false`, the default — in memory only), and a package in the
-cache is not downloaded again. A request times out after `timeoutMs` (30 s). The result
-also lists `found` — each url and the package (or address) it came from. What no source
-finds is listed in `notFound` and stays `fs701` in `validate()`.
+```ts
+createFetcher({ fhirVersion: '4.0.1' })                                  // packages only
+createFetcher({ fhirVersion: '4.0.1', sources: ['packages', 'direct'],
+                allow: ['https://fhir.example.org/'] })                  // and these addresses
+```
+
+**Which version.** A reference is read in the package it is written in:
+
+```yaml
+url|1.2.0:                              the package whose definition has version 1.2.0 — first
+no version, written in a package
+  that depends on one holding the url:  that dependency's version
+no version, from the data:              the latest
+never:                                  a version the catalog lists for another FHIR version,
+                                        a package whose package.json is for another one
+```
+
+The same url written in two packages with different dependencies is looked for in both
+versions; the order of `meta.profile` does not change which version each one gets.
+
+**What it walks.** A fetched package brings all its StructureDefinitions; a reference that
+one of them answers is walked from there without a download, so a chain inside a package
+(`A` → `B` → `C`) is followed to its end. Only the StructureDefinitions at the top of
+`package/` are taken; a definition the converter cannot read is not found (it would not be
+in the registry either). `found` lists what was asked of a source — each url and where it
+came from; what no source finds is listed in `notFound` and stays `fs701` in `validate()`.
+
+**Limits.** Every request costs one from `maxRequests` (50 by default) — a question to the
+catalog, a package download, a direct GET and each of its redirects, a call of the
+caller's function — a miss as well as a hit; a package or a catalog answer the fetcher
+already has, or a package in the `cache` folder, costs nothing. A url already asked is not
+asked again, so a cycle ends. A core package (`hl7.fhir.r4.core` …) is never downloaded —
+the core must be loaded. A package larger than `maxPackageBytes` unpacked (256 MB) or a
+broken archive is not read, and a `.tgz` is written to `cache` only after it was read. A
+fetcher keeps what it downloaded for its next calls (`cache: false`, the default, keeps it
+in memory only). A request times out after `timeoutMs` (30 s).
 
 Java (validator_cli 7.0.10) does the same only when it is given a fetcher: the one case
 of the official suite with `fetch-canonicals` (`patient-auto-profile`) names a profile

@@ -182,9 +182,12 @@ Version 11 and the validator change that came with it remove the last of this ki
   found, for `base`, type profiles, `elementReference.profile` and extension slices — the
   package catalog (`packages2.fhir.org`) names a package, the `.tgz` is downloaded (in
   memory, or in a cache folder) and its StructureDefinitions are returned as packages;
-  `registry.with(packages)` makes a new registry. Then the address itself, then a function
-  of the caller. Off unless called; ValueSet / CodeSystem are never fetched; `maxDownloads`
-  (20). Official suite with `--fetch-canonicals`: `patient-auto-profile` 0 → 3 errors, as
+  `registry.with(packages)` makes a new registry. A reference takes the version the package
+  it is written in depends on; a chain inside a fetched package is followed without a
+  download. Also, when asked for with `allow` prefixes, the address itself (`direct`, off by
+  default — the url comes from the data); a function of the caller. Off unless called;
+  ValueSet / CodeSystem are never fetched; every request counts against `maxRequests` (50);
+  a package over `maxPackageBytes` (256 MB) or a broken one is not read. Official suite with `--fetch-canonicals`: `patient-auto-profile` 0 → 3 errors, as
   Java (DESIGN.md §11.2, docs/canonical-versions.md).
 - **Extension slices.** `fs1107`: a nested extension whose relative `url` no slice of its
   definition names — an error whatever `rules` say, as Java (rule `extension`, key — the url

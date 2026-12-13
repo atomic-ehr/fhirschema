@@ -18,14 +18,26 @@ export type FetchSource =
 export interface FetcherOptions {
   /** The FHIR version of the data (`4.0.1`): a package for another version is not taken. */
   fhirVersion: string;
-  /** Where to look, in order. Default `['packages', 'direct']`. */
+  /**
+   * Where to look, in order. Default `['packages']`. `'direct'` — a GET of the canonical
+   * itself — needs `allow`: a server should not fetch whatever url its input names.
+   */
   sources?: FetchSource[];
+  /** Url prefixes `'direct'` may fetch (and be redirected to). Required with `'direct'`. */
+  allow?: string[];
   /** The package registry. Default `https://packages2.fhir.org/packages`. */
   catalog?: string;
   /** A folder to keep downloaded `.tgz` files in; `false` (default) — in memory only. */
   cache?: string | false;
-  /** Packages and definitions downloaded by one `fetchMissing`, at most. Default 20. */
-  maxDownloads?: number;
+  /**
+   * Requests one `fetchMissing` may make, at most: every question to the catalog, every
+   * package downloaded, every url fetched, every call of the caller's function — a miss
+   * counts as well as a hit. What a fetcher or its cache folder already has costs nothing.
+   * Default 50.
+   */
+  maxRequests?: number;
+  /** The unpacked size of one package, at most. Default 256 MB. */
+  maxPackageBytes?: number;
   /** Per request. Default 30 000. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
@@ -35,6 +47,8 @@ export interface Fetcher {
   readonly options: Required<Omit<FetcherOptions, 'fetch'>> & { fetch: typeof globalThis.fetch };
   /** Packages downloaded so far (`name#version`), shared by every `fetchMissing` call. */
   readonly packages: Map<string, LoadedPackage>;
+  /** What the catalog answered, by canonical: asked once per fetcher. */
+  readonly catalogs: Map<string, CatalogEntry[]>;
 }
 
 export interface FetchResult {
@@ -42,7 +56,7 @@ export interface FetchResult {
   packages: RegistryPackage[];
   /** Canonicals no source found: they stay `fs701` in `validate()`. */
   notFound: string[];
-  /** Canonicals that were found, and where (`name#version` or the url fetched). */
+  /** Canonicals the resource needs that were found, and where (`name#version` or the url). */
   found: Array<{ canonical: string; from: string }>;
 }
 
@@ -50,6 +64,8 @@ interface LoadedPackage {
   name: string;
   version: string;
   dependencies: Record<string, string>;
+  /** `fhirVersions` of its package.json, when it says. */
+  fhirVersions?: string[];
   definitions: StructureDefinition[];
 }
 
@@ -59,24 +75,47 @@ interface CatalogEntry {
   fhirVersion?: string;
 }
 
+// One definition that was found, translated: what a reference resolves to.
+interface Entry {
+  sd: StructureDefinition;
+  schema: FHIRSchema;
+  from: string;
+  packageName: string;
+  packageVersion: string;
+  /** The dependencies of its package: which version a reference written in it means. */
+  dependencies: Record<string, string>;
+}
+
 export const DEFAULT_PACKAGE_CATALOG = 'https://packages2.fhir.org/packages';
 
 const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.(core|expansions|elements)$/i;
 
+const MAX_PACKAGE_BYTES = 256 * 1024 * 1024;
+
 export function createFetcher(options: FetcherOptions): Fetcher {
+  const sources = options.sources ?? ['packages'];
+  const allow = options.allow ?? [];
+  if (sources.includes('direct') && allow.length === 0) {
+    throw new Error("fhirschema fetchMissing: the source 'direct' needs `allow` (url prefixes)");
+  }
   return {
     options: {
       fhirVersion: options.fhirVersion,
-      sources: options.sources ?? ['packages', 'direct'],
+      sources,
+      allow,
       catalog: (options.catalog ?? DEFAULT_PACKAGE_CATALOG).replace(/\/+$/, ''),
       cache: options.cache ?? false,
-      maxDownloads: options.maxDownloads ?? 20,
+      maxRequests: options.maxRequests ?? 50,
+      maxPackageBytes: options.maxPackageBytes ?? MAX_PACKAGE_BYTES,
       timeoutMs: options.timeoutMs ?? 30_000,
       fetch: options.fetch ?? globalThis.fetch,
     },
     packages: new Map(),
+    catalogs: new Map(),
   };
 }
+
+type Spend = () => boolean;
 
 export async function fetchMissing(opts: {
   resolve: (ref: string, from?: FHIRSchema) => FHIRSchema | undefined;
@@ -85,49 +124,51 @@ export async function fetchMissing(opts: {
 }): Promise<FetchResult> {
   const { resolve, resource, fetcher } = opts;
   const o = fetcher.options;
-  let downloads = 0;
+  let left = o.maxRequests;
+  // Charged before every request; what is already at hand costs nothing.
+  const spend: Spend = () => {
+    if (left <= 0) return false;
+    left--;
+    return true;
+  };
+  // Everything found in this call, by url — "loaded"; `walked` — what it refers to is queued.
+  const index = new Map<string, Entry[]>();
+  const walked = new Set<Entry>();
+  const added = new Map<string, RegistryPackage>();
   const asked = new Set<string>();
   const notFound: string[] = [];
   const found: FetchResult['found'] = [];
-  // Everything found in this call, by url: what a later reference resolves to first.
-  const index = new Map<string, StructureDefinition[]>();
-  const added = new Map<string, RegistryPackage>();
-  // name → version, from the package.json of every package taken: which version a
-  // reference without one, written in that package, means.
-  const hints = new Map<string, string>();
+  const reported = new Set<string>();
 
-  const queue: string[] = refsOfData(resource);
-
-  const known = (ref: string): boolean => {
-    const [url, version] = splitCanonical(ref);
-    const here = index.get(url);
-    if (here?.some((sd) => !version || sd.version === version)) return true;
-    try {
-      return resolve(ref) !== undefined;
-    } catch {
-      return false;
-    }
-  };
+  // A reference and the dependencies of the package it is written in (none for the data).
+  const queue: Array<{ ref: string; deps: Record<string, string> }> = refsOfData(resource).map(
+    (ref) => ({ ref, deps: {} }),
+  );
 
   const take = (pkg: LoadedPackage, from: string): void => {
     const key = `${pkg.name}#${pkg.version}`;
     if (added.has(key)) return;
     const schemas: FHIRSchema[] = [];
     for (const sd of pkg.definitions) {
+      let schema: FHIRSchema;
       try {
-        const schema = translate(sd);
-        schema.package_name ??= pkg.name;
-        schema.package_version ??= pkg.version;
-        schemas.push(schema);
+        schema = translate(sd);
       } catch {
-        // A definition the converter cannot read is left out, as when loading a package.
+        // Left out, as when loading a package: what the registry will not have is not found.
+        continue;
       }
-      const list = index.get(sd.url) ?? [];
-      list.push(sd);
-      index.set(sd.url, list);
-    }
-    for (const [name, version] of Object.entries(pkg.dependencies)) {
-      if (!hints.has(name.toLowerCase())) hints.set(name.toLowerCase(), version);
+      schema.package_name ??= pkg.name;
+      schema.package_version ??= pkg.version;
+      schemas.push(schema);
+      const entry: Entry = {
+        sd,
+        schema,
+        from,
+        packageName: pkg.name,
+        packageVersion: pkg.version,
+        dependencies: pkg.dependencies,
+      };
+      index.set(sd.url, [...(index.get(sd.url) ?? []), entry]);
     }
     added.set(key, {
       name: pkg.name,
@@ -135,77 +176,125 @@ export async function fetchMissing(opts: {
       dependencies: pkg.dependencies,
       schemas,
     });
-    void from;
   };
 
-  while (queue.length > 0) {
-    const ref = queue.shift() as string;
-    if (asked.has(ref)) continue;
-    asked.add(ref);
-    if (known(ref)) continue;
-    const [url, version] = splitCanonical(ref);
-    let hit: { sd: StructureDefinition; from: string } | undefined;
+  // A definition already found that answers this reference, written in a package with
+  // these dependencies: a package it depends on answers only in that version.
+  const inIndex = (
+    url: string,
+    version: string | undefined,
+    deps: Record<string, string>,
+  ): Entry | undefined => {
+    const fits = (index.get(url) ?? []).filter((e) => !version || e.sd.version === version);
+    if (fits.length === 0) return undefined;
+    const pinned = lowerKeys(deps);
+    const ofDependency = fits.filter((e) => pinned.has(e.packageName.toLowerCase()));
+    if (ofDependency.length > 0) {
+      return ofDependency.find((e) => pinned.get(e.packageName.toLowerCase()) === e.packageVersion);
+    }
+    return [...fits].sort((a, b) => compareVersions(b.packageVersion, a.packageVersion))[0];
+  };
+
+  const fromSources = async (
+    url: string,
+    version: string | undefined,
+    deps: Record<string, string>,
+  ): Promise<Entry | undefined> => {
+    // The entry of the package just taken: a definition the converter could not read is
+    // not found there.
+    const pick = (pkg: LoadedPackage) =>
+      (index.get(url) ?? []).find(
+        (e) =>
+          e.packageName === pkg.name &&
+          e.packageVersion === pkg.version &&
+          (!version || e.sd.version === version),
+      );
     for (const source of o.sources) {
-      if (downloads >= o.maxDownloads) break;
       if (source === 'packages') {
-        const r = await fromPackages(fetcher, url, version, hints, () => downloads++);
-        if (r) {
-          take(r.pkg, r.from);
-          hit = { sd: r.sd, from: r.from };
+        const pkg = await fromPackages(fetcher, url, version, deps, spend);
+        if (pkg) {
+          take(pkg, `${pkg.name}#${pkg.version}`);
+          const e = pick(pkg);
+          if (e) return e;
         }
       } else if (source === 'direct') {
-        const sd = await fromUrl(fetcher, url, version);
+        const sd = await fromUrl(fetcher, url, version, spend);
         if (sd) {
-          downloads++;
-          take(
-            {
-              name: `fetched:${url}`,
-              version: sd.version ?? '0',
-              dependencies: {},
-              definitions: [sd],
-            },
-            url,
-          );
-          hit = { sd, from: url };
+          const pkg: LoadedPackage = {
+            name: `fetched:${url}`,
+            version: sd.version ?? '0',
+            dependencies: {},
+            definitions: [sd],
+          };
+          take(pkg, url);
+          const e = pick(pkg);
+          if (e) return e;
         }
       } else {
+        if (!spend()) continue;
         let sds: StructureDefinition[] | undefined;
         try {
           sds = await source(url);
         } catch {
           sds = undefined;
         }
-        const sd = sds?.find((d) => d?.url === url && (!version || d.version === version));
-        if (sd && sds) {
-          downloads++;
-          const defs = sds.filter((d) => d?.resourceType === 'StructureDefinition');
-          take(
-            {
-              name: `caller:${url}`,
-              version: sd.version ?? '0',
-              dependencies: {},
-              definitions: defs,
-            },
-            'caller',
-          );
-          hit = { sd, from: 'caller' };
+        const defs = (sds ?? []).filter(
+          (d) => d?.resourceType === 'StructureDefinition' && typeof d.url === 'string',
+        );
+        const sd = defs.find((d) => d.url === url && (!version || d.version === version));
+        if (sd) {
+          const pkg: LoadedPackage = {
+            name: `caller:${url}`,
+            version: sd.version ?? '0',
+            dependencies: {},
+            definitions: defs,
+          };
+          take(pkg, 'caller');
+          const e = pick(pkg);
+          if (e) return e;
         }
       }
-      if (hit) break;
     }
-    if (!hit) {
-      notFound.push(ref);
+    return undefined;
+  };
+
+  while (queue.length > 0) {
+    const { ref, deps } = queue.shift() as { ref: string; deps: Record<string, string> };
+    const key = `${ref}\u0000${JSON.stringify(Object.entries(deps).sort())}`;
+    if (asked.has(key)) continue;
+    asked.add(key);
+    const [url, version] = splitCanonical(ref);
+    let entry = inIndex(url, version, deps);
+    let fetched = false;
+    if (!entry) {
+      let known = false;
+      try {
+        known = resolve(ref) !== undefined;
+      } catch {
+        known = false;
+      }
+      if (known) continue;
+      entry = await fromSources(url, version, deps);
+      fetched = entry !== undefined;
+    }
+    if (!entry) {
+      if (!notFound.includes(ref)) notFound.push(ref);
       continue;
     }
-    found.push({ canonical: ref, from: hit.from });
-    // What the fetched definition refers to: the closure the validator will walk.
-    let schema: FHIRSchema | undefined;
-    try {
-      schema = translate(hit.sd);
-    } catch {
-      schema = undefined;
+    // Reported is what a source was asked for; what came along in a package is not.
+    const said = `${ref}\u0000${entry.from}`;
+    if (fetched && !reported.has(said)) {
+      reported.add(said);
+      found.push({ canonical: ref, from: entry.from });
     }
-    if (schema) for (const next of refsOfSchema(schema)) if (!asked.has(next)) queue.push(next);
+    // What it refers to — the closure the validator will walk — even when the definition
+    // came in the package of another one.
+    if (!walked.has(entry)) {
+      walked.add(entry);
+      for (const next of refsOfSchema(entry.schema)) {
+        queue.push({ ref: next, deps: entry.dependencies });
+      }
+    }
   }
 
   return { packages: [...added.values()], notFound, found };
@@ -285,73 +374,134 @@ async function fromPackages(
   fetcher: Fetcher,
   url: string,
   version: string | undefined,
-  hints: Map<string, string>,
-  count: () => void,
-): Promise<{ pkg: LoadedPackage; sd: StructureDefinition; from: string } | undefined> {
+  deps: Record<string, string>,
+  spend: Spend,
+): Promise<LoadedPackage | undefined> {
   const o = fetcher.options;
-  const listed = await getJson(
-    fetcher,
-    `${o.catalog}/catalog?canonical=${encodeURIComponent(url)}`,
-  );
-  if (!Array.isArray(listed)) return undefined;
+  let listed = fetcher.catalogs.get(url);
+  if (!listed) {
+    if (!spend()) return undefined;
+    const body = await getJson(
+      fetcher,
+      `${o.catalog}/catalog?canonical=${encodeURIComponent(url)}`,
+    );
+    if (!Array.isArray(body)) return undefined;
+    listed = (body as CatalogEntry[]).filter(
+      (c) => typeof c?.name === 'string' && typeof c.version === 'string',
+    );
+    fetcher.catalogs.set(url, listed);
+  }
   const fhir = majorMinor(o.fhirVersion);
-  const candidates = (listed as CatalogEntry[])
-    .filter((c) => typeof c?.name === 'string' && typeof c.version === 'string')
+  const candidates = listed
     .filter((c) => !CORE_PACKAGE.test(c.name))
     .filter((c) => !c.fhirVersion || majorMinor(c.fhirVersion) === fhir);
-  // Which package, in order: one a package already taken depends on (that version);
-  // for `url|version` — the package of that version first; then the latest.
+  const names = [...new Set(candidates.map((c) => c.name))];
+  // Which package, in order: for `url|version` — that version of a package that has the
+  // url; else the version the package the reference is written in depends on; then the
+  // latest the catalog lists. Only names the catalog lists for this FHIR version.
   const order: CatalogEntry[] = [];
   const push = (c: CatalogEntry) => {
     if (!order.some((x) => x.name === c.name && x.version === c.version)) order.push(c);
   };
-  for (const c of candidates) {
-    const hinted = hints.get(c.name.toLowerCase());
-    if (hinted) push({ name: c.name, version: hinted });
+  // The catalog lists only some versions of a package; one it does not list is tried.
+  // One it lists for another FHIR version is not.
+  const otherFhir = (name: string, v: string) =>
+    listed.some(
+      (c) =>
+        c.name === name && c.version === v && !!c.fhirVersion && majorMinor(c.fhirVersion) !== fhir,
+    );
+  const pinned = lowerKeys(deps);
+  if (version) {
+    for (const name of names) if (!otherFhir(name, version)) push({ name, version });
+  } else {
+    for (const name of names) {
+      const hinted = pinned.get(name.toLowerCase());
+      if (hinted && !otherFhir(name, hinted)) push({ name, version: hinted });
+    }
   }
-  if (version) for (const c of candidates) if (c.version === version) push(c);
   for (const c of [...candidates].sort((a, b) => compareVersions(b.version, a.version))) push(c);
 
   for (const c of order) {
-    const pkg = await loadPackage(fetcher, c.name, c.version, count);
-    const sd = pkg?.definitions.find((d) => d.url === url && (!version || d.version === version));
-    if (pkg && sd) return { pkg, sd, from: `${pkg.name}#${pkg.version}` };
+    const pkg = await loadPackage(fetcher, c.name, c.version, spend);
+    if (!pkg) continue;
+    if (pkg.fhirVersions && !pkg.fhirVersions.some((v) => majorMinor(v) === fhir)) continue;
+    if (pkg.definitions.some((d) => d.url === url && (!version || d.version === version))) {
+      return pkg;
+    }
   }
   return undefined;
 }
+
+const allowed = (fetcher: Fetcher, url: string) =>
+  /^https?:\/\//i.test(url) && fetcher.options.allow.some((prefix) => url.startsWith(prefix));
 
 async function fromUrl(
   fetcher: Fetcher,
   url: string,
   version: string | undefined,
+  spend: Spend,
 ): Promise<StructureDefinition | undefined> {
-  if (!/^https?:\/\//i.test(url)) return undefined;
-  const body = await getJson(fetcher, url);
-  const sd = body as StructureDefinition | undefined;
-  if (sd?.resourceType !== 'StructureDefinition' || sd.url !== url) return undefined;
-  if (version && sd.version !== version) return undefined;
-  return sd;
+  const o = fetcher.options;
+  let at = url;
+  // Redirects are followed by hand: each hop must be allowed too, and costs a request.
+  for (let hop = 0; hop < 5; hop++) {
+    if (!allowed(fetcher, at) || !spend()) return undefined;
+    let res: Response;
+    try {
+      res = await o.fetch(at, {
+        headers: { accept: 'application/fhir+json, application/json' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(o.timeoutMs),
+      });
+    } catch {
+      return undefined;
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return undefined;
+      try {
+        at = new URL(location, at).toString();
+      } catch {
+        return undefined;
+      }
+      continue;
+    }
+    if (!res.ok) return undefined;
+    let sd: StructureDefinition | undefined;
+    try {
+      sd = (await res.json()) as StructureDefinition;
+    } catch {
+      return undefined;
+    }
+    if (sd?.resourceType !== 'StructureDefinition' || sd.url !== url) return undefined;
+    if (version && sd.version !== version) return undefined;
+    return sd;
+  }
+  return undefined;
 }
 
 async function loadPackage(
   fetcher: Fetcher,
   name: string,
   version: string,
-  count: () => void,
+  spend: Spend,
 ): Promise<LoadedPackage | undefined> {
   const key = `${name}#${version}`;
   const kept = fetcher.packages.get(key);
   if (kept) return kept;
   const o = fetcher.options;
-  let bytes = await readCache(o.cache, key);
-  if (!bytes) {
-    count();
-    bytes = await getBytes(fetcher, `${o.catalog}/${name}/${version}`);
+  const cached = await readCache(o.cache, key);
+  let pkg = cached ? await readPackage(cached, name, version, o.maxPackageBytes) : undefined;
+  if (!pkg) {
+    if (!spend()) return undefined;
+    const bytes = await getBytes(fetcher, `${o.catalog}/${name}/${version}`);
     if (!bytes) return undefined;
+    pkg = await readPackage(bytes, name, version, o.maxPackageBytes);
+    // Only a package that reads is kept: a broken answer is asked again next time.
+    if (!pkg) return undefined;
     await writeCache(o.cache, key, bytes);
   }
-  const pkg = await readPackage(bytes, name, version);
-  if (pkg) fetcher.packages.set(key, pkg);
+  fetcher.packages.set(key, pkg);
   return pkg;
 }
 
@@ -360,17 +510,19 @@ export async function readPackage(
   tgz: Uint8Array,
   name: string,
   version: string,
+  maxBytes: number = MAX_PACKAGE_BYTES,
 ): Promise<LoadedPackage | undefined> {
-  let tar: Uint8Array;
+  let files: Array<{ name: string; data: Uint8Array }>;
   try {
     const zlib = await import('node:zlib');
-    tar = new Uint8Array(zlib.gunzipSync(tgz));
+    // A bomb or a broken archive is no package.
+    files = untar(new Uint8Array(zlib.gunzipSync(tgz, { maxOutputLength: maxBytes })));
   } catch {
     return undefined;
   }
   const pkg: LoadedPackage = { name, version, dependencies: {}, definitions: [] };
   const decoder = new TextDecoder();
-  for (const file of untar(tar)) {
+  for (const file of files) {
     if (!/^package\/[^/]+\.json$/.test(file.name)) continue;
     let json: unknown;
     try {
@@ -379,8 +531,14 @@ export async function readPackage(
       continue;
     }
     if (file.name === 'package/package.json') {
-      const deps = (json as { dependencies?: Record<string, string> }).dependencies;
-      if (deps && typeof deps === 'object') pkg.dependencies = { ...deps };
+      const manifest = json as { dependencies?: unknown; fhirVersions?: unknown };
+      const deps = manifest.dependencies;
+      if (deps && typeof deps === 'object') {
+        pkg.dependencies = { ...(deps as Record<string, string>) };
+      }
+      if (Array.isArray(manifest.fhirVersions)) {
+        pkg.fhirVersions = manifest.fhirVersions.filter((v): v is string => typeof v === 'string');
+      }
       continue;
     }
     const sd = json as StructureDefinition;
@@ -391,7 +549,10 @@ export async function readPackage(
   return pkg;
 }
 
-/** The files of a tar archive (ustar, GNU long names, pax headers skipped). */
+/**
+ * The files of a tar archive (ustar, GNU long names, pax headers skipped). A header whose
+ * size is not a whole number or runs past the end is a broken archive: it throws.
+ */
 export function untar(tar: Uint8Array): Array<{ name: string; data: Uint8Array }> {
   const files: Array<{ name: string; data: Uint8Array }> = [];
   const decoder = new TextDecoder();
@@ -404,11 +565,16 @@ export function untar(tar: Uint8Array): Array<{ name: string; data: Uint8Array }
   let longName: string | undefined;
   while (offset + 512 <= tar.length) {
     if (tar.subarray(offset, offset + 512).every((b) => b === 0)) break;
-    const size = Number.parseInt(text(offset + 124, 12).trim() || '0', 8);
+    const sizeText = text(offset + 124, 12).trim();
+    if (!/^[0-7]*$/.test(sizeText)) throw new Error('tar: the size of an entry is not a number');
+    const size = sizeText === '' ? 0 : Number.parseInt(sizeText, 8);
+    const dataStart = offset + 512;
+    if (!Number.isSafeInteger(size) || size < 0 || dataStart + size > tar.length) {
+      throw new Error('tar: an entry runs past the end of the archive');
+    }
     const type = String.fromCharCode(tar[offset + 156] ?? 0);
     const prefix = text(offset + 257, 6).startsWith('ustar') ? text(offset + 345, 155) : '';
     const plain = text(offset, 100);
-    const dataStart = offset + 512;
     const data = tar.subarray(dataStart, dataStart + size);
     if (type === 'L') {
       longName = text(dataStart, size);
@@ -487,3 +653,6 @@ function splitCanonical(ref: string): [string, string | undefined] {
 const isAbsolute = (url: string) => /^(https?|urn):/i.test(url);
 
 const majorMinor = (v: string) => v.split('.').slice(0, 2).join('.');
+
+const lowerKeys = (deps: Record<string, string>) =>
+  new Map(Object.entries(deps).map(([name, version]) => [name.toLowerCase(), version]));

@@ -166,6 +166,8 @@ function server(opts: {
   catalog?: Record<string, Array<{ name: string; version: string; fhirVersion?: string }>>;
   packages?: Record<string, Uint8Array>;
   urls?: Record<string, unknown>;
+  redirects?: Record<string, string>;
+  bytes?: Record<string, Uint8Array>;
 }) {
   const requests: string[] = [];
   const fetch = (async (input: string | URL | Request) => {
@@ -177,9 +179,11 @@ function server(opts: {
     }
     if (url.startsWith(`${CATALOG}/`)) {
       const key = url.slice(CATALOG.length + 1).replace('/', '#');
-      const bytes = opts.packages?.[key];
+      const bytes = opts.packages?.[key] ?? opts.bytes?.[key];
       return bytes ? new Response(bytes) : new Response('no', { status: 404 });
     }
+    const to = opts.redirects?.[url];
+    if (to) return new Response(null, { status: 301, headers: { location: to } });
     if (url in (opts.urls ?? {})) return Response.json(opts.urls?.[url]);
     return new Response('not found', { status: 404 });
   }) as typeof globalThis.fetch;
@@ -384,6 +388,31 @@ describe('fetchMissing: the package catalog', () => {
     expect(s.requests.filter((u) => !u.includes('catalog?'))).toEqual([]);
   });
 
+  it('a package whose package.json is for another FHIR version is not taken', async () => {
+    // The catalog says 4.0.1; the package itself says 5.0.0.
+    const r5 = {
+      'package/package.json': JSON.stringify({
+        name: 'my.ig',
+        version: '2.0.0',
+        fhirVersions: ['5.0.0'],
+        dependencies: {},
+      }),
+      'package/StructureDefinition-p.json': JSON.stringify(profileSd),
+    };
+    const s = server({
+      catalog: { [PROFILE]: [{ name: 'my.ig', version: '2.0.0', fhirVersion: '4.0.1' }] },
+      packages: { 'my.ig#2.0.0': tgzOf(r5) },
+    });
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [PROFILE] } },
+      fetcher,
+    });
+    expect(r.packages).toEqual([]);
+    expect(r.notFound).toEqual([PROFILE]);
+  });
+
   it('without a cache folder a fetcher still keeps what it downloaded', async () => {
     const s = server({ catalog, packages });
     const fetcher = createFetcher({
@@ -433,7 +462,13 @@ describe('fetchMissing: the package catalog', () => {
 describe('fetchMissing: other sources, limits, cycles', () => {
   it('direct: the definition is fetched from its url', async () => {
     const s = server({ urls: { [BASE]: baseSd } });
-    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      catalog: CATALOG,
+      fetch: s.fetch,
+      sources: ['packages', 'direct'],
+      allow: ['http://example.org/'],
+    });
     const r = await fetchMissing({
       resolve: nothingKnown,
       resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
@@ -455,6 +490,7 @@ describe('fetchMissing: other sources, limits, cycles', () => {
       catalog: CATALOG,
       fetch: s.fetch,
       sources: ['direct'],
+      allow: ['http://example.org/'],
     });
     const r = await fetchMissing({
       resolve: nothingKnown,
@@ -466,7 +502,12 @@ describe('fetchMissing: other sources, limits, cycles', () => {
 
   it('direct: url|version needs that version', async () => {
     const s = server({ urls: { [BASE]: baseSd } });
-    const fetcher = createFetcher({ fhirVersion: '4.0.1', fetch: s.fetch, sources: ['direct'] });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: ['direct'],
+      allow: ['http://example.org/'],
+    });
     const r = await fetchMissing({
       resolve: nothingKnown,
       resource: { resourceType: 'Patient', meta: { profile: [`${BASE}|2.0.0`] } },
@@ -515,7 +556,7 @@ describe('fetchMissing: other sources, limits, cycles', () => {
     expect(r.found).toEqual([{ canonical: BASE, from: 'caller' }]);
   });
 
-  it('maxDownloads stops the fetching; the rest is notFound', async () => {
+  it('maxRequests stops the fetching; the rest is notFound', async () => {
     const urls: Record<string, unknown> = {};
     const chain: string[] = [];
     for (let i = 0; i < 5; i++) {
@@ -534,7 +575,8 @@ describe('fetchMissing: other sources, limits, cycles', () => {
       fhirVersion: '4.0.1',
       fetch: s.fetch,
       sources: ['direct'],
-      maxDownloads: 3,
+      allow: ['http://example.org/'],
+      maxRequests: 3,
     });
     const r = await fetchMissing({
       resolve: nothingKnown,
@@ -549,7 +591,12 @@ describe('fetchMissing: other sources, limits, cycles', () => {
     const a = sd({ url: 'http://example.org/a', baseDefinition: 'http://example.org/b' });
     const b = sd({ url: 'http://example.org/b', baseDefinition: 'http://example.org/a' });
     const s = server({ urls: { [a.url]: a, [b.url]: b } });
-    const fetcher = createFetcher({ fhirVersion: '4.0.1', fetch: s.fetch, sources: ['direct'] });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: ['direct'],
+      allow: ['http://example.org/'],
+    });
     const r = await fetchMissing({
       resolve: nothingKnown,
       resource: { resourceType: 'Patient', meta: { profile: [a.url] } },
@@ -608,6 +655,324 @@ describe('fetchMissing: other sources, limits, cycles', () => {
   });
 });
 
+// --- what the review of a26dd52 found ------------------------------------------------------
+
+describe('fetchMissing: limits are per request', () => {
+  it('maxRequests counts every package tried, a miss as well', async () => {
+    // Three versions in the catalog, every .tgz missing: one request for the catalog and
+    // one for the first package, then the budget is spent.
+    const s = server({
+      catalog: {
+        [PROFILE]: ['1.0.0', '2.0.0', '3.0.0'].map((version) => ({
+          name: 'my.ig',
+          version,
+          fhirVersion: '4.0.1',
+        })),
+      },
+    });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      catalog: CATALOG,
+      fetch: s.fetch,
+      maxRequests: 2,
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [PROFILE] } },
+      fetcher,
+    });
+    expect(s.requests).toHaveLength(2);
+    expect(r.notFound).toEqual([PROFILE]);
+  });
+
+  it("a call of the caller's function counts too", async () => {
+    const asked: string[] = [];
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      sources: [
+        async (url) => {
+          asked.push(url);
+          return undefined;
+        },
+      ],
+      maxRequests: 1,
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [BASE, PROFILE] } },
+      fetcher,
+    });
+    expect(asked).toEqual([BASE]);
+    expect(r.notFound).toEqual([BASE, PROFILE]);
+  });
+
+  it('a direct miss counts too', async () => {
+    const urls = ['a', 'b', 'c'].map((x) => `http://example.org/${x}`);
+    const s = server({});
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: ['direct'],
+      allow: ['http://example.org/'],
+      maxRequests: 2,
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: urls } },
+      fetcher,
+    });
+    expect(s.requests).toEqual(urls.slice(0, 2));
+    expect(r.notFound).toEqual(urls);
+  });
+
+  it('what the cache folder has costs nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fetch-budget-'));
+    try {
+      const packages = { 'base.ig#1.0.0': tgzOf(pkgFiles('base.ig', '1.0.0', {}, [baseSd])) };
+      const catalog = { [BASE]: [{ name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' }] };
+      const first = server({ catalog, packages });
+      await fetchMissing({
+        resolve: nothingKnown,
+        resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
+        fetcher: createFetcher({
+          fhirVersion: '4.0.1',
+          catalog: CATALOG,
+          fetch: first.fetch,
+          cache: dir,
+        }),
+      });
+      // A new fetcher, one request: the catalog. The package comes from the folder.
+      const second = server({ catalog, packages });
+      const r = await fetchMissing({
+        resolve: nothingKnown,
+        resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
+        fetcher: createFetcher({
+          fhirVersion: '4.0.1',
+          catalog: CATALOG,
+          fetch: second.fetch,
+          cache: dir,
+          maxRequests: 1,
+        }),
+      });
+      expect(second.requests).toHaveLength(1);
+      expect(r.found).toEqual([{ canonical: BASE, from: 'base.ig#1.0.0' }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('fetchMissing: what a found package holds', () => {
+  const A = 'http://example.org/fhir/StructureDefinition/a';
+  const B = 'http://example.org/fhir/StructureDefinition/b';
+  const C = 'http://example.org/fhir/StructureDefinition/c';
+
+  it('a definition that came in the package of another is walked as well', async () => {
+    const a = sd({ url: A, baseDefinition: B });
+    const b = sd({ url: B, baseDefinition: C });
+    const c = sd({ url: C });
+    const s = server({ urls: { [C]: c } });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: [async (url) => (url === A ? [a, b] : undefined), 'direct'],
+      allow: ['http://example.org/'],
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [A] } },
+      fetcher,
+    });
+    // A was asked for; B came with it; C, which B is based on, is fetched.
+    expect(r.found).toEqual([
+      { canonical: A, from: 'caller' },
+      { canonical: C, from: C },
+    ]);
+    expect(r.notFound).toEqual([]);
+    expect(s.requests).toEqual([C]);
+  });
+
+  it('a definition the converter cannot read is not found', async () => {
+    const a = sd({ url: A, baseDefinition: B });
+    const broken = sd({
+      url: B,
+      differential: {
+        element: [
+          { id: 'Patient', path: 'Patient' },
+          { id: 'Patient.link', path: 'Patient.link', contentReference: 'nowhere' },
+        ],
+      },
+    });
+    expect(() => translate(broken)).toThrow();
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      sources: [async (url) => (url === A ? [a, broken] : undefined)],
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [A] } },
+      fetcher,
+    });
+    expect(r.found).toEqual([{ canonical: A, from: 'caller' }]);
+    expect(r.notFound).toEqual([B]);
+    expect(r.packages[0]?.schemas.map((x) => x.url)).toEqual([A]);
+  });
+});
+
+describe('fetchMissing: the version a reference means is that of the package it is in', () => {
+  const A = 'http://example.org/fhir/StructureDefinition/a';
+  const B = 'http://example.org/fhir/StructureDefinition/b';
+  const a = sd({ url: A, baseDefinition: B });
+  const b1 = sd({ url: B, version: '1.0.0' });
+  const b2 = sd({ url: B, version: '2.0.0' });
+  const catalog = {
+    [A]: [{ name: 'a.ig', version: '1.0.0', fhirVersion: '4.0.1' }],
+    [B]: [
+      { name: 'b.ig', version: '1.0.0', fhirVersion: '4.0.1' },
+      { name: 'b.ig', version: '2.0.0', fhirVersion: '4.0.1' },
+    ],
+  };
+  const packages = {
+    'a.ig#1.0.0': tgzOf(pkgFiles('a.ig', '1.0.0', { 'b.ig': '1.0.0' }, [a])),
+    'b.ig#1.0.0': tgzOf(pkgFiles('b.ig', '1.0.0', {}, [b1])),
+    'b.ig#2.0.0': tgzOf(pkgFiles('b.ig', '2.0.0', {}, [b2])),
+  };
+  const run = async (profile: string[], c = catalog) => {
+    const s = server({ catalog: c, packages });
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile } },
+      fetcher,
+    });
+    return { r, s, keys: r.packages.map((p) => `${p.name}#${p.version}`).sort() };
+  };
+
+  it('B in the data is the latest; B under A is the version A depends on — in any order', async () => {
+    for (const order of [
+      [A, B],
+      [B, A],
+    ]) {
+      const { keys } = await run(order);
+      expect(keys).toEqual(['a.ig#1.0.0', 'b.ig#1.0.0', 'b.ig#2.0.0']);
+    }
+  });
+
+  it('B|2.0.0 is not looked for in the version a package depends on', async () => {
+    const { r, s } = await run([A, `${B}|2.0.0`]);
+    expect(r.found).toContainEqual({ canonical: `${B}|2.0.0`, from: 'b.ig#2.0.0' });
+    // b.ig 1.0.0 is downloaded for A's base only, after B|2.0.0 was found.
+    const downloads = s.requests.filter((u) => u.startsWith(`${CATALOG}/b.ig/`));
+    expect(downloads).toEqual([`${CATALOG}/b.ig/2.0.0`, `${CATALOG}/b.ig/1.0.0`]);
+  });
+
+  it('a version a package depends on is not taken for another FHIR version', async () => {
+    const { r, s } = await run([A], {
+      ...catalog,
+      [B]: [
+        { name: 'b.ig', version: '1.0.0', fhirVersion: '4.3.0' },
+        { name: 'b.ig', version: '2.0.0', fhirVersion: '4.0.1' },
+      ],
+    });
+    expect(s.requests).not.toContain(`${CATALOG}/b.ig/1.0.0`);
+    expect(r.found).toContainEqual({ canonical: B, from: 'b.ig#2.0.0' });
+  });
+});
+
+describe('fetchMissing: a broken package', () => {
+  const header = (name: string, size: string) => {
+    const t = tarOf({ [name]: 'x' });
+    t.set(new TextEncoder().encode(size.padEnd(12, '\0')), 124);
+    return t;
+  };
+
+  it('untar throws on a size that runs past the end or is not a number', () => {
+    expect(() => untar(header('package/a.json', '77777777777'))).toThrow();
+    expect(() => untar(header('package/a.json', 'zz'))).toThrow();
+  });
+
+  it('readPackage: a broken archive or one too large unpacked is no package', async () => {
+    const broken = new Uint8Array(gzipSync(header('package/a.json', '77777777777')));
+    expect(await readPackage(broken, 'x', '1')).toBeUndefined();
+    const big = tgzOf({ 'package/a.json': 'x'.repeat(10_000) });
+    expect(await readPackage(big, 'x', '1', 1000)).toBeUndefined();
+    expect(await readPackage(big, 'x', '1')).toBeDefined();
+  });
+
+  it('a package that does not read is not kept in the cache folder', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fetch-broken-'));
+    try {
+      const s = server({
+        catalog: { [BASE]: [{ name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' }] },
+        bytes: { 'base.ig#1.0.0': new TextEncoder().encode('<html>not a package</html>') },
+      });
+      const r = await fetchMissing({
+        resolve: nothingKnown,
+        resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
+        fetcher: createFetcher({
+          fhirVersion: '4.0.1',
+          catalog: CATALOG,
+          fetch: s.fetch,
+          cache: dir,
+        }),
+      });
+      expect(r.notFound).toEqual([BASE]);
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("fetchMissing: 'direct' is asked for and fenced", () => {
+  it('off by default: the canonical itself is not fetched', async () => {
+    const s = server({ urls: { [BASE]: baseSd } });
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
+      fetcher,
+    });
+    expect(r.notFound).toEqual([BASE]);
+    expect(s.requests).not.toContain(BASE);
+  });
+
+  it("'direct' without allow is refused when the fetcher is made", () => {
+    expect(() => createFetcher({ fhirVersion: '4.0.1', sources: ['direct'] })).toThrow(/allow/);
+  });
+
+  it('a url outside allow is not fetched; a redirect is followed only inside allow', async () => {
+    const OTHER = 'http://elsewhere.test/p';
+    const MOVED = 'http://example.org/moved';
+    const s = server({
+      urls: { [OTHER]: sd({ url: OTHER }), [MOVED]: sd({ url: 'http://example.org/old' }) },
+      redirects: {
+        'http://example.org/old': MOVED,
+        'http://example.org/away': 'http://elsewhere.test/away',
+      },
+    });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: ['direct'],
+      allow: ['http://example.org/'],
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: {
+        resourceType: 'Patient',
+        meta: { profile: [OTHER, 'http://example.org/old', 'http://example.org/away'] },
+      },
+      fetcher,
+    });
+    expect(r.found).toEqual([
+      { canonical: 'http://example.org/old', from: 'http://example.org/old' },
+    ]);
+    expect(r.notFound).toEqual([OTHER, 'http://example.org/away']);
+    expect(s.requests).toEqual(['http://example.org/old', MOVED, 'http://example.org/away']);
+  });
+});
+
 // --- registry.with + validate, on the R4 core --------------------------------------------
 
 const R4 = 'hl7.fhir.r4.core';
@@ -624,7 +989,12 @@ describe.skipIf(!available)('registry.with and validate, on the R4 core', () => 
     expect(before.issues.map((i) => i.code)).toContain('fs701');
 
     const s = server({ urls: { [PROFILE]: profileSd, [BASE]: baseSd, [EXT]: extSd } });
-    const fetcher = createFetcher({ fhirVersion: '4.0.1', fetch: s.fetch, sources: ['direct'] });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: ['direct'],
+      allow: ['http://example.org/'],
+    });
     const r = await fetchMissing({ resolve: registry.resolve, resource, fetcher });
     expect(r.found.map((x) => x.canonical)).toEqual([PROFILE, BASE, EXT]);
 
