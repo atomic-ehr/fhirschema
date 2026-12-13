@@ -78,7 +78,7 @@ export interface TerminologyOptions {
 export const DEFAULT_TERMINOLOGY_SERVER = 'https://tx.fhir.org/r4';
 const DEFAULT_BATCH_SIZE = 100;
 
-type CodeRequest = { valueSet: string; value: unknown; type?: string; strength: string };
+type CodeRequest = { valueSet?: string; value: unknown; type?: string; strength: string };
 
 type Coding = { system?: string; code?: string; display?: string; version?: string };
 type Json = Record<string, unknown>;
@@ -87,8 +87,13 @@ const isEngine = (s: TerminologyServer | TerminologyEvaluator): s is Terminology
   typeof (s as TerminologyEvaluator).validateCode === 'function';
 
 /** The key an answer is kept by: the value set, the type of the value and the value. */
-export function terminologyKey(valueSet: string, type: string | undefined, value: unknown): string {
-  return `${valueSet}\u0000${type ?? ''}\u0000${JSON.stringify(value)}`;
+export function terminologyKey(
+  valueSet: string | undefined,
+  type: string | undefined,
+  value: unknown,
+): string {
+  // No value set: the question is about the code system of the value.
+  return `${valueSet ?? '\u0000code'}\u0000${type ?? ''}\u0000${JSON.stringify(value)}`;
 }
 
 /**
@@ -252,23 +257,28 @@ function codingsOf(value: unknown): Coding[] {
 }
 
 // Is this server one to ask about this question?
-function asks(server: TerminologyServer, valueSet: string, value: unknown): boolean {
+function asks(server: TerminologyServer, valueSet: string | undefined, value: unknown): boolean {
   if (!server.valueSets && !server.systems) return true;
-  if (server.valueSets?.some((prefix) => valueSet.startsWith(prefix))) return true;
+  if (valueSet && server.valueSets?.some((prefix) => valueSet.startsWith(prefix))) return true;
   const systems = codingsOf(value)
     .map((c) => c.system)
     .filter((s) => typeof s === 'string');
   return !!server.systems?.some((prefix) => systems.some((s) => s?.startsWith(prefix)));
 }
 
-/** The `Parameters` of `ValueSet/$validate-code` for one value. */
+/**
+ * The `Parameters` of `$validate-code` for one value: of `ValueSet/$validate-code` with the
+ * url of the value set, of `CodeSystem/$validate-code` without one.
+ */
 export function validateCodeParameters(
-  valueSet: string,
+  valueSet: string | undefined,
   type: string | undefined,
   value: unknown,
 ): Json | undefined {
-  const parameter: Json[] = [{ name: 'url', valueUri: valueSet }];
+  const parameter: Json[] = valueSet === undefined ? [] : [{ name: 'url', valueUri: valueSet }];
   if (typeof value === 'string') {
+    // A bare code says nothing about its system without a value set to find it in.
+    if (valueSet === undefined) return undefined;
     // A bare code: the server finds the system in the value set (Java does the same).
     parameter.push({ name: 'code', valueCode: value }, { name: 'inferSystem', valueBoolean: true });
   } else if (value && typeof value === 'object') {
@@ -289,7 +299,7 @@ export function validateCodeParameters(
 
 async function askServer(
   server: TerminologyServer,
-  valueSet: string,
+  valueSet: string | undefined,
   type: string | undefined,
   value: unknown,
   doFetch: typeof fetch,
@@ -299,7 +309,8 @@ async function askServer(
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
   try {
-    const response = await doFetch(`${server.url.replace(/\/$/, '')}/ValueSet/$validate-code`, {
+    const resource = valueSet === undefined ? 'CodeSystem' : 'ValueSet';
+    const response = await doFetch(`${server.url.replace(/\/$/, '')}/${resource}/$validate-code`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/fhir+json',
@@ -311,7 +322,7 @@ async function askServer(
     });
     // A value set the server does not have is an OperationOutcome with 4xx: not an answer.
     if (!response.ok) return 'unknown';
-    return readValidateCode(await response.json(), value);
+    return readValidateCode(await response.json(), value, valueSet === undefined);
   } catch {
     return 'unknown';
   } finally {
@@ -362,7 +373,8 @@ async function askServerBatch(
         : undefined;
     if (!said || said.length !== sent.length) return 'not supported';
     sent.forEach((i, k) => {
-      answers[i] = readValidateCode((said[k] as Json).resource, (asked[i] as CodeRequest).value);
+      const r = asked[i] as CodeRequest;
+      answers[i] = readValidateCode((said[k] as Json).resource, r.value, r.valueSet === undefined);
     });
     return answers;
   } catch {
@@ -377,7 +389,12 @@ async function askServerBatch(
 const NOT_SUPPORTED = new Set([400, 404, 405, 501]);
 
 /** The answer of `ValueSet/$validate-code`, read the way the Java validator reads it. */
-export function readValidateCode(out: unknown, value: unknown): TerminologyResult {
+export function readValidateCode(
+  out: unknown,
+  value: unknown,
+  // The question was about the code system of the value, not a value set.
+  ofCodeSystem = false,
+): TerminologyResult {
   const parameters = (out as { resourceType?: string; parameter?: Json[] } | null) ?? {};
   if (parameters.resourceType !== 'Parameters') return 'unknown';
   const param = (name: string) => parameters.parameter?.find((p) => p.name === name);
@@ -410,6 +427,15 @@ export function readValidateCode(out: unknown, value: unknown): TerminologyResul
   // unknown code in one coding of a CodeableConcept whose other coding is in, a code system
   // the server does not have — is not a verdict on the value set.
   if (issues.length === 0 || issues.some((i) => typesOf(i).includes('not-in-vs'))) return 'not-in';
+  // Of a code system: a code it does not have is an invalid-code error. A code system the
+  // server does not know (not-found) is no verdict on the code.
+  if (
+    ofCodeSystem &&
+    issues.some((i) => typesOf(i).includes('invalid-code')) &&
+    !issues.some((i) => typesOf(i).includes('not-found'))
+  ) {
+    return 'not-in';
+  }
   return 'unknown';
 }
 

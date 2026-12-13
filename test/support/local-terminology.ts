@@ -106,6 +106,8 @@ export function localTerminology(resources: Json[]): TerminologyEvaluator {
   const compiled = new Map<Json, Map<string, Codes> | undefined>();
   return {
     validateCode(valueSet, value) {
+      // A question about a code system (no value set) is left to the next engine.
+      if (valueSet === undefined) return 'unknown';
       // A pinned version is that version or nothing.
       const found = valueSets.get(valueSet);
       if (!found) return 'unknown';

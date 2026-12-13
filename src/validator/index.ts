@@ -22,6 +22,7 @@ import {
 import {
   type CodeRequest,
   type Deferred,
+  type DeferredCode,
   type DeferredEngines,
   type DeferredReference,
   settle,
@@ -66,6 +67,7 @@ export type {
   CodeRequest,
   Deferred,
   DeferredBinding,
+  DeferredCode,
   DeferredEngines,
   DeferredReference,
 } from './deferred.js';
@@ -230,12 +232,13 @@ export type TerminologyResult =
 
 export interface TerminologyEvaluator {
   /**
-   * @param valueSet  canonical URL of the bound value set
+   * @param valueSet  canonical URL of the bound value set; absent — the question is about
+   *                  the code system of a Coding no binding judges (DESIGN.md §5.21)
    * @param value     the FHIR primitive value or composite (Coding / CodeableConcept)
    * @param ctx       binding context: type ('code', 'Coding', 'CodeableConcept') and strength
    */
   validateCode(
-    valueSet: string,
+    valueSet: string | undefined,
     value: unknown,
     ctx: { type?: string; strength: string },
   ): TerminologyResult | Promise<TerminologyResult>;
@@ -1423,6 +1426,7 @@ async function walk(
 
   // Terminology bindings (fs5xx): collected here, answered after the walk.
   deferBindings(ctx, resolvedSchemas, value, path);
+  deferCode(ctx, resolvedSchemas, value, path);
 
   // primitive / null / object
   const type = pickType(resolvedSchemas);
@@ -5057,7 +5061,45 @@ function deferBindings(
     const level = levelFor(ctx.config, rule);
     if (level) item.severity = level;
     ctx.deferred.push(item);
+    if (value && typeof value === 'object') boundValues.add(value);
   }
+}
+
+// The values a binding judges — a Coding, or a CodeableConcept and so its codings.
+const boundValues = new WeakSet<object>();
+
+// A Coding no binding judges — none, or an example one — is checked against its own code
+// system: the code is there, the display is one the system has for it. As the Java
+// validator does (checkCodedElement): a CodeableConcept is judged through its codings.
+function deferCode(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  value: unknown,
+  path: (string | number)[],
+): void {
+  if (pickType(schemaSet) !== 'Coding' || !value || typeof value !== 'object') return;
+  const coding = value as {
+    system?: unknown;
+    code?: unknown;
+    version?: unknown;
+    display?: unknown;
+  };
+  if (typeof coding.system !== 'string' || typeof coding.code !== 'string') return;
+  if (boundValues.has(value)) return;
+  // A coding of a CodeableConcept a binding judges.
+  if (path.length >= 2 && path[path.length - 2] === 'coding') {
+    const concept = valueAt(ctx.resource, path.slice(0, -2));
+    if (concept && typeof concept === 'object' && boundValues.has(concept)) return;
+  }
+  const rule: RuleAddress = { rule: 'code' };
+  if (ruleOff(ctx, rule)) return;
+  const asked: DeferredCode['value'] = { system: coding.system, code: coding.code };
+  if (typeof coding.version === 'string') asked.version = coding.version;
+  if (typeof coding.display === 'string') asked.display = coding.display;
+  const item: DeferredCode = { type: 'code', path, value: asked, rule };
+  const level = levelFor(ctx.config, rule);
+  if (level) item.severity = level;
+  ctx.deferred.push(item);
 }
 
 // Up to R5 CapabilityStatement.format is xml | json | ttl or a mime type, yet it is bound to

@@ -34,7 +34,7 @@ result.deferred;  // what is left to ask: bindings and references
 
 ```ts
 const done = await resolveDeferred(result, { terminology, referenceResolver });
-done.issues;      // …with fs501–fs504, fs1002, fs1007
+done.issues;      // …with fs501–fs505, fs1002, fs1007
 done.deferred;    // absent
 
 const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
@@ -68,6 +68,14 @@ an engine that takes a batch is called once.
   rule: { rule: 'binding', schema: '…/us-core-patient', path: 'address.state' },
 }
 
+// a code against its code system (no binding asks about it)
+{
+  type: 'code',
+  path: ['component', 0, 'code', 'coding', 0],
+  value: { system: 'http://loinc.org', code: '44250-9', display: 'Little interest…' },
+  rule: { rule: 'code' },
+}
+
 // a reference
 {
   type: 'reference',
@@ -91,7 +99,8 @@ an engine that takes a batch is called once.
 | Check | Where it is made |
 |---|---|
 | a code against a `required`, `extensible` or `preferred` binding | deferred |
-| an `example` binding | never checked |
+| an `example` binding | not as a binding; the `Coding` is asked against its code system, as one without a binding |
+| a `Coding` that no `required` / `extensible` / `preferred` binding asks about | deferred as a check of its code system (`type: 'code'`): does the code exist, is the display right — DESIGN.md §5.21 |
 | the referenced resource exists (`fs1002`) | deferred |
 | the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — from the target itself when it is at hand, else from the text of the reference |
 | the referenced resource conforms to a **profile** required of it (`fs1007`) | at hand (contained, an entry of the same Bundle) — by the walk, which validates it against the profile; elsewhere — deferred, with `targetProfiles` |
@@ -188,6 +197,7 @@ without the network; with `record: true` new answers are written back, sorted.
 | `'not-in'`, `extensible` | `fs503`, warning |
 | `'not-in'`, `preferred` | `fs502`, information |
 | `{ verdict: 'in', displayMismatch }` | `fs504`, error |
+| `'not-in'` to a `code` check | `fs505`, error — the code is not in its system |
 | `'unresolved'` | `fs1002`, warning |
 | `'resolved'` with `profiles` that hold none of the required ones | `fs1007`, error |
 | `'in'`, `'resolved'`, `'unknown'` | none |

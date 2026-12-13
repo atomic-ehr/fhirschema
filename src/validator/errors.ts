@@ -106,6 +106,8 @@ export const FS = {
 
   // fs5xx — terminology (continued)
   INVALID_DISPLAY: 'fs504',
+  // The code system does not have the code (asked of a Coding no binding judges).
+  UNKNOWN_CODE: 'fs505',
 
   // fs10xx — references
   INVALID_REFERENCE_TYPE: 'fs1001',

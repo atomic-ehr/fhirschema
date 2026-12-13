@@ -19,6 +19,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| A `Coding` no binding asks about (no binding, or an `example` one) | not checked | deferred against its code system: a wrong display — `fs504`, a code the system does not have — `fs505` (new). 37 wrong LOINC displays in 8 published US Core examples; Java reports the same | `settings.skip: [{ rule: 'code' }]` — DESIGN.md §5.21 |
 | `TxFhirOrgAdapter` (`src/validator/tx-adapter.ts`) | a terminology engine that called `curl` synchronously, one server, cache in memory | removed | `createTerminology({ servers: [{ url }] })` — DESIGN.md §5.20 |
 | The `div` of a narrative | only "a non-empty string" (`fs123`, rule `format`) | read as XHTML: `fs123`–`fs127`, rule `narrative` (an empty string is `fs123` of that rule). Two published US Core 6.1.0 Bundles get `fs126` — links into the Bundle that lead nowhere; Java reports the same | to keep the old behaviour, `skip: [{ rule: 'narrative' }]` |
 | A profile row that names a child its type does not have (`Patient.dateOfBirth` 1..1) | taken at its word: the child was required of every resource (`fs301`), and with a type in the row a value under that name passed | not applied, as in the Java validator: the child is not required (`notChecked` lists the `required` rule), a value under that name is `fs201`. A logical model, a variant of a choice the type has and a profile whose type is not loaded are untouched (DESIGN.md §5.16) | fix the profile: none of the 2089 profiles of the 17 measured packages has such a row |
@@ -173,6 +174,10 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **A code is checked against its code system.** A `Coding` that no binding judges is a
+  deferred check of its own kind (`type: 'code'`); `createTerminology` asks
+  `CodeSystem/$validate-code` (one by one, or in a batch). New code `fs505`, new rule
+  `code`. Official suite against tx-dev.fhir.org: 1166 of 1480 runs agree (was 1132).
 - **A terminology engine that asks servers.** `createTerminology({ servers, cache })`
   answers the deferred bindings through `ValueSet/$validate-code`, like the Java
   validator: a chain of servers (default `https://tx.fhir.org/r4`) or engines of your

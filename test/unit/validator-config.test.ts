@@ -335,7 +335,7 @@ describe('issue.rule — the address of the broken rule', () => {
       expect(RULE_TYPES).toContain(type);
       perType.set(type, (perType.get(type) ?? 0) + 1);
     }
-    expect(RULE_TYPES).toHaveLength(23);
+    expect(RULE_TYPES).toHaveLength(24);
     expect([...perType.keys()].sort()).toEqual([...RULE_TYPES].sort());
     expect(perType.get('type')).toBe(6);
     expect(perType.get('format')).toBe(19);

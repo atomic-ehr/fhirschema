@@ -33,6 +33,7 @@ export const RULE_TYPES = [
   'attachment',
   'narrative',
   'extension',
+  'code',
 ] as const;
 
 export type RuleType = (typeof RULE_TYPES)[number];
@@ -375,6 +376,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.CODE_NOT_IN_PREFERRED]: 'binding',
   [FS.CODE_NOT_IN_EXTENSIBLE]: 'binding',
   [FS.INVALID_DISPLAY]: 'binding',
+  [FS.UNKNOWN_CODE]: 'code',
   [FS.INVARIANT_VIOLATED]: 'constraint',
   [FS.INVARIANT_NOT_EVALUATED]: 'constraint',
   [FS.PROFILE_NOT_FOUND]: 'profile',
@@ -477,6 +479,7 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   // syntax | content | url | link | empty
   narrative: ['key'],
   extension: ['key'],
+  code: [],
 };
 
 const SELECTOR_KEYS = new Set<string>(['rule', 'schema', 'path', 'key']);

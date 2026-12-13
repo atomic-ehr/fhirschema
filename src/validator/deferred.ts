@@ -36,6 +36,21 @@ export interface DeferredBinding {
   severity?: IssueSeverity;
 }
 
+/**
+ * A code against its own code system: does the system have the code, with that display?
+ * Asked of every Coding no binding judges — no binding, or an example one — as the Java
+ * validator does. DESIGN.md §5.21.
+ */
+export interface DeferredCode {
+  type: 'code';
+  /** The path of the Coding. */
+  path: (string | number)[];
+  /** The Coding: `system` and `code`, `version` and `display` when given. */
+  value: { system: string; code: string; version?: string; display?: string };
+  rule: RuleAddress;
+  severity?: IssueSeverity;
+}
+
 /** A reference to another resource: does the target exist, and with the right profile? */
 export interface DeferredReference {
   type: 'reference';
@@ -52,7 +67,7 @@ export interface DeferredReference {
   severity?: IssueSeverity;
 }
 
-export type Deferred = DeferredBinding | DeferredReference;
+export type Deferred = DeferredBinding | DeferredCode | DeferredReference;
 
 export interface DeferredEngines {
   terminology?: TerminologyEvaluator;
@@ -66,7 +81,8 @@ export interface DeferredEngines {
 
 /** One question to a terminology engine. */
 export interface CodeRequest {
-  valueSet: string;
+  /** Absent — the question is about the code system of the value (`CodeSystem/$validate-code`). */
+  valueSet?: string;
   value: unknown;
   type?: string;
   strength: string;
@@ -87,17 +103,22 @@ export interface Settled {
 export async function settle(items: Deferred[], engines: DeferredEngines): Promise<Settled> {
   const found: Settled['found'] = [];
   const left: Deferred[] = [];
-  const bindings: DeferredBinding[] = [];
+  const coded: Array<DeferredBinding | DeferredCode> = [];
   const references: DeferredReference[] = [];
   for (const item of items) {
-    if (item.type === 'terminology' && engines.terminology) bindings.push(item);
-    else if (item.type === 'reference' && engines.referenceResolver) references.push(item);
+    if ((item.type === 'terminology' || item.type === 'code') && engines.terminology) {
+      coded.push(item);
+    } else if (item.type === 'reference' && engines.referenceResolver) references.push(item);
     else left.push(item);
   }
-  if (engines.terminology && bindings.length > 0) {
-    const answers = await askTerminology(engines.terminology, bindings);
-    for (const item of bindings) {
-      found.push({ item, issues: bindingIssues(item, answers.get(bindingKey(item))) });
+  if (engines.terminology && coded.length > 0) {
+    const answers = await askTerminology(engines.terminology, coded);
+    for (const item of coded) {
+      const answer = answers.get(codedKey(item));
+      found.push({
+        item,
+        issues: item.type === 'code' ? codeIssues(item, answer) : bindingIssues(item, answer),
+      });
     }
   }
   if (engines.referenceResolver && references.length > 0) {
@@ -115,19 +136,27 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
 const bindingKey = (item: DeferredBinding): string =>
   `${item.valueSet}\u0000${item.valueType ?? ''}\u0000${item.strength}\u0000${JSON.stringify(item.value)}`;
 
+const codedKey = (item: DeferredBinding | DeferredCode): string =>
+  item.type === 'code' ? `\u0000code\u0000${JSON.stringify(item.value)}` : bindingKey(item);
+
 async function askTerminology(
   engine: TerminologyEvaluator,
-  items: DeferredBinding[],
+  items: Array<DeferredBinding | DeferredCode>,
 ): Promise<Map<string, TerminologyResult>> {
   const requests = new Map<string, CodeRequest>();
   for (const item of items) {
     // A Map: the same question lands on the same key.
-    requests.set(bindingKey(item), {
-      valueSet: item.valueSet,
-      value: item.value,
-      type: item.valueType,
-      strength: item.strength,
-    });
+    requests.set(
+      codedKey(item),
+      item.type === 'code'
+        ? { value: item.value, type: 'Coding', strength: 'code' }
+        : {
+            valueSet: item.valueSet,
+            value: item.value,
+            type: item.valueType,
+            strength: item.strength,
+          },
+    );
   }
   const keys = [...requests.keys()];
   const list = [...requests.values()];
@@ -216,6 +245,35 @@ function bindingIssues(
       severity: item.severity ?? finding.severity,
       expected: item.valueSet,
       got: item.value,
+    },
+  ];
+}
+
+// A code against its code system: a display the system does not have for it (fs504), a
+// code the system does not have (fs505). A system the engine does not know says nothing.
+function codeIssues(item: DeferredCode, answer: TerminologyResult | undefined): ValidationIssue[] {
+  if (answer === undefined) return [];
+  const result = typeof answer === 'string' ? { verdict: answer } : answer;
+  const base = { path: item.path, rule: item.rule };
+  if (result.verdict === 'in' && 'displayMismatch' in result && result.displayMismatch) {
+    return [
+      {
+        ...base,
+        code: FS.INVALID_DISPLAY,
+        severity: item.severity ?? 'error',
+        expected: result.displayMismatch.canonical,
+        got: result.displayMismatch.provided,
+      },
+    ];
+  }
+  if (result.verdict !== 'not-in') return [];
+  return [
+    {
+      ...base,
+      code: FS.UNKNOWN_CODE,
+      severity: item.severity ?? 'error',
+      expected: item.value.system,
+      got: item.value.code,
     },
   ];
 }

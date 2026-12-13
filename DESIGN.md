@@ -1928,6 +1928,50 @@ tx.fhir.org does).
 
 ---
 
+### 5.21 A code is checked against its code system
+
+A binding asks whether a code is in a value set (§5.20). A `Coding` that no binding
+judges — the element has no binding, or only an `example` one — is still a claim: this
+code exists in this system and is shown this way. The Java validator checks it against
+the code system (`CodeSystem/$validate-code`), and so do we.
+
+```yaml
+# Observation.component.code has no binding of its own in this profile
+component:
+  - code:
+      coding:
+        - system: http://loinc.org
+          code: "44250-9"
+          display: Little interest or pleasure in doing things   # LOINC says otherwise
+```
+
+- **What is asked.** Every `Coding` with a `system` and a `code` — on its own or as a
+  `coding` of a `CodeableConcept` — unless a `required`, `extensible` or `preferred`
+  binding already asks about that value (§5.20 judges the display there). A deferred
+  check of its own kind: `{ type: 'code', path, value: { system, code, version?,
+  display? }, rule: { rule: 'code' } }` — no address, so `skip` and `severity` of the
+  rule `code` apply to it as a whole.
+- **How.** `createTerminology` asks `POST <url>/CodeSystem/$validate-code` with the
+  `coding` alone (no `url`); in a batch, a `validation` without `url` in
+  `ValueSet/$batch-validate-code` (both checked by running against tx-dev.fhir.org,
+  2026-12). The same value is asked once; the answers are cached with the others.
+- **The answer.** `invalid-display` from the server — `fs504` (`expected`: the display
+  of the code system, `got`: the one written). `invalid-code` — `fs505`, the code is not
+  in the system (`expected`: the system, `got`: the code). A system the server does not
+  know (`not-found`) — no finding: nothing was judged.
+
+**Compared with the Java validator** (7.0.10): on 583 published examples of US Core and
+mCODE the check finds 37 wrong LOINC displays in 8 examples (PRAPARE, PHQ-9, Hunger Vital
+Sign, ADI…); Java reports the same `Wrong Display Name` there (run on two of them). The
+official suite against tx-dev.fhir.org: the verdict agrees in 1166 of 1480 runs (was
+1132), the misses went from 334 to 300. Differences: a relative `system`, or a `system`
+that is a value set, is an error in Java and is not checked here; Java does not ask about
+`hl7.org/fhir/test…` and `example.org` systems, we ask and the server does not know them.
+
+Tests: `test/unit/code-system-check.test.ts`.
+
+---
+
 ## 6. Primitives
 
 FHIR R6 primitive set is **hardcoded**. The translator silently drops
@@ -2819,7 +2863,8 @@ Literal validation (JSON type correct, value invalid):
 | fs501 | invalid-code-for-binding | error       | Code not in required value set |
 | fs502 | code-not-in-preferred    | information | Code not in preferred value set |
 | fs503 | code-not-in-extensible   | warning     | Code not in extensible value set |
-| fs504 | invalid-display          | error       | Coding.display doesn't match canonical CodeSystem display |
+| fs504 | invalid-display          | error       | Coding.display doesn't match canonical CodeSystem display (rule `binding`, or `code` when no binding asks — §5.21) |
+| fs505 | unknown-code             | error       | The code is not in its code system (rule `code`, §5.21) |
 
 Note: fs504 is emitted as **error**, which is stricter than the HAPI/Java
 reference convention (warning). The Coding-datatype spec uses SHALL

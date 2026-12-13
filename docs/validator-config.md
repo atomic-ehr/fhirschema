@@ -107,6 +107,7 @@ What "not run" means for each type:
 |---|---|
 | `constraint` | the expression is not evaluated |
 | `binding` | the check is not deferred: the terminology service is not asked |
+| `code` | a `Coding` no binding asks about is not deferred: its code system is not asked |
 | `reference` | the target type is not checked against that schema's list of targets; with every list of the element skipped the reference is not deferred: the resolver is not asked |
 | `reference-target` | a list with a target whose schema is not found is not judged: no `fs1006` |
 | `format` | the lexical form is not checked; the JSON type (`type`) still is |
@@ -191,6 +192,7 @@ Every issue code belongs to exactly one type.
 | `primitive-extension` | fs401, fs402, fs404, fs405 | `_field` shape; an element of a repeating primitive with neither a value nor a `_field` item; an element without a value whose definition says `mustHaveValue` (fs404) or lists `valueAlternatives` none of which is there (fs405) | schema, path |
 | `system-value` | fs403 | `_field` on a value of a system type (`_id`, `_url`); skipped by default — [system-types.md](system-types.md) | schema, path |
 | `binding` | fs501–fs504 | value set binding, display | schema, path |
+| `code` | fs504, fs505 | a `Coding` no binding asks about, against its code system: the display, the code exists (DESIGN.md §5.21) | — (no address) |
 | `constraint` | fs601, fs602 | FHIRPath invariant | schema, path, key (invariant key) |
 | `profile` | fs701, fs703, fs704 | profile, base, type or profile of a type not found (fs701); an `elementReference.profile`, or an entry of `profiles` that names an element (`{ schema, path }`), that leads nowhere (fs703); a value that conforms to none of the several profiles its element allows (fs704 — addressed by schema and path, the element that lists them; skipping it turns the choice off, see DESIGN.md §5.3). Skipping the key of an `elementReference.profile` also keeps the rules it names from being applied | key (canonical, as written: `…/p\|1.0.0` keeps its version; for `elementReference.profile` and for an entry of `profiles` that names an element, `<schema>#<path>` — `…/p#section:codeA`, the path without the type — except fs701, where the key is the profile that is not found) |
 | `choice` | fs801, fs802 | `value[x]` variants; the types of a resource slot | schema, path |
