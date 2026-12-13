@@ -532,7 +532,13 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       }
       const typeName = t.isReference ? 'Reference' : t.isCanonical ? 'canonical' : undefined;
       if (typeName) {
-        const targets = own?.refers?.length ? own.refers : base.refers;
+        // A choice keeps its targets on the variant (`medicationReference`), not on `[x]`.
+        const at = last.choice
+          ? [...parts.slice(0, -1), { name: last.name + upperFirst(typeName) }]
+          : parts;
+        const ownAt = last.choice ? ownNode(b.root, at) : own;
+        const baseAt = last.choice ? b.base(at) : base;
+        const targets = ownAt?.refers?.length ? ownAt.refers : baseAt?.refers;
         const ok =
           allowed.some((a) => a.toLowerCase() === typeName.toLowerCase()) &&
           (!targets?.length || targets.some((r) => isA(t.type, r.profile)));

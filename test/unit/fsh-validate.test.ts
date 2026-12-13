@@ -233,6 +233,50 @@ describe.skipIf(!offline)('FSH validation', () => {
     ]);
   });
 
+  // On a choice the targets live on the variant: `medication[x]` is `medicationReference`.
+  test.each([
+    [
+      'Profile: P\nParent: MedicationRequest\n* medication[x] only Reference(Patient)\n',
+      'Reference(Patient)',
+    ],
+    [
+      'Profile: P\nParent: MedicationRequest\n* medication[x] only Reference(HumanName)\n',
+      'Reference(HumanName)',
+    ],
+    [
+      'Extension: E\n* value[x] only Reference(Patient)\n* value[x] only Reference(Device)\n',
+      'Reference(Device)',
+    ],
+    [
+      'Profile: P\nParent: Questionnaire\n* item.answerValueSet only Canonical(ValueSet)\n' +
+        '* item.answerValueSet only Canonical(CodeSystem)\n',
+      'canonical(CodeSystem)',
+    ],
+    [
+      'Extension: E\n* value[x] only Canonical(ValueSet)\n* value[x] only Canonical(CodeSystem)\n',
+      'canonical(CodeSystem)',
+    ],
+  ])('a target outside a choice variant: %s', async (fsh, type) => {
+    const r = await validator.validate(fsh);
+    expect(r.errors.map((e) => e.message)).toEqual([
+      expect.stringContaining(`The type "${type}" does not match`),
+    ]);
+  });
+
+  test('narrowing the targets of a choice variant is not an error', async () => {
+    const r = await validator.validate(
+      'Profile: P\nParent: MedicationRequest\n* medication[x] only Reference(Medication)\n\n' +
+        'Extension: E\n* value[x] only Reference(Patient or Device)\n* value[x] only Reference(Patient)\n',
+    );
+    expect(r.errors).toEqual([]);
+    const ext = r.schemas.find((s) => s.name === 'E') as unknown as {
+      elements: Record<string, { refers?: { profile: string }[] }>;
+    };
+    expect(ext.elements.valueReference?.refers).toEqual([
+      { profile: 'http://hl7.org/fhir/StructureDefinition/Patient' },
+    ]);
+  });
+
   test('rules that narrow are not errors', async () => {
     const r = await validator.validate(
       'Profile: P\nParent: Observation\n* status 1..1\n* category 0..0\n* subject 1..1\n' +
