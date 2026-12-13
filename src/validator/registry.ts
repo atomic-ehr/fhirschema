@@ -45,6 +45,11 @@ export interface Registry {
   versions: (ref: string) => FHIRSchema[];
   /** Dependencies a loaded package names that are not loaded themselves. */
   missing: Array<{ package: string; dependency: string }>;
+  /**
+   * A new registry with these packages added (`fetchMissing`, DESIGN.md §11.2); this one
+   * is not changed. A package already loaded (same name and version) is not added twice.
+   */
+  with: (packages: RegistryPackage[]) => Registry;
 }
 
 type Pkg = { id: string; index: number; def: RegistryPackage; deps: Pkg[] };
@@ -153,6 +158,11 @@ export function createRegistry(options: RegistryOptions): Registry {
     resolve,
     versions: (ref) => latest(byKey.get(ref) ?? [], undefined).map((e) => e.schema),
     missing,
+    with: (more) => {
+      const have = new Set(options.packages.map((p) => packageKey(p.name, p.version)));
+      const fresh = more.filter((p) => !have.has(packageKey(p.name, p.version)));
+      return createRegistry({ ...options, packages: [...options.packages, ...fresh] });
+    },
   };
 }
 

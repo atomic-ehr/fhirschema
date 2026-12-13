@@ -53,6 +53,16 @@ export type {
 // FHIR R6 says (docs/canonical-versions.md).
 export type { Registry, RegistryOptions, RegistryPackage } from './validator/registry.js';
 export { compareVersions, createRegistry } from './validator/registry.js';
+export type { Fetcher, FetcherOptions, FetchResult, FetchSource } from './validator/fetch.js';
+export {
+  createFetcher,
+  DEFAULT_PACKAGE_CATALOG,
+  fetchMissing,
+  readPackage,
+  refsOfData,
+  refsOfSchema,
+  untar,
+} from './validator/fetch.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
 export type { AtomicFhirpath } from './validator/fhirpath-atomic.js';
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';

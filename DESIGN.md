@@ -2857,6 +2857,59 @@ returns `{ valid: true, issues: [] }` silently — matching the
 both unresolved-`resourceType` and unresolved-`meta.profile` into hard
 `fs701` errors.
 
+#### Fetching what is missing: `fetchMissing`
+
+`validate()` never goes to the network: a profile it cannot resolve is `fs701`. A
+caller who wants missing definitions found on the web runs one step **before**
+`validate()` — off unless called:
+
+```ts
+const fetcher = createFetcher({ fhirVersion: '4.0.1', cache: '.cache/fhir-packages' });
+const { packages, notFound } = await fetchMissing({ resolve: registry.resolve, resource, fetcher });
+const more = registry.with(packages);            // a new registry; the old one is unchanged
+const result = await validate({ resolve: more.resolve }, [], resource);
+```
+
+What it looks for, and only that — the closure the validator will walk:
+
+```yaml
+from the data:        [meta.profile, the url of every extension]   # of every resource inside too
+from what it fetched: [base, profiles, elementReference.profile,
+                       the url of every extension slice]
+never:                [ValueSet, CodeSystem]   # terminology goes through `deferred` (§12)
+```
+
+Where it looks, in order (`sources`):
+
+1. **packages** — the package catalog (`https://packages2.fhir.org/packages/catalog?canonical=<url>`)
+   names the packages that hold the url; the package is downloaded (`.tgz`), its
+   StructureDefinitions translated and added as a package with the `dependencies` of its
+   `package.json`. Which version: `url|version` — the package whose definition has that
+   version; no version, written in a fetched package that depends on one of the
+   candidates — that dependency's version; else the latest for the FHIR version.
+2. **direct** — `GET <url>` with `Accept: application/fhir+json` (redirects followed):
+   a StructureDefinition with that url is added on its own.
+3. a function of the caller: `(url) => Promise<StructureDefinition[] | undefined>`.
+
+`sources` is `[packages, direct]` by default. Only the StructureDefinitions at the top of
+`package/` are taken; a definition the converter cannot read is left out. Each package
+downloaded, and each definition fetched directly or from the caller, counts against
+`maxDownloads` (20 by default); a url already asked is not asked again, so a cycle ends,
+and a url two fetched definitions point to is asked once. A core package
+(`hl7.fhir.r4.core` …) is never downloaded — the core must be loaded. A fetcher keeps
+every package it downloaded for its next calls; the `.tgz` files are also written to
+`cache` when it is a folder (`false`, the default — in memory only), and a package in the
+cache is not downloaded again. A request times out after `timeoutMs` (30 s). The result
+also lists `found` — each url and the package (or address) it came from. What no source
+finds is listed in `notFound` and stays `fs701` in `validate()`.
+
+Java (validator_cli 7.0.10) does the same only when it is given a fetcher: the one case
+of the official suite with `fetch-canonicals` (`patient-auto-profile`) names a profile
+of `fhir.onc.us-quality-core` 0.5.0, whose base is `us-core-patient|6.1.0`. With
+`--fetch-canonicals` the runner downloads both packages and reports the three errors Java
+reports (`identifier` and `gender` required, `us-core-6` on `name`); without it the case
+stays a miss.
+
 ### 11.3 Inner-resource walk
 
 A nested object that carries its own `resourceType` (Bundle.entry.resource,

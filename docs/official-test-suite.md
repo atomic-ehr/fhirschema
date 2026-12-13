@@ -227,6 +227,12 @@ It does not:
 | `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
 | `validateContains` | 2 | checks contained resources, or ignores them |
 
+- **Missing profiles only with `--fetch-canonicals`.** A case with `"fetch-canonicals": true`
+  (one: `patient-auto-profile`) names a profile that is in none of its files. With
+  `--fetch-canonicals [<dir>]` (cache of packages, default `.cache/fetch`) the runner calls
+  `fetchMissing` for it and adds what it finds — `fhir.onc.us-quality-core` 0.5.0 and
+  `hl7.fhir.us.core` 6.1.0 — before validation: 3 errors, as Java. With `--tx` and
+  `--fetch-canonicals`: 1170 of 1480 runs agree, 296 misses.
 - **A profile is validated as any other resource.** Java has checks of a
   StructureDefinition of its own; 7 `sd-*` runs of `content-reference-profile` are
   misses for one of them (a `contentReferenceProfile` that leads nowhere, reported on

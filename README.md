@@ -133,6 +133,16 @@ const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx')
 
 See [docs/deferred-checks.md](docs/deferred-checks.md).
 
+A profile the registry does not hold is `fs701`; `validate()` never goes to the network.
+To find missing profiles on the web — the package catalog, then the address itself — run
+one step before validation (DESIGN.md §11.2):
+
+```ts
+const fetcher = createFetcher({ fhirVersion: '4.0.1', cache: '.cache/fhir-packages' });
+const { packages, notFound } = await fetchMissing({ resolve: registry.resolve, resource, fetcher });
+const result = await validate({ resolve: registry.with(packages).resolve }, [], resource);
+```
+
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
 a `base`, in a reference target). `resolve` is asked for it as written; a
 registry keyed by url alone is then asked for the url, and its schema is used

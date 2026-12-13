@@ -256,6 +256,23 @@ holds `system-version` only (15, 15, 2 and 1 entries) — code systems, nothing
 for the validator to pin. No published manifest with
 `default-canonical-version` was found to run against.
 
+## A definition that is not loaded at all: `fetchMissing`
+
+A registry answers from what is loaded. A profile named in `meta.profile` that no loaded
+package holds is `fs701`. `fetchMissing` is the optional step that finds it on the web
+before `validate()` — DESIGN.md §11.2 has the whole rule. The versions it picks follow
+this page:
+
+| The reference | The version fetched |
+|---|---|
+| `url\|1.2.0` | a package whose definition with that url has version `1.2.0` |
+| `url`, written in a fetched package that depends on a candidate | the version of that dependency (`fhir.onc.us-quality-core` 0.5.0 → `hl7.fhir.us.core` 6.1.0) |
+| `url`, written in data | the latest package for the FHIR version of the fetcher |
+
+The fetched packages come back as `RegistryPackage`s with their `dependencies`, so
+`registry.with(packages)` resolves them by the same rules as the packages loaded at the
+start.
+
 ## Not done
 
 | What | Why |

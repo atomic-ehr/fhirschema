@@ -6,6 +6,7 @@
 //                          [--skip <suite/version/name/run,…>] [--progress <file>]
 //                          [--versions <3.0,4.3,…>]
 //                          [--tx <https://tx-dev.fhir.org>] [--tx-cache <dir | file.json>]
+//                          [--fetch-canonicals [<cache dir>]]
 //
 // A manifest entry is one or two runs: the resource against its own type ("base"), and —
 // when the entry has `profile` — against that profile ("profile"). Each run has an
@@ -26,7 +27,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
+  createFetcher,
   createTerminology,
+  type Fetcher,
+  fetchMissing,
   fileTerminologyCache,
   jsonTerminologyCache,
   resolveDeferred,
@@ -117,6 +121,25 @@ function txFor(version: string): TerminologyEvaluator | undefined {
     txEngines.set(version, engine);
   }
   return engine;
+}
+
+// A case with `"fetch-canonicals": true` gives the Java validator a fetcher: a profile in
+// `meta.profile` that no package of the case has is downloaded. With --fetch-canonicals
+// we do the same through fetchMissing (DESIGN.md §11.2) — the network, so off by default.
+const FETCH_AT = args.indexOf('--fetch-canonicals');
+const FETCH = FETCH_AT >= 0;
+const FETCH_CACHE =
+  FETCH && args[FETCH_AT + 1] && !args[FETCH_AT + 1]?.startsWith('--')
+    ? (args[FETCH_AT + 1] as string)
+    : join(import.meta.dir, '..', '.cache', 'fetch');
+const fetchers = new Map<string, Fetcher>();
+function fetcherFor(version: string): Fetcher {
+  let fetcher = fetchers.get(version);
+  if (!fetcher) {
+    fetcher = createFetcher({ fhirVersion: version, cache: FETCH_CACHE });
+    fetchers.set(version, fetcher);
+  }
+  return fetcher;
 }
 
 // FHIR version of a suite → the fixtures of its core package.
@@ -409,6 +432,12 @@ async function runOne(
   };
   const started = performance.now();
   try {
+    if (FETCH && test['fetch-canonicals'] === true) {
+      // What the case does not have, downloaded and put on top as one more layer.
+      const fetched = await fetchMissing({ resolve: ctx.resolve, resource: data, fetcher: fetcherFor(version) });
+      const schemas = fetched.packages.flatMap((p) => p.schemas);
+      if (schemas.length > 0) layers.push(indexSchemas(schemas));
+    }
     let answer = await validate(ctx, profile ? [profile] : [], data);
     // Bindings are answered from the value sets of the case, then — with --tx — by a
     // terminology server. A question neither can answer stays unanswered.
