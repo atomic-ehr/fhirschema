@@ -23,6 +23,17 @@ type Slicing = Omit<NonNullable<Node['slicing']>, 'slices'> & { slices?: Record<
 const slicesOf = (node: Node | undefined): Record<string, Slice> | undefined =>
   (node?.slicing as Slicing | undefined)?.slices;
 
+// What this profile already wrote at `parts`, without creating anything on the way.
+function ownNode(root: Node, parts: PathPart[]): Node | undefined {
+  let node: Node | undefined = root;
+  for (const part of parts) {
+    node = (node?.elements as Record<string, Node> | undefined)?.[part.name];
+    if (node && part.slice) node = slicesOf(node)?.[part.slice]?.schema as Node | undefined;
+    if (!node) return undefined;
+  }
+  return node;
+}
+
 export interface CompileOptions {
   /** Canonical of the definitions, e.g. `http://example.org`. */
   canonical: string;
@@ -487,15 +498,18 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     // An element only this profile defines (a sub-extension in place) has no base to fit.
     const base = b.base(parts);
     if (!base) return true;
+    // An earlier `only` of this profile has narrowed the element already: the next one
+    // must fit what is left, not what the parent allowed.
+    const own = ownNode(b.root, parts);
+    const variantType = (c: string) =>
+      ownNode(b.root, [...parts.slice(0, -1), { name: c }])?.type ??
+      b.base([...parts.slice(0, -1), { name: c }])?.type ??
+      c.slice(last.name.length).toLowerCase();
     // The types of a choice are told by its variants (`valueString` → string).
     const allowed: string[] = last.choice
-      ? (base.choices ?? []).map(
-          (c) =>
-            b.base([...parts.slice(0, -1), { name: c }])?.type ??
-            c.slice(last.name.length).toLowerCase(),
-        )
-      : base.type
-        ? [base.type]
+      ? (own?.choices ?? base.choices ?? []).map(variantType)
+      : (own?.type ?? base.type)
+        ? [(own?.type ?? base.type) as string]
         : [];
     const allowedTypes = allowed.join(', ');
     let fits = true;
@@ -518,13 +532,13 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       }
       const typeName = t.isReference ? 'Reference' : t.isCanonical ? 'canonical' : undefined;
       if (typeName) {
-        const own = base.refers;
+        const targets = own?.refers?.length ? own.refers : base.refers;
         const ok =
           allowed.some((a) => a.toLowerCase() === typeName.toLowerCase()) &&
-          (!own?.length || own.some((r) => isA(t.type, r.profile)));
+          (!targets?.length || targets.some((r) => isA(t.type, r.profile)));
         if (!ok) {
           error(
-            `The type "${typeName}(${t.type})" does not match any of the allowed types: ${allowedTypes}${own?.length ? ` (${own.map((r) => r.profile).join(', ')})` : ''}`,
+            `The type "${typeName}(${t.type})" does not match any of the allowed types: ${allowedTypes}${targets?.length ? ` (${targets.map((r) => r.profile).join(', ')})` : ''}`,
             rule,
           );
           fits = false;
@@ -543,17 +557,16 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   }
 
   // The type named `ref` is `target` (a type name or a url) or is built on it — a profile
-  // of it or a specialization; anything is a Resource / Element. Profiles of this FSH are
-  // followed by their Parent, not compiled: a profile may name itself (`hasMember only
-  // Reference(ThisProfile)`).
+  // of it or a specialization, down to Resource / DomainResource / Element: `HumanName` is
+  // not a Resource. Profiles of this FSH are followed by their Parent, not compiled: a
+  // profile may name itself (`hasMember only Reference(ThisProfile)`).
   function isA(ref: string, target: string): boolean {
     const name = target.startsWith(SD) ? target.slice(SD.length) : target;
-    if (name === 'Resource' || name === 'DomainResource' || name === 'Element') return true;
     let current: string | undefined = ref;
     for (let depth = 0; current && depth < 32; depth++) {
       const mine = byName.get(current);
       if (mine && structures.includes(mine.entity)) {
-        if (mine.url === target || mine.entity.name === target) return true;
+        if (mine.url === target || mine.entity.name === name) return true;
         current =
           mine.entity.parent ??
           (mine.entity.constructorName === 'Extension' ? 'Extension' : undefined);
@@ -561,7 +574,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       }
       const s = schemaOf(current);
       if (!s) return false;
-      if (s.url === target || s.name === target) return true;
+      if (s.url === target || s.name === name) return true;
       if (s.derivation !== 'constraint' && s.type?.toLowerCase() === name.toLowerCase())
         return true;
       current = s.base;

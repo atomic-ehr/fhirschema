@@ -205,10 +205,40 @@ describe.skipIf(!offline)('FSH validation', () => {
     ]);
   });
 
+  // A second `only` fits what the first one left, not what the parent allowed.
+  test.each([
+    [
+      '* value[x] only string\n* value[x] only boolean',
+      'The type "boolean" does not match any of the allowed types: string',
+    ],
+    [
+      '* subject only Reference(Patient)\n* subject only Reference(Device)',
+      'The type "Reference(Device)" does not match any of the allowed types: Reference (http://hl7.org/fhir/StructureDefinition/Patient)',
+    ],
+  ])('%s is an error', async (rules, message) => {
+    const r = await validator.validate(
+      `Profile: P\nParent: Observation\n${rules}\n\nInstance: I\nInstanceOf: P\n* status = #final\n* code.text = "abc"\n* valueBoolean = true\n`,
+    );
+    expect(r.errors.map((e) => e.message)).toEqual([message]);
+    expect(r.valid).toBe(false);
+  });
+
+  // Reference(Any) takes resources only: a data type is not a Resource.
+  test.each(['HumanName', 'string'])('focus only Reference(%s) is an error', async (t) => {
+    const r = await validator.validate(
+      `Profile: P\nParent: Observation\n* focus only Reference(${t})\n`,
+    );
+    expect(r.errors.map((e) => e.message)).toEqual([
+      expect.stringContaining(`The type "Reference(${t})" does not match`),
+    ]);
+  });
+
   test('rules that narrow are not errors', async () => {
     const r = await validator.validate(
       'Profile: P\nParent: Observation\n* status 1..1\n* category 0..0\n* subject 1..1\n' +
-        '* subject only Reference(Patient)\n* value[x] only Quantity or string\n',
+        '* subject only Reference(Patient or Group)\n* subject only Reference(Patient)\n' +
+        '* value[x] only Quantity or string\n* value[x] only string\n' +
+        '* focus only Reference(Patient or Device)\n',
     );
     expect(r.errors).toEqual([]);
   });
