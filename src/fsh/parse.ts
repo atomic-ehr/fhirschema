@@ -17,6 +17,25 @@ export interface FshParser {
   };
 }
 
+// The last parse of one file: the tree and what the parser reported about it. A tree taken
+// from here brings its messages back, so a syntax error is reported on every run.
+interface Parsed {
+  content: string;
+  tree: unknown;
+  errors: unknown[];
+  warnings: unknown[];
+}
+
+const DOC_KINDS = [
+  'profiles',
+  'extensions',
+  'logicals',
+  'resources',
+  'instances',
+  'valueSets',
+  'codeSystems',
+] as const;
+
 export async function createFshParser(): Promise<FshParser> {
   let sushi: Sushi;
   let common: Sushi;
@@ -26,44 +45,56 @@ export async function createFshParser(): Promise<FshParser> {
   } catch {
     throw new Error('Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`');
   }
-  for (const transport of sushi.utils.logger.transports) transport.silent = true;
-  // Parsing is the slow part (ANTLR, ~40 ms per file): kept per file and text.
-  const parsed = new Map<string, unknown>();
-  const proto = sushi.sushiImport.FSHImporter.prototype;
-  const parseDoc = proto.parseDoc;
-  if (!proto.__memo) {
-    proto.__memo = true;
-    proto.parseDoc = function (input: string, file: string) {
-      const k = `${file}\u0000${input}`;
-      let ctx = parsed.get(k);
-      if (!ctx) {
-        ctx = parseDoc.call(this, input, file);
-        parsed.set(k, ctx);
+  const utils = sushi.utils;
+  // Parsing is the slow part (ANTLR, ~40 ms per file): the last revision of each file is
+  // kept, by this parser only — SUSHI's own classes are not changed.
+  const lastParse = new Map<string, Parsed>();
+
+  const importer = () => {
+    const importer = new sushi.sushiImport.FSHImporter();
+    const parseDoc = importer.parseDoc.bind(importer);
+    // `file` is absent when SUSHI parses text it generated (a RuleSet with parameters).
+    importer.parseDoc = (input: string, file?: string) => {
+      if (file === undefined) return parseDoc(input, file);
+      const kept = lastParse.get(file);
+      const log = utils.errorsAndWarnings;
+      if (kept && kept.content === input) {
+        log.errors.push(...kept.errors);
+        log.warnings.push(...kept.warnings);
+        return kept.tree;
       }
-      return ctx;
+      const errorsBefore = log.errors.length;
+      const warningsBefore = log.warnings.length;
+      const tree = parseDoc(input, file);
+      lastParse.set(file, {
+        content: input,
+        tree,
+        errors: log.errors.slice(errorsBefore),
+        warnings: log.warnings.slice(warningsBefore),
+      });
+      return tree;
     };
-  }
+    return importer;
+  };
 
   return {
     parse(files) {
-      const log = sushi.utils.errorsAndWarnings;
-      log.reset();
-      log.shouldTrack = true;
-      const raw = files.map((f) => new sushi.sushiImport.RawFSH(f.content, f.path));
-      const docs = sushi.sushiImport.importText(raw) as Sushi[];
-      const tank = new sushi.sushiImport.FSHTank(docs, { canonical: 'http://example.org' });
-      for (const doc of docs) {
-        for (const kind of [
-          'profiles',
-          'extensions',
-          'logicals',
-          'resources',
-          'instances',
-          'valueSets',
-          'codeSystems',
-        ]) {
-          for (const entity of doc[kind].values()) common.applyInsertRules(entity, tank);
+      // SUSHI logs through a global logger: its messages are collected, nothing is printed,
+      // and the logger is given back as it was — also to SUSHI used elsewhere in the process.
+      const saved = utils.switchToSecretLogger();
+      let log: Sushi;
+      let docs: Sushi[];
+      try {
+        const raw = files.map((f) => new sushi.sushiImport.RawFSH(f.content, f.path));
+        docs = importer().import(raw);
+        const tank = new sushi.sushiImport.FSHTank(docs, { canonical: 'http://example.org' });
+        for (const doc of docs) {
+          for (const kind of DOC_KINDS) {
+            for (const entity of doc[kind].values()) common.applyInsertRules(entity, tank);
+          }
         }
+      } finally {
+        log = utils.restoreMainLogger(saved);
       }
       const errors = log.errors.map((e: Sushi) => ({
         message: e.message,

@@ -434,6 +434,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     const types = rule.types ?? [];
     const last = parts[parts.length - 1];
     if (!last) return;
+    if (!onlyFits(b, parts, rule, types, last)) return;
     const references = types.filter((t) => t.isReference || t.isCanonical);
     const plain = types.filter((t) => !t.isReference && !t.isCanonical);
     const typeOf = (name: string) => {
@@ -472,6 +473,100 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     const node = nodeAt(b, parts, rule);
     const v = variants[0];
     if (node && v) decorate(node, v.type, v.profile);
+  }
+
+  // An `only` names known types, each one the element of the parent allows: one of its
+  // types (or a profile or a specialization of it), a reference target its targets allow.
+  function onlyFits(
+    b: Build,
+    parts: PathPart[],
+    rule: Rule,
+    types: NonNullable<Rule['types']>,
+    last: PathPart,
+  ): boolean {
+    // An element only this profile defines (a sub-extension in place) has no base to fit.
+    const base = b.base(parts);
+    if (!base) return true;
+    // The types of a choice are told by its variants (`valueString` → string).
+    const allowed: string[] = last.choice
+      ? (base.choices ?? []).map(
+          (c) =>
+            b.base([...parts.slice(0, -1), { name: c }])?.type ??
+            c.slice(last.name.length).toLowerCase(),
+        )
+      : base.type
+        ? [base.type]
+        : [];
+    const allowedTypes = allowed.join(', ');
+    let fits = true;
+    for (const t of types) {
+      if (!byName.has(t.type) && !schemaOf(t.type)) {
+        if (isPrimitiveType(t.type) && !t.isReference && !t.isCanonical) {
+          // Primitive types are not schemas of their own.
+          if (!allowed.some((a) => a.toLowerCase() === t.type.toLowerCase())) {
+            error(
+              `The type "${t.type}" does not match any of the allowed types: ${allowedTypes}`,
+              rule,
+            );
+            fits = false;
+          }
+          continue;
+        }
+        error(`No definition for the type "${t.type}" could be found.`, rule);
+        fits = false;
+        continue;
+      }
+      const typeName = t.isReference ? 'Reference' : t.isCanonical ? 'canonical' : undefined;
+      if (typeName) {
+        const own = base.refers;
+        const ok =
+          allowed.some((a) => a.toLowerCase() === typeName.toLowerCase()) &&
+          (!own?.length || own.some((r) => isA(t.type, r.profile)));
+        if (!ok) {
+          error(
+            `The type "${typeName}(${t.type})" does not match any of the allowed types: ${allowedTypes}${own?.length ? ` (${own.map((r) => r.profile).join(', ')})` : ''}`,
+            rule,
+          );
+          fits = false;
+        }
+        continue;
+      }
+      if (!allowed.some((a) => isA(t.type, a))) {
+        error(
+          `The type "${t.type}" does not match any of the allowed types: ${allowedTypes}`,
+          rule,
+        );
+        fits = false;
+      }
+    }
+    return fits;
+  }
+
+  // The type named `ref` is `target` (a type name or a url) or is built on it — a profile
+  // of it or a specialization; anything is a Resource / Element. Profiles of this FSH are
+  // followed by their Parent, not compiled: a profile may name itself (`hasMember only
+  // Reference(ThisProfile)`).
+  function isA(ref: string, target: string): boolean {
+    const name = target.startsWith(SD) ? target.slice(SD.length) : target;
+    if (name === 'Resource' || name === 'DomainResource' || name === 'Element') return true;
+    let current: string | undefined = ref;
+    for (let depth = 0; current && depth < 32; depth++) {
+      const mine = byName.get(current);
+      if (mine && structures.includes(mine.entity)) {
+        if (mine.url === target || mine.entity.name === target) return true;
+        current =
+          mine.entity.parent ??
+          (mine.entity.constructorName === 'Extension' ? 'Extension' : undefined);
+        continue;
+      }
+      const s = schemaOf(current);
+      if (!s) return false;
+      if (s.url === target || s.name === target) return true;
+      if (s.derivation !== 'constraint' && s.type?.toLowerCase() === name.toLowerCase())
+        return true;
+      current = s.base;
+    }
+    return false;
   }
 
   function applyContains(b: Build, parts: PathPart[], rule: Rule) {
@@ -704,6 +799,8 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     return [...parts.slice(0, -1), { name: choices[0] as string }];
   }
 
+  const cardMax = (max: string) => (max === '*' ? Number.POSITIVE_INFINITY : Number(max));
+
   function isVariantOfOwnChoice(node: Node, name: string): boolean {
     return Object.values(node.elements ?? {}).some((e) => e.choices?.includes(name));
   }
@@ -730,6 +827,11 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       const baseMin = required ? (base?.min ?? 1) : 0;
       const baseMax = excluded ? '0' : base?.array ? String(base?.max ?? '*') : '1';
       if (max === '0') {
+        // nodeAt is not asked here, so whether the element exists is checked here.
+        if (!base && !parentNode.elements?.[lastPart.name]) {
+          error(`The element or path you referenced does not exist: ${rule?.path}`, rule);
+          return;
+        }
         card = {
           parent: parentNode,
           name: lastPart.name,
@@ -747,6 +849,23 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
         };
       }
       b.cards.set(k, card);
+    }
+    // A profile only narrows: the new cardinality must fit in what the parent and the
+    // earlier rules of this profile allow (SUSHI's messages).
+    const curMin = card.min ?? card.base.min;
+    const curMax = card.max ?? card.base.max;
+    const newMin = min === undefined ? curMin : Number(min);
+    const newMax = max === undefined ? curMax : max;
+    if (cardMax(newMax) < newMin) {
+      error(`The min must be <= max, but min ${newMin} is > max ${newMax}.`, rule);
+      return;
+    }
+    if (newMin < curMin || cardMax(newMax) > cardMax(curMax)) {
+      error(
+        `Cannot constrain cardinality to ${newMin}..${newMax}, as it does not fit within the original ${curMin}..${curMax} cardinality.`,
+        rule,
+      );
+      return;
     }
     if (min !== undefined) card.min = Number(min);
     if (max !== undefined) card.max = max;

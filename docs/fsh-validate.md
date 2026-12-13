@@ -73,7 +73,7 @@ timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 | `fhirVersion` | `4.0.1` | its `defaultPackages` of the configuration (the core, the HL7 extensions) are loaded |
 | `dependencies` | `[]` | `name#version` of the packages the FSH builds on; their own dependencies follow |
 | `packagesDir` | `~/.fhir/packages` | unpacked packages, `<name>#<version>/package` |
-| `cacheDir` | `~/.fhir/fhirschema-cache` | translated schemas of the dependencies, per converter version; `false` — none |
+| `cacheDir` | `~/.fhir/fhirschema-cache` | translated schemas of the dependencies, per package directory and converter version, checked against a hash of the package's definitions (an edited `#current` or local package is translated again); `false` — none |
 | `settings` | | the validator settings (docs/validator-config.md) |
 | `terminology` | | asked after the FSH's own value sets — e.g. `createTerminology()` for tx.fhir.org |
 
@@ -83,8 +83,11 @@ Packages are not downloaded: a package that is not in `packagesDir` is an error 
 ## The result
 
 - `errors` / `warnings` — of the FSH itself, with file and line: syntax, unknown names
-  (`Parent NoSuchThing is not found`), rules that do not fit the profile. `valid` is false
-  when there are errors.
+  (`Parent NoSuchThing is not found`), rules that do not fit the parent — a path that does
+  not exist, a cardinality wider than the parent's or with min > max, `only` with an unknown
+  type or a type the element does not allow (messages as SUSHI words them). A syntax error is
+  reported on every run, also for a file taken from the parse cache. `valid` is false when
+  there are errors.
 - `instances` — every Instance except `Usage: #inline` ones (they are checked inside the
   resource that holds them).
 - `schemas`, `terminology` — what the profiles, extensions, value sets and code systems

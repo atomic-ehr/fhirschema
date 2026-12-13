@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { createFshValidator, type FshValidator } from '../../src/fsh/index';
 import { defaultPackagesFor } from '../../src/validator/config';
 
-// The R4 core is read from ~/.fhir/packages; a machine without it skips.
 // The default packages of R4 (DEFAULT_CONFIG) are read from ~/.fhir/packages; a machine
 // without them skips.
 const offline = defaultPackagesFor('4.0.1').every((p) =>
@@ -155,5 +154,62 @@ describe.skipIf(!offline)('FSH validation', () => {
       await createFshValidator({ cacheDir: join('.cache', 'fsh-test') })
     ).validate(profile);
     expect(r.instances.map((i) => i.result)).toEqual(once.instances.map((i) => i.result));
+  });
+
+  // A profile only narrows its parent; what does not fit is an error of the FSH itself.
+  test.each([
+    ['* bogus 0..0', 'Patient', 'The element or path you referenced does not exist: bogus'],
+    [
+      '* active 0..*',
+      'Patient',
+      'Cannot constrain cardinality to 0..*, as it does not fit within the original 0..1 cardinality.',
+    ],
+    ['* name 2..1', 'Patient', 'The min must be <= max, but min 2 is > max 1.'],
+    [
+      '* status 0..0',
+      'Observation',
+      'Cannot constrain cardinality to 0..0, as it does not fit within the original 1..1 cardinality.',
+    ],
+    [
+      '* name 1..1\n* name 0..*',
+      'Patient',
+      'Cannot constrain cardinality to 0..*, as it does not fit within the original 1..1 cardinality.',
+    ],
+    [
+      '* active only UnknownType',
+      'Patient',
+      'No definition for the type "UnknownType" could be found.',
+    ],
+    [
+      '* active only string',
+      'Patient',
+      'The type "string" does not match any of the allowed types: boolean',
+    ],
+    [
+      '* subject only Reference(NoSuchProfile)',
+      'Observation',
+      'No definition for the type "NoSuchProfile" could be found.',
+    ],
+  ])('profile rule %s on %s is an error', async (rules, parent, message) => {
+    const r = await validator.validate(`Profile: P\nParent: ${parent}\n${rules}\n`);
+    expect(r.errors.map((e) => e.message)).toEqual([message]);
+    expect(r.valid).toBe(false);
+  });
+
+  test('a reference target the parent does not allow is an error', async () => {
+    const r = await validator.validate(
+      'Profile: P\nParent: Observation\n* subject only Reference(Medication)\n',
+    );
+    expect(r.errors.map((e) => e.message)).toEqual([
+      expect.stringContaining('The type "Reference(Medication)" does not match'),
+    ]);
+  });
+
+  test('rules that narrow are not errors', async () => {
+    const r = await validator.validate(
+      'Profile: P\nParent: Observation\n* status 1..1\n* category 0..0\n* subject 1..1\n' +
+        '* subject only Reference(Patient)\n* value[x] only Quantity or string\n',
+    );
+    expect(r.errors).toEqual([]);
   });
 });

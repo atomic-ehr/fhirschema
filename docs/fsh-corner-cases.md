@@ -139,9 +139,22 @@ elements:
   foo: {}
 ```
 
-**Предлагаю:** путь и тип проверять по базовой схеме (это дёшево — `elementAt`), сужение
-кардинальности — предупреждением.
-**Вопрос:** насколько полными нужны эти проверки?
+**Сделано (по ревью cgnq):** как в SUSHI, это ошибки компиляции (`result.errors`, `valid:
+false`), с текстом сообщений SUSHI:
+
+- путь не существует — `The element or path you referenced does not exist: foo`
+  (в том числе для `0..0`);
+- `min > max` — `The min must be <= max, but min 2 is > max 1.`;
+- кардинальность не помещается в родителя или в предыдущее правило этого профиля —
+  `Cannot constrain cardinality to 0..*, as it does not fit within the original 0..1
+  cardinality.`;
+- `only` с неизвестным именем — `No definition for the type "X" could be found.`;
+- `only` с типом, которого нет среди типов элемента (профиль или наследник типа годится), и
+  `Reference(X)`, где X не подходит под цели ссылки родителя — `The type "…" does not match
+  any of the allowed types: …`.
+
+Правило, не прошедшее проверку, в схему не попадает. Профиль, ссылающийся сам на себя
+(`hasMember only Reference(ThisProfile)`), проверяется по цепочке Parent, без компиляции.
 
 ## 5. Имена вместо url
 
