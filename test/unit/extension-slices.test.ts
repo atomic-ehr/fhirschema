@@ -791,7 +791,10 @@ describe('a url row with patternUri', () => {
       expect(urlRow && 'fixedUri' in urlRow).toBe(false);
     });
   }
+});
 
+// Needs the R4 core: CI runs without fixtures.
+describe.skipIf(!available)('a url row with patternUri, on the R4 core', () => {
   it('the validator matches the slice by patternUri', async () => {
     const ABS = 'http://example.org/ext/by-pattern';
     const ROW = 'http://example.org/StructureDefinition/by-pattern';
