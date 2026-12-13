@@ -1403,11 +1403,12 @@ Compared with the Java validator (7.0.10, run on 22 resources: a resource on its
 own, in an entry, in `Parameters`, in a Bundle inside a Bundle, contained in a
 contained one; `resolve()` from an entry by relative reference with the same and
 with another base, by urn, absolute, to a contained resource; invariants written
-on the place): the same errors in 21. The one that differs: an invariant of a
-profile of the **Bundle** that resolves `#p1` written in an entry
-(`entry.resource.ofType(Observation).all(subject.resolve().exists())`) — Java
-finds the resource contained in that entry, the engine looks for `#id` in
-`%rootResource` only, which there is the Bundle.
+on the place): the same errors in all 22. An invariant of a profile of the
+**Bundle** that resolves `#p1` written in an entry
+(`entry.resource.ofType(Observation).all(subject.resolve().exists())`) finds the
+resource contained in that entry, as Java does: since `@atomic-ehr/fhirpath` 0.2.3
+the engine looks for `#id` in the resource the reference is written in, not only in
+`%rootResource`.
 
 ### 5.14 References between the entries of a Bundle
 

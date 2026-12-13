@@ -315,8 +315,9 @@ describe('resolve() in an entry still finds the other entries', () => {
   it('a contained resource of the entry is found in the entry', async () => {
     const data = bundle([`${E}Note/n1`, note('#p1', { contained: [target] })]);
     // The Bundle's own invariant reaches the same reference from outside the entry and
-    // does not find it: the engine looks for `#id` in %rootResource only (known gap).
-    expect(await errors(data)).toEqual(['(root) all-1']);
+    // finds it too: the engine looks for `#id` in the resource the reference is written in
+    // (@atomic-ehr/fhirpath 0.2.3), as the Java validator does.
+    expect(await errors(data)).toEqual([]);
   });
 
   it('a Bundle inside a Bundle: the nearest one first, then the outer one', async () => {
