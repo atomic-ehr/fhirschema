@@ -565,6 +565,39 @@ describe('extension slices: found in review', () => {
     expect(slice?.type?.[0]?.profile).toBeUndefined();
   });
 
+  for (const withProfile of [false, true]) {
+    it(`an absolute fixedUri with the discriminator stated: ${withProfile ? 'the profile stays' : 'no profile is made up'}`, () => {
+      const ABC = 'http://abc.org/a';
+      const s = sd('http://example.org/StructureDefinition/stated', 'Patient', `${H}Patient`, [
+        { id: 'Patient', path: 'Patient' },
+        {
+          id: 'Patient.extension',
+          path: 'Patient.extension',
+          slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'closed' },
+        },
+        {
+          id: 'Patient.extension:a',
+          path: 'Patient.extension',
+          sliceName: 'a',
+          ...(withProfile && { type: [{ code: 'Extension', profile: [ABC] }] }),
+        },
+        { id: 'Patient.extension:a.url', path: 'Patient.extension.url', fixedUri: ABC },
+      ]);
+      const a = (s.elements?.extension as { slices: Record<string, Record<string, unknown>> })
+        .slices.a;
+      expect(a?.url).toBe(withProfile ? ABC : undefined);
+      const rows = (toStructureDefinition(s).differential?.element ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const slice = rows.find((e) => e.sliceName === 'a') as
+        | { type?: Array<{ profile?: unknown }> }
+        | undefined;
+      expect(slice?.type?.[0]?.profile).toEqual(withProfile ? [ABC] : undefined);
+      expect(rows.find((e) => e.path === 'Patient.extension.url')).toMatchObject({ fixedUri: ABC });
+      expect(rows.filter((e) => 'patternUri' in e)).toEqual([]);
+    });
+  }
+
   it('rules of a slicing only close, also when the base is in the slicing form', () => {
     const P = 'http://example.org/StructureDefinition/';
     const base = sd(`${P}rb`, 'Patient', `${H}Patient`, [
