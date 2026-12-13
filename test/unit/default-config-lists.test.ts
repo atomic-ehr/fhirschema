@@ -7,17 +7,25 @@ import { DEFAULT_CONFIG, defaultPackagesFor, matchesUrl, validate } from '../../
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 describe('defaultPackagesFor', () => {
-  it('names the core and the HL7 extensions package of a FHIR version, as the Java CLI', () => {
+  it('names the core, the HL7 extensions and the HL7 terminology package of a FHIR version, as the Java CLI', () => {
     expect(defaultPackagesFor('4.0.1')).toEqual([
       'hl7.fhir.r4.core#4.0.1',
       'hl7.fhir.uv.extensions.r4#5.2.0',
+      'hl7.terminology.r4#6.2.0',
     ]);
     expect(defaultPackagesFor('4.3.0')).toEqual([
       'hl7.fhir.r4b.core#4.3.0',
       'hl7.fhir.uv.extensions.r4#5.2.0',
+      'hl7.terminology.r4#6.2.0',
     ]);
-    expect(defaultPackagesFor('5.0.0')[1]).toBe('hl7.fhir.uv.extensions.r5#5.2.0');
-    expect(defaultPackagesFor('3.0.2')[1]).toBe('hl7.fhir.uv.extensions.r3#5.2.0');
+    expect(defaultPackagesFor('5.0.0').slice(1)).toEqual([
+      'hl7.fhir.uv.extensions.r5#5.2.0',
+      'hl7.terminology.r5#6.2.0',
+    ]);
+    expect(defaultPackagesFor('3.0.2').slice(1)).toEqual([
+      'hl7.fhir.uv.extensions.r3#5.2.0',
+      'hl7.terminology.r3#6.2.0',
+    ]);
   });
 
   it('a version with no entry names nothing', () => {
@@ -32,7 +40,7 @@ describe('defaultPackagesFor', () => {
 
   it('the list it returns is a copy', () => {
     defaultPackagesFor('4.0.1').push('x#1');
-    expect(DEFAULT_CONFIG.defaultPackages['4.0']).toHaveLength(2);
+    expect(DEFAULT_CONFIG.defaultPackages['4.0']).toHaveLength(3);
   });
 
   it('an entry that is not name#version is refused', () => {

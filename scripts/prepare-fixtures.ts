@@ -85,6 +85,15 @@ const PACKAGES: Pkg[] = [
       url: `https://packages.simplifier.net/hl7.fhir.uv.extensions.${r}/${version}`,
     })),
   ),
+  // The HL7 terminology packages (THO) DEFAULT_CONFIG.defaultPackages names (6.2.0, as the
+  // Java validator CLI) and the version the official suite's manifest names (7.4.0).
+  ...['r3', 'r4', 'r5'].flatMap((r) =>
+    ['6.2.0', '7.4.0'].map((version) => ({
+      id: `hl7.terminology.${r}`,
+      version,
+      url: `https://packages.simplifier.net/hl7.terminology.${r}/${version}`,
+    })),
+  ),
   { id: 'hl7.fhir.us.core', version: '3.1.0',
     url: 'https://packages.simplifier.net/hl7.fhir.us.core/3.1.0' },
   { id: 'hl7.fhir.us.core', version: '3.1.1',

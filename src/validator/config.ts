@@ -228,14 +228,30 @@ export const DEFAULT_CONFIG: {
   exampleExtensionUrls: UrlMatch[];
   bindingExceptions: BindingException[];
 } = {
-  // As the Java validator 7.0.10 loads them: the core and the HL7 extensions package
-  // (ValidationService: extensions 5.2.0). Its terminology package is not here: value sets
-  // and code systems are asked of a terminology server.
+  // As the Java validator 7.0.10 loads them (ValidationService): the core, the HL7
+  // extensions package (5.2.0) and the HL7 terminology package, THO (6.2.0). Value sets and
+  // code systems are still answered by a terminology server (deferred).
   defaultPackages: {
-    '3.0': ['hl7.fhir.r3.core#3.0.2', 'hl7.fhir.uv.extensions.r3#5.2.0'],
-    '4.0': ['hl7.fhir.r4.core#4.0.1', 'hl7.fhir.uv.extensions.r4#5.2.0'],
-    '4.3': ['hl7.fhir.r4b.core#4.3.0', 'hl7.fhir.uv.extensions.r4#5.2.0'],
-    '5.0': ['hl7.fhir.r5.core#5.0.0', 'hl7.fhir.uv.extensions.r5#5.2.0'],
+    '3.0': [
+      'hl7.fhir.r3.core#3.0.2',
+      'hl7.fhir.uv.extensions.r3#5.2.0',
+      'hl7.terminology.r3#6.2.0',
+    ],
+    '4.0': [
+      'hl7.fhir.r4.core#4.0.1',
+      'hl7.fhir.uv.extensions.r4#5.2.0',
+      'hl7.terminology.r4#6.2.0',
+    ],
+    '4.3': [
+      'hl7.fhir.r4b.core#4.3.0',
+      'hl7.fhir.uv.extensions.r4#5.2.0',
+      'hl7.terminology.r4#6.2.0',
+    ],
+    '5.0': [
+      'hl7.fhir.r5.core#5.0.0',
+      'hl7.fhir.uv.extensions.r5#5.2.0',
+      'hl7.terminology.r5#6.2.0',
+    ],
   },
   // What the Java validator lets through without a definition
   // (InstanceValidator.allowUnknownExtension); structuredefinition-expression is used

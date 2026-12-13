@@ -156,19 +156,23 @@ function managerFor(version: string): Promise<CanonicalSource> {
   return manager;
 }
 
-// The settings of every run: DEFAULT_CONFIG.defaultPackages with the version of the HL7
-// extensions the manifest names (`versions.extensions`), as ValidationTests does.
+// The settings of every run: DEFAULT_CONFIG.defaultPackages with the versions of the HL7
+// extensions and terminology packages the manifest names (`versions.extensions`,
+// `versions.terminology`), as ValidationTests does.
 let RUN_SETTINGS: { defaultPackages: Record<string, string[]> } = {
   defaultPackages: DEFAULT_CONFIG.defaultPackages,
 };
 function settingsOf(manifest: Manifest): { defaultPackages: Record<string, string[]> } {
-  const version = manifest.versions?.extensions;
-  if (!version) return { defaultPackages: DEFAULT_CONFIG.defaultPackages };
+  const versionOf: Array<[string, string | undefined]> = [
+    ['hl7.fhir.uv.extensions.', manifest.versions?.extensions],
+    ['hl7.terminology.', manifest.versions?.terminology],
+  ];
   const defaultPackages: Record<string, string[]> = {};
   for (const [fhir, ids] of Object.entries(DEFAULT_CONFIG.defaultPackages)) {
-    defaultPackages[fhir] = ids.map((id) =>
-      id.startsWith('hl7.fhir.uv.extensions.') ? `${id.split("#")[0]}#${version}` : id,
-    );
+    defaultPackages[fhir] = ids.map((id) => {
+      const version = versionOf.find(([prefix]) => id.startsWith(prefix))?.[1];
+      return version ? `${id.split('#')[0]}#${version}` : id;
+    });
   }
   return { defaultPackages };
 }

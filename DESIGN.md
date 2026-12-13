@@ -1963,16 +1963,18 @@ are its core and the HL7 extensions package, as the Java validator (7.0.10) load
 
 ```yaml
 defaultPackages:
-  "3.0": [hl7.fhir.r3.core#3.0.2, hl7.fhir.uv.extensions.r3#5.2.0]
-  "4.0": [hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.2.0]
-  "4.3": [hl7.fhir.r4b.core#4.3.0, hl7.fhir.uv.extensions.r4#5.2.0]
-  "5.0": [hl7.fhir.r5.core#5.0.0, hl7.fhir.uv.extensions.r5#5.2.0]
+  "3.0": [hl7.fhir.r3.core#3.0.2, hl7.fhir.uv.extensions.r3#5.2.0, hl7.terminology.r3#6.2.0]
+  "4.0": [hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.2.0, hl7.terminology.r4#6.2.0]
+  "4.3": [hl7.fhir.r4b.core#4.3.0, hl7.fhir.uv.extensions.r4#5.2.0, hl7.terminology.r4#6.2.0]
+  "5.0": [hl7.fhir.r5.core#5.0.0, hl7.fhir.uv.extensions.r5#5.2.0, hl7.terminology.r5#6.2.0]
 ```
 
-`validate()` loads nothing itself; the list says what a registry for that version is
-built from; the package manager installs them (§11.2). The terminology
-package (`hl7.terminology`) that Java also loads is not listed: value sets and code
-systems are asked of a terminology server (§5.20).
+The same three packages the Java validator CLI 7.0.10 loads for a FHIR version
+(ValidationService: extensions 5.2.0, THO 6.2.0; `r4` serves R4 and R4B). `validate()`
+loads nothing itself; the list says what a registry for that version is built from; the
+package manager installs them (§11.2). From the terminology package (THO) the registry
+takes what is a schema — its StructureDefinitions; whether a code is in a value set is
+still asked of a terminology server (§5.20).
 
 **Compared with the Java validator** (7.0.10, run on 8 resources — an unknown url, the
 five let-through addresses, an allowed domain, an extension on a primitive; with and

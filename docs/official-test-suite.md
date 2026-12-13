@@ -203,8 +203,10 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 Packages some cases name that have no fixtures — those cases run without them:
 `hl7.fhir.uv.tools` (2 cases; named without a version), `hl7.fhir.uv.xver-r5.r4`
 0.1.0 (2), `us.nlm.vsac` 0.7.0 (1). Dependencies of the packages that are loaded are
-mostly not: the extensions and terminology packages (`hl7.fhir.uv.extensions.r4`,
-`hl7.terminology.r4`), `hl7.fhir.uv.cql`, and the US Core releases davinci-pas builds
+mostly not as such: the extensions and terminology packages (`hl7.fhir.uv.extensions.r4`,
+`hl7.terminology.r4`) are loaded for every run from `defaultPackages`, in the versions the
+manifest names (`versions.extensions`, `versions.terminology`), as ValidationTests does;
+`hl7.fhir.uv.cql`, and the US Core releases davinci-pas builds
 on. A run lists them in `missingDependencies`.
 
 ## What the runner does, and does not do yet

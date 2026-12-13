@@ -218,10 +218,10 @@ DEFAULT_CONFIG = {
   severity: [],
   replace: [ /* the table below */ ],
   defaultPackages: {
-    '3.0': ['hl7.fhir.r3.core#3.0.2', 'hl7.fhir.uv.extensions.r3#5.2.0'],
-    '4.0': ['hl7.fhir.r4.core#4.0.1', 'hl7.fhir.uv.extensions.r4#5.2.0'],
-    '4.3': ['hl7.fhir.r4b.core#4.3.0', 'hl7.fhir.uv.extensions.r4#5.2.0'],
-    '5.0': ['hl7.fhir.r5.core#5.0.0', 'hl7.fhir.uv.extensions.r5#5.2.0'],
+    '3.0': ['hl7.fhir.r3.core#3.0.2', 'hl7.fhir.uv.extensions.r3#5.2.0', 'hl7.terminology.r3#6.2.0'],
+    '4.0': ['hl7.fhir.r4.core#4.0.1', 'hl7.fhir.uv.extensions.r4#5.2.0', 'hl7.terminology.r4#6.2.0'],
+    '4.3': ['hl7.fhir.r4b.core#4.3.0', 'hl7.fhir.uv.extensions.r4#5.2.0', 'hl7.terminology.r4#6.2.0'],
+    '5.0': ['hl7.fhir.r5.core#5.0.0', 'hl7.fhir.uv.extensions.r5#5.2.0', 'hl7.terminology.r5#6.2.0'],
   },
   extensionsWithoutDefinition: [
     { prefix: 'http://hl7.org/fhir/tools/StructureDefinition/' },
