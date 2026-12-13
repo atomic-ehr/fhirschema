@@ -92,8 +92,12 @@ export async function loadReferenced(opts: {
       continue;
     }
     const home = entry.package;
-    // The answer for a reference of a package is a dependency of that package.
-    if (within && within.name !== home.name) {
+    // The answer for a reference of a package is a dependency of that package — when the
+    // reference names no version: then the manager chose it by the package's own
+    // dependencies. \`url|2\` names its version itself; it says nothing about which version
+    // the package's other references to the url mean (the registry finds a pinned version
+    // wherever it is loaded).
+    if (within && within.name !== home.name && !version) {
       const from = packageOf(within);
       from.dependencies = { ...from.dependencies, [home.name]: home.version };
     }

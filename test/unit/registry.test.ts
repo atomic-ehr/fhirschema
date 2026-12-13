@@ -296,7 +296,9 @@ describe('createRegistry: package names and a closed set of packages', () => {
     it('off: a reference of a package is answered by its dependencies or not at all', () => {
       const registry = createRegistry({ packages, fallback: false });
       expect(registry.resolve(`${U}Base`, asks)).toBeUndefined();
-      expect(registry.resolve(`${U}Base|2.0.0`, asks)).toBeUndefined();
+      // A pinned version has nothing to choose: that version, wherever it is loaded.
+      expect(registry.resolve(`${U}Base|2.0.0`, asks)).toBe(base2);
+      expect(registry.resolve(`${U}Base|1.0.0`, asks)).toBeUndefined();
       // A reference written in data has no package to be closed in.
       expect(registry.resolve(`${U}Base`)).toBe(base2);
       // What the package does have is found as before.

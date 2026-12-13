@@ -460,3 +460,74 @@ describe('registry.with: dependencies that come later', () => {
     expect(next.resolve(PB, next.resolve(PA))?.version).toBe('1');
   });
 });
+
+// Review of 17aec03: a reference with a version does not choose the version of the same
+// url written without one. A and C in one package; A says `base: B` (the manager answers
+// b#1), C says `base: B|2` (b#2).
+describe('loadReferenced: a pinned reference does not set the version of an unpinned one', () => {
+  const onPinnedBase = (url: string) =>
+    sd({
+      url,
+      version: '1',
+      baseDefinition: `${PB}|2`,
+      differential: { element: [{ id: 'Patient', path: 'Patient' }] },
+    });
+  const pinned = () =>
+    managerOf({
+      [PA]: { sd: onBase(PA), pkg: AC1 },
+      [PC]: { sd: onPinnedBase(PC), pkg: AC1 },
+      [PB]: { sd: sharedBase('1'), pkg: B1 },
+      [`${PB}|2`]: { sd: sharedBase('2'), pkg: B2 },
+    });
+
+  it('in one call, whatever the order', async () => {
+    for (const order of [
+      [PA, PC],
+      [PC, PA],
+    ]) {
+      const r = await loadReferenced({
+        manager: pinned().manager,
+        resource: { resourceType: 'Patient', meta: { profile: order } },
+        have: isCore,
+      });
+      expect(r.packages.find((p) => p.name === 'ac')?.dependencies).toEqual({ b: '1' });
+      const reg = createRegistry({ packages: r.packages });
+      expect(reg.resolve(PB, reg.resolve(PA))?.version).toBe('1');
+      expect(reg.resolve(`${PB}|2`, reg.resolve(PC))?.version).toBe('2');
+    }
+  });
+
+  it('in two calls joined by with, whatever the order', async () => {
+    for (const order of [
+      [PA, PC],
+      [PC, PA],
+    ]) {
+      const results = [];
+      for (const profile of order) {
+        results.push(
+          await loadReferenced({
+            manager: pinned().manager,
+            resource: { resourceType: 'Patient', meta: { profile: [profile] } },
+            have: isCore,
+          }),
+        );
+      }
+      const reg = createRegistry({ packages: results[0]?.packages ?? [] }).with(
+        results[1]?.packages ?? [],
+      );
+      expect(reg.resolve(PB, reg.resolve(PA))?.version).toBe('1');
+      expect(reg.resolve(`${PB}|2`, reg.resolve(PC))?.version).toBe('2');
+    }
+  });
+
+  it('with fallback: false the pinned version is still found', async () => {
+    const r = await loadReferenced({
+      manager: pinned().manager,
+      resource: { resourceType: 'Patient', meta: { profile: [PA, PC] } },
+      have: isCore,
+    });
+    const reg = createRegistry({ packages: r.packages, fallback: false });
+    expect(reg.resolve(PB, reg.resolve(PA))?.version).toBe('1');
+    expect(reg.resolve(`${PB}|2`, reg.resolve(PC))?.version).toBe('2');
+  });
+});

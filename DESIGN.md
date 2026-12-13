@@ -2977,8 +2977,10 @@ once per package it is written in — not once overall: a reference written in a
 definition is asked with the package of that definition as `sourceContext`, so the manager
 answers in the version that package depends on, and two profiles that sit on two versions
 of one base get both, whatever the order of the data. What the manager answered for a
-reference of a package becomes a dependency of that package (`dependencies`), so the
-registry finds that same version again. A definition the manager returns twice (same
+reference of a package without a version becomes a dependency of that package
+(`dependencies`), so the registry finds that same version again; a `url|version` names
+its version itself and says nothing about the package's other references to the url — it
+is not a dependency, whatever the order the references came in. A definition the manager returns twice (same
 package, url and version) is kept and walked once.
 `url|version` is asked for that version. An answer that is not a StructureDefinition, or
 has no package, is not found. ValueSets and CodeSystems are never asked for: a binding is a

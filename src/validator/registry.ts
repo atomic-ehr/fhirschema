@@ -26,8 +26,9 @@ export interface RegistryOptions {
    */
   root?: string[];
   /**
-   * `false`: a reference written in a schema of a package is resolved in that package
-   * and its dependencies ONLY — nothing found there is "not found", not "the latest of
+   * `false`: a reference without a version written in a schema of a package is resolved
+   * in that package and its dependencies ONLY (a pinned \`url|version\` is that version
+   * wherever it is loaded) — nothing found there is "not found", not "the latest of
    * everything". For a set of packages that is meant to be complete: a dependency that
    * was not loaded then shows as an error instead of being answered by another version.
    * Default `true` (FHIR: "the application can then look through any other resources").
@@ -153,7 +154,15 @@ export function createRegistry(options: RegistryOptions): Registry {
     if (pool.length === 0) return undefined;
     // The package of the reference and its dependencies first, then everything loaded.
     const inScope = scope ? pool.filter((e) => scope.has(e.pkg)) : [];
-    if (inScope.length === 0 && scope && scope !== rootScope && options.fallback === false) {
+    // \`fallback: false\` closes a reference without a version in its package; a pinned
+    // version has nothing to choose — that version, wherever it is loaded.
+    if (
+      inScope.length === 0 &&
+      scope &&
+      scope !== rootScope &&
+      options.fallback === false &&
+      !version
+    ) {
       return undefined;
     }
     return latest(inScope.length > 0 ? inScope : pool, scope)[0]?.schema;

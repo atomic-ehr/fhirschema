@@ -193,7 +193,7 @@ Version 11 and the validator change that came with it remove the last of this ki
   `registry.with(packages)` makes a new registry (a package it already has is joined with
   the new definitions, not dropped), `registry.packageOf(schema)` names the
   package a schema was loaded from. A reference is asked once per package it is written in,
-  with that package as `sourceContext`; the answer becomes a dependency of the package. fhirschema never goes to the network: installing a
+  with that package as `sourceContext`; the answer for a reference without a version becomes a dependency of the package (a `url|version` does not — it names its own version). With `fallback: false` a pinned `url|version` is still found wherever it is loaded. fhirschema never goes to the network: installing a
   missing package is the manager's, and only with its `resolveMissing` switched on.
   ValueSet / CodeSystem are never asked for (DESIGN.md §11.2, docs/canonical-versions.md).
 - **Extension slices.** `fs1107`: a nested extension whose relative `url` no slice of its
