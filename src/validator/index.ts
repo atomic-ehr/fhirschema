@@ -16,6 +16,7 @@ import {
   type Replaced,
   type RuleAddress,
   type RuleType,
+  matchesUrl,
   replacementFor,
   ruleOfCode,
   type ValidatorConfig,
@@ -60,10 +61,18 @@ export type {
   RuleSelector,
   RuleType,
   SeverityLevel,
+  BindingException,
   SeverityOverride,
+  UrlMatch,
   ValidatorConfig,
 } from './config.js';
-export { DEFAULT_CONFIG, RULE_TYPES, versionsFromParameters } from './config.js';
+export {
+  DEFAULT_CONFIG,
+  defaultPackagesFor,
+  matchesUrl,
+  RULE_TYPES,
+  versionsFromParameters,
+} from './config.js';
 export type {
   CodeRequest,
   Deferred,
@@ -1939,22 +1948,17 @@ function isNameOfResource(ctx: Ctx, name: string): boolean {
   );
 }
 
-// An extension whose definition is not loaded, and that the Java validator lets through
-// all the same (InstanceValidator.allowUnknownExtension): a domain the caller allows,
-// an example host, nema.org (DICOM), the tools extensions of HL7, and
-// structuredefinition-expression, which is used before the version that defines it.
+// An extension whose definition is not loaded, and that is let through all the same: a
+// domain the caller allows, an example url with allowExampleExtensions, an url of
+// extensionsWithoutDefinition. The lists are configuration (DEFAULT_CONFIG), not code.
 function unknownExtensionAllowed(ctx: Ctx, url: string): boolean {
   const domains = ctx.settings.allowedExtensionDomains ?? [];
   if (domains.includes('any')) return true;
   if (domains.some((domain) => url.startsWith(domain))) return true;
   if (ctx.settings.allowExampleExtensions === true) {
-    if (url.includes('example.org') || url.includes('acme.com')) return true;
+    if (matchesUrl(ctx.config.exampleExtensionUrls, url)) return true;
   }
-  return (
-    url.includes('nema.org') ||
-    url.startsWith('http://hl7.org/fhir/tools/StructureDefinition/') ||
-    url === 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression'
-  );
+  return matchesUrl(ctx.config.extensionsWithoutDefinition, url);
 }
 
 // Extension URL dereferencing: when this scope is an Extension carrying an
@@ -1988,6 +1992,12 @@ async function handleExtension(
       });
       return expanded;
     }
+  }
+  if (!extSchema && matchesUrl(ctx.config.crossVersionExtensions, obj.url)) {
+    // An element of another FHIR version: its definition is not in any package, so the
+    // extension is not judged (settings.crossVersionExtensions).
+    noteNotChecked(ctx, rule);
+    return expanded;
   }
   if (!extSchema) {
     // Opportunistic: definition not available → warn (not error) and leave the
@@ -2039,7 +2049,7 @@ async function checkExtensionContext(
   if (!nodes) return noteNotChecked(ctx, rule);
 
   const url = extension.url as string;
-  const severity: IssueSeverity | undefined = CROSS_VERSION_EXTENSION.test(url)
+  const severity: IssueSeverity | undefined = matchesUrl(ctx.config.crossVersionExtensions, url)
     ? 'warning'
     : undefined;
   const places = placesOf(ctx, hostPath, nodes);
@@ -2517,7 +2527,7 @@ function checkExtensionOnly(
     if (b?.strength !== 'required' || !b.valueSet) continue;
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue;
-    const crossVersion = crossVersionExtensionOf(shadow);
+    const crossVersion = crossVersionExtensionOf(ctx, shadow);
     addIssue(ctx, {
       code: FS.INVALID_CODE_FOR_BINDING,
       ...(crossVersion === undefined ? {} : { severity: 'warning' as const }),
@@ -2576,17 +2586,13 @@ function checkValueDemanded(
   }
 }
 
-// `http://hl7.org/fhir/<N.N>/StructureDefinition/extension-<element>`: an element of
-// another FHIR version, carried as an extension.
-const CROSS_VERSION_EXTENSION =
-  /^http:\/\/hl7\.org\/fhir\/\d\.\d\/StructureDefinition\/extension-.{2,}$/;
-
-function crossVersionExtensionOf(shadow: unknown): string | undefined {
+// An element of another FHIR version, carried as an extension (settings.crossVersionExtensions).
+function crossVersionExtensionOf(ctx: Ctx, shadow: unknown): string | undefined {
   const extensions = (shadow as { extension?: unknown } | null)?.extension;
   if (!Array.isArray(extensions)) return undefined;
   for (const extension of extensions) {
     const url = (extension as { url?: unknown } | null)?.url;
-    if (typeof url === 'string' && CROSS_VERSION_EXTENSION.test(url)) return url;
+    if (typeof url === 'string' && matchesUrl(ctx.config.crossVersionExtensions, url)) return url;
   }
   return undefined;
 }
@@ -5181,7 +5187,7 @@ function deferBindings(
     }
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue;
-    if (isFormatShortcut(ctx, o, b.valueSet, value)) continue;
+    if (bindingExcepted(ctx, o, b.valueSet, value)) continue;
     const item: Deferred = {
       type: 'terminology',
       path,
@@ -5262,16 +5268,24 @@ function deferCode(
   ctx.deferred.push(item);
 }
 
-// Up to R5 CapabilityStatement.format is xml | json | ttl or a mime type, yet it is bound to
-// mimetypes, which holds none of the three. Those three are not asked about there — and only
-// there, as the Java validator does (isFormatShortcut). Any other binding still applies.
-const FORMAT_SHORTCUTS = new Set(['xml', 'json', 'ttl']);
-function isFormatShortcut(ctx: Ctx, o: SchemaNode, valueSet: string, value: unknown): boolean {
-  if (typeof value !== 'string' || !FORMAT_SHORTCUTS.has(value)) return false;
-  if (valueSet.split('|')[0] !== 'http://hl7.org/fhir/ValueSet/mimetypes') return false;
-  if (o.at !== 'format' || o.owner?.type !== 'CapabilityStatement') return false;
-  const version = fhirVersionOf(ctx);
-  return version === undefined || Number.parseInt(version, 10) < 6;
+// A value an entry of bindingExceptions (DEFAULT_CONFIG) says is not asked of this value
+// set under this element: by default xml | json | ttl in CapabilityStatement.format before
+// R6. Any other binding of the element still applies.
+function bindingExcepted(ctx: Ctx, o: SchemaNode, valueSet: string, value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const url = valueSet.split('|')[0];
+  for (const e of ctx.config.bindingExceptions) {
+    if (e.valueSet !== url || o.at !== e.path || o.owner?.type !== e.type) continue;
+    if (!e.values.includes(value)) continue;
+    if (e.beforeFhirVersion !== undefined) {
+      const version = fhirVersionOf(ctx);
+      if (version !== undefined && Number.parseInt(version, 10) >= Number(e.beforeFhirVersion)) {
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 // ─── value constraints: maxLength, minLength + minValue[x] / maxValue[x] ───

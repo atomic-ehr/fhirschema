@@ -46,13 +46,12 @@ export interface Registry {
   /** Dependencies a loaded package names that are not loaded themselves. */
   missing: Array<{ package: string; dependency: string }>;
   /**
-   * The package a schema of this registry was loaded from (`fetchMissing` checks it
-   * against the dependencies of a reference). The schema is not changed: a schema
+   * The package a schema of this registry was loaded from. The schema is not changed: a schema
    * `translate()` made carries no package; the registry keeps it on the side.
    */
   packageOf: (schema: FHIRSchema) => { name: string; version: string } | undefined;
   /**
-   * A new registry with these packages added (`fetchMissing`, DESIGN.md §11.2); this one
+   * A new registry with these packages added (`loadReferenced`, DESIGN.md §11.2); this one
    * is not changed. A package already loaded (same name and version) is not added twice.
    */
   with: (packages: RegistryPackage[]) => Registry;

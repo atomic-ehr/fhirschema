@@ -256,27 +256,17 @@ holds `system-version` only (15, 15, 2 and 1 entries) — code systems, nothing
 for the validator to pin. No published manifest with
 `default-canonical-version` was found to run against.
 
-## A definition that is not loaded at all: `fetchMissing`
+## A definition that is not loaded at all: `loadReferenced`
 
 A registry answers from what is loaded. A profile named in `meta.profile` that no loaded
-package holds is `fs701`. `fetchMissing` is the optional step that finds it on the web
-before `validate()` — DESIGN.md §11.2 has the whole rule. The versions it picks follow
-this page:
-
-| The reference | The version fetched |
-|---|---|
-| `url\|1.2.0` | a package whose definition with that url has version `1.2.0` |
-| `url`, written in a fetched package that depends on a candidate | the version of that dependency (`fhir.onc.us-quality-core` 0.5.0 → `hl7.fhir.us.core` 6.1.0) |
-| `url`, written in data | the latest package for the FHIR version of the fetcher |
-| never | a version the catalog lists for another FHIR version, or a package whose `package.json` is for another one |
-
-A reference is read in the package it is written in: the same url written in two fetched
-packages with different dependencies is looked for in both versions, and the order of
-`meta.profile` in the data does not change which version each one gets.
-
-The fetched packages come back as `RegistryPackage`s with their `dependencies`, so
-`registry.with(packages)` resolves them by the same rules as the packages loaded at the
-start.
+package holds is `fs701`. Installing the package that holds it is the job of the package
+manager (`@atomic-ehr/fhir-canonical-manager`, with `resolveMissing` switched on in its
+configuration — off by default). `loadReferenced({ manager, resource, have })` asks the
+manager for every canonical the resource and the found definitions refer to and returns
+them as packages; `registry.with(packages)` adds them. A reference written in a found
+definition is asked with the package of that definition, so the manager answers in the
+version that package depends on; `url|version` is asked for that version. See DESIGN.md
+§11.2.
 
 ## Not done
 

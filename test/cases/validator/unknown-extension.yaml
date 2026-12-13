@@ -172,3 +172,62 @@ tests:
         - url: 'http://unknown.org/fhir/StructureDefinition/x'
           valueString: a
     valid: true
+
+  # The urls let through are configuration (DEFAULT_CONFIG.extensionsWithoutDefinition,
+  # exampleExtensionUrls), not code: a caller's list replaces the default one.
+  - desc: 'extensionsWithoutDefinition: [] — nema.org, tools and structuredefinition-expression are errors too'
+    settings:
+      errorOnUnknownExtension: true
+      extensionsWithoutDefinition: []
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://nema.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://hl7.org/fhir/tools/StructureDefinition/x'
+          valueString: a
+        - url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: error, path: [extension, 0] }
+      - { code: fs1101, severity: error, path: [extension, 1] }
+      - { code: fs1101, severity: error, path: [extension, 2] }
+
+  - desc: 'extensionsWithoutDefinition of the caller: its own prefix stays a warning'
+    settings:
+      errorOnUnknownExtension: true
+      extensionsWithoutDefinition:
+        - { prefix: 'http://unknown.org/fhir/' }
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://unknown.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://nema.org/fhir/StructureDefinition/x'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: warning, path: [extension, 0] }
+      - { code: fs1101, severity: error, path: [extension, 1] }
+
+  - desc: 'exampleExtensionUrls of the caller: only its hosts are examples'
+    settings:
+      errorOnUnknownExtension: true
+      allowExampleExtensions: true
+      exampleExtensionUrls:
+        - { url: 'http://acme.com/fhir/StructureDefinition/x' }
+    schemas: []
+    data:
+      resourceType: Patient
+      extension:
+        - url: 'http://example.org/fhir/StructureDefinition/x'
+          valueString: a
+        - url: 'http://acme.com/fhir/StructureDefinition/x'
+          valueString: a
+    valid: false
+    issues:
+      - { code: fs1101, severity: error, path: [extension, 0] }
+      - { code: fs1101, severity: warning, path: [extension, 1] }

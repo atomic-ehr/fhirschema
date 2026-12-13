@@ -86,6 +86,40 @@ export interface ValidatorConfig {
    * Each entry names one invariant: the schema it is written in and its key.
    */
   replace?: ConstraintReplacement[];
+  /**
+   * The packages a registry for a FHIR version is built from (`major.minor` → `name#version`
+   * list). The validator loads nothing itself; `defaultPackagesFor` names the list and
+   * the package manager installs it. Replaces the default map whole.
+   */
+  defaultPackages?: Record<string, string[]>;
+  /** Urls of extensions that stay `fs1101` warnings with `errorOnUnknownExtension`. */
+  extensionsWithoutDefinition?: UrlMatch[];
+  /**
+   * Urls of extensions that carry an element of another FHIR version. Without a loaded
+   * definition such an extension is not judged (`notChecked`, rule `extension`), not
+   * `fs1101`; its findings on a code are warnings.
+   */
+  crossVersionExtensions?: UrlMatch[];
+  /** Urls of extensions `allowExampleExtensions` lets through. */
+  exampleExtensionUrls?: UrlMatch[];
+  /** Values a binding does not ask about. */
+  bindingExceptions?: BindingException[];
+}
+
+/** One url, by the whole of it, its start, or a part of it. Exactly one field. */
+export type UrlMatch = { url: string } | { prefix: string } | { contains: string };
+
+/**
+ * Values that are not asked of a value set under one element: the set it is bound to, the
+ * type that owns the element and its path there. `beforeFhirVersion` (a major number):
+ * only in data of an earlier FHIR version; with the version unknown the exception holds.
+ */
+export interface BindingException {
+  valueSet: string;
+  type: string;
+  path: string;
+  values: string[];
+  beforeFhirVersion?: string;
 }
 
 /**
@@ -188,7 +222,64 @@ export const DEFAULT_CONFIG: {
   skip: RuleSelector[];
   severity: SeverityOverride[];
   replace: ConstraintReplacement[];
+  defaultPackages: Record<string, string[]>;
+  extensionsWithoutDefinition: UrlMatch[];
+  crossVersionExtensions: UrlMatch[];
+  exampleExtensionUrls: UrlMatch[];
+  bindingExceptions: BindingException[];
 } = {
+  // As the Java validator 7.0.10 loads them: the core and the HL7 extensions package
+  // (ValidationService: extensions 5.2.0). Its terminology package is not here: value sets
+  // and code systems are asked of a terminology server.
+  defaultPackages: {
+    '3.0': ['hl7.fhir.r3.core#3.0.2', 'hl7.fhir.uv.extensions.r3#5.2.0'],
+    '4.0': ['hl7.fhir.r4.core#4.0.1', 'hl7.fhir.uv.extensions.r4#5.2.0'],
+    '4.3': ['hl7.fhir.r4b.core#4.3.0', 'hl7.fhir.uv.extensions.r4#5.2.0'],
+    '5.0': ['hl7.fhir.r5.core#5.0.0', 'hl7.fhir.uv.extensions.r5#5.2.0'],
+  },
+  // What the Java validator lets through without a definition
+  // (InstanceValidator.allowUnknownExtension); structuredefinition-expression is used
+  // before the version that defines it.
+  extensionsWithoutDefinition: [
+    { prefix: 'http://hl7.org/fhir/tools/StructureDefinition/' },
+    { contains: 'nema.org' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression' },
+    // Definitions the Java validator builds itself (SpecialExtensions.KNOWN_EXTENSIONS).
+    { url: 'http://hl7.org/fhir/build/StructureDefinition/binding-definition' },
+    { url: 'http://hl7.org/fhir/build/StructureDefinition/definition' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/codesystem-properties-mode' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/definition' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/instance-description' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/instance-name' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-conformance-derivedFrom' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm-support' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-rdf-type' },
+  ],
+  // `http://hl7.org/fhir/<N.N>/StructureDefinition/extension-<element>`: an element of
+  // another FHIR version. Java builds their definitions itself (XVerExtensionManager);
+  // no package holds them.
+  crossVersionExtensions: [
+    { prefix: 'http://hl7.org/fhir/1.0/StructureDefinition/extension-' },
+    { prefix: 'http://hl7.org/fhir/1.4/StructureDefinition/extension-' },
+    { prefix: 'http://hl7.org/fhir/3.0/StructureDefinition/extension-' },
+    { prefix: 'http://hl7.org/fhir/4.0/StructureDefinition/extension-' },
+    { prefix: 'http://hl7.org/fhir/4.3/StructureDefinition/extension-' },
+    { prefix: 'http://hl7.org/fhir/5.0/StructureDefinition/extension-' },
+    { prefix: 'http://hl7.org/fhir/6.0/StructureDefinition/extension-' },
+  ],
+  exampleExtensionUrls: [{ contains: 'example.org' }, { contains: 'acme.com' }],
+  // Up to R5 CapabilityStatement.format is xml | json | ttl or a mime type, yet it is bound
+  // to mimetypes, which holds none of the three (Java: isFormatShortcut).
+  bindingExceptions: [
+    {
+      valueSet: 'http://hl7.org/fhir/ValueSet/mimetypes',
+      type: 'CapabilityStatement',
+      path: 'format',
+      values: ['xml', 'json', 'ttl'],
+      beforeFhirVersion: '6',
+    },
+  ],
   skip: [
     { rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] },
     { rule: 'system-value' },
@@ -450,6 +541,10 @@ export interface CompiledConfig {
   versions: Map<string, string>;
   /** `settings.replace`: invariant key → the entries for it. */
   replace: Map<string, CompiledReplacement[]>;
+  extensionsWithoutDefinition: UrlMatch[];
+  crossVersionExtensions: UrlMatch[];
+  exampleExtensionUrls: UrlMatch[];
+  bindingExceptions: BindingException[];
 }
 
 interface CompiledReplacement {
@@ -505,6 +600,11 @@ const SETTINGS_KEYS = new Set<string>([
   'errorOnUnknownExtension',
   'allowedExtensionDomains',
   'allowExampleExtensions',
+  'defaultPackages',
+  'extensionsWithoutDefinition',
+  'crossVersionExtensions',
+  'exampleExtensionUrls',
+  'bindingExceptions',
 ]);
 const LEVELS = new Set<string>(['error', 'warning', 'information']);
 
@@ -543,7 +643,7 @@ export function compileConfig(
   if (!settings) {
     let config = defaults.get(resolve);
     if (!config) {
-      config = build(undefined, undefined, undefined, undefined, resolve);
+      config = build(undefined, resolve);
       defaults.set(resolve, config);
     }
     return config;
@@ -558,28 +658,123 @@ export function compileConfig(
     for (const field of Object.keys(settings)) {
       if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
     }
-    config = build(settings.skip, settings.severity, settings.versions, settings.replace, resolve);
+    config = build(settings, resolve);
     perSettings.set(settings, config);
   }
   return config;
 }
 
-function build(
-  skip: RuleSelector[] | undefined,
-  severity: SeverityOverride[] | undefined,
-  versions: unknown,
-  replace: unknown,
-  resolve: Resolve,
-): CompiledConfig {
+function build(settings: ValidatorConfig | undefined, resolve: Resolve): CompiledConfig {
+  const s = settings ?? {};
+  if (s.defaultPackages !== undefined) compileDefaultPackages(s.defaultPackages);
   const config: CompiledConfig = {
     skip: new Map(),
     severity: new Map(),
-    versions: compileVersions(versions),
-    replace: compileReplacements(replace ?? DEFAULT_CONFIG.replace, resolve),
+    versions: compileVersions(s.versions),
+    replace: compileReplacements(s.replace ?? DEFAULT_CONFIG.replace, resolve),
+    extensionsWithoutDefinition: compileUrlMatches(
+      s.extensionsWithoutDefinition ?? DEFAULT_CONFIG.extensionsWithoutDefinition,
+      'extensionsWithoutDefinition',
+    ),
+    crossVersionExtensions: compileUrlMatches(
+      s.crossVersionExtensions ?? DEFAULT_CONFIG.crossVersionExtensions,
+      'crossVersionExtensions',
+    ),
+    exampleExtensionUrls: compileUrlMatches(
+      s.exampleExtensionUrls ?? DEFAULT_CONFIG.exampleExtensionUrls,
+      'exampleExtensionUrls',
+    ),
+    bindingExceptions: compileBindingExceptions(
+      s.bindingExceptions ?? DEFAULT_CONFIG.bindingExceptions,
+    ),
   };
-  addEntries(config, 'skip', skip ?? DEFAULT_CONFIG.skip, resolve);
-  addEntries(config, 'severity', severity ?? DEFAULT_CONFIG.severity, resolve);
+  addEntries(config, 'skip', s.skip ?? DEFAULT_CONFIG.skip, resolve);
+  addEntries(config, 'severity', s.severity ?? DEFAULT_CONFIG.severity, resolve);
   return config;
+}
+
+const URL_MATCH_KEYS = ['url', 'prefix', 'contains'] as const;
+
+function compileUrlMatches(entries: unknown, where: string): UrlMatch[] {
+  if (!Array.isArray(entries)) bad(`${where} must be a list`);
+  return entries.map((entry, i) => {
+    const at = `${where}[${i}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      bad(`${at} must be an object`);
+    }
+    const fields = Object.keys(entry);
+    if (
+      fields.length !== 1 ||
+      !URL_MATCH_KEYS.includes(fields[0] as (typeof URL_MATCH_KEYS)[number])
+    ) {
+      bad(`${at} must have exactly one of url, prefix, contains`);
+    }
+    const value = (entry as Record<string, unknown>)[fields[0] as string];
+    if (typeof value !== 'string' || value.length === 0) bad(`${at} must be a non-empty string`);
+    return entry as UrlMatch;
+  });
+}
+
+/** Whether `url` is one of `matches`. */
+export function matchesUrl(matches: UrlMatch[], url: string): boolean {
+  return matches.some((m) =>
+    'url' in m
+      ? url === m.url
+      : 'prefix' in m
+        ? url.length > m.prefix.length && url.startsWith(m.prefix)
+        : url.includes(m.contains),
+  );
+}
+
+const BINDING_EXCEPTION_KEYS = new Set(['valueSet', 'type', 'path', 'values', 'beforeFhirVersion']);
+
+function compileBindingExceptions(entries: unknown): BindingException[] {
+  if (!Array.isArray(entries)) bad('bindingExceptions must be a list');
+  return entries.map((entry, i) => {
+    const at = `bindingExceptions[${i}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      bad(`${at} must be an object`);
+    }
+    const e = entry as Record<string, unknown>;
+    for (const field of Object.keys(e)) {
+      if (!BINDING_EXCEPTION_KEYS.has(field)) bad(`${at} has an unknown field "${field}"`);
+    }
+    for (const field of ['valueSet', 'type', 'path'] as const) {
+      if (typeof e[field] !== 'string' || (e[field] as string).length === 0) {
+        bad(`${at}.${field} must be a non-empty string`);
+      }
+    }
+    list(e.values, `${at}.values`);
+    if (e.beforeFhirVersion !== undefined && !/^\d+$/.test(String(e.beforeFhirVersion))) {
+      bad(`${at}.beforeFhirVersion must be a major version number ("6")`);
+    }
+    return { ...(e as unknown as BindingException), values: [...(e.values as string[])] };
+  });
+}
+
+function compileDefaultPackages(map: unknown): Record<string, string[]> {
+  if (map === null || typeof map !== 'object' || Array.isArray(map)) {
+    bad('defaultPackages must be a map of FHIR version → package ids');
+  }
+  for (const [version, ids] of Object.entries(map)) {
+    if (!/^\d+\.\d+$/.test(version)) bad(`defaultPackages: "${version}" is not "major.minor"`);
+    for (const id of list(ids, `defaultPackages["${version}"]`)) {
+      if (!/^[^#\s]+#[^#\s]+$/.test(id))
+        bad(`defaultPackages["${version}"]: "${id}" is not "name#version"`);
+    }
+  }
+  return map as Record<string, string[]>;
+}
+
+/**
+ * The packages a registry for this FHIR version is built from: `settings.defaultPackages`
+ * when given, else `DEFAULT_CONFIG.defaultPackages`. `fhirVersion` is `4.0.1` or `4.0`;
+ * a version with no entry gets `[]`.
+ */
+export function defaultPackagesFor(fhirVersion: string, settings?: ValidatorConfig): string[] {
+  const map = compileDefaultPackages(settings?.defaultPackages ?? DEFAULT_CONFIG.defaultPackages);
+  const key = fhirVersion.split('.').slice(0, 2).join('.');
+  return [...(map[key] ?? [])];
 }
 
 const REPLACEMENT_KEYS = new Set<string>(['rule', 'schema', 'path', 'key', 'expression']);

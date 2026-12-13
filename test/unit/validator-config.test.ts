@@ -363,7 +363,16 @@ describe('default configuration', () => {
       ],
       severity: [],
     });
-    expect(Object.keys(DEFAULT_CONFIG)).toEqual(['skip', 'severity', 'replace']);
+    expect(Object.keys(DEFAULT_CONFIG)).toEqual([
+      'defaultPackages',
+      'extensionsWithoutDefinition',
+      'crossVersionExtensions',
+      'exampleExtensionUrls',
+      'bindingExceptions',
+      'skip',
+      'severity',
+      'replace',
+    ]);
   });
 
   it("a caller's skip list REPLACES the default one: ele-1 runs again", async () => {

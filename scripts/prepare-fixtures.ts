@@ -76,6 +76,15 @@ const PACKAGES: Pkg[] = [
     localTgz: '../fhir-test-cases/validator/packages/hl7.fhir.test.verC#1.0.0.tgz' },
   { id: 'hl7.fhir.uv.ips', version: '1.1.0',
     url: 'https://packages.simplifier.net/hl7.fhir.uv.ips/1.1.0' },
+  // The HL7 extensions packages DEFAULT_CONFIG.defaultPackages names (5.2.0, as the Java
+  // validator CLI) and the version the official suite's manifest names (5.3.0-ballot).
+  ...['r3', 'r4', 'r5'].flatMap((r) =>
+    ['5.2.0', '5.3.0-ballot'].map((version) => ({
+      id: `hl7.fhir.uv.extensions.${r}`,
+      version,
+      url: `https://packages.simplifier.net/hl7.fhir.uv.extensions.${r}/${version}`,
+    })),
+  ),
   { id: 'hl7.fhir.us.core', version: '3.1.0',
     url: 'https://packages.simplifier.net/hl7.fhir.us.core/3.1.0' },
   { id: 'hl7.fhir.us.core', version: '3.1.1',

@@ -637,6 +637,74 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
     expect(await asked(cs)).toEqual(['format.3 application/fhir+json']);
   });
 
+  it.skipIf(!available)('bindingExceptions: [] — the three words are asked as well', async () => {
+    const cs = {
+      resourceType: 'CapabilityStatement',
+      status: 'active',
+      date: '2024-01-01',
+      kind: 'instance',
+      fhirVersion: '4.0.1',
+      format: ['xml', 'json'],
+    };
+    const result = await validate(
+      { resolve: (ref) => map.get(ref), settings: { bindingExceptions: [] } },
+      [],
+      cs,
+    );
+    const paths = (result.deferred ?? [])
+      .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
+      .map((d) => d.path.join('.'));
+    expect(paths).toEqual(['format.0', 'format.1']);
+  });
+
+  it.skipIf(!available)(
+    'the entry names one element: patchFormat, bound to mimetypes too, is asked',
+    async () => {
+      const cs = {
+        resourceType: 'CapabilityStatement',
+        status: 'active',
+        date: '2024-01-01',
+        kind: 'instance',
+        fhirVersion: '4.0.1',
+        format: ['json'],
+        patchFormat: ['json'],
+      };
+      expect(await asked(cs)).toEqual(['patchFormat.0 json']);
+    },
+  );
+
+  it.skipIf(!available)(
+    'beforeFhirVersion is read: an entry that ends before R4 does not apply in R4',
+    async () => {
+      const cs = {
+        resourceType: 'CapabilityStatement',
+        status: 'active',
+        date: '2024-01-01',
+        kind: 'instance',
+        fhirVersion: '4.0.1',
+        format: ['json'],
+      };
+      const bindingExceptions = [
+        {
+          valueSet: MIME,
+          type: 'CapabilityStatement',
+          path: 'format',
+          values: ['json'],
+          beforeFhirVersion: '4',
+        },
+      ];
+      const result = await validate(
+        { resolve: (ref) => map.get(ref), settings: { bindingExceptions } },
+        [],
+        cs,
+      );
+      const paths = (result.deferred ?? [])
+        .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
+        .map((d) => d.path.join('.'));
+      expect(paths).toEqual(['format.0']);
+    },
+  );
+
   it.skipIf(!available)('the same word elsewhere under mimetypes is asked', async () => {
     const doc = {
       resourceType: 'DocumentReference',

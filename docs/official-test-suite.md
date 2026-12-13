@@ -57,24 +57,30 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1116 — 75.4 %** |
-| Match | 983 — 66 % |
-| Both clean | 788 |
-| Both with errors | 328 (the same number in 195) |
-| We report an error, Java none | 14 |
-| Java reports an error, we none | 350 |
+| **Agree** | **1178 — 79.6 %** |
+| Match | 1024 — 69 % |
+| Both clean | 787 |
+| Both with errors | 391 (the same number in 237) |
+| We report an error, Java none | 15 |
+| Java reports an error, we none | 287 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 963 | 317 | 11 |
-| against the profile of the case (`profile`) | 189 | 153 | 33 | 3 |
+| the resource against its type (`base`) | 1291 | 1021 | 259 | 11 |
+| against the profile of the case (`profile`) | 189 | 157 | 28 | 4 |
 
 **The runner sets the validator up as the Java suite does.** An unknown extension is an
 error (`errorOnUnknownExtension`), except under the domains a case allows
 (`allowed-extension-domain`) and on example hosts unless the case says `examples: false`.
-The runner has no package of HL7 extensions, which Java loads by default, so an HL7
-extension it cannot find (`http://hl7.org/fhir/…`) stays a warning. This moved 18 runs;
-9 more agree now (`pat-dob-ext`, `uuid-extension`, `profile-patient-op2` …), none less.
+The packages of a run are those of `DEFAULT_CONFIG.defaultPackages` for the FHIR version —
+the core and the HL7 extensions package — with the version of the extensions package
+the manifest names (`versions.extensions`, `5.3.0-ballot`), as the Java suite does; then
+the packages of the case. No domain is let through by the runner: an extension of HL7 is
+checked against its definition. A cross-version extension
+(`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) without a definition is not
+judged (`crossVersionExtensions`), as Java builds those definitions itself (FHIR-80:
+13 runs agree now, among them `bundle-urn`, `contained-canonical`, `obs-vs-1`, the
+`xver` runs and `signatures-parameters-example`).
 
 **Cases the suite itself does not use are not compared.** 17 cases of the manifest
 carry `"use-test": false`; the Java suite returns before validating such a case, so the
@@ -90,33 +96,33 @@ run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 934 | 707 |
-| R5 (5.0) | 482 | 365 |
-| STU3 (3.0) | 55 | 36 |
-| R4B (4.3) | 9 | 8 |
+| R4 (4.0) | 934 | 752 |
+| R5 (5.0) | 482 | 376 |
+| STU3 (3.0) | 55 | 41 |
+| R4B (4.3) | 9 | 9 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 422 | 348 |
-| general | 203 | 188 |
-| tx | 136 | 88 |
-| questionnaire | 119 | 45 |
-| tx-knowledge | 95 | 94 |
-| sd | 57 | 25 |
-| extensions | 54 | 47 |
+| profile | 422 | 359 |
+| general | 203 | 193 |
+| tx | 136 | 107 |
+| questionnaire | 119 | 50 |
+| tx-knowledge | 95 | 95 |
+| sd | 57 | 27 |
+| extensions | 54 | 49 |
 | xhtml | 52 | 43 |
-| bundle | 51 | 30 |
-| references | 48 | 39 |
+| bundle | 51 | 44 |
+| references | 48 | 41 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
-| measure | 34 | 22 |
-| dsig | 23 | 18 |
+| measure | 34 | 24 |
+| dsig | 23 | 21 |
 | cdshooks | 20 | 0 |
 | xver | 17 | 13 |
 | invariants | 15 | 11 |
 | package-versioning | 12 | 12 |
 | api | 11 | 5 |
-| security, shc | 7 each | 4, 3 |
+| security, shc | 7 each | 4, 5 |
 | logical, tx-advanced | 5 each | 2, 2 |
 | v2, cda, versions, scoring | 4, 3, 2, 1 | 3, 0, 2, 1 |
 
@@ -227,12 +233,17 @@ It does not:
 | `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
 | `validateContains` | 2 | checks contained resources, or ignores them |
 
-- **Missing profiles only with `--fetch-canonicals`.** A case with `"fetch-canonicals": true`
-  (one: `patient-auto-profile`) names a profile that is in none of its files. With
-  `--fetch-canonicals [<dir>]` (cache of packages, default `.cache/fetch`) the runner calls
-  `fetchMissing` for it and adds what it finds — `fhir.onc.us-quality-core` 0.5.0 and
-  `hl7.fhir.us.core` 6.1.0 — before validation: 3 errors, as Java. With `--tx` and
-  `--fetch-canonicals`: 1170 of 1480 runs agree, 296 misses.
+- **`standards-status` in R4.** The R4 core has its own definition of
+  `structuredefinition-standards-status` (context `Element`); the extensions package
+  `5.3.0-ballot` has a newer one whose contexts do not include `CodeSystem`. Java takes
+  the core one in R4 (no error) and the package one in R4B (an error); we take the
+  package one in both, so `standards-status-r4` is an error only we report. Why Java
+  differs between R4 and R4B is not found yet.
+- **Missing profiles: not fetched.** A case with `"fetch-canonicals": true` (one:
+  `patient-auto-profile`) names a profile that is in none of its files; Java downloads it.
+  Finding a missing definition is the package manager's job (`@atomic-ehr/fhir-canonical-manager`
+  with `resolveMissing`, DESIGN.md §11.2); the runner does not use one yet, so the case is a
+  miss (Java 3 errors, we 0).
 - **A profile is validated as any other resource.** Java has checks of a
   StructureDefinition of its own; 7 `sd-*` runs of `content-reference-profile` are
   misses for one of them (a `contentReferenceProfile` that leads nowhere, reported on

@@ -1892,8 +1892,7 @@ another extension, in a contained resource and in an entry of a Bundle.
 
 All three are at the extension (`name.0.extension.0`), rule `extension`, key — the url
 of the extension: `skip` and `severity` by that key work as for `fs1101`. For a
-cross-version extension (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) they
-are warnings. A definition without `context` is not checked; an extension whose
+cross-version extension — an url of `crossVersionExtensions` (below) — they are warnings. A definition without `context` is not checked; an extension whose
 definition is not found is `fs1101`, as before.
 
 #### An extension whose definition is not found
@@ -1909,11 +1908,71 @@ system that must know every extension it receives wants the same. So it is a set
 | `allowedExtensionDomains: ['https://fhir.nhs.uk/']` | an url starting with one of them stays a warning; `'any'` — every url |
 | `allowExampleExtensions: true` | `example.org` / `acme.com` urls stay warnings |
 
-Whatever the setting, urls the Java validator lets through stay warnings: `nema.org`
-(DICOM), `http://hl7.org/fhir/tools/StructureDefinition/…`, and
-`structuredefinition-expression`, which is used before the version that defines it
-(InstanceValidator.allowUnknownExtension). `severity` and `skip` by the url of the
-extension still win over the flag.
+What is let through without a definition is configuration, not code (§14, rule 17). Two
+lists of `DEFAULT_CONFIG`, each replaced whole by a setting of the same name:
+
+```yaml
+extensionsWithoutDefinition:      # stay warnings whatever errorOnUnknownExtension says
+  - { prefix: http://hl7.org/fhir/tools/StructureDefinition/ }
+  - { contains: nema.org }                       # DICOM
+  - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-expression }
+  - { url: http://hl7.org/fhir/build/StructureDefinition/binding-definition }
+  - { url: http://hl7.org/fhir/build/StructureDefinition/definition }
+  - { url: http://hl7.org/fhir/StructureDefinition/codesystem-properties-mode }
+  - { url: http://hl7.org/fhir/StructureDefinition/definition }
+  - { url: http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support }
+  - { url: http://hl7.org/fhir/StructureDefinition/instance-description }
+  - { url: http://hl7.org/fhir/StructureDefinition/instance-name }
+  - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-conformance-derivedFrom }
+  - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm-support }
+  - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-rdf-type }
+exampleExtensionUrls:             # let through only with allowExampleExtensions: true
+  - { contains: example.org }
+  - { contains: acme.com }
+crossVersionExtensions:           # no definition: not judged (notChecked), never fs1101
+  - { prefix: http://hl7.org/fhir/1.0/StructureDefinition/extension- }
+  - { prefix: http://hl7.org/fhir/1.4/StructureDefinition/extension- }
+  - { prefix: http://hl7.org/fhir/3.0/StructureDefinition/extension- }
+  - { prefix: http://hl7.org/fhir/4.0/StructureDefinition/extension- }
+  - { prefix: http://hl7.org/fhir/4.3/StructureDefinition/extension- }
+  - { prefix: http://hl7.org/fhir/5.0/StructureDefinition/extension- }
+  - { prefix: http://hl7.org/fhir/6.0/StructureDefinition/extension- }
+```
+
+An entry is one of `url` (the whole url), `prefix` (the start, with something after it)
+or `contains`. The defaults
+are what the Java validator 7.0.10 lets through: the addresses of
+InstanceValidator.allowUnknownExtension (`structuredefinition-expression` is used before
+the version that defines it) and the urls of SpecialExtensions.KNOWN_EXTENSIONS — extensions
+of the build and the tools that Java knows without a definition (`instance-name`,
+`instance-description`, …). `severity` and `skip` by the url of the extension still win
+over the flag.
+
+**Cross-version extensions.** `http://hl7.org/fhir/5.0/StructureDefinition/extension-Patient.foo`
+names an element of another FHIR version. Java builds its definition itself from that
+version (XVerExtensionManager); there is no package of them to load here. So an url of
+`crossVersionExtensions` without a definition is **not judged**: it goes to `notChecked`
+(`{ rule: extension, key: <url> }`), not `fs1101` — nothing is claimed either way. When a
+definition of it is loaded (a package `hl7.fhir.uv.xver-…`), it is checked by it as any
+extension, and its findings on context (§5.18) and on a required binding (§8) are warnings,
+as in Java. `crossVersionExtensions: []` makes such an url an ordinary unknown extension.
+
+An extension of HL7 that is real is not let through by an address: its definition is
+loaded. The default packages of a FHIR version — `defaultPackages` of `DEFAULT_CONFIG` —
+are its core and the HL7 extensions package, as the Java validator (7.0.10) loads them:
+
+```yaml
+defaultPackages:
+  "3.0": [hl7.fhir.r3.core#3.0.2, hl7.fhir.uv.extensions.r3#5.2.0]
+  "4.0": [hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.2.0]
+  "4.3": [hl7.fhir.r4b.core#4.3.0, hl7.fhir.uv.extensions.r4#5.2.0]
+  "5.0": [hl7.fhir.r5.core#5.0.0, hl7.fhir.uv.extensions.r5#5.2.0]
+```
+
+`validate()` loads nothing itself; the list says what a registry for that version is
+built from; the package manager installs them (§11.2). The terminology
+package (`hl7.terminology`) that Java also loads is not listed: value sets and code
+systems are asked of a terminology server (§5.20).
 
 **Compared with the Java validator** (7.0.10, run on 8 resources — an unknown url, the
 five let-through addresses, an allowed domain, an extension on a primitive; with and
@@ -2103,7 +2162,19 @@ concurrency: 8
 - **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is
   bound to `mimetypes`, which holds none of them. Those three are not asked about there,
   as in Java (`isFormatShortcut`); a mime type in the same list and the same word under
-  another element are.
+  another element are. The exception is an entry of `bindingExceptions` in
+  `DEFAULT_CONFIG`, not code:
+
+  ```yaml
+  bindingExceptions:
+    - valueSet: http://hl7.org/fhir/ValueSet/mimetypes
+      type: CapabilityStatement      # the type that owns the element
+      path: format
+      values: [xml, json, ttl]
+      beforeFhirVersion: "6"         # R6 binds format to a set that has them
+  ```
+
+  A setting `bindingExceptions` replaces the list; `[]` asks about every value.
 
 **Compared with the Java validator** (7.0.10; the official suite run against
 `tx-dev.fhir.org`, the server of the Java tests): the verdict agrees in 1131 of 1480 runs,
@@ -2857,102 +2928,72 @@ returns `{ valid: true, issues: [] }` silently — matching the
 both unresolved-`resourceType` and unresolved-`meta.profile` into hard
 `fs701` errors.
 
-#### Fetching what is missing: `fetchMissing`
+#### Definitions a resource refers to, from a package manager: `loadReferenced`
 
-`validate()` never goes to the network: a profile it cannot resolve is `fs701`. A
-caller who wants missing definitions found on the web runs one step **before**
-`validate()` — off unless called:
+`validate()` never goes to the network, and fhirschema does not install packages. A profile
+named in `meta.profile` that no loaded package holds is `fs701`. Finding it is the job of the
+package manager — `@atomic-ehr/fhir-canonical-manager` (fcm), which installs packages, keeps
+their index and resolves a canonical. fhirschema asks it for what the resource refers to and
+turns the answers into packages for the registry:
 
 ```ts
-const fetcher = createFetcher({ fhirVersion: '4.0.1', cache: '.cache/fhir-packages' });
-const { packages, notFound } = await fetchMissing({
-  resolve: registry.resolve,
-  packageOf: registry.packageOf,
-  resource,
-  fetcher,
+import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createRegistry, loadReferenced, validate } from '@atomic-ehr/fhirschema';
+
+const manager = CanonicalManager({
+  packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0'],
+  workingDir: '.fhir',
+  // off unless written: on a miss, find the package in the catalog and install it
+  resolveMissing: { catalog: 'https://packages2.fhir.org/packages', fhirVersion: '4.0.1' },
 });
-const more = registry.with(packages);            // a new registry; the old one is unchanged
-const result = await validate({ resolve: more.resolve }, [], resource);
+await manager.init();
+
+const { packages, notFound } = await loadReferenced({
+  manager,
+  resource,
+  have: (url) => registry.resolve(url) !== undefined,
+});
+const result = await validate({ resolve: registry.with(packages).resolve }, [], resource);
 ```
 
-What it looks for, and only that — the closure the validator will walk:
+**What it asks for.** From the data — the canonicals the validator will look up:
 
 ```yaml
-from the data:        [meta.profile, the url of every extension]   # of every resource inside too
-from what it fetched: [base, profiles, elementReference.profile,
-                       the url of every extension slice]
-never:                [ValueSet, CodeSystem]   # terminology goes through `deferred` (§12)
+- meta.profile                    # of the resource and of every resource inside it
+- extension.url / modifierExtension.url   # absolute urls only
 ```
 
-Where it looks, in order (`sources`):
-
-1. **packages** — the package catalog (`https://packages2.fhir.org/packages/catalog?canonical=<url>`)
-   names the packages that hold the url; the package is downloaded (`.tgz`), its
-   StructureDefinitions translated and added as a package with the `dependencies` of its
-   `package.json`.
-2. **direct** — `GET <url>` with `Accept: application/fhir+json`: a StructureDefinition
-   with that url is added on its own. **Off by default**: the url comes from the data, so a
-   server would be made to call any address a client writes. It is turned on by naming it
-   together with `allow` — the url prefixes it may call; without `allow` `createFetcher`
-   throws. An `allow` entry is an absolute http(s) url with no user, query or fragment
-   (anything else makes `createFetcher` throw — `allow: ['']` allows nothing, it is an
-   error); a url is inside it when it has the same origin and its path, normalized (`..`,
-   `%2e`), is the entry's path or below it — not when its text merely starts the same
-   (`https://fhir.example.org.evil.test/` and `/fhirX` are outside `/fhir/`).
-3. a function of the caller: `(url) => Promise<StructureDefinition[] | undefined>`.
-
-```ts
-createFetcher({ fhirVersion: '4.0.1' })                                  // packages only
-createFetcher({ fhirVersion: '4.0.1', sources: ['packages', 'direct'],
-                allow: ['https://fhir.example.org/'] })                  // and these addresses
-```
-
-**Which version.** A reference is read in the package it is written in:
+From every definition found — what the validator walks from it:
 
 ```yaml
-url|1.2.0:                              the package whose definition has version 1.2.0 — first
-no version, written in a package
-  that depends on one holding the url:  that dependency's version
-no version, from the data:              the latest the source answers — not the first
-                                        version that happened to be fetched before
-never:                                  a version the catalog lists for another FHIR version,
-                                        a package whose package.json is for another one
+- base
+- elements.*.profiles[].schema    # profiles of a type
+- elements.*.elementReference.profile.schema
+- extension.slices.*.url          # extensions a profile slices in
 ```
 
-The same url written in two packages with different dependencies is looked for in both
-versions; the order of `meta.profile` does not change which version each one gets. What
-`resolve` already knows is not fetched again — unless the reference is written in a package
-whose dependencies name the package of that definition in another version: then the named
-version is looked for. Which package a known definition is from is asked of `packageOf`
-(`registry.packageOf`: the registry keeps it on the side, the schema is not changed); without
-it the schema's own `package_name` / `package_version` are read — a schema straight from
-`translate()` has none, and the check is then blind.
+A url the caller already has (`have`) is not asked for; every other is asked once. A
+reference written in a found definition is asked with the package of that definition as
+`sourceContext`, so the manager answers in the version that package depends on.
+`url|version` is asked for that version. An answer that is not a StructureDefinition, or
+has no package, is not found. ValueSets and CodeSystems are never asked for: a binding is a
+question for a terminology server (§5.20).
 
-**What it walks.** A fetched package brings all its StructureDefinitions; a reference that
-one of them answers is walked from there without a download, so a chain inside a package
-(`A` → `B` → `C`) is followed to its end. Only the StructureDefinitions at the top of
-`package/` are taken; a definition the converter cannot read is not found (it would not be
-in the registry either). `found` lists what was asked of a source — each url and where it
-came from; what no source finds is listed in `notFound` and stays `fs701` in `validate()`.
+**What comes back.** `packages` — one `RegistryPackage` per package the answers came from
+(`name#version`, the found definitions translated); `registry.with(packages)` makes a new
+registry, the old one is not changed. `notFound` — the urls the manager did not resolve;
+they stay `fs701` in validation, as before.
 
-**Limits.** Every request costs one from `maxRequests` (50 by default) — a question to the
-catalog, a package download, a direct GET — and each redirect of any of them, all followed
-by hand, at most 5 — a call of the
-caller's function — a miss as well as a hit; a package or a catalog answer the fetcher
-already has, or a package in the `cache` folder, costs nothing. A url already asked is not
-asked again, so a cycle ends. A core package (`hl7.fhir.r4.core` …) is never downloaded —
-the core must be loaded. A package larger than `maxPackageBytes` unpacked (256 MB) or a
-broken archive is not read; neither is a tar with no `package/package.json` object — it
-is not a FHIR package. A `.tgz` is written to `cache` only after it was read. A
-fetcher keeps what it downloaded for its next calls (`cache: false`, the default, keeps it
-in memory only). A request times out after `timeoutMs` (30 s).
+**The network.** Only the manager goes to the network, and only when its configuration
+says so (`resolveMissing`, off by default — DESIGN.md §14 rule 17). Without it
+`loadReferenced` answers from the installed packages only. The type `CanonicalSource` is
+what fhirschema needs of a manager (`resolveEntry`, `resolve`); fcm is not a dependency.
 
-Java (validator_cli 7.0.10) does the same only when it is given a fetcher: the one case
-of the official suite with `fetch-canonicals` (`patient-auto-profile`) names a profile
-of `fhir.onc.us-quality-core` 0.5.0, whose base is `us-core-patient|6.1.0`. With
-`--fetch-canonicals` the runner downloads both packages and reports the three errors Java
-reports (`identifier` and `gender` required, `us-core-6` on `name`); without it the case
-stays a miss.
+The Java validator does the same only when given a fetcher (`"fetch-canonicals": true` in
+the official suite). Its one case, `patient-auto-profile`, names
+`us-quality-core-patient|0.5.0` (package `fhir.onc.us-quality-core` 0.5.0, base
+`us-core-patient|6.1.0`); Java reports three errors. The suite runner does not use a
+package manager yet, so the case is a miss (docs/official-test-suite.md).
 
 ### 11.3 Inner-resource walk
 

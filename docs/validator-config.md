@@ -217,7 +217,74 @@ DEFAULT_CONFIG = {
   ],
   severity: [],
   replace: [ /* the table below */ ],
+  defaultPackages: {
+    '3.0': ['hl7.fhir.r3.core#3.0.2', 'hl7.fhir.uv.extensions.r3#5.2.0'],
+    '4.0': ['hl7.fhir.r4.core#4.0.1', 'hl7.fhir.uv.extensions.r4#5.2.0'],
+    '4.3': ['hl7.fhir.r4b.core#4.3.0', 'hl7.fhir.uv.extensions.r4#5.2.0'],
+    '5.0': ['hl7.fhir.r5.core#5.0.0', 'hl7.fhir.uv.extensions.r5#5.2.0'],
+  },
+  extensionsWithoutDefinition: [
+    { prefix: 'http://hl7.org/fhir/tools/StructureDefinition/' },
+    { contains: 'nema.org' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression' },
+    // Java's SpecialExtensions.KNOWN_EXTENSIONS
+    { url: 'http://hl7.org/fhir/build/StructureDefinition/binding-definition' },
+    { url: 'http://hl7.org/fhir/build/StructureDefinition/definition' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/codesystem-properties-mode' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/definition' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/elementdefinition-type-must-support' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/instance-description' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/instance-name' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-conformance-derivedFrom' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm-support' },
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-rdf-type' },
+  ],
+  exampleExtensionUrls: [{ contains: 'example.org' }, { contains: 'acme.com' }],
+  crossVersionExtensions: [
+    { prefix: 'http://hl7.org/fhir/1.0/StructureDefinition/extension-' },
+    // … 1.4, 3.0, 4.0, 4.3, 5.0
+    { prefix: 'http://hl7.org/fhir/6.0/StructureDefinition/extension-' },
+  ],
+  bindingExceptions: [
+    {
+      valueSet: 'http://hl7.org/fhir/ValueSet/mimetypes',
+      type: 'CapabilityStatement',
+      path: 'format',
+      values: ['xml', 'json', 'ttl'],
+      beforeFhirVersion: '6',
+    },
+  ],
 }
+```
+
+**Nothing is assumed in code.** Everything the validator loads or lets through by default
+is one of these entries; a setting of the same name replaces it whole (DESIGN.md §14,
+rule 17):
+
+- `defaultPackages` — the packages a registry for a FHIR version is built from: its
+  core and the HL7 extensions package, the versions the Java validator 7.0.10 loads.
+  `validate()` loads nothing itself; `defaultPackagesFor(fhirVersion, settings)` names the
+  list, the package manager installs it. An extension of HL7 is then
+  checked against its definition, not let through by its address.
+- `extensionsWithoutDefinition` — urls that stay `fs1101` warnings with
+  `errorOnUnknownExtension` (as Java's `allowUnknownExtension`). An entry is
+  `{ url }`, `{ prefix }` or `{ contains }`.
+- `exampleExtensionUrls` — urls let through only with `allowExampleExtensions: true`.
+- `crossVersionExtensions` — urls of the extensions that name an element of another FHIR
+  version. Without a definition such an extension is not judged (`notChecked`
+  `{ rule: extension, key: <url> }`), never `fs1101`; with one, its context and
+  required-binding findings are warnings. Java builds these definitions itself.
+- `bindingExceptions` — values a binding does not ask about: `xml` / `json` / `ttl` in
+  `CapabilityStatement.format`, bound to `mimetypes` that holds none of them, up to R5.
+
+```yaml
+# a system that lets nothing through and asks about every value
+extensionsWithoutDefinition: []
+exampleExtensionUrls: []
+crossVersionExtensions: []
+bindingExceptions: []
+defaultPackages:
+  "4.0": [hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.3.0-ballot]
 ```
 
 `ele-1` restates a JSON-shape rule the walk enforces in code, and FHIR inherits
@@ -464,11 +531,20 @@ data. A system that must know every extension it receives turns it into an error
 |---|---|---|
 | `errorOnUnknownExtension` | `false` | `true`: `fs1101` is an error |
 | `allowedExtensionDomains` | `[]` | url prefixes under which an unknown extension stays a warning; `"any"` — every url |
-| `allowExampleExtensions` | `false` | `true`: `example.org` and `acme.com` urls stay warnings |
+| `allowExampleExtensions` | `false` | `true`: the urls of `exampleExtensionUrls` stay warnings |
+| `extensionsWithoutDefinition` | Java's list | urls that stay warnings whatever the flag; `{ url }`, `{ prefix }`, `{ contains }` |
+| `exampleExtensionUrls` | `example.org`, `acme.com` | what `allowExampleExtensions` lets through |
+| `crossVersionExtensions` | `http://hl7.org/fhir/<version>/StructureDefinition/extension-` for 1.0 … 6.0 | without a definition — `notChecked`, not `fs1101` |
 
-Whatever the settings, these stay warnings, as in the Java validator: `nema.org`
-(DICOM), `http://hl7.org/fhir/tools/StructureDefinition/…`, and
-`http://hl7.org/fhir/StructureDefinition/structuredefinition-expression`.
+By default these stay warnings, as in the Java validator: `nema.org` (DICOM),
+`http://hl7.org/fhir/tools/StructureDefinition/…`,
+`http://hl7.org/fhir/StructureDefinition/structuredefinition-expression` and the ten urls
+Java knows without a definition (`instance-name`, `instance-description`, …) — the list
+`extensionsWithoutDefinition` of `DEFAULT_CONFIG`; `example.org` / `acme.com` are the list
+`exampleExtensionUrls`. Either is replaced by a setting of the same name
+(`extensionsWithoutDefinition: []` lets nothing through). An extension of HL7 itself is
+not let through by its address: load the extensions package
+(`defaultPackages`, see [Default configuration](#default-configuration)).
 
 `fs1101` is rule `extension`, addressed by the url of the extension, so `severity` and
 `skip` still work per extension and win over the flag:

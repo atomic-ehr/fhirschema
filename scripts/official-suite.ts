@@ -6,7 +6,6 @@
 //                          [--skip <suite/version/name/run,…>] [--progress <file>]
 //                          [--versions <3.0,4.3,…>]
 //                          [--tx <https://tx-dev.fhir.org>] [--tx-cache <dir | file.json>]
-//                          [--fetch-canonicals [<cache dir>]]
 //
 // A manifest entry is one or two runs: the resource against its own type ("base"), and —
 // when the entry has `profile` — against that profile ("profile"). Each run has an
@@ -27,10 +26,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
-  createFetcher,
   createTerminology,
-  type Fetcher,
-  fetchMissing,
+  DEFAULT_CONFIG,
+  defaultPackagesFor,
   fileTerminologyCache,
   jsonTerminologyCache,
   resolveDeferred,
@@ -58,6 +56,7 @@ type ManifestTest = {
   [key: string]: unknown;
 };
 type Manifest = {
+  versions?: { extensions?: string; terminology?: string };
   suites: Array<{ name: string; suites: Array<{ version: string; tests: ManifestTest[] }> }>;
 };
 
@@ -124,22 +123,25 @@ function txFor(version: string): TerminologyEvaluator | undefined {
 }
 
 // A case with `"fetch-canonicals": true` gives the Java validator a fetcher: a profile in
-// `meta.profile` that no package of the case has is downloaded. With --fetch-canonicals
-// we do the same through fetchMissing (DESIGN.md §11.2) — the network, so off by default.
-const FETCH_AT = args.indexOf('--fetch-canonicals');
-const FETCH = FETCH_AT >= 0;
-const FETCH_CACHE =
-  FETCH && args[FETCH_AT + 1] && !args[FETCH_AT + 1]?.startsWith('--')
-    ? (args[FETCH_AT + 1] as string)
-    : join(import.meta.dir, '..', '.cache', 'fetch');
-const fetchers = new Map<string, Fetcher>();
-function fetcherFor(version: string): Fetcher {
-  let fetcher = fetchers.get(version);
-  if (!fetcher) {
-    fetcher = createFetcher({ fhirVersion: version, cache: FETCH_CACHE });
-    fetchers.set(version, fetcher);
+// `meta.profile` that no package of the case has is downloaded. The runner does not: that
+// is the package manager's job (@atomic-ehr/fhir-canonical-manager with resolveMissing,
+// DESIGN.md §11.2), and the runner does not use one yet — such a case is run without.
+
+// The settings of every run: DEFAULT_CONFIG.defaultPackages with the version of the HL7
+// extensions the manifest names (`versions.extensions`), as ValidationTests does.
+let RUN_SETTINGS: { defaultPackages: Record<string, string[]> } = {
+  defaultPackages: DEFAULT_CONFIG.defaultPackages,
+};
+function settingsOf(manifest: Manifest): { defaultPackages: Record<string, string[]> } {
+  const version = manifest.versions?.extensions;
+  if (!version) return { defaultPackages: DEFAULT_CONFIG.defaultPackages };
+  const defaultPackages: Record<string, string[]> = {};
+  for (const [fhir, ids] of Object.entries(DEFAULT_CONFIG.defaultPackages)) {
+    defaultPackages[fhir] = ids.map((id) =>
+      id.startsWith('hl7.fhir.uv.extensions.') ? `${id.split("#")[0]}#${version}` : id,
+    );
   }
-  return fetcher;
+  return { defaultPackages };
 }
 
 // FHIR version of a suite → the fixtures of its core package.
@@ -345,6 +347,16 @@ async function runOne(
   const missingDependencies: string[] = [];
   const files = (test['package-map'] ?? {}) as Record<string, string>;
   const added = new Set<string>();
+  // The packages every run starts from (DEFAULT_CONFIG.defaultPackages, with the version
+  // of the HL7 extensions the manifest names — as ValidationTests sets Java up); the core
+  // is the bottom layer already.
+  for (const pkg of defaultPackagesFor(version, RUN_SETTINGS)) {
+    if (CORE_PACKAGE.test(pkg.split('#')[0] ?? '')) continue;
+    const fixture = fixtureFor(pkg);
+    if (fixture) layers.push(packageMap(fixture));
+    else missingDependencies.push(pkg);
+    added.add(pkg);
+  }
   const add = (pkg: string, asDependency: boolean): void => {
     if (added.has(pkg)) return;
     added.add(pkg);
@@ -407,15 +419,13 @@ async function runOne(
   // As the Java runner sets its validator up (ValidationTests): an unknown extension is
   // an error, except under the domains the case allows; example hosts are allowed
   // unless the case says \`examples: false\`.
-  // The runner has no package of HL7 extensions, which Java loads by default: an
-  // extension of HL7 we cannot find says nothing about the case, so it stays a warning.
   const domains = [
-    'http://hl7.org/fhir/',
     ...(typeof test['allowed-extension-domain'] === 'string' ? [test['allowed-extension-domain']] : []),
     ...((test['allowed-extension-domains'] as string[] | undefined) ?? []),
   ];
   const ctx: ValidateContext = {
     settings: {
+      ...RUN_SETTINGS,
       errorOnUnknownExtension: true,
       allowedExtensionDomains: domains,
       allowExampleExtensions: test.examples !== false,
@@ -432,12 +442,6 @@ async function runOne(
   };
   const started = performance.now();
   try {
-    if (FETCH && test['fetch-canonicals'] === true) {
-      // What the case does not have, downloaded and put on top as one more layer.
-      const fetched = await fetchMissing({ resolve: ctx.resolve, resource: data, fetcher: fetcherFor(version) });
-      const schemas = fetched.packages.flatMap((p) => p.schemas);
-      if (schemas.length > 0) layers.push(indexSchemas(schemas));
-    }
     let answer = await validate(ctx, profile ? [profile] : [], data);
     // Bindings are answered from the value sets of the case, then — with --tx — by a
     // terminology server. A question neither can answer stays unanswered.
@@ -476,6 +480,7 @@ async function runOne(
 
 export async function runOfficialSuite(): Promise<RunResult[]> {
   const manifest = JSON.parse(readFileSync(join(DIR, 'manifest.json'), 'utf8')) as Manifest;
+  RUN_SETTINGS = settingsOf(manifest);
   const out: RunResult[] = [];
   for (const suite of manifest.suites) {
     for (const group of suite.suites) {

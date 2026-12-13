@@ -134,16 +134,16 @@ const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx')
 See [docs/deferred-checks.md](docs/deferred-checks.md).
 
 A profile the registry does not hold is `fs701`; `validate()` never goes to the network.
-To find missing profiles on the web — the package catalog of FHIR; the address itself only
-when asked for, with `allow` prefixes — run one step before validation (DESIGN.md §11.2):
+Installing the package that holds it is the job of a package manager —
+[`@atomic-ehr/fhir-canonical-manager`](https://github.com/atomic-ehr/fhir-canonical-manager),
+with `resolveMissing` switched on in its configuration. `loadReferenced` asks it for what the
+resource refers to (DESIGN.md §11.2):
 
 ```ts
-const fetcher = createFetcher({ fhirVersion: '4.0.1', cache: '.cache/fhir-packages' });
-const { packages, notFound } = await fetchMissing({
-  resolve: registry.resolve,
-  packageOf: registry.packageOf,
+const { packages, notFound } = await loadReferenced({
+  manager,                                     // a CanonicalManager, initialized
   resource,
-  fetcher,
+  have: (url) => registry.resolve(url) !== undefined,
 });
 const result = await validate({ resolve: registry.with(packages).resolve }, [], resource);
 ```
