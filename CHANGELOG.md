@@ -186,8 +186,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   it is written in depends on; a chain inside a fetched package is followed without a
   download. Also, when asked for with `allow` prefixes, the address itself (`direct`, off by
   default — the url comes from the data); a function of the caller. Off unless called;
-  ValueSet / CodeSystem are never fetched; every request counts against `maxRequests` (50);
-  a package over `maxPackageBytes` (256 MB) or a broken one is not read. Official suite with `--fetch-canonicals`: `patient-auto-profile` 0 → 3 errors, as
+  ValueSet / CodeSystem are never fetched; every request — redirects too, followed by hand —
+  counts against `maxRequests` (50); `allow` entries are absolute http(s) urls, compared by
+  origin and normalized path; a package over `maxPackageBytes` (256 MB), a broken one or
+  one with no `package.json` is not read nor cached; the latest version is the one the
+  source answers, so the order of `meta.profile` does not choose it. Official suite with `--fetch-canonicals`: `patient-auto-profile` 0 → 3 errors, as
   Java (DESIGN.md §11.2, docs/canonical-versions.md).
 - **Extension slices.** `fs1107`: a nested extension whose relative `url` no slice of its
   definition names — an error whatever `rules` say, as Java (rule `extension`, key — the url

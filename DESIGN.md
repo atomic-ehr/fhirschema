@@ -2889,7 +2889,11 @@ Where it looks, in order (`sources`):
    with that url is added on its own. **Off by default**: the url comes from the data, so a
    server would be made to call any address a client writes. It is turned on by naming it
    together with `allow` — the url prefixes it may call; without `allow` `createFetcher`
-   throws. Redirects are followed by hand, at most 5, each inside `allow`.
+   throws. An `allow` entry is an absolute http(s) url with no user, query or fragment
+   (anything else makes `createFetcher` throw — `allow: ['']` allows nothing, it is an
+   error); a url is inside it when it has the same origin and its path, normalized (`..`,
+   `%2e`), is the entry's path or below it — not when its text merely starts the same
+   (`https://fhir.example.org.evil.test/` and `/fhirX` are outside `/fhir/`).
 3. a function of the caller: `(url) => Promise<StructureDefinition[] | undefined>`.
 
 ```ts
@@ -2904,13 +2908,17 @@ createFetcher({ fhirVersion: '4.0.1', sources: ['packages', 'direct'],
 url|1.2.0:                              the package whose definition has version 1.2.0 — first
 no version, written in a package
   that depends on one holding the url:  that dependency's version
-no version, from the data:              the latest
+no version, from the data:              the latest the source answers — not the first
+                                        version that happened to be fetched before
 never:                                  a version the catalog lists for another FHIR version,
                                         a package whose package.json is for another one
 ```
 
 The same url written in two packages with different dependencies is looked for in both
-versions; the order of `meta.profile` does not change which version each one gets.
+versions; the order of `meta.profile` does not change which version each one gets. What
+`resolve` already knows is not fetched again — unless the reference is written in a package
+whose dependencies name the package of that definition in another version: then the named
+version is looked for.
 
 **What it walks.** A fetched package brings all its StructureDefinitions; a reference that
 one of them answers is walked from there without a download, so a chain inside a package
@@ -2920,12 +2928,14 @@ in the registry either). `found` lists what was asked of a source — each url a
 came from; what no source finds is listed in `notFound` and stays `fs701` in `validate()`.
 
 **Limits.** Every request costs one from `maxRequests` (50 by default) — a question to the
-catalog, a package download, a direct GET and each of its redirects, a call of the
+catalog, a package download, a direct GET — and each redirect of any of them, all followed
+by hand, at most 5 — a call of the
 caller's function — a miss as well as a hit; a package or a catalog answer the fetcher
 already has, or a package in the `cache` folder, costs nothing. A url already asked is not
 asked again, so a cycle ends. A core package (`hl7.fhir.r4.core` …) is never downloaded —
 the core must be loaded. A package larger than `maxPackageBytes` unpacked (256 MB) or a
-broken archive is not read, and a `.tgz` is written to `cache` only after it was read. A
+broken archive is not read; neither is a tar with no `package/package.json` object — it
+is not a FHIR package. A `.tgz` is written to `cache` only after it was read. A
 fetcher keeps what it downloaded for its next calls (`cache: false`, the default, keeps it
 in memory only). A request times out after `timeoutMs` (30 s).
 

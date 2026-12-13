@@ -92,11 +92,22 @@ const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.(core|expansions|elements)$/i;
 
 const MAX_PACKAGE_BYTES = 256 * 1024 * 1024;
 
+const MAX_REDIRECTS = 5;
+
+const packageKey = (e: Entry) => `${e.packageName}#${e.packageVersion}`;
+
 export function createFetcher(options: FetcherOptions): Fetcher {
   const sources = options.sources ?? ['packages'];
   const allow = options.allow ?? [];
   if (sources.includes('direct') && allow.length === 0) {
     throw new Error("fhirschema fetchMissing: the source 'direct' needs `allow` (url prefixes)");
+  }
+  for (const prefix of allow) {
+    if (!allowPrefix(prefix)) {
+      throw new Error(
+        `fhirschema fetchMissing: \`allow\` takes absolute http(s) urls, not ${JSON.stringify(prefix)}`,
+      );
+    }
   }
   return {
     options: {
@@ -140,10 +151,13 @@ export async function fetchMissing(opts: {
   const found: FetchResult['found'] = [];
   const reported = new Set<string>();
 
-  // A reference and the dependencies of the package it is written in (none for the data).
-  const queue: Array<{ ref: string; deps: Record<string, string> }> = refsOfData(resource).map(
-    (ref) => ({ ref, deps: {} }),
-  );
+  // A reference, the package it is written in (none for the data) and that package's
+  // dependencies.
+  type Ask = { ref: string; deps: Record<string, string>; within?: string };
+  const queue: Ask[] = refsOfData(resource).map((ref) => ({ ref, deps: {} }));
+  // The latest version of an url, as the sources answered a reference with no version and
+  // no dependency naming it — not whichever version happened to be loaded first.
+  const latest = new Map<string, Entry>();
 
   const take = (pkg: LoadedPackage, from: string): void => {
     const key = `${pkg.name}#${pkg.version}`;
@@ -184,15 +198,22 @@ export async function fetchMissing(opts: {
     url: string,
     version: string | undefined,
     deps: Record<string, string>,
+    within: string | undefined,
   ): Entry | undefined => {
     const fits = (index.get(url) ?? []).filter((e) => !version || e.sd.version === version);
     if (fits.length === 0) return undefined;
+    // A definition of the package the reference is written in answers it.
+    const own = within && fits.find((e) => packageKey(e) === within);
+    if (own) return own;
     const pinned = lowerKeys(deps);
     const ofDependency = fits.filter((e) => pinned.has(e.packageName.toLowerCase()));
     if (ofDependency.length > 0) {
       return ofDependency.find((e) => pinned.get(e.packageName.toLowerCase()) === e.packageVersion);
     }
-    return [...fits].sort((a, b) => compareVersions(b.packageVersion, a.packageVersion))[0];
+    if (version) {
+      return [...fits].sort((a, b) => compareVersions(b.packageVersion, a.packageVersion))[0];
+    }
+    return latest.get(url);
   };
 
   const fromSources = async (
@@ -259,23 +280,31 @@ export async function fetchMissing(opts: {
   };
 
   while (queue.length > 0) {
-    const { ref, deps } = queue.shift() as { ref: string; deps: Record<string, string> };
-    const key = `${ref}\u0000${JSON.stringify(Object.entries(deps).sort())}`;
+    const { ref, deps, within } = queue.shift() as Ask;
+    const key = `${ref}\u0000${within ?? ''}\u0000${JSON.stringify(Object.entries(deps).sort())}`;
     if (asked.has(key)) continue;
     asked.add(key);
     const [url, version] = splitCanonical(ref);
-    let entry = inIndex(url, version, deps);
+    let entry = inIndex(url, version, deps, within);
     let fetched = false;
     if (!entry) {
+      // Known to the caller — unless the package of the reference depends on another
+      // version of the package that answered.
       let known = false;
       try {
-        known = resolve(ref) !== undefined;
+        const schema = resolve(ref);
+        const name = schema?.package_name?.toLowerCase();
+        const pin = name ? lowerKeys(deps).get(name) : undefined;
+        known = schema !== undefined && (!pin || pin === schema.package_version);
       } catch {
         known = false;
       }
       if (known) continue;
       entry = await fromSources(url, version, deps);
       fetched = entry !== undefined;
+      if (entry && !version && !lowerKeys(deps).has(entry.packageName.toLowerCase())) {
+        latest.set(url, entry);
+      }
     }
     if (!entry) {
       if (!notFound.includes(ref)) notFound.push(ref);
@@ -292,7 +321,7 @@ export async function fetchMissing(opts: {
     if (!walked.has(entry)) {
       walked.add(entry);
       for (const next of refsOfSchema(entry.schema)) {
-        queue.push({ ref: next, deps: entry.dependencies });
+        queue.push({ ref: next, deps: entry.dependencies, within: packageKey(entry) });
       }
     }
   }
@@ -380,10 +409,10 @@ async function fromPackages(
   const o = fetcher.options;
   let listed = fetcher.catalogs.get(url);
   if (!listed) {
-    if (!spend()) return undefined;
     const body = await getJson(
       fetcher,
       `${o.catalog}/catalog?canonical=${encodeURIComponent(url)}`,
+      spend,
     );
     if (!Array.isArray(body)) return undefined;
     listed = (body as CatalogEntry[]).filter(
@@ -432,8 +461,36 @@ async function fromPackages(
   return undefined;
 }
 
-const allowed = (fetcher: Fetcher, url: string) =>
-  /^https?:\/\//i.test(url) && fetcher.options.allow.some((prefix) => url.startsWith(prefix));
+const isHttp = (url: string) => /^https?:\/\//i.test(url);
+
+// An `allow` entry: an absolute http(s) url with no user, query or fragment.
+function allowPrefix(prefix: string): URL | undefined {
+  if (typeof prefix !== 'string' || !isHttp(prefix)) return undefined;
+  try {
+    const u = new URL(prefix);
+    return u.username || u.password || u.search || u.hash ? undefined : u;
+  } catch {
+    return undefined;
+  }
+}
+
+// The same origin, and the path of the url is the prefix's path or below it — compared
+// after the url is normalized (`..`, `%2e`, default ports), not as raw text.
+function allowed(fetcher: Fetcher, url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (!isHttp(u.href) || u.username || u.password) return false;
+  return fetcher.options.allow.some((prefix) => {
+    const p = allowPrefix(prefix);
+    if (!p || p.origin !== u.origin) return false;
+    const base = p.pathname.endsWith('/') ? p.pathname : `${p.pathname}/`;
+    return u.pathname === p.pathname || u.pathname.startsWith(base);
+  });
+}
 
 async function fromUrl(
   fetcher: Fetcher,
@@ -441,43 +498,19 @@ async function fromUrl(
   version: string | undefined,
   spend: Spend,
 ): Promise<StructureDefinition | undefined> {
-  const o = fetcher.options;
-  let at = url;
-  // Redirects are followed by hand: each hop must be allowed too, and costs a request.
-  for (let hop = 0; hop < 5; hop++) {
-    if (!allowed(fetcher, at) || !spend()) return undefined;
-    let res: Response;
-    try {
-      res = await o.fetch(at, {
-        headers: { accept: 'application/fhir+json, application/json' },
-        redirect: 'manual',
-        signal: AbortSignal.timeout(o.timeoutMs),
-      });
-    } catch {
-      return undefined;
-    }
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get('location');
-      if (!location) return undefined;
-      try {
-        at = new URL(location, at).toString();
-      } catch {
-        return undefined;
-      }
-      continue;
-    }
-    if (!res.ok) return undefined;
-    let sd: StructureDefinition | undefined;
-    try {
-      sd = (await res.json()) as StructureDefinition;
-    } catch {
-      return undefined;
-    }
-    if (sd?.resourceType !== 'StructureDefinition' || sd.url !== url) return undefined;
-    if (version && sd.version !== version) return undefined;
-    return sd;
+  const res = await request(fetcher, url, spend, 'application/fhir+json, application/json', (at) =>
+    allowed(fetcher, at),
+  );
+  if (!res) return undefined;
+  let sd: StructureDefinition | undefined;
+  try {
+    sd = (await res.json()) as StructureDefinition;
+  } catch {
+    return undefined;
   }
-  return undefined;
+  if (sd?.resourceType !== 'StructureDefinition' || sd.url !== url) return undefined;
+  if (version && sd.version !== version) return undefined;
+  return sd;
 }
 
 async function loadPackage(
@@ -493,8 +526,7 @@ async function loadPackage(
   const cached = await readCache(o.cache, key);
   let pkg = cached ? await readPackage(cached, name, version, o.maxPackageBytes) : undefined;
   if (!pkg) {
-    if (!spend()) return undefined;
-    const bytes = await getBytes(fetcher, `${o.catalog}/${name}/${version}`);
+    const bytes = await getBytes(fetcher, `${o.catalog}/${name}/${version}`, spend);
     if (!bytes) return undefined;
     pkg = await readPackage(bytes, name, version, o.maxPackageBytes);
     // Only a package that reads is kept: a broken answer is asked again next time.
@@ -521,6 +553,9 @@ export async function readPackage(
     return undefined;
   }
   const pkg: LoadedPackage = { name, version, dependencies: {}, definitions: [] };
+  // No `package/package.json` — not a FHIR package (a tar of something else, an error
+  // page that gunzips): not read, and so not cached.
+  let manifested = false;
   const decoder = new TextDecoder();
   for (const file of files) {
     if (!/^package\/[^/]+\.json$/.test(file.name)) continue;
@@ -531,6 +566,8 @@ export async function readPackage(
       continue;
     }
     if (file.name === 'package/package.json') {
+      if (!json || typeof json !== 'object' || Array.isArray(json)) return undefined;
+      manifested = true;
       const manifest = json as { dependencies?: unknown; fhirVersions?: unknown };
       const deps = manifest.dependencies;
       if (deps && typeof deps === 'object') {
@@ -546,7 +583,7 @@ export async function readPackage(
       pkg.definitions.push(sd);
     }
   }
-  return pkg;
+  return manifested ? pkg : undefined;
 }
 
 /**
@@ -592,30 +629,61 @@ export function untar(tar: Uint8Array): Array<{ name: string; data: Uint8Array }
 
 // --- plumbing --------------------------------------------------------------------------
 
-async function getJson(fetcher: Fetcher, url: string): Promise<unknown> {
+// One request, redirects followed by hand: every hop costs one from the budget and must
+// be a place `may` lets it go (http(s) by default).
+async function request(
+  fetcher: Fetcher,
+  url: string,
+  spend: Spend,
+  accept?: string,
+  may: (url: string) => boolean = isHttp,
+): Promise<Response | undefined> {
   const o = fetcher.options;
+  let at = url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!may(at) || !spend()) return undefined;
+    let res: Response;
+    try {
+      res = await o.fetch(at, {
+        ...(accept && { headers: { accept } }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(o.timeoutMs),
+      });
+    } catch {
+      return undefined;
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) return undefined;
+      try {
+        at = new URL(location, at).toString();
+      } catch {
+        return undefined;
+      }
+      continue;
+    }
+    return res.ok ? res : undefined;
+  }
+  return undefined;
+}
+
+async function getJson(fetcher: Fetcher, url: string, spend: Spend): Promise<unknown> {
+  const res = await request(fetcher, url, spend, 'application/fhir+json, application/json');
   try {
-    const res = await o.fetch(url, {
-      headers: { accept: 'application/fhir+json, application/json' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(o.timeoutMs),
-    });
-    if (!res.ok) return undefined;
-    return await res.json();
+    return res ? await res.json() : undefined;
   } catch {
     return undefined;
   }
 }
 
-async function getBytes(fetcher: Fetcher, url: string): Promise<Uint8Array | undefined> {
-  const o = fetcher.options;
+async function getBytes(
+  fetcher: Fetcher,
+  url: string,
+  spend: Spend,
+): Promise<Uint8Array | undefined> {
+  const res = await request(fetcher, url, spend);
   try {
-    const res = await o.fetch(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(o.timeoutMs),
-    });
-    if (!res.ok) return undefined;
-    return new Uint8Array(await res.arrayBuffer());
+    return res ? new Uint8Array(await res.arrayBuffer()) : undefined;
   } catch {
     return undefined;
   }

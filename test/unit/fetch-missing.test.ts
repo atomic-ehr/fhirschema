@@ -894,7 +894,10 @@ describe('fetchMissing: a broken package', () => {
   it('readPackage: a broken archive or one too large unpacked is no package', async () => {
     const broken = new Uint8Array(gzipSync(header('package/a.json', '77777777777')));
     expect(await readPackage(broken, 'x', '1')).toBeUndefined();
-    const big = tgzOf({ 'package/a.json': 'x'.repeat(10_000) });
+    const big = tgzOf({
+      'package/package.json': '{"name":"x","version":"1"}',
+      'package/a.json': 'x'.repeat(10_000),
+    });
     expect(await readPackage(big, 'x', '1', 1000)).toBeUndefined();
     expect(await readPackage(big, 'x', '1')).toBeDefined();
   });
@@ -1010,5 +1013,219 @@ describe.skipIf(!available)('registry.with and validate, on the R4 core', () => 
     expect(registry.resolve(BASE)).toBeUndefined();
     expect(more.resolve(BASE)?.url).toBe(BASE);
     expect(more.with([pkg]).versions(BASE)).toHaveLength(1);
+  });
+});
+
+// --- the second review (FHIR-79) ---------------------------------------------------------
+
+describe('fetchMissing: the order of the data does not choose the version', () => {
+  const v9 = sd({ ...baseSd, version: '9.0.0' });
+  const packages = {
+    'base.ig#1.0.0': tgzOf(pkgFiles('base.ig', '1.0.0', {}, [baseSd])),
+    'base.ig#9.0.0': tgzOf(pkgFiles('base.ig', '9.0.0', {}, [v9])),
+  };
+  const catalog = {
+    [BASE]: [
+      { name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' },
+      { name: 'base.ig', version: '9.0.0', fhirVersion: '4.0.1' },
+    ],
+  };
+  const run = async (profile: string[]) => {
+    const s = server({ catalog, packages });
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile } },
+      fetcher,
+    });
+    return r.packages.map((p) => `${p.name}#${p.version}`).sort();
+  };
+
+  it('url|1.0.0 first, then url: both versions — the latest for the url without one', async () => {
+    expect(await run([`${BASE}|1.0.0`, BASE])).toEqual(['base.ig#1.0.0', 'base.ig#9.0.0']);
+  });
+
+  it('the other order gives the same', async () => {
+    expect(await run([BASE, `${BASE}|1.0.0`])).toEqual(['base.ig#1.0.0', 'base.ig#9.0.0']);
+  });
+});
+
+describe('fetchMissing: what resolve knows in another version than a dependency names', () => {
+  it('my.ig depends on base.ig 1.0.0, resolve knows base.ig 9.0.0: 1.0.0 is fetched', async () => {
+    const s = server({
+      catalog: {
+        [PROFILE]: [{ name: 'my.ig', version: '2.0.0', fhirVersion: '4.0.1' }],
+        [BASE]: [{ name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' }],
+      },
+      packages: {
+        'my.ig#2.0.0': tgzOf(
+          pkgFiles('my.ig', '2.0.0', { 'base.ig': '1.0.0' }, [profileSd, extSd]),
+        ),
+        'base.ig#1.0.0': tgzOf(pkgFiles('base.ig', '1.0.0', {}, [baseSd])),
+      },
+    });
+    const known9 = {
+      ...translate(sd({ ...baseSd, version: '9.0.0' })),
+      package_name: 'base.ig',
+      package_version: '9.0.0',
+    };
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const r = await fetchMissing({
+      resolve: (ref) => (ref === BASE ? known9 : nothingKnown(ref)),
+      resource: { resourceType: 'Patient', meta: { profile: [PROFILE] } },
+      fetcher,
+    });
+    expect(r.packages.map((p) => `${p.name}#${p.version}`)).toEqual([
+      'my.ig#2.0.0',
+      'base.ig#1.0.0',
+    ]);
+  });
+
+  it('resolve knows the version the dependency names: nothing is fetched for it', async () => {
+    const s = server({
+      catalog: { [PROFILE]: [{ name: 'my.ig', version: '2.0.0', fhirVersion: '4.0.1' }] },
+      packages: {
+        'my.ig#2.0.0': tgzOf(
+          pkgFiles('my.ig', '2.0.0', { 'base.ig': '1.0.0' }, [profileSd, extSd]),
+        ),
+      },
+    });
+    const known1 = { ...translate(baseSd), package_name: 'base.ig', package_version: '1.0.0' };
+    const fetcher = createFetcher({ fhirVersion: '4.0.1', catalog: CATALOG, fetch: s.fetch });
+    const r = await fetchMissing({
+      resolve: (ref) => (ref === BASE ? known1 : nothingKnown(ref)),
+      resource: { resourceType: 'Patient', meta: { profile: [PROFILE] } },
+      fetcher,
+    });
+    expect(r.packages.map((p) => `${p.name}#${p.version}`)).toEqual(['my.ig#2.0.0']);
+    expect(r.notFound).toEqual([]);
+  });
+});
+
+describe('readPackage: only a FHIR package is a package', () => {
+  it('not a tar, a tar with no package.json, a package.json that is null: none', async () => {
+    expect(await readPackage(new Uint8Array(gzipSync('not a tar')), 'x', '1')).toBeUndefined();
+    expect(await readPackage(tgzOf({ 'package/a.json': '{}' }), 'x', '1')).toBeUndefined();
+    expect(await readPackage(tgzOf({ 'package/package.json': 'null' }), 'x', '1')).toBeUndefined();
+    expect(await readPackage(tgzOf({ 'package/package.json': '[]' }), 'x', '1')).toBeUndefined();
+  });
+
+  it('a package with no package.json is not kept in the cache folder', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fetch-nomanifest-'));
+    try {
+      const s = server({
+        catalog: { [BASE]: [{ name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' }] },
+        packages: {
+          'base.ig#1.0.0': tgzOf({
+            ['package/StructureDefinition-b.json']: JSON.stringify(baseSd),
+          }),
+        },
+      });
+      const fetcher = createFetcher({
+        fhirVersion: '4.0.1',
+        catalog: CATALOG,
+        fetch: s.fetch,
+        cache: dir,
+      });
+      const r = await fetchMissing({
+        resolve: nothingKnown,
+        resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
+        fetcher,
+      });
+      expect(r.notFound).toEqual([BASE]);
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('fetchMissing: redirects cost requests; allow is by origin and path', () => {
+  // The catalog answers through a redirect: two requests for one question.
+  const redirectingCatalog = () => {
+    const requests: string[] = [];
+    const tgz = tgzOf(pkgFiles('base.ig', '1.0.0', {}, [baseSd]));
+    const fetch = (async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      requests.push(url);
+      if (url.startsWith(`${CATALOG}/catalog?`)) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: url.replace('/catalog?', '/catalog2?') },
+        });
+      }
+      if (url.startsWith(`${CATALOG}/catalog2?`)) {
+        return Response.json([{ name: 'base.ig', version: '1.0.0', fhirVersion: '4.0.1' }]);
+      }
+      if (url === `${CATALOG}/base.ig/1.0.0`) return new Response(tgz);
+      return new Response('no', { status: 404 });
+    }) as typeof globalThis.fetch;
+    return { fetch, requests };
+  };
+  const ask = async (maxRequests: number) => {
+    const s = redirectingCatalog();
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      catalog: CATALOG,
+      fetch: s.fetch,
+      maxRequests,
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [BASE] } },
+      fetcher,
+    });
+    return { r, requests: s.requests };
+  };
+
+  it('the catalog is followed through its redirect, each hop a request', async () => {
+    const enough = await ask(3);
+    expect(enough.r.found).toEqual([{ canonical: BASE, from: 'base.ig#1.0.0' }]);
+    expect(enough.requests).toHaveLength(3);
+    const short = await ask(2);
+    expect(short.r.notFound).toEqual([BASE]);
+    expect(short.requests).toHaveLength(2);
+  });
+
+  it('allow takes absolute http(s) urls only: an empty one is refused', () => {
+    for (const allow of [
+      [''],
+      ['ftp://example.org/'],
+      ['example.org'],
+      ['http://u:p@example.org/'],
+    ]) {
+      expect(() => createFetcher({ fhirVersion: '4.0.1', sources: ['direct'], allow })).toThrow(
+        /allow/,
+      );
+    }
+  });
+
+  it('the same origin and a path at or below the prefix, after the url is normalized', async () => {
+    const IN = 'http://example.org/fhir/p';
+    const SIBLING = 'http://example.org/fhirX/p';
+    const UP = 'http://example.org/fhir/../other/p';
+    const HOST = 'http://example.org.evil.test/fhir/p';
+    const s = server({
+      urls: {
+        [IN]: sd({ url: IN }),
+        [SIBLING]: sd({ url: SIBLING }),
+        'http://example.org/other/p': sd({ url: UP }),
+        [HOST]: sd({ url: HOST }),
+      },
+    });
+    const fetcher = createFetcher({
+      fhirVersion: '4.0.1',
+      fetch: s.fetch,
+      sources: ['direct'],
+      allow: ['http://example.org/fhir'],
+    });
+    const r = await fetchMissing({
+      resolve: nothingKnown,
+      resource: { resourceType: 'Patient', meta: { profile: [IN, SIBLING, UP, HOST] } },
+      fetcher,
+    });
+    expect(r.found).toEqual([{ canonical: IN, from: IN }]);
+    expect(s.requests).toEqual([IN]);
+    expect(r.notFound).toEqual([SIBLING, UP, HOST]);
   });
 });
