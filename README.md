@@ -265,7 +265,7 @@ bun run prepare-fixtures   # downloads packages + builds test/fixtures/
 bun test
 ```
 
-See [CLAUDE.md](CLAUDE.md) → "Test fixtures" for details.
+See [AGENTS.md](AGENTS.md) → "Test fixtures" for details.
 
 ### Converter tests: roundtrip and snapshot
 
@@ -294,7 +294,7 @@ See [docs/converter-status.md](docs/converter-status.md) §10.
 DESIGN.md             ← canonical design document (read this first)
 CHANGELOG.md          ← what changed for a user of the library
 README.md             ← this file
-CLAUDE.md             ← project conventions for AI contributors
+AGENTS.md             ← project conventions for AI contributors (CLAUDE.md links to it)
 docs/                 ← reference documents, one topic each (table below)
 src/
   index.ts            ← the public API

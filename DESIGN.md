@@ -3313,6 +3313,15 @@ implementation.
     profiles are reserved for integration smoke tests later, not the core
     suite.
 
+17. **Everything the validator assumes is explicit configuration.** What is loaded by
+    default and what is let through by default lives in `DEFAULT_CONFIG` — the default
+    packages (the core of the FHIR version and the HL7 extensions package, as the Java
+    validator loads them), the extension urls let through without a definition, the
+    binding exceptions. The code only reads these lists; it never carries an address, a
+    domain or a package name as a hidden allowance. A definition that is missing is
+    loaded from a package named in the configuration, not waved through by an url
+    prefix. A caller sees every default and can replace it.
+
 ---
 
 ## 15. Out of scope / known gaps
