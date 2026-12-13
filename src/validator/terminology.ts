@@ -37,6 +37,8 @@ export interface TerminologyServer {
 export interface CachedAnswer {
   verdict: TerminologyVerdict;
   displayMismatch?: { provided: string; canonical: string };
+  /** The system of the coding is the url of a value set (a question about a code system). */
+  valueSetAsSystem?: string;
   /** The url of the server, or `engine` for an engine of the chain that is not a server. */
   by: string;
   /** When it was said, in milliseconds since 1970: what `ttlMs` is counted from. */
@@ -241,9 +243,10 @@ async function inParallel<T, R>(
 }
 
 function withoutSource(kept: CachedAnswer): TerminologyResult {
-  return kept.displayMismatch
-    ? { verdict: kept.verdict, displayMismatch: kept.displayMismatch }
-    : { verdict: kept.verdict };
+  const out: Exclude<TerminologyResult, string> = { verdict: kept.verdict };
+  if (kept.displayMismatch) out.displayMismatch = kept.displayMismatch;
+  if (kept.valueSetAsSystem) out.valueSetAsSystem = kept.valueSetAsSystem;
+  return out;
 }
 
 function codingsOf(value: unknown): Coding[] {
@@ -419,6 +422,17 @@ export function readValidateCode(
       ? { provided: given.display, canonical: canonical ?? '' }
       : undefined;
   if (result) return displayMismatch ? { verdict: 'in', displayMismatch } : 'in';
+  // Of a code system: the system named is a value set (Terminology_TX_System_ValueSet2).
+  if (ofCodeSystem && system !== undefined) {
+    const asValueSet = issues.some(
+      (i) =>
+        typesOf(i).includes('invalid-data') &&
+        ((i.extension as Json[] | undefined) ?? []).some(
+          (e) => e.valueString === 'Terminology_TX_System_ValueSet2',
+        ),
+    );
+    if (asValueSet) return { verdict: 'not-in', valueSetAsSystem: system };
+  }
   // `false` only because of the display: the code is in the value set.
   if (displayMismatch && issues.every((i) => typesOf(i).includes('invalid-display'))) {
     return { verdict: 'in', displayMismatch };

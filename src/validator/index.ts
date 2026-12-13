@@ -228,6 +228,8 @@ export type TerminologyResult =
   | {
       verdict: TerminologyVerdict;
       displayMismatch?: { provided: string; canonical: string };
+      /** The system of a coding is the url of a value set, not of a code system. */
+      valueSetAsSystem?: string;
     };
 
 export interface TerminologyEvaluator {
@@ -746,9 +748,20 @@ export async function resolveDeferred(
     const { deferred: _deferred, ...rest } = result;
     return { ...rest, issues: [...result.issues] };
   });
+  // One finding per value: a coding two bindings judge (a profile and its base) gets one
+  // wrong display, not two — as the Java validator reports it.
+  const seen = out.map(() => new Set<string>());
   for (const { item, issues } of found) {
-    const target = out[owner.get(item) as number] as ValidationResult;
-    for (const issue of issues) target.issues.push(withSchemaPaths(issue, item));
+    const at = owner.get(item) as number;
+    const target = out[at] as ValidationResult;
+    for (const issue of issues) {
+      if (issue.code === FS.INVALID_DISPLAY) {
+        const key = issue.path.join('\u0001');
+        if (seen[at]?.has(key)) continue;
+        seen[at]?.add(key);
+      }
+      target.issues.push(withSchemaPaths(issue, item));
+    }
   }
   for (const item of left) {
     const target = out[owner.get(item) as number] as ValidationResult;
@@ -1426,7 +1439,9 @@ async function walk(
 
   // Terminology bindings (fs5xx): collected here, answered after the walk.
   deferBindings(ctx, resolvedSchemas, value, path);
-  deferCode(ctx, resolvedSchemas, value, path);
+  if (checkCodeSystemAddress(ctx, resolvedSchemas, value, path)) {
+    deferCode(ctx, resolvedSchemas, value, path);
+  }
 
   // primitive / null / object
   const type = pickType(resolvedSchemas);
@@ -5071,6 +5086,30 @@ const boundValues = new WeakSet<object>();
 // A Coding no binding judges — none, or an example one — is checked against its own code
 // system: the code is there, the display is one the system has for it. As the Java
 // validator does (checkCodedElement): a CodeableConcept is judged through its codings.
+// Coding.system has to be an absolute reference: http:, https: or urn:, as the Java
+// validator has it (TERMINOLOGY_TX_SYSTEM_RELATIVE). Checked in the walk, bound or not; a
+// coding with a relative system is not asked about. DESIGN.md §5.21.
+function checkCodeSystemAddress(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  value: unknown,
+  path: (string | number)[],
+): boolean {
+  if (pickType(schemaSet) !== 'Coding' || !value || typeof value !== 'object') return true;
+  const { system, code } = value as { system?: unknown; code?: unknown };
+  // Without a code there is nothing to look up, and Java says nothing either.
+  if (typeof system !== 'string' || typeof code !== 'string') return true;
+  if (/^(https?|urn):/.test(system)) return true;
+  addIssue(ctx, {
+    code: FS.RELATIVE_CODE_SYSTEM,
+    path: [...path, 'system'],
+    rule: { rule: 'code' },
+    expected: 'an absolute reference (http:, https:, urn:)',
+    got: system,
+  });
+  return false;
+}
+
 function deferCode(
   ctx: Ctx,
   schemaSet: SchemaNode[],

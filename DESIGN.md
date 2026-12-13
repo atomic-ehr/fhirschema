@@ -1959,14 +1959,27 @@ component:
   of the code system, `got`: the one written). `invalid-code` — `fs505`, the code is not
   in the system (`expected`: the system, `got`: the code). A system the server does not
   know (`not-found`) — no finding: nothing was judged.
+- **The address of the system.** A `system` that is not absolute (`http:`, `https:`,
+  `urn:`) is `fs506` at `….system`, found by the walk without a server; the code system
+  is then not asked (a binding still is). A `system` the server says is a value set
+  (issue `invalid-data`, message id `Terminology_TX_System_ValueSet2`) is `fs507` at
+  `….system`. Both rule `code`; without a `code` nothing is said, as in Java.
+- **Once per value.** A display a value has wrong is said once, however many bindings
+  (a profile and its base) asked about the value: `fs504` is kept once per path
+  (one value has one display written).
 
 **Compared with the Java validator** (7.0.10): on 583 published examples of US Core and
 mCODE the check finds 37 wrong LOINC displays in 8 examples (PRAPARE, PHQ-9, Hunger Vital
 Sign, ADI…); Java reports the same `Wrong Display Name` there (run on two of them). The
 official suite against tx-dev.fhir.org: the verdict agrees in 1166 of 1480 runs (was
-1132), the misses went from 334 to 300. Differences: a relative `system`, or a `system`
-that is a value set, is an error in Java and is not checked here; Java does not ask about
-`hl7.org/fhir/test…` and `example.org` systems, we ask and the server does not know them.
+1132), the misses went from 334 to 300; with `fs506`, `fs507` and one `fs504` per value,
+1168 (misses 298) — `code-wrong-system-vs` and `mr-covid-bnd1` agree now. Run on nine
+resources of our own (a relative system with and without a binding, in a
+`CodeableConcept`, without a code, `urn:`; a value set as the system with and without a
+binding): the same findings, except a value set as the system of a Coding a binding
+judges — Java reports it, we do not (the binding asks the value set, not the system).
+Java does not ask about `hl7.org/fhir/test…` and `example.org` systems, we ask and the
+server does not know them.
 
 Tests: `test/unit/code-system-check.test.ts`.
 
@@ -2865,6 +2878,8 @@ Literal validation (JSON type correct, value invalid):
 | fs503 | code-not-in-extensible   | warning     | Code not in extensible value set |
 | fs504 | invalid-display          | error       | Coding.display doesn't match canonical CodeSystem display (rule `binding`, or `code` when no binding asks — §5.21) |
 | fs505 | unknown-code             | error       | The code is not in its code system (rule `code`, §5.21) |
+| fs506 | relative-code-system     | error       | `Coding.system` is not an absolute reference (rule `code`, §5.21) |
+| fs507 | system-is-value-set      | error       | `Coding.system` is the url of a value set, not of a code system (rule `code`, §5.21) |
 
 Note: fs504 is emitted as **error**, which is stricter than the HAPI/Java
 reference convention (warning). The Coding-datatype spec uses SHALL

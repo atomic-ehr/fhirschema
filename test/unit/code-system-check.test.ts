@@ -363,3 +363,173 @@ describe('the terminology engine: a question about a code system', () => {
     expect(seen.map((p) => p.map((x) => x.name))).toEqual([['coding'], ['coding']]);
   });
 });
+
+// The address of the code system (Java checkCodedElement: TERMINOLOGY_TX_SYSTEM_RELATIVE,
+// TERMINOLOGY_TX_SYSTEM_VALUESET2). DESIGN.md §5.21.
+describe('the system of a Coding: relative (fs506) or a value set (fs507)', () => {
+  const run = (data: unknown, settings?: ValidateSettings, asked: string[] = []) =>
+    validateWith({ resolve, settings }, [], data, { fhirpath: false, ...loinc(asked) });
+
+  it('a relative system is fs506 at the system, and no code system is asked', async () => {
+    const asked: string[] = [];
+    const r = await run(thing({ coded: { system: 'loinc', code: '8302-2' } }), undefined, asked);
+    expect(brief(r)).toEqual(['fs506 error coded.system']);
+    expect(r.issues[0]).toMatchObject({ got: 'loinc', rule: { rule: 'code' } });
+    expect(asked).toEqual([]);
+  });
+
+  it('… also under a binding, which is still asked', async () => {
+    const asked: string[] = [];
+    const r = await run(thing({ bound: { system: 'letters', code: 'a' } }), undefined, asked);
+    expect(brief(r)).toEqual(['fs506 error bound.system']);
+    expect(asked).toEqual([
+      `urn:vs:letters Coding ${JSON.stringify({ system: 'letters', code: 'a' })}`,
+    ]);
+  });
+
+  it('… in a CodeableConcept', async () => {
+    const r = await run(thing({ concept: { coding: [{ system: 'x/y', code: 'a' }] } }));
+    expect(brief(r)).toEqual(['fs506 error concept.coding.0.system']);
+  });
+
+  it('without a code there is nothing to look up, and nothing is said', async () => {
+    const r = await run(thing({ coded: { system: 'loinc' } }));
+    expect(brief(r)).toEqual([]);
+  });
+
+  it('http:, https: and urn: are absolute', async () => {
+    for (const system of ['http://a.org/cs', 'https://a.org/cs', 'urn:oid:1.2.3']) {
+      const r = await run(thing({ coded: { system, code: 'a' } }));
+      expect(brief(r)).toEqual([]);
+    }
+  });
+
+  it('skip of the rule `code` drops fs506', async () => {
+    const r = await run(thing({ coded: { system: 'loinc', code: 'a' } }), {
+      skip: [{ rule: 'code' }],
+    });
+    expect(brief(r)).toEqual([]);
+  });
+
+  it('an engine that says the system is a value set: fs507 at the system', async () => {
+    const vs = 'http://hl7.org/fhir/ValueSet/administrative-gender';
+    const r = await validateWith({ resolve }, [], thing({ coded: { system: vs, code: 'male' } }), {
+      fhirpath: false,
+      terminology: {
+        validateCode: () => ({ verdict: 'not-in', valueSetAsSystem: vs }) as TerminologyResult,
+      },
+    });
+    expect(brief(r)).toEqual(['fs507 error coded.system']);
+    expect(r.issues[0]).toMatchObject({ got: vs, rule: { rule: 'code' } });
+  });
+
+  it('readValidateCode: invalid-data with Terminology_TX_System_ValueSet2 is that answer', () => {
+    const vs = 'http://hl7.org/fhir/ValueSet/administrative-gender';
+    const out = {
+      resourceType: 'Parameters',
+      parameter: [
+        { name: 'result', valueBoolean: false },
+        { name: 'system', valueUri: vs },
+        { name: 'code', valueCode: 'male' },
+        {
+          name: 'issues',
+          resource: {
+            resourceType: 'OperationOutcome',
+            issue: [
+              {
+                severity: 'error',
+                code: 'invalid',
+                details: {
+                  coding: [
+                    {
+                      system: 'http://hl7.org/fhir/tools/CodeSystem/tx-issue-type',
+                      code: 'invalid-data',
+                    },
+                  ],
+                },
+                extension: [
+                  {
+                    url: 'http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id',
+                    valueString: 'Terminology_TX_System_ValueSet2',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    expect(readValidateCode(out, { system: vs, code: 'male' }, true)).toEqual({
+      verdict: 'not-in',
+      valueSetAsSystem: vs,
+    });
+    // Another invalid-data is not that answer.
+    const other = JSON.parse(JSON.stringify(out));
+    other.parameter[3].resource.issue[0].extension[0].valueString = 'Terminology_TX_Something_Else';
+    expect(readValidateCode(other, { system: vs, code: 'male' }, true)).toBe('unknown');
+    // Of a value set question it is not read that way.
+    expect(readValidateCode(out, { system: vs, code: 'male' }, false)).toBe('unknown');
+  });
+});
+
+describe('a wrong display is said once per value, however many bindings asked', () => {
+  const P = `${U}ThingProfile`;
+  const profile = {
+    url: P,
+    name: 'ThingProfile',
+    type: 'Thing',
+    kind: 'resource',
+    derivation: 'constraint',
+    base: `${U}Thing`,
+    elements: { wide: { binding: { strength: 'extensible', valueSet: 'urn:vs:other' } } },
+  } as unknown as FHIRSchema;
+  const withProfile = (ref: string) => (ref === P ? profile : resolve(ref));
+  const wrong: TerminologyResult = {
+    verdict: 'in',
+    displayMismatch: { provided: 'Aa', canonical: 'A' },
+  };
+
+  it('two bindings, one fs504', async () => {
+    const asked: string[] = [];
+    const r = await validateWith(
+      { resolve: withProfile },
+      [profile],
+      thing({ wide: { system: 'urn:cs', code: 'a', display: 'Aa' } }),
+      {
+        fhirpath: false,
+        terminology: {
+          validateCode(valueSet) {
+            asked.push(String(valueSet));
+            return wrong;
+          },
+        },
+      },
+    );
+    expect(asked.sort()).toEqual(['urn:vs:letters', 'urn:vs:other']);
+    expect(brief(r)).toEqual(['fs504 error wide']);
+  });
+
+  it('two values with a wrong display are two findings', async () => {
+    const r = await validateWith(
+      { resolve: withProfile },
+      [profile],
+      thing({
+        wide: { system: 'urn:cs', code: 'a', display: 'Aa' },
+        coded: height('Body heightt'),
+      }),
+      {
+        fhirpath: false,
+        terminology: {
+          validateCode: (valueSet) =>
+            valueSet === undefined
+              ? ({
+                  verdict: 'in',
+                  displayMismatch: { provided: 'Body heightt', canonical: 'Body height' },
+                } as TerminologyResult)
+              : wrong,
+        },
+      },
+    );
+    expect(brief(r).sort()).toEqual(['fs504 error coded', 'fs504 error wide']);
+  });
+});

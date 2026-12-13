@@ -108,6 +108,10 @@ export const FS = {
   INVALID_DISPLAY: 'fs504',
   // The code system does not have the code (asked of a Coding no binding judges).
   UNKNOWN_CODE: 'fs505',
+  // Coding.system is not an absolute reference (no http:, https:, urn:).
+  RELATIVE_CODE_SYSTEM: 'fs506',
+  // Coding.system is the url of a value set, not of a code system (the server says so).
+  SYSTEM_IS_VALUE_SET: 'fs507',
 
   // fs10xx — references
   INVALID_REFERENCE_TYPE: 'fs1001',

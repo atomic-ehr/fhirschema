@@ -267,6 +267,19 @@ function codeIssues(item: DeferredCode, answer: TerminologyResult | undefined): 
     ];
   }
   if (result.verdict !== 'not-in') return [];
+  // The system is the url of a value set: the code was asked of no code system at all.
+  if ('valueSetAsSystem' in result && result.valueSetAsSystem) {
+    return [
+      {
+        ...base,
+        path: [...item.path, 'system'],
+        code: FS.SYSTEM_IS_VALUE_SET,
+        severity: item.severity ?? 'error',
+        expected: 'the url of a code system',
+        got: result.valueSetAsSystem,
+      },
+    ];
+  }
   return [
     {
       ...base,

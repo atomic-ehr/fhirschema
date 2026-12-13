@@ -34,7 +34,7 @@ result.deferred;  // what is left to ask: bindings and references
 
 ```ts
 const done = await resolveDeferred(result, { terminology, referenceResolver });
-done.issues;      // …with fs501–fs505, fs1002, fs1007
+done.issues;      // …with fs501–fs507, fs1002, fs1007
 done.deferred;    // absent
 
 const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
@@ -198,11 +198,13 @@ without the network; with `record: true` new answers are written back, sorted.
 | `'not-in'`, `preferred` | `fs502`, information |
 | `{ verdict: 'in', displayMismatch }` | `fs504`, error |
 | `'not-in'` to a `code` check | `fs505`, error — the code is not in its system |
+| `{ verdict: 'not-in', valueSetAsSystem }` to a `code` check | `fs507`, error at `….system` — the system is a value set |
 | `'unresolved'` | `fs1002`, warning |
 | `'resolved'` with `profiles` that hold none of the required ones | `fs1007`, error |
 | `'in'`, `'resolved'`, `'unknown'` | none |
 
-They are added after the issues of the walk, bindings first, then references.
+They are added after the issues of the walk, bindings first, then references. A wrong
+display is added once per value, however many bindings asked about it.
 
 ## `skip`, `severity`, `versions`
 

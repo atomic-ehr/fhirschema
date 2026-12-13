@@ -40,7 +40,7 @@ tests:
             currency: денег
           code:
             coding:
-              - {code: test, system: test}
+              - {code: test, system: 'http://example.org/test'}
     issues:
       - code: fs501
         path:
