@@ -2972,16 +2972,24 @@ From every definition found — what the validator walks from it:
 - extension.slices.*.url          # extensions a profile slices in
 ```
 
-A url the caller already has (`have`) is not asked for; every other is asked once. A
-reference written in a found definition is asked with the package of that definition as
-`sourceContext`, so the manager answers in the version that package depends on.
+A url the caller already has (`have(url, within)`) is not asked for. Every other is asked
+once per package it is written in — not once overall: a reference written in a found
+definition is asked with the package of that definition as `sourceContext`, so the manager
+answers in the version that package depends on, and two profiles that sit on two versions
+of one base get both, whatever the order of the data. What the manager answered for a
+reference of a package becomes a dependency of that package (`dependencies`), so the
+registry finds that same version again. A definition the manager returns twice (same
+package, url and version) is kept and walked once.
 `url|version` is asked for that version. An answer that is not a StructureDefinition, or
 has no package, is not found. ValueSets and CodeSystems are never asked for: a binding is a
 question for a terminology server (§5.20).
 
 **What comes back.** `packages` — one `RegistryPackage` per package the answers came from
-(`name#version`, the found definitions translated); `registry.with(packages)` makes a new
-registry, the old one is not changed. `notFound` — the urls the manager did not resolve;
+(`name#version`, the found definitions translated, the dependencies the answers showed);
+`registry.with(packages)` makes a new registry, the old one is not changed. A package the
+registry already has, by `name#version`, is joined, not dropped: each call brings only what
+it was asked for, so its definitions are added to those already there (a definition of the
+same url and version is not added twice) and its dependencies too. `notFound` — the urls the manager did not resolve;
 they stay `fs701` in validation, as before.
 
 **The network.** Only the manager goes to the network, and only when its configuration

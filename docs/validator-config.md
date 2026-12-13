@@ -259,7 +259,10 @@ DEFAULT_CONFIG = {
 
 **Nothing is assumed in code.** Everything the validator loads or lets through by default
 is one of these entries; a setting of the same name replaces it whole (DESIGN.md §14,
-rule 17):
+rule 17). Only an absent key means "the default": `null` in place of a list is an error of
+the settings, and a list is a list — a string where a list is expected (`values: json`,
+`'4.0': abc#1`) is refused, not read letter by letter; `beforeFhirVersion` is a string
+(`"6"`).
 
 - `defaultPackages` — the packages a registry for a FHIR version is built from: its
   core and the HL7 extensions package, the versions the Java validator 7.0.10 loads.

@@ -167,12 +167,43 @@ export function createRegistry(options: RegistryOptions): Registry {
       const pkg = packageOf(schema);
       return pkg ? { name: pkg.def.name, version: pkg.def.version } : undefined;
     },
+    // A package of the same name#version may come back with other definitions of it (each
+    // call of loadReferenced brings only what it was asked for): they join the package —
+    // a schema already there (same url and version) is not added twice — and dependencies
+    // join too. The old registry and its packages are not touched.
     with: (more) => {
-      const have = new Set(options.packages.map((p) => packageKey(p.name, p.version)));
-      const fresh = more.filter((p) => !have.has(packageKey(p.name, p.version)));
-      return createRegistry({ ...options, packages: [...options.packages, ...fresh] });
+      const merged = new Map<string, RegistryPackage>();
+      for (const p of [...options.packages, ...more]) {
+        const key = packageKey(p.name, p.version);
+        const have = merged.get(key);
+        if (!have) {
+          merged.set(key, {
+            ...p,
+            schemas: [...p.schemas],
+            ...(p.dependencies ? { dependencies: { ...p.dependencies } } : {}),
+          });
+          continue;
+        }
+        const known = new Set(have.schemas.map(schemaKey));
+        for (const schema of p.schemas) {
+          const k = schemaKey(schema);
+          if (!known.has(k)) {
+            known.add(k);
+            have.schemas.push(schema);
+          }
+        }
+        if (p.dependencies) have.dependencies = { ...p.dependencies, ...have.dependencies };
+      }
+      return createRegistry({ ...options, packages: [...merged.values()] });
     },
   };
+}
+
+// One definition in a package: its url and version (a definition without a url is its own).
+function schemaKey(schema: FHIRSchema): string {
+  return typeof schema.url === 'string' && schema.url.length > 0
+    ? `${schema.url}|${schema.version ?? ''}`
+    : `\u0000${schema.name ?? ''}|${schema.type ?? ''}`;
 }
 
 // What a schema answers to: its url, and — for a definition of a type — the type name

@@ -163,3 +163,42 @@ describe.skipIf(!R4)(
     });
   },
 );
+
+describe('a list setting is a list; null is a mistake, not the default', () => {
+  const run = (settings: Record<string, unknown>) =>
+    validate({ resolve: () => undefined, settings }, [], { resourceType: 'Basic' });
+  const exception = DEFAULT_CONFIG.bindingExceptions[0] as Record<string, unknown>;
+
+  it('values given as a string are refused, not spread into letters', async () => {
+    await expect(run({ bindingExceptions: [{ ...exception, values: 'json' }] })).rejects.toThrow(
+      'must be a list',
+    );
+  });
+
+  it('a package list given as a string is refused', () => {
+    expect(() =>
+      defaultPackagesFor('4.0', { defaultPackages: { '4.0': 'abc#1' } } as never),
+    ).toThrow('must be a list');
+  });
+
+  it('beforeFhirVersion must be a string', async () => {
+    await expect(
+      run({ bindingExceptions: [{ ...exception, beforeFhirVersion: 6 }] }),
+    ).rejects.toThrow('beforeFhirVersion');
+  });
+
+  it('null in place of a list is refused, for every list', async () => {
+    for (const key of [
+      'extensionsWithoutDefinition',
+      'crossVersionExtensions',
+      'exampleExtensionUrls',
+      'bindingExceptions',
+      'skip',
+      'severity',
+      'replace',
+    ]) {
+      await expect(run({ [key]: null })).rejects.toThrow();
+    }
+    expect(() => defaultPackagesFor('4.0', { defaultPackages: null } as never)).toThrow();
+  });
+});

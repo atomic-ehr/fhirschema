@@ -613,6 +613,17 @@ function bad(message: string): never {
   throw new Error(`fhirschema validator config: ${message}`);
 }
 
+// A setting that is a list is a list: a string is not spread into its letters, and `null`
+// is a mistake, not "use the default" — only an absent key falls back to DEFAULT_CONFIG.
+function strictList(value: unknown, where: string): string[] {
+  if (!Array.isArray(value)) bad(`${where} must be a list of strings`);
+  return list(value, where);
+}
+
+function given<T>(value: T | undefined, fallback: T): T {
+  return value === undefined ? fallback : value;
+}
+
 function list(value: unknown, where: string): string[] {
   const items = Array.isArray(value) ? value : [value];
   if (items.length === 0) bad(`${where} must not be an empty list`);
@@ -671,25 +682,25 @@ function build(settings: ValidatorConfig | undefined, resolve: Resolve): Compile
     skip: new Map(),
     severity: new Map(),
     versions: compileVersions(s.versions),
-    replace: compileReplacements(s.replace ?? DEFAULT_CONFIG.replace, resolve),
+    replace: compileReplacements(given(s.replace, DEFAULT_CONFIG.replace), resolve),
     extensionsWithoutDefinition: compileUrlMatches(
-      s.extensionsWithoutDefinition ?? DEFAULT_CONFIG.extensionsWithoutDefinition,
+      given(s.extensionsWithoutDefinition, DEFAULT_CONFIG.extensionsWithoutDefinition),
       'extensionsWithoutDefinition',
     ),
     crossVersionExtensions: compileUrlMatches(
-      s.crossVersionExtensions ?? DEFAULT_CONFIG.crossVersionExtensions,
+      given(s.crossVersionExtensions, DEFAULT_CONFIG.crossVersionExtensions),
       'crossVersionExtensions',
     ),
     exampleExtensionUrls: compileUrlMatches(
-      s.exampleExtensionUrls ?? DEFAULT_CONFIG.exampleExtensionUrls,
+      given(s.exampleExtensionUrls, DEFAULT_CONFIG.exampleExtensionUrls),
       'exampleExtensionUrls',
     ),
     bindingExceptions: compileBindingExceptions(
-      s.bindingExceptions ?? DEFAULT_CONFIG.bindingExceptions,
+      given(s.bindingExceptions, DEFAULT_CONFIG.bindingExceptions),
     ),
   };
-  addEntries(config, 'skip', s.skip ?? DEFAULT_CONFIG.skip, resolve);
-  addEntries(config, 'severity', s.severity ?? DEFAULT_CONFIG.severity, resolve);
+  addEntries(config, 'skip', given(s.skip, DEFAULT_CONFIG.skip), resolve);
+  addEntries(config, 'severity', given(s.severity, DEFAULT_CONFIG.severity), resolve);
   return config;
 }
 
@@ -744,8 +755,11 @@ function compileBindingExceptions(entries: unknown): BindingException[] {
         bad(`${at}.${field} must be a non-empty string`);
       }
     }
-    list(e.values, `${at}.values`);
-    if (e.beforeFhirVersion !== undefined && !/^\d+$/.test(String(e.beforeFhirVersion))) {
+    strictList(e.values, `${at}.values`);
+    if (
+      e.beforeFhirVersion !== undefined &&
+      (typeof e.beforeFhirVersion !== 'string' || !/^\d+$/.test(e.beforeFhirVersion))
+    ) {
       bad(`${at}.beforeFhirVersion must be a major version number ("6")`);
     }
     return { ...(e as unknown as BindingException), values: [...(e.values as string[])] };
@@ -758,7 +772,7 @@ function compileDefaultPackages(map: unknown): Record<string, string[]> {
   }
   for (const [version, ids] of Object.entries(map)) {
     if (!/^\d+\.\d+$/.test(version)) bad(`defaultPackages: "${version}" is not "major.minor"`);
-    for (const id of list(ids, `defaultPackages["${version}"]`)) {
+    for (const id of strictList(ids, `defaultPackages["${version}"]`)) {
       if (!/^[^#\s]+#[^#\s]+$/.test(id))
         bad(`defaultPackages["${version}"]: "${id}" is not "name#version"`);
     }
@@ -772,7 +786,9 @@ function compileDefaultPackages(map: unknown): Record<string, string[]> {
  * a version with no entry gets `[]`.
  */
 export function defaultPackagesFor(fhirVersion: string, settings?: ValidatorConfig): string[] {
-  const map = compileDefaultPackages(settings?.defaultPackages ?? DEFAULT_CONFIG.defaultPackages);
+  const map = compileDefaultPackages(
+    given(settings?.defaultPackages, DEFAULT_CONFIG.defaultPackages),
+  );
   const key = fhirVersion.split('.').slice(0, 2).join('.');
   return [...(map[key] ?? [])];
 }

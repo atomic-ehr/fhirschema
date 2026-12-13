@@ -265,8 +265,10 @@ configuration — off by default). `loadReferenced({ manager, resource, have })`
 manager for every canonical the resource and the found definitions refer to and returns
 them as packages; `registry.with(packages)` adds them. A reference written in a found
 definition is asked with the package of that definition, so the manager answers in the
-version that package depends on; `url|version` is asked for that version. See DESIGN.md
-§11.2.
+version that package depends on — once per package, so two profiles on two versions of one
+base get both; the answer becomes a dependency of that package. `url|version` is asked for
+that version. `registry.with` joins a package it already has with the definitions that came
+later. See DESIGN.md §11.2.
 
 ## Not done
 

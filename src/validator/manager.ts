@@ -35,26 +35,44 @@ export interface ReferencedResult {
 /**
  * Every StructureDefinition the resource refers to (`meta.profile`, extension urls) and
  * that those refer to in turn (`base`, profiles of types, `elementReference.profile`,
- * extension slices), from `manager`. `have(url)` — what the caller already holds (its
- * registry) — is not asked for. Each url is asked once.
+ * extension slices), from `manager`.
+ *
+ * A reference is asked in the package it is written in (`sourceContext`): the same url
+ * may mean one version from one package and another from the next, so a url is asked
+ * once per package, not once overall, and the order of the data does not choose. What
+ * the manager answers for a reference of a package becomes a dependency of that package
+ * (`dependencies`), so the registry finds the same version again. A definition the
+ * manager returns twice (same package, url and version) is kept and walked once.
+ * `have(url, within)` — what the caller already holds — is not asked for.
  */
 export async function loadReferenced(opts: {
   manager: CanonicalSource;
   resource: unknown;
-  have?: (url: string) => boolean;
+  have?: (url: string, within?: PackageRef) => boolean;
 }): Promise<ReferencedResult> {
   const { manager, resource, have = () => false } = opts;
   const byPackage = new Map<string, RegistryPackage>();
   const notFound: string[] = [];
   const asked = new Set<string>();
+  const kept = new Set<string>();
   const queue: Array<{ ref: string; within?: PackageRef }> = refsOfData(resource).map((ref) => ({
     ref,
   }));
+  const packageOf = (ref: PackageRef): RegistryPackage => {
+    const key = `${ref.name}#${ref.version}`;
+    let pkg = byPackage.get(key);
+    if (!pkg) {
+      pkg = { name: ref.name, version: ref.version, schemas: [] };
+      byPackage.set(key, pkg);
+    }
+    return pkg;
+  };
   while (queue.length > 0) {
     const { ref, within } = queue.shift() as { ref: string; within?: PackageRef };
-    if (asked.has(ref)) continue;
-    asked.add(ref);
-    if (have(ref)) continue;
+    const askKey = `${ref}\u0000${within ? `${within.name}#${within.version}` : ''}`;
+    if (asked.has(askKey)) continue;
+    asked.add(askKey);
+    if (have(ref, within)) continue;
     const [url, version] = splitCanonical(ref);
     const options: ResolveOptions = {
       ...(version ? { version } : {}),
@@ -70,29 +88,33 @@ export async function loadReferenced(opts: {
       sd = undefined;
     }
     if (!sd || !entry?.package) {
-      notFound.push(ref);
+      if (!notFound.includes(ref)) notFound.push(ref);
       continue;
     }
+    const home = entry.package;
+    // The answer for a reference of a package is a dependency of that package.
+    if (within && within.name !== home.name) {
+      const from = packageOf(within);
+      from.dependencies = { ...from.dependencies, [home.name]: home.version };
+    }
+    const keptKey = `${home.name}#${home.version}\u0000${sd.url ?? url}|${sd.version ?? ''}`;
+    if (kept.has(keptKey)) continue;
     let schema: FHIRSchema;
     try {
       schema = translate(sd);
     } catch {
       // What the converter cannot read is not in the registry either.
-      notFound.push(ref);
+      if (!notFound.includes(ref)) notFound.push(ref);
       continue;
     }
-    const { name, version: packageVersion } = entry.package;
-    const key = `${name}#${packageVersion}`;
-    let pkg = byPackage.get(key);
-    if (!pkg) {
-      pkg = { name, version: packageVersion, schemas: [] };
-      byPackage.set(key, pkg);
-    }
-    pkg.schemas.push(schema);
+    kept.add(keptKey);
+    packageOf(home).schemas.push(schema);
     for (const next of refsOfSchema(schema)) {
-      queue.push({ ref: next, within: entry.package });
+      queue.push({ ref: next, within: home });
     }
   }
+  // A package created only to carry a dependency, with no definition of its own, is
+  // still returned: the registry merges it with the package the caller already holds.
   return { packages: [...byPackage.values()], notFound };
 }
 
