@@ -177,8 +177,9 @@ without `strict` — and another version is never used in its place.
 A reference without a version means the version in the package of the schema it
 is written in and in that package's dependencies (FHIR R6). That takes a
 `resolve` that knows packages: the validator asks it with `sourceContext` — the package the
-reference is written in — and fcm answers in the version that package depends on. In
-memory, `createRegistry` does the same:
+reference is written in. In memory, `createRegistry` follows that package and its
+dependencies (fcm 0.0.31 does not: it prefers the package itself, otherwise the first entry
+it has for the url):
 
 ```ts
 const registry = createRegistry({
