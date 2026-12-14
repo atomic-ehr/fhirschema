@@ -297,8 +297,10 @@ export async function askMisses(
       const [url, version] = splitCanonical(canonical);
       questions.push({ key, url, ...(within ? { within } : {}), ...(version ? { version } : {}) });
     }
+    // An async wrapper: a resolve that throws at once still gives a promise, so every
+    // question of the wave is awaited by Promise.all and none is left unhandled.
     const answers = await Promise.all(
-      questions.map(({ url, version, within }) =>
+      questions.map(async ({ url, version, within }) =>
         resolve(url, {
           ...(version ? { version } : {}),
           ...(within ? { sourceContext: { package: within } } : {}),

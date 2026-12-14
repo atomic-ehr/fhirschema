@@ -212,6 +212,27 @@ describe('askMisses: one validation asks its misses and their closure', () => {
     ).rejects.toThrow('down');
   });
 
+  it('a resolve that throws at once: the error is thrown, the other questions are not left unhandled', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const resolve = ((url: string) => {
+        if (url === EXT) throw new Error('at once');
+        return Bun.sleep(5).then(() => {
+          throw new Error('later');
+        });
+      }) as DefinitionResolver;
+      await expect(
+        askMisses(resolve, emptyLearned(), [{ ref: PROFILE }, { ref: EXT }]),
+      ).rejects.toThrow();
+      await Bun.sleep(20);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('a reference written in a package is asked in its context; the answer becomes its dependency', async () => {
     const { resolve, calls } = plain();
     const learned = emptyLearned();
