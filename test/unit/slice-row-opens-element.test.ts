@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { toStructureDefinition, translate, validate } from '../../src/index';
+import { toStructureDefinition, translate, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A slice row that opens its element — `Patient.extension:race`, or `Observation.category:us-core`,
@@ -221,7 +221,7 @@ async function check(extensions: string[]) {
   add(translate(profile([extension('race'), extension('ethnicity')])));
 
   const result = await validate(
-    { resolve: (ref) => schemas[ref] },
+    { source: sourceOf((ref) => schemas[ref]) },
     [],
     {
       resourceType: 'T',
@@ -274,7 +274,7 @@ describe.skipIf(!REAL)('on real schemas (US Core 5.0.1)', () => {
   const errors = async (extension: unknown[]) =>
     (
       await validate(
-        { resolve: (ref) => map.get(ref) },
+        { source: sourceOf((ref) => map.get(ref)) },
         [],
         {
           resourceType: 'Patient',

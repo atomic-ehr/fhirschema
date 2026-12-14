@@ -3,6 +3,7 @@ import type { FHIRSchema } from '../../src/converter/types';
 import {
   createRegistry,
   type ValidateContext,
+  sourceOf,
   validate,
   versionsFromParameters,
 } from '../../src/index';
@@ -55,7 +56,7 @@ const P2 = profile('P', '2.0.0', { required: ['code'] });
 const P = `${U}P`;
 
 // A registry that keeps every version; without a version it answers with the last given.
-function byVersion(...schemas: FHIRSchema[]): ValidateContext['resolve'] {
+function byVersion(...schemas: FHIRSchema[]): (ref: string) => FHIRSchema | undefined {
   const map = new Map<string, FHIRSchema>();
   for (const s of schemas) {
     map.set(s.url, s);
@@ -65,7 +66,7 @@ function byVersion(...schemas: FHIRSchema[]): ValidateContext['resolve'] {
   return (ref) => map.get(ref);
 }
 // A registry keyed by url alone.
-function byUrl(...schemas: FHIRSchema[]): ValidateContext['resolve'] {
+function byUrl(...schemas: FHIRSchema[]): (ref: string) => FHIRSchema | undefined {
   const map = new Map<string, FHIRSchema>();
   for (const s of schemas) {
     map.set(s.url, s);
@@ -75,12 +76,15 @@ function byUrl(...schemas: FHIRSchema[]): ValidateContext['resolve'] {
 }
 
 const run = async (
-  resolve: ValidateContext['resolve'],
+  resolve: Parameters<typeof sourceOf>[0],
   versions: string[] | undefined,
   data: unknown,
   strict = false,
 ) => {
-  const ctx: ValidateContext = { resolve, ...(versions ? { settings: { versions } } : {}) };
+  const ctx: ValidateContext = {
+    source: sourceOf(resolve),
+    ...(versions ? { settings: { versions } } : {}),
+  };
   const result = await validate(ctx, [], data, { fhirpath: false, strict });
   return result.issues.map(
     (i) =>
@@ -137,7 +141,7 @@ describe('settings.versions: a reference without a version', () => {
   it('the rule keeps the address as written, so it can be switched off', async () => {
     const one = byUrl(Thing, Extension, P2);
     const ctx: ValidateContext = {
-      resolve: one,
+      source: sourceOf(one),
       settings: { versions: [`${P}|1.0.0`], skip: [{ rule: 'profile', key: P }] },
     };
     expect((await validate(ctx, [], thing([P]), { fhirpath: false })).issues).toEqual([]);
@@ -162,7 +166,7 @@ describe('settings.versions: the other places a schema is looked up', () => {
     expect(await run(all, undefined, data)).toEqual(['fs301 error part.b b']);
     expect(await run(all, [`${CORE}Part|4.0.1`], data)).toEqual([]);
     // A registry that knows the type by name only: the loaded one has to be that version.
-    const byName: ValidateContext['resolve'] = (ref) =>
+    const byName: (ref: string) => FHIRSchema | undefined = (ref) =>
       ref === 'Part' ? part('5.0.0', ['b']) : byUrl(Thing, Extension)(ref);
     expect(await run(byName, [`${CORE}Part|5.0.0`], data)).toEqual(['fs301 error part.b b']);
     // (The type is then not applied, so its elements are reported as unknown too.)
@@ -205,8 +209,8 @@ describe('settings.versions: the other places a schema is looked up', () => {
       ],
     });
     const data = thing([`${U}Leaf`]);
-    expect(await run(registry.resolve, undefined, data)).toEqual(['fs301 error note note']);
-    expect(await run(registry.resolve, [`${P}|2.0.0`], data)).toEqual(['fs301 error code code']);
+    expect(await run(registry, undefined, data)).toEqual(['fs301 error note note']);
+    expect(await run(registry, [`${P}|2.0.0`], data)).toEqual(['fs301 error code code']);
   });
 });
 
@@ -228,7 +232,7 @@ describe('settings.versions: binding.valueSet', () => {
       },
     };
     const result = await validateWith(
-      { resolve: byUrl(Bound), ...(versions ? { settings: { versions } } : {}) },
+      { source: sourceOf(byUrl(Bound)), ...(versions ? { settings: { versions } } : {}) },
       [],
       { resourceType: 'Bound', color: 'red', shade: 'dark' },
       { fhirpath: false, terminology },
@@ -255,7 +259,7 @@ describe('settings.versions: binding.valueSet', () => {
     const asked: string[] = [];
     const result = await validateWith(
       {
-        resolve: byUrl(Bound),
+        source: sourceOf(byUrl(Bound)),
         settings: {
           versions: [`${VS}|1.0.0`],
           skip: [{ rule: 'binding', schema: `${U}Bound`, path: 'color' }],
@@ -281,7 +285,7 @@ describe('settings.versions: errors in the configuration', () => {
   const resolve = byUrl(Thing, Extension);
   const error = async (versions: unknown) => {
     try {
-      await validate({ resolve, settings: { versions } as never }, [], thing([]));
+      await validate({ source: sourceOf(resolve), settings: { versions } as never }, [], thing([]));
     } catch (e) {
       return (e as Error).message;
     }

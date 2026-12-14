@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate } from '../../src/index';
+import { type ValidateSettings, validate, sourceOf } from '../../src/index';
 
 // Slices told apart by the resource a reference leads to — a discriminator that goes
 // through `resolve()`:
@@ -164,7 +164,10 @@ async function run(profile: unknown, contained: unknown[], refs: unknown[], opti
       }
     : box;
   const result = await validate(
-    { resolve: (ref) => schemas[ref], ...(options.settings ? { settings: options.settings } : {}) },
+    {
+      source: sourceOf((ref) => schemas[ref]),
+      ...(options.settings ? { settings: options.settings } : {}),
+    },
     [],
     data,
     { fhirpath: false },
@@ -305,7 +308,7 @@ describe('slices by the type of the target: `type` + `item.resolve()`', () => {
       );
       const schemas = registry(direct);
       const result = await validate(
-        { resolve: (ref) => schemas[ref] },
+        { source: sourceOf((ref) => schemas[ref]) },
         [],
         {
           resourceType: 'Box',
@@ -584,7 +587,7 @@ describe('settings', () => {
     };
     const schemas = registry(profile);
     const result = await validate(
-      { resolve: (ref) => schemas[ref], settings },
+      { source: sourceOf((ref) => schemas[ref]), settings },
       [],
       {
         resourceType: 'Box',

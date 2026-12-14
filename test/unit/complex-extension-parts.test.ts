@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate } from '../../src/index';
+import { translate, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A complex extension names its parts as slices of `Extension.extension`, and says of each
@@ -67,7 +67,7 @@ describe.skipIf(!available)('parts of a complex extension', () => {
   const value = { url: 'value', valueCodeableConcept: { text: 'Unknown' } };
   const errors = async (...parts: unknown[]) => {
     const data = { resourceType: 'Patient', extension: [{ url: URL, extension: parts }] };
-    const result = await validate({ resolve: (ref) => map.get(ref) }, [], data);
+    const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data);
     return result.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);
@@ -130,7 +130,7 @@ describe.skipIf(!available)('parts of a complex extension', () => {
       resourceType: 'Patient',
       extension: [{ url: URL, extension: [value], valueString: 'x' }],
     };
-    const result = await validate({ resolve: (ref) => map.get(ref) }, [], data);
+    const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data);
     expect(
       result.issues
         .filter((i) => i.severity === 'error')

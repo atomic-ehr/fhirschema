@@ -9,6 +9,7 @@ import {
   type TerminologyResult,
   type ValidateOptions,
   type ValidateSettings,
+  sourceOf,
   validate,
 } from '../../src/index';
 import { validateWith } from '../test-helpers';
@@ -101,7 +102,7 @@ const what = (deferred: Deferred[] | undefined) =>
 type Engines = Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
 // `validate`, then — when engines are given — `resolveDeferred` with them (validateWith).
 const check = (data: unknown, engines: Engines = {}, settings?: ValidateSettings) =>
-  validateWith({ resolve, settings }, [], data, { fhirpath: false, ...engines });
+  validateWith({ source: sourceOf(resolve), settings }, [], data, { fhirpath: false, ...engines });
 
 const thing = (more: Record<string, unknown> = {}) => ({ resourceType: 'Thing', ...more });
 const full = thing({
@@ -418,7 +419,10 @@ describe('a resource inside a resource', () => {
 describe('resolveDeferred: validate now, ask later', () => {
   it('validate() asks no engine: the options that took them are refused, not ignored', async () => {
     const run = (options: Record<string, unknown>) =>
-      validate({ resolve }, [], full, { fhirpath: false, ...options } as ValidateOptions);
+      validate({ source: sourceOf(resolve) }, [], full, {
+        fhirpath: false,
+        ...options,
+      } as ValidateOptions);
     await expect(run({ terminology: engines().options.terminology })).rejects.toThrow(
       'fhirschema validator: options.terminology was removed — validate() only collects the checks; answer them with resolveDeferred(result, { terminology })',
     );

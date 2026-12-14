@@ -5,7 +5,7 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from '../../src/converter/types';
-import { validate } from '../../src/validator/index';
+import { sourceOf, validate } from '../../src/validator/index';
 
 // Any min > 0 puts the element into its parent's required[] — not only min === 1.
 // An array with min >= 2 additionally keeps `min` on the element as the array bound,
@@ -205,7 +205,7 @@ describe('translate -> validate: an absent array with min 2 is reported', () => 
   };
   const schema = translate(profile([{ path: 'Observation.note', min: 2 }]));
   const ctx = {
-    resolve: (ref: string) => (ref === base.url || ref === base.name ? base : undefined),
+    source: sourceOf((ref: string) => (ref === base.url || ref === base.name ? base : undefined)),
   };
   const codes = async (data: unknown): Promise<string[]> => {
     const result = await validate(ctx, [schema], data, { fhirpath: false });

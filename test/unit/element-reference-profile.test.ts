@@ -7,6 +7,7 @@ import {
   toStructureDefinition,
   translate,
   type ValidateSettings,
+  sourceOf,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
@@ -302,7 +303,7 @@ const byRef = new Map<string, FHIRSchema>([
 ]);
 const check = (name: string, node: unknown, settings?: ValidateSettings) =>
   validate(
-    { resolve: (ref) => byRef.get(ref as string), settings },
+    { source: sourceOf((ref) => byRef.get(ref as string)), settings },
     [byRef.get(`${U}${name}`) as FHIRSchema],
     { resourceType: 'Thing', node: [node] },
   );
@@ -398,7 +399,7 @@ describe('elementReference.profile: the rules of the named element hold on the v
     for (const name of ['titled', 'own-version']) {
       const self = byRef.get(`${U}${name}`) as FHIRSchema;
       const result = await validate(
-        { resolve: (ref) => (ref === self.url ? undefined : byRef.get(ref as string)) },
+        { source: sourceOf((ref) => (ref === self.url ? undefined : byRef.get(ref as string))) },
         [self],
         { resourceType: 'Thing', node: [{ name: 'a', child: [{ text: 't' }] }] },
       );
@@ -477,7 +478,7 @@ describe('elementReference.profile: a reference that leads nowhere is fs703', ()
 
   it('once per validation, however many values the row left unjudged', async () => {
     const result = await validate(
-      { resolve: (ref) => byRef.get(ref as string) },
+      { source: sourceOf((ref) => byRef.get(ref as string)) },
       [byRef.get(`${U}no-profile`) as FHIRSchema],
       { resourceType: 'Thing', node: [{ child: [{ name: 'a' }] }, { child: [{ name: 'b' }] }] },
     );
@@ -593,7 +594,7 @@ describe.skipIf(!available)('contentReferenceProfile on Composition.section (R5)
     : new Map<string, FHIRSchema>();
   const text = { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">x</div>' };
   const errors = async (name: string, section: unknown[]) => {
-    const result = await validate({ resolve: (ref) => map.get(ref as string) }, [], {
+    const result = await validate({ source: sourceOf((ref) => map.get(ref as string)) }, [], {
       resourceType: 'Composition',
       meta: { profile: [`${B}${name}`] },
       status: 'final',

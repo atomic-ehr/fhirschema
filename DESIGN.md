@@ -53,7 +53,7 @@ Three reasons, all from the design conversations:
 2. **Snapshot-less validation.** A FHIRSchema is intentionally a fragment of
    information; cross-schema knowledge (base type elements, profile chains,
    slice discriminators that live on parents) is resolved **at validation
-   time** through the `ctx.resolve(canonical)` callback. That keeps the
+   time** through `ctx.source` (§11.2), asked in rounds through a cache. That keeps the
    translator pure and lets the runtime decide caching, lazy fetch, JIT
    compilation, etc.
 3. **Portability.** Other-language implementations can reuse the test suite
@@ -836,7 +836,7 @@ version.
 
 A url that is not in the manifest is the registry's to answer. The validator
 passes the schema the reference is written in as the second argument —
-`ctx.resolve(ref, from)` — for `base`, the `type` and `profiles` of an element,
+`resolve(ref, from)` over what the source gave — for `base`, the `type` and `profiles` of an element,
 a reference target and `elementReference`; a reference written in data
 (`resourceType`, `meta.profile`) has no `from`. Every node of the SchemaSet
 keeps that schema as `owner`. `createRegistry` uses it for the FHIR R6 rule:
@@ -849,9 +849,9 @@ docs/canonical-versions.md.
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`
     ([src/validator/fhirpath-atomic.ts](src/validator/fhirpath-atomic.ts)).
-    Its type model is `ctx.resolve` — the same schemas the walk uses — so
+    Its type model is the schemas the walk uses (what `ctx.source` gave) — so
     `is(Composition)`, `ofType(canonical)` and `children()` need no package
-    download. One engine is built per `ctx.resolve` and reused across calls;
+    download. One engine is built per lookup and reused across calls;
     the package is imported lazily.
   - **an evaluator** — any other engine; `evaluate` may return the result
     collection or a Promise of it.
@@ -951,6 +951,9 @@ docs/canonical-versions.md.
     claims. fs1002 (warning) on `unresolved`; fs1007 when the profiles required
     of the target (§5.10) are not among the claimed ones. A fragment (`#x`), a
     `urn:` and a reference to an entry of the same Bundle are never deferred.
+  - `resolve?: (ref) => unknown` — where definitions come from, to follow `base`: a
+    target that claims a profile derived from a required one has it. It may answer
+    later (a Promise): `ctx.source.resolve` will do (§11.2).
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
@@ -2930,83 +2933,113 @@ returns `{ valid: true, issues: [] }` silently — matching the
 both unresolved-`resourceType` and unresolved-`meta.profile` into hard
 `fs701` errors.
 
-#### Definitions a resource refers to, from a package manager: `loadReferenced`
+#### Where definitions come from: a source and a cache
 
-`validate()` never goes to the network, and fhirschema does not install packages. A profile
-named in `meta.profile` that no loaded package holds is `fs701`. Finding it is the job of the
-package manager — `@atomic-ehr/fhir-canonical-manager` (fcm), which installs packages, keeps
-their index and resolves a canonical. fhirschema asks it for what the resource refers to and
-turns the answers into packages for the registry:
+Every definition the validator looks up — the type of the resource, `meta.profile`, `base`,
+the profile of a type, an extension, a contained resource — goes the same way: **the
+cache, then the source.** There is no mode without a source; a registry built up front is
+not an input of `validate()` any more.
 
 ```ts
 import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
-import { createRegistry, loadReferenced, validate } from '@atomic-ehr/fhirschema';
+import { fileSchemaCache, validate } from '@atomic-ehr/fhirschema';
 
-const manager = CanonicalManager({
-  packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0'],
+const source = CanonicalManager({
+  packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
   workingDir: '.fhir',
   // off unless written: on a miss, find the package in the catalog and install it
   resolveMissing: { catalog: 'https://packages2.fhir.org/packages', fhirVersion: '4.0.1' },
 });
-await manager.init();
+await source.init();
 
-const { packages, notFound } = await loadReferenced({
-  manager,
+const result = await validate(
+  { source, cache: fileSchemaCache('.fhir/fhirschema-cache'), settings },
+  [],
   resource,
-  have: (url) => registry.resolve(url) !== undefined,
-});
-const result = await validate({ resolve: registry.with(packages).resolve }, [], resource);
+);
 ```
 
-**What it asks for.** From the data — the canonicals the validator will look up:
+**The source** is an interface; the package manager fcm is the one fhirschema is built
+for, and a test gives a source in memory. What the validator asks of it:
+
+```ts
+interface DefinitionSource {
+  resolve(
+    url: string,
+    options?: { version?: string; sourceContext?: { package?: { name: string; version: string } } },
+  ): Promise<SourceAnswer | undefined>;   // a miss is undefined (or a throw, as fcm does)
+}
+// a StructureDefinition (translated here) or an already translated schema,
+// and the package it is from
+type SourceAnswer = (StructureDefinition | FHIRSchema) & { package_name: string; package_version: string };
+```
+
+`sourceContext` is the package the reference is written in: the source answers in the
+version that package depends on. fhirschema keeps no index of packages and goes to no
+network; the source does both, when its configuration says so (fcm: `resolveMissing`, off
+by default — §14 rule 17).
+
+**The cache** keeps translated schemas, so a definition is translated once. It is an
+interface too:
+
+```ts
+interface SchemaCache {
+  get(key: string): FHIRSchema | undefined | Promise<FHIRSchema | undefined>;
+  set(key: string, schema: FHIRSchema): void | Promise<void>;
+}
+```
 
 ```yaml
-- meta.profile                    # of the resource and of every resource inside it
-- extension.url / modifierExtension.url   # absolute urls only
+key: "<url>|<version> <package>#<version> v<CONVERTER_VERSION>"
+# a schema of another converter version is never read
+memory: always, for the life of the validator context
+files:  fileSchemaCache(dir) — one file per key; off unless given
 ```
 
-From every definition found — what the validator walks from it:
+**One way.** A source in memory (`sourceOf(schemas | Map | lookup | registry)`, for tests and
+for a caller who has the schemas) is asked the same way as fcm — asynchronously, between
+walks, through the cache; there is no second, synchronous path. `sourceOf(registry)` answers
+in the package a reference is written in (`sourceContext`) and names the package of its
+answer, as a package manager does.
+
+**Rounds.** The walk of the data stays synchronous — it reads only the schemas already in
+memory and writes down what it did not find (url, version, the package it was written
+in). Then the misses are asked at once — the file cache first, then the source; each
+answer is translated, put in memory and in the files, and what it refers to is asked in
+the same round (`base`, the profiles of its types, `elementReference.profile`, the url of
+its extension slices — the closure the walk will need). Then the data is walked again.
+Rounds stop when a walk misses nothing new; a url the source did not resolve is not asked
+again in that validation and stays `fs701`, as before. The walks that only look for what is
+missing evaluate no FHIRPath; the last walk — the one whose findings are returned — is a
+full one, so an invariant is evaluated once. The schemas named by the addresses of `skip`
+and `severity` (and the types on their paths) are asked of the source before the first
+walk — an address is checked against them. The addresses of `replace` and `versions` are
+checked against what is loaded and never asked of the source: they name invariants of many versions of many packages (US Core 3.0.0 … 6.1.0,
+core types of other FHIR versions), and asking would make a package manager install a
+package for each. `settings.maxRounds` (default 10)
+bounds the rounds; reaching it is reported as `notChecked` `{ rule: 'profile' }` for what
+was still missing, never silently.
 
 ```yaml
-- base
-- elements.*.profiles[].schema    # profiles of a type
-- elements.*.elementReference.profile.schema
-- extension.slices.*.url          # extensions a profile slices in
+round 1: walk → misses [us-core-patient|6.1.0]   → ask → found (us.core#6.1.0)
+                                                   + its closure: us-core-race, us-core-ethnicity …
+round 2: walk → misses []                         → the result
 ```
 
-A url the caller already has (`have(url, within)`) is not asked for. Every other is asked
-once per package it is written in — not once overall: a reference written in a found
-definition is asked with the package of that definition as `sourceContext`, so the manager
-answers in the version that package depends on, and two profiles that sit on two versions
-of one base get both, whatever the order of the data. What the manager answered for a
-reference of a package without a version becomes a dependency of that package
-(`dependencies`), so the registry finds that same version again; a `url|version` names
-its version itself and says nothing about the package's other references to the url — it
-is not a dependency, whatever the order the references came in. A definition the manager returns twice (same
-package, url and version) is kept and walked once.
-`url|version` is asked for that version. An answer that is not a StructureDefinition, or
-has no package, is not found. ValueSets and CodeSystems are never asked for: a binding is a
-question for a terminology server (§5.20).
+Measured on the 583 published US Core / mCODE examples: a warm cache 1.04 s; one context
+that starts empty 1.77 s (≈1.4 walks per example, at most 6 rounds); an empty cache for
+every example 3.43 s. The findings are the same in all three.
 
-**What comes back.** `packages` — one `RegistryPackage` per package the answers came from
-(`name#version`, the found definitions translated, the dependencies the answers showed);
-`registry.with(packages)` makes a new registry, the old one is not changed. A package the
-registry already has, by `name#version`, is joined, not dropped: each call brings only what
-it was asked for, so its definitions are added to those already there (a definition of the
-same url and version is not added twice) and its dependencies too. `notFound` — the urls the manager did not resolve;
-they stay `fs701` in validation, as before.
+Versions and dependencies are kept as the answers show them: what the source answered for
+a reference of a package without a version is that package's dependency, so the same
+reference finds the same version again; a `url|version` names its version itself. Two
+profiles on two versions of one base each get theirs, whatever the order of the data.
 
-**The network.** Only the manager goes to the network, and only when its configuration
-says so (`resolveMissing`, off by default — DESIGN.md §14 rule 17). Without it
-`loadReferenced` answers from the installed packages only. The type `CanonicalSource` is
-what fhirschema needs of a manager (`resolveEntry`, `resolve`); fcm is not a dependency.
-
-The Java validator does the same only when given a fetcher (`"fetch-canonicals": true` in
-the official suite). Its one case, `patient-auto-profile`, names
-`us-quality-core-patient|0.5.0` (package `fhir.onc.us-quality-core` 0.5.0, base
-`us-core-patient|6.1.0`); Java reports three errors. The suite runner with `--fetch-canonicals` uses fcm 0.0.31
-with `resolveMissing` and `loadReferenced` as above, and has the same three errors
-(docs/official-test-suite.md).
+The Java validator fetches a missing profile only when given a fetcher
+(`"fetch-canonicals": true` in the official suite). Its one case, `patient-auto-profile`,
+names `us-quality-core-patient|0.5.0` (package `fhir.onc.us-quality-core` 0.5.0, base
+`us-core-patient|6.1.0`); Java reports three errors, and so do we with fcm and
+`resolveMissing` (docs/official-test-suite.md).
 
 ### 11.3 Inner-resource walk
 

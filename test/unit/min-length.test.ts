@@ -5,6 +5,7 @@ import {
   toStructureDefinition,
   translate,
   type ValidateSettings,
+  sourceOf,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
@@ -197,7 +198,7 @@ async function check(elements: Row, data: Row, settings?: ValidateSettings) {
     schemas[schema.name as string] = schema;
   }
   const result = await validate(
-    { resolve: (ref) => schemas[ref as string], ...(settings ? { settings } : {}) },
+    { source: sourceOf((ref) => schemas[ref as string]), ...(settings ? { settings } : {}) },
     [],
     { resourceType: 'T', ...data },
     { fhirpath: false },
@@ -377,7 +378,7 @@ describe.skipIf(!READY)('validate: minLength of a profile (R4)', () => {
   const run = async (schema: FHIRSchema, data: Row) => {
     const all = new Map(r4);
     all.set(schema.url, schema);
-    const result = await validate({ resolve: (ref) => all.get(ref) }, [schema], {
+    const result = await validate({ source: sourceOf((ref) => all.get(ref)) }, [schema], {
       resourceType: schema.type,
       ...data,
     });

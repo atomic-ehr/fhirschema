@@ -246,8 +246,8 @@ It does not:
   its files; Java downloads it. With `--fetch-canonicals [<dir>]` the runner does the same
   through the package manager: `@atomic-ehr/fhir-canonical-manager` 0.0.31 with
   `resolveMissing` (catalog `https://packages2.fhir.org/packages`, one manager per FHIR
-  version, working directory `<dir>/<version>`) installs what the catalog names, and
-  `loadReferenced` (DESIGN.md §11.2) gives the definitions to the validator. The case then
+  version, working directory `<dir>/<version>`) installs what the catalog names; for that case the runner's source of definitions is
+  the case's own packages, then fcm, and the validator asks it in rounds (DESIGN.md §11.2). The case then
   has Java's three errors (`gender` and `identifier` required by `us-quality-core-patient`,
   `us-core-6` on `name`). Without the flag nothing goes to the network and the case is a
   miss. The numbers above are with `--tx` and `--fetch-canonicals`.

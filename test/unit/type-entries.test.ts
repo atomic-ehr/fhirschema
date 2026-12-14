@@ -4,7 +4,13 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from '../../src/converter/types';
-import { generateSnapshot, toStructureDefinition, translate, validate } from '../../src/index';
+import {
+  generateSnapshot,
+  toStructureDefinition,
+  translate,
+  validate,
+  sourceOf,
+} from '../../src/index';
 
 // What a type entry (ElementDefinition.type) says beyond its code: the targets of a
 // reference and the `type-must-support` marks — on a target and on a type of a
@@ -484,7 +490,7 @@ describe('validator: a target is allowed whatever its mark', () => {
   const context = { resolve: (ref: string) => schemas[ref] ?? byUrl.get(ref) };
   const issues = async (data: Record<string, unknown>, set = schemas) => {
     const result = await validate(
-      { resolve: (ref: string) => set[ref] ?? byUrl.get(ref) },
+      { source: sourceOf((ref: string) => set[ref] ?? byUrl.get(ref)) },
       ['Thing'],
       { resourceType: 'Thing', ...data },
     );

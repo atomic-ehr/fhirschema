@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { toStructureDefinition, translate, type ValidateSettings, validate } from '../../src/index';
+import {
+  toStructureDefinition,
+  translate,
+  type ValidateSettings,
+  validate,
+  sourceOf,
+} from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A profile may constrain what is inside the value of a choice without naming the type:
@@ -72,7 +78,7 @@ describe.skipIf(!READY)('validate(): rules under `value[x]` (R4 Observation)', (
     const all = new Map(r4);
     all.set(schema.url, schema);
     const result = await validate(
-      { resolve: (ref) => all.get(ref), ...(settings ? { settings } : {}) },
+      { source: sourceOf((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
       [],
       {
         resourceType: 'Observation',
@@ -167,7 +173,7 @@ describe.skipIf(!READY)('validate(): rules under `value[x]` (R4 Observation)', (
     all.set(base.url, base);
     all.set(leaf.url, leaf);
     const result = await validate(
-      { resolve: (ref) => all.get(ref) },
+      { source: sourceOf((ref) => all.get(ref)) },
       [],
       {
         resourceType: 'Observation',

@@ -7,6 +7,7 @@ import {
   type TerminologyResult,
   terminologyKey,
   type ValidateSettings,
+  sourceOf,
   validate,
   validateCodeParameters,
 } from '../../src/index';
@@ -75,7 +76,7 @@ const height = (display?: string) => ({
 });
 
 const collect = async (data: unknown, settings?: ValidateSettings) => {
-  const r = await validate({ resolve, settings }, [], data, { fhirpath: false });
+  const r = await validate({ source: sourceOf(resolve), settings }, [], data, { fhirpath: false });
   return {
     asked: (r.deferred ?? []).map((d) =>
       d.type === 'code'
@@ -124,9 +125,14 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
   });
 
   it('version is passed on', async () => {
-    const r = await validate({ resolve }, [], thing({ coded: { ...height(), version: '2.77' } }), {
-      fhirpath: false,
-    });
+    const r = await validate(
+      { source: sourceOf(resolve) },
+      [],
+      thing({ coded: { ...height(), version: '2.77' } }),
+      {
+        fhirpath: false,
+      },
+    );
     expect(r.deferred?.[0]).toMatchObject({
       type: 'code',
       value: { system: LOINC, code: '8302-2', version: '2.77' },
@@ -194,7 +200,10 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
 
 describe('answered: a wrong display is fs504, an unknown code fs505', () => {
   const run = (data: unknown, settings?: ValidateSettings, asked: string[] = []) =>
-    validateWith({ resolve, settings }, [], data, { fhirpath: false, ...loinc(asked) });
+    validateWith({ source: sourceOf(resolve), settings }, [], data, {
+      fhirpath: false,
+      ...loinc(asked),
+    });
 
   it('the engine is asked with no value set, about a Coding', async () => {
     const asked: string[] = [];
@@ -368,7 +377,10 @@ describe('the terminology engine: a question about a code system', () => {
 // TERMINOLOGY_TX_SYSTEM_VALUESET2). DESIGN.md §5.21.
 describe('the system of a Coding: relative (fs506) or a value set (fs507)', () => {
   const run = (data: unknown, settings?: ValidateSettings, asked: string[] = []) =>
-    validateWith({ resolve, settings }, [], data, { fhirpath: false, ...loinc(asked) });
+    validateWith({ source: sourceOf(resolve), settings }, [], data, {
+      fhirpath: false,
+      ...loinc(asked),
+    });
 
   it('a relative system is fs506 at the system, and no code system is asked', async () => {
     const asked: string[] = [];
@@ -413,12 +425,17 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
 
   it('an engine that says the system is a value set: fs507 at the system', async () => {
     const vs = 'http://hl7.org/fhir/ValueSet/administrative-gender';
-    const r = await validateWith({ resolve }, [], thing({ coded: { system: vs, code: 'male' } }), {
-      fhirpath: false,
-      terminology: {
-        validateCode: () => ({ verdict: 'not-in', valueSetAsSystem: vs }) as TerminologyResult,
+    const r = await validateWith(
+      { source: sourceOf(resolve) },
+      [],
+      thing({ coded: { system: vs, code: 'male' } }),
+      {
+        fhirpath: false,
+        terminology: {
+          validateCode: () => ({ verdict: 'not-in', valueSetAsSystem: vs }) as TerminologyResult,
+        },
       },
-    });
+    );
     expect(brief(r)).toEqual(['fs507 error coded.system']);
     expect(r.issues[0]).toMatchObject({ got: vs, rule: { rule: 'code' } });
   });
@@ -492,7 +509,7 @@ describe('a wrong display is said once per value, however many bindings asked', 
   it('two bindings, one fs504', async () => {
     const asked: string[] = [];
     const r = await validateWith(
-      { resolve: withProfile },
+      { source: sourceOf(withProfile) },
       [profile],
       thing({ wide: { system: 'urn:cs', code: 'a', display: 'Aa' } }),
       {
@@ -511,7 +528,7 @@ describe('a wrong display is said once per value, however many bindings asked', 
 
   it('two values with a wrong display are two findings', async () => {
     const r = await validateWith(
-      { resolve: withProfile },
+      { source: sourceOf(withProfile) },
       [profile],
       thing({
         wide: { system: 'urn:cs', code: 'a', display: 'Aa' },

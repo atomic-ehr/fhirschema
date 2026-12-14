@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { toOperationOutcome, type ValidateSettings, validate } from '../../src/index';
+import { toOperationOutcome, type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // `Bundle.entry.fullUrl` that reads as the address of a resource on a REST server —
@@ -86,7 +86,9 @@ const bundle = (...entries: Array<[string, unknown] | Res>): Res => ({
 const runner =
   (resolve: (ref: string) => FHIRSchema | undefined) =>
   async (data: unknown, settings?: ValidateSettings) => {
-    const result = await validate({ resolve, settings }, [], data, { fhirpath: false });
+    const result = await validate({ source: sourceOf(resolve), settings }, [], data, {
+      fhirpath: false,
+    });
     return {
       result,
       issues: result.issues

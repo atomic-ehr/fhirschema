@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate } from '../../src/validator/index';
+import { type ValidateContext, validate, sourceOf } from '../../src/validator/index';
 
 // A canonical may pin a version (`url|version`). Every lookup of a schema understands
 // that, whatever the registry is keyed by. A pinned version that is not loaded is an
@@ -97,10 +97,10 @@ function byUrl(...schemas: FHIRSchema[]) {
   }
   const asked: string[] = [];
   const ctx: ValidateContext = {
-    resolve: (ref) => {
+    source: sourceOf((ref) => {
       asked.push(ref);
       return map.get(ref);
-    },
+    }),
   };
   return { ctx, asked };
 }
@@ -113,7 +113,7 @@ function byVersion(...schemas: FHIRSchema[]): ValidateContext {
     map.set(s.name, s);
     if (s.version) map.set(`${s.url}|${s.version}`, s);
   }
-  return { resolve: (ref) => map.get(ref) };
+  return { source: sourceOf((ref) => map.get(ref)) };
 }
 
 const thing = (profiles: string[], rest: Record<string, unknown> = {}) => ({
@@ -181,7 +181,9 @@ describe('meta.profile with a version, a registry keyed by url', () => {
   it('a registry that answers a pinned reference with another version is not believed', async () => {
     // Asked for `…|1.0.0`, it hands out the only version it has.
     const sloppy: ValidateContext = {
-      resolve: (ref) => (ref.startsWith(P) ? V2 : byUrl(...CORE).ctx.resolve(ref)),
+      source: sourceOf((ref) =>
+        ref.startsWith(P) ? V2 : CORE.find((c) => c.url === ref || c.name === ref),
+      ),
     };
     expect(brief(await validate(sloppy, [], thing([`${P}|1.0.0`])))).toEqual([
       `fs701 error meta.profile ${P}|1.0.0 got ${P}|2.0.0`,
@@ -330,6 +332,8 @@ describe('the other places a schema is looked up', () => {
   });
 
   // `Extension.url` is a uri: FHIR does not let it carry a version.
+  // The version in the url is the version asked for (`settings.versions` does not rewrite
+  // it): a version that is not loaded is not answered by another one.
   it('an extension url is looked up as written', async () => {
     const { ctx } = byUrl(...CORE);
     const withExtension = (url: string) => ({ resourceType: 'Thing', extension: [{ url }] });
@@ -337,7 +341,7 @@ describe('the other places a schema is looked up', () => {
       'fs301 error extension.0.valueString valueString',
     ]);
     expect(
-      (await validate(ctx, [], withExtension(`${U}marked|1.0.0`))).issues.map(
+      (await validate(ctx, [], withExtension(`${U}marked|2.0.0`))).issues.map(
         (i) => `${i.code} ${i.severity}`,
       ),
     ).toEqual(['fs1101 warning']);

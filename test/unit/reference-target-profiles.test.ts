@@ -4,6 +4,7 @@ import {
   type ReferenceAnswer,
   resolveDeferred,
   type ValidateSettings,
+  sourceOf,
   validate,
 } from '../../src/index';
 import {
@@ -111,7 +112,7 @@ const byUrl = new Map([...Object.values(schemas), ...profiles].map((s) => [s.url
 const resolve = (ref: string) => schemas[ref] ?? byUrl.get(ref);
 
 const check = (data: unknown, options: ValidateWithOptions = {}, settings?: ValidateSettings) =>
-  validateWith({ resolve, settings }, [], data, { fhirpath: false, ...options });
+  validateWith({ source: sourceOf(resolve), settings }, [], data, { fhirpath: false, ...options });
 const brief = (r: { issues: Array<Record<string, unknown>> }) =>
   r.issues.map(
     (i) =>
@@ -559,7 +560,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
   it('the level of `severity` travels with the check', async () => {
     const r = await validateWith(
       {
-        resolve,
+        source: sourceOf(resolve),
         settings: {
           severity: [{ rule: 'reference', schema: THING, path: 'owner', level: 'information' }],
         },
@@ -613,7 +614,7 @@ describe.skipIf(!REAL.every(packageFixturesAvailable))('on R4 + US Core 5.0.1', 
     : new Map<string, FHIRSchema>();
   const UC = 'http://hl7.org/fhir/us/core/StructureDefinition/';
   const run = async (data: unknown) => {
-    const r = await validate({ resolve: (r) => map.get(r) }, [], data);
+    const r = await validate({ source: sourceOf((r) => map.get(r)) }, [], data);
     return r.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}${i.rule?.key ? ` ${i.rule.key}` : ''}`);
@@ -704,7 +705,7 @@ describe.skipIf(!REAL.every(packageFixturesAvailable))('on R4 + US Core 5.0.1', 
   });
 
   it('a target that is elsewhere: deferred with the profile required', async () => {
-    const r = await validate({ resolve: (r) => map.get(r) }, [], lab('Patient/p1'));
+    const r = await validate({ source: sourceOf((r) => map.get(r)) }, [], lab('Patient/p1'));
     expect(r.issues.filter((i) => i.severity === 'error')).toEqual([]);
     expect(
       (r.deferred ?? []).filter((d) => d.type === 'reference').map((d) => d.targetProfiles),

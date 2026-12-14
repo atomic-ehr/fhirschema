@@ -4,7 +4,7 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from '../../src/converter/types';
-import { toStructureDefinition, translate, validate } from '../../src/index';
+import { toStructureDefinition, translate, validate, sourceOf } from '../../src/index';
 
 // FHIRPath system types (`http://hl7.org/fhirpath/System.String`): a bare value, with no
 // `id` and no `extension` of its own. The schema keeps the system type as the type and
@@ -181,7 +181,7 @@ async function run(
 ) {
   const registry = schemas(elements);
   const result = await validate(
-    { resolve: (ref) => registry[ref], settings: settings as never },
+    { source: sourceOf((ref) => registry[ref]), settings: settings as never },
     [],
     { resourceType: 'Thing', ...data },
     { fhirpath: false },

@@ -28,13 +28,13 @@ import { join, relative } from 'node:path';
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
-  type CanonicalSource,
+  type DefinitionSource,
   createTerminology,
   DEFAULT_CONFIG,
   defaultPackagesFor,
   fileTerminologyCache,
   jsonTerminologyCache,
-  loadReferenced,
+  sourceOf,
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
@@ -129,8 +129,8 @@ function txFor(version: string): TerminologyEvaluator | undefined {
 // A case with `"fetch-canonicals": true` gives the Java validator a fetcher: a profile in
 // `meta.profile` that no package of the case has is downloaded. With --fetch-canonicals
 // the runner does the same through the package manager — @atomic-ehr/fhir-canonical-manager
-// with resolveMissing asks the package catalog and installs what it finds — and
-// loadReferenced (DESIGN.md §11.2) gives the definitions to the validator. The network,
+// with resolveMissing asks the package catalog and installs what it finds; it is the
+// source of the definitions the case's packages lack (DESIGN.md §11.2). The network,
 // so off by default; without the flag such a case is run without.
 const FETCH_AT = args.indexOf('--fetch-canonicals');
 const FETCH = FETCH_AT >= 0;
@@ -139,8 +139,8 @@ const FETCH_DIR =
     ? (args[FETCH_AT + 1] as string)
     : join(import.meta.dir, '..', '.cache', 'fetch');
 const PACKAGE_CATALOG = 'https://packages2.fhir.org/packages';
-const managers = new Map<string, Promise<CanonicalSource>>();
-function managerFor(version: string): Promise<CanonicalSource> {
+const managers = new Map<string, Promise<DefinitionSource>>();
+function managerFor(version: string): Promise<DefinitionSource> {
   let manager = managers.get(version);
   if (!manager) {
     // fcm joins its working directory to the current one: a relative path keeps it there.
@@ -456,33 +456,37 @@ async function runOne(
     ...(typeof test['allowed-extension-domain'] === 'string' ? [test['allowed-extension-domain']] : []),
     ...((test['allowed-extension-domains'] as string[] | undefined) ?? []),
   ];
-  const ctx: ValidateContext = {
-    settings: {
-      ...RUN_SETTINGS,
-      errorOnUnknownExtension: true,
-      allowedExtensionDomains: domains,
-      allowExampleExtensions: test.examples !== false,
-    },
-    resolve: (ref) => {
-      const own = overlay.get(ref);
-      if (own) return own;
-      for (let i = layers.length - 1; i >= 0; i--) {
-        const found = layers[i]?.get(ref);
-        if (found) return found;
-      }
-      return core.get(ref);
-    },
+  const lookup = (ref: string): FHIRSchema | undefined => {
+    const own = overlay.get(ref);
+    if (own) return own;
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const found = layers[i]?.get(ref);
+      if (found) return found;
+    }
+    return core.get(ref);
+  };
+  const settings = {
+    ...RUN_SETTINGS,
+    errorOnUnknownExtension: true,
+    allowedExtensionDomains: domains,
+    allowExampleExtensions: test.examples !== false,
   };
   const started = performance.now();
   try {
+    // The packages of the case answer during the walk. A case that lets the Java validator
+    // fetch is given a source that asks the package manager for what they lack — the
+    // validator walks, asks the misses at once, walks again (DESIGN.md §11.2).
+    let source: DefinitionSource = sourceOf(lookup);
     if (FETCH && test['fetch-canonicals'] === true) {
-      const found = await loadReferenced({
-        manager: await managerFor(version),
-        resource: data,
-        have: (url) => ctx.resolve(url) !== undefined,
-      });
-      layers.push(indexSchemas(found.packages.flatMap((p) => p.schemas)));
+      const manager = await managerFor(version);
+      const local = (url: string, version?: string) => lookup(version ? `${url}|${version}` : url);
+      source = {
+        resolve: async (url, options) => local(url, options?.version) ?? manager.resolve(url, options),
+        resolveEntry: async (url, options) =>
+          local(url, options?.version) ? {} : (manager.resolveEntry?.(url, options) ?? {}),
+      };
     }
+    const ctx: ValidateContext = { source, settings };
     let answer = await validate(ctx, profile ? [profile] : [], data);
     // Bindings are answered from the value sets of the case, then — with --tx — by a
     // terminology server. A question neither can answer stays unanswered.
@@ -495,7 +499,7 @@ async function runOne(
       if (server) chain.push(server);
       answer = await resolveDeferred(answer, {
         terminology: chain.length === 1 ? (chain[0] as TerminologyEvaluator) : createTerminology({ servers: chain, cache: false }),
-        resolve: ctx.resolve,
+        resolve: lookup,
       });
     }
     // `suppress`: findings the case tells the validator not to count. Java matches them

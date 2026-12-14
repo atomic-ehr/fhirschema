@@ -621,6 +621,7 @@ const SETTINGS_KEYS = new Set<string>([
   'crossVersionExtensions',
   'exampleExtensionUrls',
   'bindingExceptions',
+  'maxRounds',
 ]);
 const LEVELS = new Set<string>(['error', 'warning', 'information']);
 
@@ -691,9 +692,32 @@ export function compileConfig(
   return config;
 }
 
+/**
+ * The schemas `skip` and `severity` name by address. The caller named them: they are asked
+ * of the source before the first walk, so that the address can be checked. (`replace` is
+ * not: its entries are for many versions, and one applies only where its schema is loaded.)
+ */
+export function schemasNamedBySettings(settings: ValidatorConfig | undefined): string[] {
+  const out = new Set<string>();
+  for (const name of ['skip', 'severity'] as const) {
+    const entries = (settings as Record<string, unknown> | undefined)?.[name];
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const schema = (entry as { schema?: unknown } | null)?.schema;
+      for (const ref of Array.isArray(schema) ? schema : [schema]) {
+        if (typeof ref === 'string' && ref !== '') out.add(ref);
+      }
+    }
+  }
+  return [...out];
+}
+
 function build(settings: ValidatorConfig | undefined, resolve: Resolve): CompiledConfig {
   const s = settings ?? {};
   if (s.defaultPackages !== undefined) compileDefaultPackages(s.defaultPackages);
+  const rounds = (s as { maxRounds?: unknown }).maxRounds;
+  if (rounds !== undefined && !(Number.isInteger(rounds) && (rounds as number) >= 0))
+    bad('maxRounds must be a whole number, 0 or more');
   const config: CompiledConfig = {
     skip: new Map(),
     severity: new Map(),

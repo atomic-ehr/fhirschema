@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { validate } from '../../src/index';
+import { validate, sourceOf } from '../../src/index';
 
 // A slicing with two discriminators, where a slice states a fixed value for one of them
 // and only a required binding for the other. Whether an item is in the slice depends on
@@ -59,7 +59,7 @@ const registry = (identifier: unknown): Record<string, FHIRSchema> => {
 async function run(identifier: unknown, items: unknown[]) {
   const schemas = registry(identifier);
   const result = await validate(
-    { resolve: (ref) => schemas[ref] },
+    { source: sourceOf((ref) => schemas[ref]) },
     [],
     { resourceType: 'Thing', meta: { profile: [P] }, identifier: items },
     { fhirpath: false },

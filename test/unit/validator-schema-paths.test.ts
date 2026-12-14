@@ -7,6 +7,7 @@ import {
   formatSchemaPath,
   type InputSchema,
   type ValidateSettings,
+  sourceOf,
 } from '../../src/validator/index';
 import {
   buildResolverMap,
@@ -167,7 +168,7 @@ async function run(data: unknown, { failing = [], settings, input = [] }: Run = 
       return [!failing.includes(expression)];
     },
   };
-  const r = await validateWith({ resolve, settings }, input, data, {
+  const r = await validateWith({ source: sourceOf(resolve), settings }, input, data, {
     fhirpath,
     terminology: {
       validateCode(valueSet, value) {
@@ -490,7 +491,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
 
   async function check(data: unknown, fhirpath: false | undefined = false) {
     const asked: string[] = [];
-    const r = await validateWith({ resolve: real }, [], data, {
+    const r = await validateWith({ source: sourceOf(real) }, [], data, {
       fhirpath,
       terminology: {
         validateCode(valueSet) {
@@ -541,7 +542,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
       (/```jsonc\n([\s\S]*?)```/.exec(doc) as RegExpExecArray)[1] as string,
     );
     const r = await validateWith(
-      { resolve: real },
+      { source: sourceOf(real) },
       [],
       {
         resourceType: 'Patient',

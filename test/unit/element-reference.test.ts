@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate } from '../../src/index';
+import { type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // An element with `elementReference` (FHIR `contentReference`) has the CONTENT of another
@@ -69,12 +69,15 @@ const byRef: Record<string, FHIRSchema> = {
   [`${U}BackboneElement`]: BackboneElement,
 };
 const check = (data: Record<string, unknown>, settings?: ValidateSettings) =>
-  validate({ resolve: (ref) => byRef[ref], settings }, [], { resourceType: 'Thing', ...data });
+  validate({ source: sourceOf((ref) => byRef[ref]), settings }, [], {
+    resourceType: 'Thing',
+    ...data,
+  });
 // Without FHIRPath: the shape alone, no invariant in the way.
 const shape = async (data: Record<string, unknown>) =>
   (
     await validate(
-      { resolve: (ref) => byRef[ref] },
+      { source: sourceOf((ref) => byRef[ref]) },
       [],
       { resourceType: 'Thing', ...data },
       {
@@ -190,7 +193,7 @@ describe.skipIf(!available)('elementReference on R4 core', () => {
   const map = buildResolverMap(available ? loadPackageFixtures(R4) : []);
   const errors = async (data: unknown, fhirpath = true) => {
     const result = await validate(
-      { resolve: (ref) => map.get(ref) },
+      { source: sourceOf((ref) => map.get(ref)) },
       [],
       data,
       fhirpath ? {} : { fhirpath: false },

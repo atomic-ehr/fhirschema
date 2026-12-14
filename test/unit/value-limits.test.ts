@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { toStructureDefinition, translate, type ValidateSettings, validate } from '../../src/index';
+import {
+  toStructureDefinition,
+  translate,
+  type ValidateSettings,
+  validate,
+  sourceOf,
+} from '../../src/index';
 import { checkLimit, limitKey } from '../../src/validator/limits';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
@@ -299,7 +305,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
     const all = new Map(r4);
     all.set(schema.url, schema);
     const result = await validate(
-      { resolve: (ref) => all.get(ref), ...(settings ? { settings } : {}) },
+      { source: sourceOf((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
       [],
       { resourceType: schema.type, meta: { profile: [schema.url] }, ...data },
       { fhirpath: false, ...(now ? { now } : {}) },
@@ -497,7 +503,11 @@ describe('validate(): integer64 (a schema of its own)', () => {
     const run = async (count: string) =>
       (
         await validate(
-          { resolve: (ref) => (ref === 'Counter' || ref === schema.url ? schema : undefined) },
+          {
+            source: sourceOf((ref) =>
+              ref === 'Counter' || ref === schema.url ? schema : undefined,
+            ),
+          },
           [],
           { resourceType: 'Counter', count },
           { fhirpath: false },

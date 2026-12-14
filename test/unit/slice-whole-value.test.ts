@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { buildSliceMatch } from '../../src/converter/slice-match';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate } from '../../src/index';
+import { translate, validate, sourceOf } from '../../src/index';
 
 // A slice may state its value as a whole, on itself — `fixedContactPoint: { use: 'home' }`
 // — while the discriminator points inside that value (`value: use`). What the value holds
@@ -217,7 +217,7 @@ async function check(p: FHIRSchema, telecom: unknown[] | undefined) {
     schemas[schema.url as string] = schema;
     schemas[schema.name as string] = schema;
   }
-  const result = await validate({ resolve: (ref) => schemas[ref as string] }, [p], {
+  const result = await validate({ source: sourceOf((ref) => schemas[ref as string]) }, [p], {
     resourceType: 'T',
     ...(telecom && { telecom }),
   });

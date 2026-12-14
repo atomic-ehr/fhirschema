@@ -12,6 +12,7 @@ import {
   type TerminologyCache,
   terminologyKey,
   validateCodeParameters,
+  sourceOf,
 } from '../../src/index';
 
 // The terminology engine that asks servers (`ValueSet/$validate-code`), like the Java
@@ -619,7 +620,11 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
   const map = buildResolverMap(available ? loadPackageFixtures(pkg) : []);
   const MIME = 'http://hl7.org/fhir/ValueSet/mimetypes';
   const asked = async (resource: unknown) => {
-    const result = await validate({ resolve: (ref) => map.get(ref) }, [], resource);
+    const result = await validate(
+      { source: sourceOf((ref: string) => map.get(ref)) },
+      [],
+      resource,
+    );
     return (result.deferred ?? [])
       .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
       .map((d) => `${d.path.join('.')} ${String((d as { value?: unknown }).value)}`);
@@ -647,7 +652,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
       format: ['xml', 'json'],
     };
     const result = await validate(
-      { resolve: (ref) => map.get(ref), settings: { bindingExceptions: [] } },
+      { source: sourceOf((ref: string) => map.get(ref)), settings: { bindingExceptions: [] } },
       [],
       cs,
     );
@@ -694,7 +699,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
         },
       ];
       const result = await validate(
-        { resolve: (ref) => map.get(ref), settings: { bindingExceptions } },
+        { source: sourceOf((ref: string) => map.get(ref)), settings: { bindingExceptions } },
         [],
         cs,
       );

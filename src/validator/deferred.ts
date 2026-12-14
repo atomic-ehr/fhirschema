@@ -7,7 +7,6 @@
 
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
-import type { FHIRSchema } from '../converter/types.js';
 import type {
   IssueSeverity,
   ReferenceAnswer,
@@ -73,10 +72,12 @@ export interface DeferredEngines {
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
   /**
-   * The schema registry, to follow `base`: a target that claims a profile DERIVED from a
-   * required one has it. Without it only the claimed profiles themselves are compared.
+   * Where definitions come from, to follow `base`: a target that claims a profile DERIVED
+   * from a required one has it. Without it only the claimed profiles themselves are
+   * compared. The validator's source will do (`ctx.source.resolve`): a schema or a
+   * StructureDefinition, now or later.
    */
-  resolve?: (ref: string) => FHIRSchema | undefined;
+  resolve?: (ref: string) => unknown;
 }
 
 /** One question to a terminology engine. */
@@ -126,7 +127,7 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
     for (const item of references) {
       found.push({
         item,
-        issues: referenceIssues(item, answers.get(item.reference), engines.resolve),
+        issues: await referenceIssues(item, answers.get(item.reference), engines.resolve),
       });
     }
   }
@@ -291,11 +292,11 @@ function codeIssues(item: DeferredCode, answer: TerminologyResult | undefined): 
   ];
 }
 
-function referenceIssues(
+async function referenceIssues(
   item: DeferredReference,
   answer: ReferenceAnswer | undefined,
   resolve: DeferredEngines['resolve'],
-): ValidationIssue[] {
+): Promise<ValidationIssue[]> {
   if (answer === undefined) return [];
   const { verdict, profiles } = typeof answer === 'string' ? { verdict: answer } : answer;
   const base = { path: item.path, rule: item.rule, got: item.reference };
@@ -307,7 +308,10 @@ function referenceIssues(
   if (verdict !== 'resolved' || !Array.isArray(profiles)) return [];
   const issues: ValidationIssue[] = [];
   for (const required of item.targetProfiles ?? []) {
-    const has = required.some((target) => profiles.some((p) => derivesFrom(p, target, resolve)));
+    let has = false;
+    for (const target of required) {
+      for (const p of profiles) if (!has && (await derivesFrom(p, target, resolve))) has = true;
+    }
     if (has) continue;
     issues.push({
       ...base,
@@ -323,17 +327,26 @@ const MAX_BASE_STEPS = 32;
 
 // Is `profile` the required one, or derived from it? `url|version` on both sides means
 // that version; a side without a version means any.
-function derivesFrom(
+async function derivesFrom(
   profile: string,
   required: string,
   resolve: DeferredEngines['resolve'],
-): boolean {
+): Promise<boolean> {
   let current: string | undefined = profile;
   for (let step = 0; current !== undefined && step < MAX_BASE_STEPS; step++) {
     if (sameCanonical(current, required)) return true;
-    const schema: FHIRSchema | undefined = resolve?.(current);
-    if (schema?.url && current !== profile && sameCanonical(schema.url, required)) return true;
-    current = schema?.base;
+    let answer: unknown;
+    try {
+      answer = await resolve?.(current);
+    } catch {
+      answer = undefined;
+    }
+    // A schema says `base`; a StructureDefinition `baseDefinition`.
+    const def = answer as { url?: unknown; base?: unknown; baseDefinition?: unknown } | undefined;
+    const url = typeof def?.url === 'string' ? def.url : undefined;
+    if (url && current !== profile && sameCanonical(url, required)) return true;
+    const next = def?.base ?? def?.baseDefinition;
+    current = typeof next === 'string' ? next : undefined;
   }
   return false;
 }

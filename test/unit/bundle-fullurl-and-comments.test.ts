@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate } from '../../src/index';
+import { type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // Two places where the reference validator is the measure (run, not read):
@@ -15,7 +15,9 @@ const map = buildResolverMap(schemas);
 const resolve = (ref: string) => map.get(ref);
 
 const run = async (data: unknown, settings?: ValidateSettings) => {
-  const result = await validate({ resolve, settings }, [], data, { fhirpath: false });
+  const result = await validate({ source: sourceOf(resolve), settings }, [], data, {
+    fhirpath: false,
+  });
   return result.issues.map((i) => `${i.code} ${i.path.join('.')}`);
 };
 

@@ -2,7 +2,7 @@
 // timeout: with the FHIRPath engine before 0.2.2 this validation never ended. The registry answers the NAME of a type with a schema derived from that type —
 // a profile declared `specialization`, as `ad-practitioner-profile` of fhir-test-cases
 // is — and the FHIRPath engine walks `base` by the last segment of its url.
-import { validate } from '../../src/validator/index';
+import { validate, sourceOf } from '../../src/validator/index';
 
 const U = 'http://example.org/StructureDefinition/';
 const rule = { expression: 'name.exists()', human: 'named', severity: 'error' };
@@ -31,7 +31,7 @@ const byRef: Record<string, unknown> = {
   [`${U}Thing`]: Thing,
   [`${U}my-thing`]: Derived,
 };
-const result = await validate({ resolve: (ref) => byRef[ref] as never }, [Derived], {
+const result = await validate({ source: sourceOf((ref) => byRef[ref] as never) }, [Derived], {
   resourceType: 'Thing',
 });
 process.stdout.write(

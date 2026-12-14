@@ -3,7 +3,13 @@
 // hosts, the values a binding does not ask about. Each is replaced by a caller's settings.
 
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_CONFIG, defaultPackagesFor, matchesUrl, validate } from '../../src/index';
+import {
+  DEFAULT_CONFIG,
+  defaultPackagesFor,
+  matchesUrl,
+  validate,
+  sourceOf,
+} from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 describe('defaultPackagesFor', () => {
@@ -65,7 +71,7 @@ describe('matchesUrl', () => {
 
 describe('the lists are checked when settings are read', () => {
   const run = (settings: Record<string, unknown>) =>
-    validate({ resolve: () => undefined, settings }, [], { resourceType: 'Basic' });
+    validate({ source: sourceOf(() => undefined), settings }, [], { resourceType: 'Basic' });
 
   it('a url entry with two fields, or none, is refused', async () => {
     await expect(
@@ -127,7 +133,7 @@ describe.skipIf(!R4)(
       ],
     };
     const run = (settings: Record<string, unknown>) =>
-      validate({ resolve: r4, settings }, [], data);
+      validate({ source: sourceOf(r4), settings }, [], data);
     const codes = (r: Awaited<ReturnType<typeof run>>) =>
       r.issues
         .filter((i) => i.code.startsWith('fs11'))
@@ -158,13 +164,20 @@ describe.skipIf(!R4)(
   'extensionsWithoutDefinition: the definitions the Java validator builds itself',
   () => {
     it('instance-name and instance-description stay warnings with errorOnUnknownExtension', async () => {
-      const r = await validate({ resolve: r4, settings: { errorOnUnknownExtension: true } }, [], {
-        resourceType: 'Basic',
-        extension: [
-          { url: 'http://hl7.org/fhir/StructureDefinition/instance-name', valueString: 'a' },
-          { url: 'http://hl7.org/fhir/StructureDefinition/instance-description', valueString: 'a' },
-        ],
-      });
+      const r = await validate(
+        { source: sourceOf(r4), settings: { errorOnUnknownExtension: true } },
+        [],
+        {
+          resourceType: 'Basic',
+          extension: [
+            { url: 'http://hl7.org/fhir/StructureDefinition/instance-name', valueString: 'a' },
+            {
+              url: 'http://hl7.org/fhir/StructureDefinition/instance-description',
+              valueString: 'a',
+            },
+          ],
+        },
+      );
       expect(
         r.issues.filter((i) => i.code.startsWith('fs11')).map((i) => `${i.code} ${i.severity}`),
       ).toEqual(['fs1101 warning', 'fs1101 warning']);
@@ -174,7 +187,7 @@ describe.skipIf(!R4)(
 
 describe('a list setting is a list; null is a mistake, not the default', () => {
   const run = (settings: Record<string, unknown>) =>
-    validate({ resolve: () => undefined, settings }, [], { resourceType: 'Basic' });
+    validate({ source: sourceOf(() => undefined), settings }, [], { resourceType: 'Basic' });
   const exception = DEFAULT_CONFIG.bindingExceptions[0] as Record<string, unknown>;
 
   it('values given as a string are refused, not spread into letters', async () => {

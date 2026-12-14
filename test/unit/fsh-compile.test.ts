@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compileFsh } from '../../src/fsh/compile';
 import { createFshParser, type FshParser } from '../../src/fsh/parse';
-import { resolveDeferred, validate } from '../../src/validator/index';
+import { resolveDeferred, validate, sourceOf } from '../../src/validator/index';
 import { localTerminology } from '../../src/validator/local-terminology';
 import { createRegistry } from '../../src/validator/registry';
 import { loadRegistryPackage, registryPackageAvailable } from '../test-helpers';
@@ -110,7 +110,11 @@ describe.skipIf(!core)('FSH compiler = SUSHI', () => {
           if (!mine) return;
           expect(normal(mine.resource)).toEqual(normal(instance.resource));
           const profile = mine.instanceOf ? resolve(mine.instanceOf) : undefined;
-          let result = await validate({ resolve }, profile ? [profile] : [], mine.resource);
+          let result = await validate(
+            { source: sourceOf(resolve) },
+            profile ? [profile] : [],
+            mine.resource,
+          );
           if (result.deferred?.length) {
             result = await resolveDeferred(result, {
               terminology: localTerminology(compiled.terminology),

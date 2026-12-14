@@ -108,8 +108,14 @@ The address of the rule stays the reference as written, so
 
 ## A registry of packages: `createRegistry`
 
+In production the source of definitions is the package manager (fcm, DESIGN.md §11.2): it
+keeps the packages and answers a reference with `sourceContext` — the package it is written
+in — in the version that package depends on. `createRegistry` does the same in memory, for
+tests and for a fixed set of packages; `sourceOf(registry)` makes it a source that answers in
+the package a reference is written in (`sourceContext`), as fcm does.
+
 ```ts
-import { createRegistry, validate } from '@atomic-ehr/fhirschema';
+import { createRegistry, sourceOf, validate } from '@atomic-ehr/fhirschema';
 
 const registry = createRegistry({
   packages: [
@@ -126,7 +132,7 @@ const registry = createRegistry({
   root: ['hl7.fhir.us.mcode#4.0.0'],
 });
 
-const result = await validate({ resolve: registry.resolve }, [], resource);
+const result = await validate({ source: sourceOf(registry) }, [], resource);
 ```
 
 | Field | Meaning |
@@ -209,10 +215,9 @@ A schema with no version is before any version. `status` is not looked at.
 
 ## A registry of your own
 
-`ValidateContext.resolve` stays what it was: `(ref, from?) => schema`. A lookup
-by url that ignores `from` keeps working, and gets rules 1 and 2 from the
-validator. It does not get rules 3 and 4: it answers with whatever it holds for
-the url.
+`sourceOf((ref, from?) => schema)` makes any lookup a source. A lookup by url that
+ignores `from` keeps working, and gets rules 1 and 2 from the validator. It does not get
+rules 3 and 4: it answers with whatever it holds for the url.
 
 ## Measured
 
@@ -256,20 +261,18 @@ holds `system-version` only (15, 15, 2 and 1 entries) — code systems, nothing
 for the validator to pin. No published manifest with
 `default-canonical-version` was found to run against.
 
-## A definition that is not loaded at all: `loadReferenced`
+## A definition that is not loaded at all
 
-A registry answers from what is loaded. A profile named in `meta.profile` that no loaded
-package holds is `fs701`. Installing the package that holds it is the job of the package
-manager (`@atomic-ehr/fhir-canonical-manager`, with `resolveMissing` switched on in its
-configuration — off by default). `loadReferenced({ manager, resource, have })` asks the
-manager for every canonical the resource and the found definitions refer to and returns
-them as packages; `registry.with(packages)` adds them. A reference written in a found
-definition is asked with the package of that definition, so the manager answers in the
-version that package depends on — once per package, so two profiles on two versions of one
-base get both; the answer for a reference without a version becomes a dependency of that
-package. `url|version` is asked for that version and is not a dependency: it does not
-choose what the package's unversioned references to the url mean. `registry.with` joins a package it already has with the definitions that came
-later. See DESIGN.md §11.2.
+The validator asks its source for every definition it misses, in rounds (DESIGN.md §11.2):
+a reference written in a found definition is asked with the package of that definition
+(`sourceContext`), so the package manager answers in the version that package depends on —
+once per package, so two profiles on two versions of one base get both; the answer for a
+reference without a version becomes a dependency of that package. `url|version` is asked
+for that version and is not a dependency: it does not choose what the package's unversioned
+references to the url mean. Installing a package that holds a missing profile is the
+package manager's (fcm: `resolveMissing`, off by default). The addresses in the settings
+(`replace`, `versions`) are checked against what is loaded and are never asked of the
+source.
 
 ## Not done
 

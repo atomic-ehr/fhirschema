@@ -5,7 +5,7 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from '../../src/converter/types';
-import { validate } from '../../src/validator/index';
+import { sourceOf, validate } from '../../src/validator/index';
 
 // A profile may narrow an inherited array to one item (`Coverage.payor ..1`). The row
 // looks like a scalar in isolation, so translate() used to keep nothing and the validator
@@ -132,7 +132,7 @@ describe('translate -> validate: an array narrowed to one item', () => {
   };
   const profile = translate(sd('constraint', [{ path: 'Coverage.payor', max: '1' }]));
   const ctx = {
-    resolve: (ref: string) => (ref === base.url || ref === base.name ? base : undefined),
+    source: sourceOf((ref: string) => (ref === base.url || ref === base.name ? base : undefined)),
   };
   const codes = async (payor: string[]): Promise<string[]> => {
     const result = await validate(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { toOperationOutcome, type ValidateSettings, validate } from '../../src/index';
+import { toOperationOutcome, type ValidateSettings, validate, sourceOf } from '../../src/index';
 import {
   base64Bytes,
   base64Size,
@@ -132,7 +132,7 @@ const runner =
   (sizeType: string) => async (resource: Record<string, unknown>, settings?: ValidateSettings) => {
     const schemas = model(sizeType);
     const result = await validate(
-      { resolve: (ref) => schemas[ref as string], settings },
+      { source: sourceOf((ref) => schemas[ref as string]), settings },
       [],
       { resourceType: 'T', ...resource },
       { fhirpath: false },
@@ -368,7 +368,7 @@ for (const [version, pkg, size] of [
   const map = buildResolverMap(available ? (loadPackageFixtures(pkg) as FHIRSchema[]) : []);
   // Errors only: a resource without a narrative gets the warning dom-6.
   const issues = async (resource: unknown) =>
-    (await validate({ resolve: (ref) => map.get(ref as string) }, [], resource)).issues
+    (await validate({ source: sourceOf((ref) => map.get(ref as string)) }, [], resource)).issues
       .filter((i) => (i.severity ?? 'error') === 'error')
       .map((i) => `${i.code}/error ${i.path.join('.')}`);
   const parameters = (valueAttachment: unknown) => ({

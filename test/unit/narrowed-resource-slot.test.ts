@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FHIRSchema } from '../../src/converter/types';
-import { translate, type ValidateSettings, validate } from '../../src/index';
+import { translate, type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { fhirXmlToJson } from '../support/fhir-xml';
 import {
   buildResolverMap,
@@ -74,7 +74,7 @@ const registry = (profile: unknown, more: unknown[] = []): Record<string, FHIRSc
 async function run(profile: unknown, data: object, settings?: ValidateSettings, more?: unknown[]) {
   const schemas = registry(profile, more);
   const result = await validate(
-    { resolve: (ref) => schemas[ref], ...(settings ? { settings } : {}) },
+    { source: sourceOf((ref) => schemas[ref]), ...(settings ? { settings } : {}) },
     [],
     { resourceType: 'Box', meta: { profile: [P] }, ...data },
     { fhirpath: false },
@@ -191,7 +191,7 @@ describe('validate(): a resource slot narrowed to several types', () => {
     const check = async (resource: object) =>
       (
         await validate(
-          { resolve: (ref) => schemas[ref] },
+          { source: sourceOf((ref) => schemas[ref]) },
           [],
           { resourceType: 'Box', meta: { profile: [P, Q] }, resource },
           { fhirpath: false },
@@ -253,7 +253,7 @@ describe('validate(): a resource slot narrowed to several types', () => {
       FHIRSchema
     >;
     const result = await validate(
-      { resolve: (ref) => schemas[ref] },
+      { source: sourceOf((ref) => schemas[ref]) },
       [],
       { resourceType: 'Box', meta: { profile: [P] }, note: 'a' },
       { fhirpath: false },
@@ -278,7 +278,7 @@ describe.skipIf(!READY)('fhir-test-cases profile-parameters-complex (R4)', () =>
       resolve,
     ) as never;
   const errors = async (data: object) =>
-    (await validate({ resolve }, [schema as FHIRSchema], data)).issues
+    (await validate({ source: sourceOf(resolve) }, [schema as FHIRSchema], data)).issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}${i.rule.key ? ` ${i.rule.key}` : ''}`);
 

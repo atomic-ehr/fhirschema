@@ -12,7 +12,7 @@ import type {
   ValidateContext,
   ValidationResult,
 } from '../../src/validator/index';
-import { resolveDeferred, validate } from '../../src/validator/index';
+import { resolveDeferred, validate, sourceOf } from '../../src/validator/index';
 import { localTerminology } from '../../src/validator/local-terminology';
 import { createRegistry, type RegistryPackage } from '../../src/validator/registry';
 import { createTerminology } from '../../src/validator/terminology';
@@ -165,7 +165,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       packages: [{ name: 'fsh', version: '0.0.0', dependencies, schemas }, ...packages],
       root: ['fsh#0.0.0'],
     });
-    const ctx: ValidateContext = { resolve: registry.resolve, settings: options.settings };
+    const ctx: ValidateContext = { source: sourceOf(registry), settings: options.settings };
     const local = localTerminology(terms);
     const terminology = options.terminology
       ? createTerminology({ servers: [local, options.terminology], cache: false })

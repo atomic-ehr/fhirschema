@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { validate } from '../../src/index';
+import { validate, sourceOf } from '../../src/index';
 
 // Two things about slices the discriminator of which is not a fixed / pattern value:
 //   - a slot that holds a resource, sliced by `type`: the slice is recognised by the
@@ -67,7 +67,7 @@ const schemas = (entry: unknown): Record<string, FHIRSchema> => {
 async function run(profile: unknown, data: Record<string, unknown>) {
   const registry = schemas(profile);
   const result = await validate(
-    { resolve: (ref) => registry[ref] },
+    { source: sourceOf((ref) => registry[ref]) },
     [],
     { resourceType: 'Box', meta: { profile: [P] }, ...data },
     { fhirpath: false },
@@ -234,7 +234,7 @@ describe('an extension slice with no match keeps its url conventions', () => {
     const check = async (data: Record<string, unknown>) =>
       (
         await validate(
-          { resolve: (ref) => registry[ref] },
+          { source: sourceOf((ref) => registry[ref]) },
           [],
           { resourceType: 'Box', meta: { profile: [P] }, ...data },
           { fhirpath: false },

@@ -1,7 +1,7 @@
 // Run in a process of its own by test/unit/fhirpath-default-engine.test.ts: the FHIRPath
 // engine prints nothing under `bun test`, so what `trace()` writes to stdout can only be
 // seen from outside. Validates one resource whose invariant calls `trace()`.
-import { validate } from '../../src/validator/index';
+import { validate, sourceOf } from '../../src/validator/index';
 
 const U = 'http://example.org/StructureDefinition/';
 const Thing = {
@@ -22,7 +22,7 @@ const Thing = {
 } as never;
 
 const result = await validate(
-  { resolve: (ref) => (ref === 'Thing' || ref === `${U}Thing` ? Thing : undefined) },
+  { source: sourceOf((ref) => (ref === 'Thing' || ref === `${U}Thing` ? Thing : undefined)) },
   [],
   { resourceType: 'Thing', name: 'abcd' },
 );

@@ -11,6 +11,7 @@ import {
   type CompiledConfig,
   compileConfig,
   isSkipped,
+  schemasNamedBySettings,
   levelFor,
   type NotChecked,
   type Replaced,
@@ -52,6 +53,16 @@ import {
 } from './primitives.js';
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
+import {
+  askMisses,
+  cacheKey,
+  type DefinitionSource,
+  emptyLearned,
+  type Learned,
+  type Miss,
+  memorySchemaCache,
+  type SchemaCache,
+} from './source.js';
 
 export type {
   ConstraintReplacement,
@@ -84,6 +95,8 @@ export type {
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
+export { fileSchemaCache, memorySchemaCache, sourceOf } from './source.js';
+export type { DefinitionSource, SchemaCache } from './source.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
 
@@ -94,13 +107,13 @@ type Resolve = (ref: SchemaRef, from?: FHIRSchema) => FHIRSchema | undefined;
 // This is what the caller builds once and reuses for many validate() calls.
 export interface ValidateContext {
   /**
-   * The schema registry. `ref` is a canonical (`url`, `url|version`) or a type name;
-   * `from` is the schema the reference is written in — absent for a reference written
-   * in data (`resourceType`, `meta.profile`). A registry that knows packages uses it to
-   * pick the version a reference without one means (`createRegistry`,
-   * docs/canonical-versions.md); a plain lookup by url ignores it.
+   * Where every definition comes from (DESIGN.md §11.2): the package manager fcm, or any
+   * implementation of the interface; `sourceOf(…)` for schemas in memory. There is no mode
+   * without a source.
    */
-  resolve: (ref: SchemaRef, from?: FHIRSchema) => FHIRSchema | undefined;
+  source: DefinitionSource;
+  /** Translated schemas: memory always; `fileSchemaCache(dir)` keeps them in files too. */
+  cache?: SchemaCache;
   settings?: ValidateSettings;
 }
 
@@ -115,6 +128,11 @@ export interface ValidateSettings extends ValidatorConfig {
    */
   understoodModifierExtensions?: string[];
   errorOnUnknownModifierExtension?: boolean;
+  /**
+   * How many times the data is walked again after asking the source for what a walk did
+   * not find (DESIGN.md §11.2). Default 10; what is still missing then is in `notChecked`.
+   */
+  maxRounds?: number;
   /**
    * An extension whose definition is not found is fs1101: a warning by default. `true`
    * makes it an error, as the Java validator does — except for the addresses it lets
@@ -651,11 +669,153 @@ export async function validate(
   options?: ValidateOptions,
 ): Promise<ValidationResult> {
   refuseRemovedOptions(options);
-  // Build the per-call session from the system context + options.
-  const config = compileConfig(ctx.settings, ctx.resolve);
+  const state = sourceState(ctx);
+  // What the settings name by address is asked first: the address is checked before the
+  // first walk. Asked once per context, like every miss.
+  const named = schemasNamedBySettings(ctx.settings)
+    .map((ref) => ({ ref }))
+    .filter((m) => !state.learned.asked.has(cacheKey(m.ref, undefined)));
+  if (named.length > 0) await askMisses(ctx.source, state.cache, state.learned, named);
+  await askSettingsAddresses(ctx, state);
+  // One way for every source: walk, ask what was missed at once, walk again. The walks
+  // that only find what is missing run without FHIRPath: invariants are evaluated by the
+  // walk whose result is returned, so an engine the caller gives is not run once per round.
+  // A walk with FHIRPath that still misses something (the type model of the engine asks
+  // for schemas too) is followed by another one.
+  const maxRounds = ctx.settings?.maxRounds ?? 10;
+  const finding: ValidateOptions = { ...options, fhirpath: false };
+  let discovering = options?.fhirpath !== false;
+  for (let round = 1; ; round++) {
+    const misses: Miss[] = [];
+    state.sink = misses;
+    let result: ValidationResult | undefined;
+    let failure: unknown;
+    try {
+      const walkOptions = discovering ? finding : options;
+      result = await walkOnce(ctx, state.resolve, schemas, data, walkOptions, state.quietFor());
+    } catch (e) {
+      failure = e;
+    } finally {
+      state.sink = undefined;
+    }
+    const fresh = misses.filter((m) => !state.learned.asked.has(cacheKey(m.ref, m.within)));
+    const found =
+      fresh.length > 0 && round <= maxRounds
+        ? await askMisses(ctx.source, state.cache, state.learned, fresh)
+        : 0;
+    if (found > 0) continue;
+    if (discovering) {
+      // Nothing more to find without FHIRPath: the next walk is the one that counts.
+      discovering = false;
+      continue;
+    }
+    if (failure !== undefined) throw failure;
+    const out = result as ValidationResult;
+    if (fresh.length > 0 && round > maxRounds) {
+      const notChecked = out.notChecked ?? [];
+      for (const m of fresh) notChecked.push({ rule: 'profile', key: m.ref, count: 1 });
+      out.notChecked = notChecked;
+    }
+    return out;
+  }
+}
+
+// The addresses of `skip` and `severity` are checked through the schemas they name and the
+// types their paths cross (`title.kind` crosses into the type of `title`): those are asked
+// of the source before the first walk, until checking the addresses misses nothing new.
+// `replace` is left out — its addresses are checked against what is loaded, never asked.
+async function askSettingsAddresses(ctx: ValidateContext, state: SourceState): Promise<void> {
+  const settings = ctx.settings;
+  if (!settings || (settings.skip === undefined && settings.severity === undefined)) return;
+  const addressesOnly: ValidatorConfig = {
+    ...(settings.skip !== undefined ? { skip: settings.skip } : {}),
+    ...(settings.severity !== undefined ? { severity: settings.severity } : {}),
+    replace: [],
+  };
+  const maxRounds = settings.maxRounds ?? 10;
+  for (let round = 0; round < maxRounds; round++) {
+    const misses: Miss[] = [];
+    const recording: Resolve = (ref, from) => {
+      const found = state.learned.registry.resolve(ref, from);
+      if (!found && typeof ref === 'string') misses.push({ ref });
+      return found;
+    };
+    try {
+      compileConfig(addressesOnly, recording);
+    } catch {
+      // A wrong address is reported by the walk, with what is known by then.
+    }
+    const fresh = misses.filter((m) => !state.learned.asked.has(cacheKey(m.ref, m.within)));
+    if (fresh.length === 0) return;
+    if ((await askMisses(ctx.source, state.cache, state.learned, fresh)) === 0) return;
+  }
+}
+
+// What a context has learned from its source, and the resolve its walks use: the schemas
+// in memory, a miss written down for the round.
+type SourceState = {
+  learned: Learned;
+  cache: SchemaCache;
+  sink: Miss[] | undefined;
+  resolve: Resolve;
+  /** The schemas in memory only: what the settings name is checked, not asked for. */
+  quiet: Resolve;
+  /** `quiet` as one function per state of the registry. */
+  quietFor: () => Resolve;
+};
+const sourceStates = new WeakMap<ValidateContext, SourceState>();
+const quietByRegistry = new WeakMap<object, Resolve>();
+function sourceState(ctx: ValidateContext): SourceState {
+  let state = sourceStates.get(ctx);
+  if (!state) {
+    const s: SourceState = {
+      learned: emptyLearned(),
+      cache: ctx.cache ?? memorySchemaCache(),
+      sink: undefined,
+      quiet: (ref, from) => s.learned.registry.resolve(ref, from),
+      quietFor: () => {
+        // One function per registry: the compiled settings are kept per resolve, and the
+        // registry grows from round to round.
+        const registry = s.learned.registry;
+        let fn = quietByRegistry.get(registry);
+        if (!fn) {
+          fn = (ref, from) => registry.resolve(ref, from);
+          quietByRegistry.set(registry, fn);
+        }
+        return fn;
+      },
+      resolve: (ref, from) => {
+        const found = s.learned.registry.resolve(ref, from);
+        if (found || typeof ref !== 'string') return found;
+        const within =
+          from?.package_name && from.package_version
+            ? { name: from.package_name, version: from.package_version }
+            : undefined;
+        s.sink?.push({ ref, ...(within ? { within } : {}) });
+        return undefined;
+      },
+    };
+    state = s;
+    sourceStates.set(ctx, state);
+  }
+  return state;
+}
+
+async function walkOnce(
+  ctx: ValidateContext,
+  resolve: Resolve,
+  schemas: InputSchema[],
+  data: unknown,
+  options: ValidateOptions | undefined,
+  settingsResolve: Resolve = resolve,
+): Promise<ValidationResult> {
+  // Build the per-call session from the system context + options. The addresses of the
+  // settings (replacements, skip, severity) are checked against what is loaded: a
+  // replacement for US Core 3.1.0 does not make the source install US Core 3.1.0.
+  const config = compileConfig(ctx.settings, settingsResolve);
   const session: Ctx = {
-    resolve: versionAware(ctx.resolve, config.versions),
-    asWritten: ctx.resolve,
+    resolve: versionAware(resolve, config.versions),
+    asWritten: resolve,
     settings: ctx.settings ?? {},
     config,
     opts: options ?? {},
@@ -683,7 +843,7 @@ export async function validate(
   };
   if (!Number.isFinite(session.now))
     throw new Error('fhirschema validator: options.now is not a date');
-  session.fhirpath = await fhirpathFor(ctx, options, session.bundlesOf);
+  session.fhirpath = await fhirpathFor(resolve, options, session.bundlesOf);
 
   await runValidation(session, schemas, data);
   const deferred = session.deferred;
@@ -784,19 +944,19 @@ export async function resolveDeferred(
 
 // The default engine is built once per schema resolver: its type model is that
 // resolver, so it can be shared by every validation that uses the same one.
-const defaultEngines = new WeakMap<ValidateContext['resolve'], Promise<AtomicFhirpath>>();
+const defaultEngines = new WeakMap<Resolve, Promise<AtomicFhirpath>>();
 
 async function fhirpathFor(
-  ctx: ValidateContext,
+  resolve: Resolve,
   options: ValidateOptions | undefined,
   bundlesOf: WeakMap<object, object[]>,
 ): Promise<FHIRPathEvaluator | undefined> {
   if (options?.fhirpath === false) return undefined;
   if (options?.fhirpath) return options.fhirpath;
-  let engine = defaultEngines.get(ctx.resolve);
+  let engine = defaultEngines.get(resolve);
   if (!engine) {
-    engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(ctx.resolve));
-    defaultEngines.set(ctx.resolve, engine);
+    engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(resolve));
+    defaultEngines.set(resolve, engine);
   }
   // The source of referenced resources differs from one validation to the next: it is
   // given to the shared engine, not built into it.

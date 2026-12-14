@@ -19,6 +19,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
+| Where `validate()` gets definitions | `ctx.resolve(ref, from?)` — a synchronous lookup the caller built up front; `loadReferenced` / `CanonicalSource` to fetch what was missing beforehand | `ctx.source` — a `DefinitionSource` (fcm, or `sourceOf(…)` in memory) asked in rounds through a schema cache; `ctx.resolve`, `loadReferenced` and `CanonicalSource` are removed | `{ source: sourceOf(registry) }` for a registry you have, `sourceOf(lookup)` for any lookup; a package manager as the source otherwise — DESIGN.md §11.2 |
 | An extension without a definition whose url names an element of another FHIR version (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) | `fs1101` | not judged: `notChecked` `{ rule: extension, key: <url> }`; the list is `DEFAULT_CONFIG.crossVersionExtensions` (was a pattern in code) | `crossVersionExtensions: []` makes it an ordinary unknown extension — DESIGN.md §5.18 |
 | Unknown extensions Java knows without a definition (`instance-name`, `instance-description` and eight more of SpecialExtensions.KNOWN_EXTENSIONS) | `fs1101` (an error with `errorOnUnknownExtension`) | a warning, as Java — entries of `DEFAULT_CONFIG.extensionsWithoutDefinition` | replace `extensionsWithoutDefinition` |
 | What is let through without a definition (`nema.org`, the tools extensions, `structuredefinition-expression`, `example.org` / `acme.com`), and `xml` / `json` / `ttl` in `CapabilityStatement.format` | written in the code | entries of `DEFAULT_CONFIG` — `extensionsWithoutDefinition`, `exampleExtensionUrls`, `bindingExceptions`; the same behaviour by default | a setting of the same name replaces each list whole — docs/validator-config.md "Default configuration" |
@@ -186,17 +187,19 @@ Version 11 and the validator change that came with it remove the last of this ki
   package (`hl7.terminology.r3` / `.r4` / `.r5` `6.2.0`), as the Java validator 7.0.10
   loads them; `defaultPackagesFor(fhirVersion, settings)` gives the list. `validate()` loads
   nothing itself. docs/validator-config.md "Default configuration".
-- **Definitions a resource refers to, from a package manager.** `loadReferenced({ manager,
-  resource, have })`: for `meta.profile` and extension urls — and, in what is found, for
-  `base`, type profiles, `elementReference.profile` and extension slices — asks a package
-  manager (`@atomic-ehr/fhir-canonical-manager`; the type `CanonicalSource` is what is
-  needed of it) and returns the found StructureDefinitions as packages;
-  `registry.with(packages)` makes a new registry (a package it already has is joined with
-  the new definitions, not dropped), `registry.packageOf(schema)` names the
-  package a schema was loaded from. A reference is asked once per package it is written in,
-  with that package as `sourceContext`; the answer for a reference without a version becomes a dependency of the package (a `url|version` does not — it names its own version). With `fallback: false` a pinned `url|version` is still found wherever it is loaded. fhirschema never goes to the network: installing a
-  missing package is the manager's, and only with its `resolveMissing` switched on.
-  ValueSet / CodeSystem are never asked for (DESIGN.md §11.2, docs/canonical-versions.md).
+- **Where definitions come from: a source and a cache.** `validate({ source, cache?, settings })`:
+  every definition the validator looks up comes from `source` (`DefinitionSource` — an
+  interface; the package manager `@atomic-ehr/fhir-canonical-manager` is the one it is built
+  for, `sourceOf(schemas | map | lookup)` makes one in memory) through a cache of translated
+  schemas (`SchemaCache`: in memory always, `fileSchemaCache(dir)` on disk; the key carries
+  the package and `CONVERTER_VERSION`). The walk of the data reads only memory and writes
+  down what it missed; the misses — and what each answer refers to — are asked at once,
+  with the package a reference is written in as `sourceContext`, and the data is walked
+  again; `settings.maxRounds` (default 10) bounds it, what is still missing is in
+  `notChecked`. A url is asked once per package per context; a miss is `fs701`. The
+  addresses in the settings are checked against what is loaded, never asked of the source.
+  fhirschema never goes to the network: installing a missing package is the manager's, and
+  only with its `resolveMissing` switched on (DESIGN.md §11.2, docs/canonical-versions.md).
 - **Extension slices.** `fs1107`: a nested extension whose relative `url` no slice of its
   definition names — an error whatever `rules` say, as Java (rule `extension`, key — the url
   of the definition around). `fs1106`: a slice of `extension` whose `url` no layer states —
@@ -323,7 +326,7 @@ Version 11 and the validator change that came with it remove the last of this ki
   suite that case agrees now (1045 of 1489 runs); no other run changed.
 - `bun run official-suite --fetch-canonicals [<dir>]`: a case with `"fetch-canonicals": true`
   gets the definitions it names but has no file of through `@atomic-ehr/fhir-canonical-manager`
-  0.0.31 (a dev dependency) with `resolveMissing` and `loadReferenced`. `patient-auto-profile`
+  0.0.31 (a dev dependency) with `resolveMissing`, as the validator's source of definitions. `patient-auto-profile`
   has Java's three errors; with `--tx` the suite agrees in 1179 of 1480 runs. Without the
   flag nothing goes to the network.
 - `bun run official-suite`: a case the manifest marks `"use-test": false` is not run and

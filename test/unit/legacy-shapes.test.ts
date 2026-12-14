@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { withCurrentShapes } from '../../src/converter/legacy-shapes';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate } from '../../src/index';
+import { translate, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // STU3 writes the type profile, the reference targets and the value set of a binding in
@@ -253,7 +253,7 @@ describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as tran
 
   it('the validator defers a STU3 binding with its value set', async () => {
     const result = await validate(
-      { resolve: (ref) => map.get(ref) },
+      { source: sourceOf((ref) => map.get(ref)) },
       [],
       { resourceType: 'Patient', gender: 'male' },
       { fhirpath: false },
@@ -269,7 +269,7 @@ describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as tran
   it('a resource of STU3 is validated by its own shape of the type', async () => {
     const run = async (data: unknown) =>
       (
-        await validate({ resolve: (ref) => map.get(ref) }, [], data, { fhirpath: false })
+        await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data, { fhirpath: false })
       ).issues.map((i) => `${i.code} ${i.path.join('.')}`);
     // STU3: Observation.context, and `id` typed id on Resource itself.
     expect(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, type ValidateSettings, validate } from '../../src/index';
+import { translate, type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A slice that needs at least one item (`Observation.category:lab`, min 1) is short of it
@@ -55,7 +55,7 @@ describe.skipIf(!packageFixturesAvailable(R4))('a required slice of an absent ar
   const run = async (schemas: FHIRSchema[], data: unknown, settings?: ValidateSettings) => {
     const map = buildResolverMap([...core, ...schemas]);
     const result = await validate(
-      { resolve: (ref) => map.get(ref), ...(settings ? { settings } : {}) },
+      { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
       [],
       data,
       { fhirpath: false },
@@ -308,7 +308,7 @@ describe.skipIf(![R4, US].every(packageFixturesAvailable))('on US Core', () => {
         code: 'kg/m2',
       },
     };
-    const result = await validate({ resolve: (ref) => map.get(ref) }, [], data, {
+    const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data, {
       fhirpath: false,
     });
     // `category` itself is required too (fs301, by a rule of another schema).

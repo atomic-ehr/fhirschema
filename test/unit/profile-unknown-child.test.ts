@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate } from '../../src/index';
+import { translate, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A profile constrains the elements its type has; it cannot add one. A row that names a
@@ -70,7 +70,7 @@ async function check(profiles: FHIRSchema | FHIRSchema[], data: Record<string, u
   const applied = Array.isArray(profiles) ? profiles : [profiles];
   const map = buildResolverMap([...TYPES, ...applied]);
   const result = await validate(
-    { resolve: (ref) => map.get(ref) },
+    { source: sourceOf((ref) => map.get(ref)) },
     [applied[applied.length - 1] as FHIRSchema],
     { resourceType: 'T', ...data },
     { fhirpath: false },
@@ -241,7 +241,9 @@ describe('where the comparison is not made', () => {
     const map = buildResolverMap([...TYPES, model, base]);
     const run = async (data: unknown) =>
       (
-        await validate({ resolve: (ref) => map.get(ref) }, [model], data, { fhirpath: false })
+        await validate({ source: sourceOf((ref) => map.get(ref)) }, [model], data, {
+          fhirpath: false,
+        })
       ).issues.map((i) => `${i.code} ${i.path.join('.')}`);
     expect(await run({ code: 'c' })).toEqual([]);
     expect(await run({})).toEqual(['fs301 code']);
@@ -253,7 +255,7 @@ describe('where the comparison is not made', () => {
     const run = async (data: Record<string, unknown>) =>
       (
         await validate(
-          { resolve: (ref) => map.get(ref) },
+          { source: sourceOf((ref) => map.get(ref)) },
           [lost],
           { resourceType: 'T', ...data },
           { fhirpath: false },
@@ -318,7 +320,7 @@ describe.skipIf(!REAL)('on R4 core, as the Java validator answers', () => {
     it(`${applied.name}: only the made-up property is reported`, async () => {
       const map = buildResolverMap([...core, applied]);
       for (const [data, expected] of DATA) {
-        const result = await validate({ resolve: (ref) => map.get(ref) }, [applied], {
+        const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [applied], {
           resourceType: 'Patient',
           id: 'p',
           ...data,

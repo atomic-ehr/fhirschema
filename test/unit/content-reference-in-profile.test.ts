@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate } from '../../src/index';
+import { translate, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A profile may restate a row with `contentReference` (`Questionnaire.item.item` →
@@ -182,7 +182,7 @@ for (const [label, pkg] of [
       const core = buildResolverMap(available ? loadPackageFixtures(pkg) : []);
       const errors = async (profile: FHIRSchema, data: unknown) => {
         const result = await validate(
-          { resolve: (ref) => (ref === PROFILE ? profile : core.get(ref)) },
+          { source: sourceOf((ref) => (ref === PROFILE ? profile : core.get(ref))) },
           [profile],
           data,
         );

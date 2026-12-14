@@ -187,7 +187,11 @@ export async function validateWith(
   const { terminology, referenceResolver, ...rest } = options;
   const result = await validate(ctx, schemas, data, rest);
   if (!terminology && !referenceResolver) return result;
-  return resolveDeferred(result, { terminology, referenceResolver, resolve: ctx.resolve });
+  return resolveDeferred(result, {
+    terminology,
+    referenceResolver,
+    resolve: (ref) => ctx.source.resolve(ref),
+  });
 }
 
 const FIXTURES_ROOT = join(import.meta.dir, 'fixtures');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { DEFAULT_CONFIG, type ValidateSettings, validate } from '../../src/index';
+import { DEFAULT_CONFIG, type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // Invariants that look at `extension`. Until engine 0.2.1 the name `extension` on a
@@ -26,7 +26,10 @@ const byKey = async (
   settings?: ValidateSettings,
 ) => {
   const map = buildResolverMap(schemas);
-  const ctx = { resolve: (ref: string) => map.get(ref), ...(settings ? { settings } : {}) };
+  const ctx = {
+    source: sourceOf((ref: string) => map.get(ref)),
+    ...(settings ? { settings } : {}),
+  };
   const result = await validate(ctx, [], data);
   return result.issues
     .filter((i) => i.rule?.rule === 'constraint' && i.rule.key === key)
@@ -181,7 +184,7 @@ describe.skipIf(!R4)('test helper: a type name is the type', () => {
     expect(map.get('FamilyMemberHistory')?.url).toBe(`${CORE}FamilyMemberHistory`);
     expect(core.filter((s) => s.name === 'FamilyMemberHistory').length).toBe(2);
     const result = await validate(
-      { resolve: (ref) => map.get(ref) },
+      { source: sourceOf((ref) => map.get(ref)) },
       [],
       {
         resourceType: 'FamilyMemberHistory',

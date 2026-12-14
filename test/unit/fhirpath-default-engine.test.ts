@@ -6,6 +6,7 @@ import {
   DEFAULT_CONFIG,
   type ValidateContext,
   type ValidateSettings,
+  sourceOf,
   validate,
 } from '../../src/validator/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -49,7 +50,7 @@ function WHEN() {
   return '$this is dateTime implies ($this as dateTime).toString().length() >= 10';
 }
 const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const resolve: ValidateContext['resolve'] = (ref) => schemas[ref] ?? byUrl.get(ref);
+const resolve: (ref: string) => FHIRSchema | undefined = (ref) => schemas[ref] ?? byUrl.get(ref);
 const brief = (r: {
   issues: Array<{
     code: string;
@@ -59,7 +60,13 @@ const brief = (r: {
   }>;
 }) => r.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.') || '(root)'} ${i.rule?.key}`);
 const check = async (data: Record<string, unknown>, settings?: ValidateSettings) =>
-  brief(await validate({ resolve, settings }, [], { resourceType: 'Thing', name: 'a', ...data }));
+  brief(
+    await validate({ source: sourceOf(resolve), settings }, [], {
+      resourceType: 'Thing',
+      name: 'a',
+      ...data,
+    }),
+  );
 const SKIP_2: ValidateSettings = { skip: [{ rule: 'constraint', key: 'thing-2' }] };
 
 describe('default engine: the value has a type', () => {
@@ -116,7 +123,9 @@ describe('default engine: a resolver that throws', () => {
 describe('default engine: an expression it refuses', () => {
   it('one value that is not a Boolean is true — with the type as well', async () => {
     expect(await check({ notes: ['x'] }, SKIP_2)).toEqual([]);
-    const neither = await validate({ resolve, settings: SKIP_2 }, [], { resourceType: 'Thing' });
+    const neither = await validate({ source: sourceOf(resolve), settings: SKIP_2 }, [], {
+      resourceType: 'Thing',
+    });
     expect(brief(neither)).toEqual(['fs601 error (root) thing-1']);
   });
 
@@ -126,14 +135,18 @@ describe('default engine: an expression it refuses', () => {
 
   it('refused for the typed value: fs602 — it is not evaluated again without the type', async () => {
     const data = { stays: [{ kind: 'night', nights: 1 }] };
-    const result = await validate({ resolve }, [], { resourceType: 'Thing', name: 'a', ...data });
+    const result = await validate({ source: sourceOf(resolve) }, [], {
+      resourceType: 'Thing',
+      name: 'a',
+      ...data,
+    });
     expect(brief(result)).toEqual(['fs602 warning (root) thing-2']);
     expect(result.issues[0]?.message).toContain('Cannot apply length() to BackboneElement');
     expect(result.valid).toBe(true);
   });
 
   it('the answer does not depend on what was validated before', async () => {
-    const ctx: ValidateContext = { resolve: (ref) => resolve(ref) };
+    const ctx: ValidateContext = { source: sourceOf((ref) => resolve(ref)) };
     const run = async (data: Record<string, unknown>) =>
       brief(await validate(ctx, [], { resourceType: 'Thing', name: 'a', ...data }));
     const first = await run({ stays: [{ kind: 'night', nights: 0 }] });
@@ -232,7 +245,7 @@ describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
     }),
   };
   const urls = new Map(Object.values(model).map((s) => [s.url, s]));
-  const find: ValidateContext['resolve'] = (ref) => model[ref] ?? urls.get(ref);
+  const find: (ref: string) => FHIRSchema | undefined = (ref) => model[ref] ?? urls.get(ref);
   const el = (path: string, code: string, more: Record<string, unknown> = {}) => ({
     id: path,
     path,
@@ -260,7 +273,7 @@ describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
     replace: DEFAULT_CONFIG.replace.filter((entry) => entry.key.startsWith('sdf-')),
   };
   const run = async (data: unknown, settings: ValidateSettings = SDF) => {
-    const result = await validate({ resolve: find, settings }, [], data);
+    const result = await validate({ source: sourceOf(find), settings }, [], data);
     return {
       issues: brief(result),
       replaced: (result.replaced ?? []).map((r) => `${r.key}×${r.count}`),
@@ -311,7 +324,7 @@ describe.skipIf(!R4)('default engine on R4: invariants that test the type of a v
   });
   const failed = async (schemas: FHIRSchema[], data: unknown, key: string) => {
     const map = buildResolverMap(schemas);
-    const result = await validate({ resolve: (ref) => map.get(ref) }, [], data);
+    const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data);
     return brief(result).filter((line) => line.endsWith(` ${key}`));
   };
 
@@ -360,7 +373,7 @@ describe('default engine: resolve() and `resolveReference`', () => {
     }),
   };
   const urls = new Map(Object.values(model).map((s) => [s.url, s]));
-  const find: ValidateContext['resolve'] = (r) => model[r] ?? urls.get(r);
+  const find: (ref: string) => FHIRSchema | undefined = (r) => model[r] ?? urls.get(r);
   const note = (author: unknown, more: Record<string, unknown> = {}) => ({
     resourceType: 'Note',
     author,
@@ -369,8 +382,8 @@ describe('default engine: resolve() and `resolveReference`', () => {
   type Options = NonNullable<Parameters<typeof validate>[3]>;
   // (`contained` is not in this model: only the invariant is looked at.)
   const run = async (data: unknown, resolveReference?: Options['resolveReference']) =>
-    brief(await validate({ resolve: find }, [], data, { resolveReference })).filter((line) =>
-      line.endsWith('by-1'),
+    brief(await validate({ source: sourceOf(find) }, [], data, { resolveReference })).filter(
+      (line) => line.endsWith('by-1'),
     );
   const ERROR = ['fs601 error author by-1'];
   const AUTHOR = { reference: 'Organization/1' };
@@ -433,7 +446,7 @@ describe('default engine: resolve() and `resolveReference`', () => {
 
   it('belongs to one validation: the next one without it resolves nothing again', async () => {
     // A resolver of its own, so the shared engine is built by the first call below.
-    const ctx: ValidateContext = { resolve: (r) => find(r) };
+    const ctx: ValidateContext = { source: sourceOf((r) => find(r)) };
     const options: Options = { resolveReference: () => ({ resourceType: 'Organization' }) };
     expect(brief(await validate(ctx, [], note(AUTHOR), options))).toEqual(ERROR);
     expect(brief(await validate(ctx, [], note(AUTHOR)))).toEqual([]);
@@ -488,7 +501,7 @@ describe.skipIf(!US_CORE)('resolveReference on US Core 5.0.1: provenance-1', () 
   });
   const run = async (data: unknown, target?: unknown) => {
     const result = await validate(
-      { resolve: (r) => map.get(r) },
+      { source: sourceOf((r) => map.get(r)) },
       [],
       data,
       target ? { resolveReference: () => target } : {},

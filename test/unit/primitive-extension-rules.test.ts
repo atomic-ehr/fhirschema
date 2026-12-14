@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, type ValidateSettings, validate } from '../../src/index';
+import { translate, type ValidateSettings, validate, sourceOf } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // What a profile says about the `id` and the extensions of a PRIMITIVE element —
@@ -55,7 +55,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
     const check = async (rows: Row[], data: Row, settings?: ValidateSettings) => {
       const schema = profile(rows);
       const result = await validate(
-        { resolve: (ref) => (ref === P ? schema : core.get(ref)), settings },
+        { source: sourceOf((ref) => (ref === P ? schema : core.get(ref))), settings },
         [],
         { resourceType: 'Patient', meta: { profile: [P] }, ...data },
         { fhirpath: false },
@@ -277,7 +277,9 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
       const run = async (skip: ValidateSettings['skip']) => {
         const result = await validate(
           {
-            resolve: (ref) => (ref === P ? derived : ref === B ? baseProfile : core.get(ref)),
+            source: sourceOf((ref) =>
+              ref === P ? derived : ref === B ? baseProfile : core.get(ref),
+            ),
             settings: { skip },
           },
           [],
@@ -321,7 +323,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
     const run = async (rows: Row[], data: Row) => {
       const schema = profile(rows);
       const result = await validate(
-        { resolve: (ref) => (ref === P ? schema : core.get(ref)) },
+        { source: sourceOf((ref) => (ref === P ? schema : core.get(ref))) },
         [],
         { resourceType: 'Patient', meta: { profile: [P] }, ...data },
         { fhirpath: false },
@@ -426,7 +428,7 @@ describe.skipIf(!SDC.every(packageFixturesAvailable))(
     });
     const run = async (item: Row) => {
       const result = await validate(
-        { resolve: (ref) => map.get(ref) },
+        { source: sourceOf((ref) => map.get(ref)) },
         [],
         {
           resourceType: 'Questionnaire',
