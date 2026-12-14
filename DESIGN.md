@@ -3027,6 +3027,13 @@ a miss is asked again by the next validation (the package manager may have it by
 Validations running at once share nothing inside validate, so one neither reports nor asks
 what another one missed; a shared `withMemoryCache` makes them wait for one answer.
 
+The misses of a round are asked at once, in waves: the questions of a wave go out together
+(`Promise.all`), the references inside their answers make the next wave. The answers are
+taken in the order of the questions, so what is learned — answers, the dependencies of the
+packages — does not depend on which answer arrives first. A throw of any question is thrown
+by validate. There is no batch method on `resolve`: a package manager answers from its local
+index, and a source with a real batch request (a remote server) can add one when it exists.
+
 The walks that only look for what is missing evaluate no FHIRPath; the last walk — the one
 whose findings are returned — is a full one, so an invariant is evaluated once. The schemas
 named by the addresses of `skip` and `severity` (and the types on their paths) are asked

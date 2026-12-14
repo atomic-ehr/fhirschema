@@ -205,6 +205,10 @@ Version 11 and the validator change that came with it remove the last of this ki
   the settings are checked against what is answered, never asked.
   fhirschema never goes to the network: installing a missing package is the manager's, and
   only with its `resolveMissing` switched on (DESIGN.md §11.2, docs/canonical-versions.md).
+- **The misses of a round are asked at once.** `validate()` sends the questions of a round to
+  `resolve` together, in waves (what the answers refer to is the next wave), and takes the
+  answers in the order asked — the same result, in the time of the slowest question per wave
+  rather than the sum of all.
 - **Extension slices.** `fs1107`: a nested extension whose relative `url` no slice of its
   definition names — an error whatever `rules` say, as Java (rule `extension`, key — the url
   of the definition around). `fs1106`: a slice of `extension` whose `url` no layer states —

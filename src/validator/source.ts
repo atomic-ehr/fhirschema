@@ -282,33 +282,47 @@ export async function askMisses(
     }
     return pkg;
   };
-  const queue = [...misses];
+  let wave = [...misses];
   let found = 0;
-  while (queue.length > 0) {
-    const { ref, within } = queue.shift() as Miss;
-    const key = answerKey(ref, within);
-    if (learned.asked.has(key)) continue;
-    learned.asked.add(key);
-    const canonical = CORE_TYPE.test(ref) ? `${CORE_PREFIX}${ref}` : ref;
-    const [url, version] = splitCanonical(canonical);
-    const schema = await resolve(url, {
-      ...(version ? { version } : {}),
-      ...(within ? { sourceContext: { package: within } } : {}),
-    });
-    if (!schema) continue;
-    learned.answers.set(key, schema);
-    const home =
-      schema.package_name && schema.package_version
-        ? { name: schema.package_name, version: schema.package_version }
-        : undefined;
-    if (within && home && within.name !== home.name && !version) {
-      const from = packageOf(within);
-      from.dependencies = { ...from.dependencies, [home.name]: home.version };
+  // In waves: the questions of a wave are asked at once; the references inside the answers
+  // make the next wave. The answers are taken in the order of the questions, so the result
+  // does not depend on which answer comes first.
+  while (wave.length > 0) {
+    const questions: { key: string; within?: PackageRef; version?: string; url: string }[] = [];
+    for (const { ref, within } of wave) {
+      const key = answerKey(ref, within);
+      if (learned.asked.has(key)) continue;
+      learned.asked.add(key);
+      const canonical = CORE_TYPE.test(ref) ? `${CORE_PREFIX}${ref}` : ref;
+      const [url, version] = splitCanonical(canonical);
+      questions.push({ key, url, ...(within ? { within } : {}), ...(version ? { version } : {}) });
     }
-    packageOf(home ?? { name: 'unknown', version: '0' }).schemas.push(schema);
-    found++;
-    for (const next of refsOfSchema(schema))
-      queue.push({ ref: next, ...(home ? { within: home } : {}) });
+    const answers = await Promise.all(
+      questions.map(({ url, version, within }) =>
+        resolve(url, {
+          ...(version ? { version } : {}),
+          ...(within ? { sourceContext: { package: within } } : {}),
+        }),
+      ),
+    );
+    const next: Miss[] = [];
+    questions.forEach(({ key, within, version }, i) => {
+      const schema = answers[i];
+      if (!schema) return;
+      learned.answers.set(key, schema);
+      const home =
+        schema.package_name && schema.package_version
+          ? { name: schema.package_name, version: schema.package_version }
+          : undefined;
+      if (within && home && within.name !== home.name && !version) {
+        const from = packageOf(within);
+        from.dependencies = { ...from.dependencies, [home.name]: home.version };
+      }
+      packageOf(home ?? { name: 'unknown', version: '0' }).schemas.push(schema);
+      found++;
+      for (const ref of refsOfSchema(schema)) next.push({ ref, ...(home ? { within: home } : {}) });
+    });
+    wave = next;
   }
   if (byPackage.size > 0) learned.registry = learned.registry.with([...byPackage.values()]);
   return found;

@@ -178,6 +178,40 @@ describe('askMisses: one validation asks its misses and their closure', () => {
     expect(asked(calls, CORE_PATIENT)).toHaveLength(1);
   });
 
+  it('the questions of one wave are asked at once; the answers are taken in the order asked', async () => {
+    const { resolve: inner } = plain();
+    let running = 0;
+    let most = 0;
+    const order: string[] = [];
+    // The first question answers last: taken in the order asked all the same.
+    const resolve: DefinitionResolver = async (url, options) => {
+      running++;
+      most = Math.max(most, running);
+      await Bun.sleep(url === PROFILE ? 20 : 1);
+      running--;
+      order.push(url);
+      return inner(url, options);
+    };
+    const learned = emptyLearned();
+    // PROFILE, EXT as written; then BASE and EXT from inside the profile, in my.ig.
+    expect(await askMisses(resolve, learned, [{ ref: PROFILE }, { ref: EXT }])).toBe(4);
+    // Wave 1 is PROFILE and EXT; wave 2 is what the profile refers to. One at a time, it is 1.
+    expect(most).toBeGreaterThanOrEqual(2);
+    expect(order.slice(0, 2)).toEqual([EXT, PROFILE]);
+    expect([...learned.answers.values()].map((s) => s.url).slice(0, 2)).toEqual([PROFILE, EXT]);
+  });
+
+  it('an error of one question of a wave is thrown', async () => {
+    const { resolve: inner } = plain();
+    const resolve: DefinitionResolver = async (url, options) => {
+      if (url === EXT) throw new Error('down');
+      return inner(url, options);
+    };
+    await expect(
+      askMisses(resolve, emptyLearned(), [{ ref: PROFILE }, { ref: EXT }]),
+    ).rejects.toThrow('down');
+  });
+
   it('a reference written in a package is asked in its context; the answer becomes its dependency', async () => {
     const { resolve, calls } = plain();
     const learned = emptyLearned();

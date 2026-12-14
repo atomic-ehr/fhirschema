@@ -39,6 +39,12 @@ sequenceDiagram
 
 The asking is async. Each walk itself is a synchronous pass over the answers already learned.
 It writes down what it did not find, and the next round asks `resolve` for those misses.
+The misses of a round are asked at once, not one by one: they go out together, and the
+references inside the answers (base, extensions, type profiles) go out together as the next
+wave. The answers are taken in the order the questions were asked, so the result does not
+depend on which answer comes back first. A round therefore takes about as long as its
+slowest question per wave, not the sum of all of them. If one question throws, `validate()`
+fails with that error.
 The walks that only look for misses run without FHIRPath; only the last walk evaluates
 invariants. `settings.maxRounds` (default 10) caps the number of rounds. Anything still
 missing when the cap is reached goes into `notChecked` as `{ rule: 'profile' }`.
