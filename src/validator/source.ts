@@ -66,15 +66,22 @@ export function fromSchemas(
     });
     find = (ref) => registry.resolve(ref);
   } else find = registryFinder(input);
+  // A version asked for: the key `url|version`, else the schema under `url` when its own
+  // version is that one (a Map keyed by url only) — never another version.
+  const findVersion = (ref: string, version: string | undefined, within?: PackageRef) => {
+    if (!version) return find(ref, within);
+    const pinned = find(`${ref}|${version}`, within);
+    if (pinned) return pinned;
+    const any = find(ref, within);
+    return any?.version === version ? any : undefined;
+  };
   return async (url, options) => {
-    const pinned = options?.version ? `${url}|${options.version}` : url;
     const within = options?.sourceContext?.package;
-    const found = find(pinned, within);
+    const found = findVersion(url, options?.version, within);
     if (found || !url.startsWith(CORE_PREFIX)) return found;
     // By the name of the type only — as the registry keys a schema: a profile (a
     // constraint) is found by its url, never by its name.
-    const name = url.slice(CORE_PREFIX.length);
-    const byName = find(options?.version ? `${name}|${options.version}` : name, within);
+    const byName = findVersion(url.slice(CORE_PREFIX.length), options?.version, within);
     return byName && byName.derivation !== 'constraint' ? byName : undefined;
   };
 }
@@ -87,9 +94,15 @@ function registryFinder(
       ? ({ package_name: within.name, package_version: within.version } as FHIRSchema)
       : undefined;
     const found = registry.resolve(ref, from);
-    if (!found || found.package_name) return found;
+    if (!found) return found;
+    // The package the registry holds the schema in is the answer's package: what the schema
+    // says of itself may be partial (a name without a version), and then the next question —
+    // its `base` — would be asked out of its package.
     const pkg = registry.packageOf(found);
-    return pkg ? { ...found, package_name: pkg.name, package_version: pkg.version } : found;
+    if (!pkg) return found;
+    return found.package_name === pkg.name && found.package_version === pkg.version
+      ? found
+      : { ...found, package_name: pkg.name, package_version: pkg.version };
   };
 }
 
@@ -120,7 +133,14 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
       if (e instanceof Error && FCM_NOT_FOUND.test(e.message)) return undefined;
       throw e;
     }
-    const resource = (await manager.resolve(url, options)) as StructureDefinition | undefined;
+    let resource: StructureDefinition | undefined;
+    try {
+      resource = (await manager.resolve(url, options)) as StructureDefinition | undefined;
+    } catch (e) {
+      // fcm's resolve asks its index again: "not found" there is a miss too.
+      if (e instanceof Error && FCM_NOT_FOUND.test(e.message)) return undefined;
+      throw e;
+    }
     if (resource?.resourceType !== 'StructureDefinition') return undefined;
     const pkg = entry.package
       ? { package_name: entry.package.name, package_version: entry.package.version }

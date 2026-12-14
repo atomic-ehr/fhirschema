@@ -162,6 +162,8 @@ const ctx = { resolve }; // reuse it for many validations
 const result = await validate(ctx, [], resource);
 ```
 
+How it works, with examples: [docs/definition-resolve.md](docs/definition-resolve.md).
+
 A definition `resolve` does not have is `fs701`; an error it throws is not hidden. `settings.maxRounds` (default 10) bounds
 the rounds; what is still missing then is in `notChecked`.
 

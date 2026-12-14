@@ -2935,6 +2935,8 @@ both unresolved-`resourceType` and unresolved-`meta.profile` into hard
 
 #### Where definitions come from: one function, `resolve`
 
+A walk-through with examples: [docs/definition-resolve.md](docs/definition-resolve.md).
+
 Every definition the validator looks up — the type of the resource, `meta.profile`, `base`,
 the profile of a type, an extension, a contained resource — is asked of **one function**,
 `ctx.resolve`. What stands behind it — a package manager, schemas in memory, a cache, several
@@ -2977,12 +2979,16 @@ The wrappers:
 
 ```yaml
 fromFcm(manager):        the package manager — resolveEntry says the package, resolve gives
-                         the StructureDefinition, translated here; fcm's "not found" is
+                         the StructureDefinition, translated here; fcm's "not found" (from
+                         resolveEntry or from resolve, which asks its index again) is
                          undefined, any other error is thrown
 fromSchemas(input):      schemas in memory — a list, a Map, a registry of packages, a lookup;
-                         a core url is also found by the name of its type; a registry answers
-                         in the package of sourceContext and names the package of its answer
-                         (a copy — the registry's schema is not changed)
+                         a core url is also found by the name of its type; a version asked
+                         for is `url|version`, else the schema under `url` when it states
+                         that version — never another; a registry answers in the package of
+                         sourceContext and names the package it holds the answer in, even
+                         when the schema says only part of it (a copy — the registry's
+                         schema is not changed), so the answer's base is asked there
 withMemoryCache(r):      answers in memory by the exact question; a question being asked is
                          shared — validations running at once wait for one answer
 withFileCache(r, { dir, namespace }):

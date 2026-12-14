@@ -372,6 +372,35 @@ describe('the wrappers', () => {
     expect(v1.package_name).toBeUndefined();
   });
 
+  it('fromSchemas over a registry: the package of the answer is where the registry holds it, so its base is asked there', async () => {
+    const X_BASE = 'http://x/base';
+    const profile = { url: 'http://x/p', base: X_BASE, package_name: 'x' } as FHIRSchema;
+    const registry = createRegistry({
+      packages: [
+        { name: 'x', version: '2', schemas: [profile], dependencies: { b: '1' } },
+        { name: 'b', version: '1', schemas: [{ url: X_BASE, version: '1' } as FHIRSchema] },
+        { name: 'b', version: '2', schemas: [{ url: X_BASE, version: '2' } as FHIRSchema] },
+      ],
+    });
+    expect(registry.resolve(X_BASE, profile)?.version).toBe('1');
+    const learned = emptyLearned();
+    await askMisses(fromSchemas(registry), learned, [{ ref: 'http://x/p' }]);
+    const bases = [...learned.answers.values()].filter((a) => a.url === X_BASE);
+    expect(bases.map((a) => a.version)).toEqual(['1']);
+    const answer = [...learned.answers.values()].find((a) => a.url === 'http://x/p');
+    expect([answer?.package_name, answer?.package_version]).toEqual(['x', '2']);
+    expect(profile.package_version).toBeUndefined();
+  });
+
+  it('fromSchemas: a version asked of a Map keyed by url is the schema of that version, never another', async () => {
+    const url = 'http://x/vs';
+    const schema = { url, version: '1' } as FHIRSchema;
+    const resolve = fromSchemas(new Map([[url, schema]]));
+    expect(await resolve(url, { version: '1' })).toBe(schema);
+    expect(await resolve(url, { version: '2' })).toBeUndefined();
+    expect(await resolve(url)).toBe(schema);
+  });
+
   it('fromSchemas: a core url is found by the name of a type, never of a profile', async () => {
     const patient = { url: CORE_PATIENT, name: 'Patient', type: 'Patient' } as FHIRSchema;
     const byName = new Map<string, FHIRSchema>([['Patient', patient]]);
@@ -403,6 +432,15 @@ describe('the wrappers', () => {
       undefined,
     );
     await expect(fromFcm(manager('disk full'))(PROFILE)).rejects.toThrow('disk full');
+    // fcm's resolve asks its index again: "not found" from there is a miss too.
+    const lost = (message: string): PackageManager => ({
+      resolveEntry: async () => ({ package: { name: 'my.ig', version: '2.0.0' } }),
+      resolve: async (url) => {
+        throw new Error(`${message} ${url}`);
+      },
+    });
+    expect(await fromFcm(lost('Cannot resolve canonical URL:'))(PROFILE)).toBeUndefined();
+    await expect(fromFcm(lost('read failed:'))(PROFILE)).rejects.toThrow('read failed');
   });
 });
 

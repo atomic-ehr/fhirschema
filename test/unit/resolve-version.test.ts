@@ -149,7 +149,9 @@ describe('meta.profile with a version, a registry keyed by url', () => {
   it('the registry is asked for the reference as written first, then for the url', async () => {
     const { ctx, asked } = byUrl(...CORE, V2);
     await validate(ctx, [], thing([`${P}|2.0.0`]));
-    expect(asked.filter((a) => a.startsWith(P))).toEqual([`${P}|2.0.0`, P]);
+    // fromSchemas asks `url|version`, then `url` (a schema of that version kept by url);
+    // the walk then asks `url` itself, to say which version is loaded.
+    expect([...new Set(asked.filter((a) => a.startsWith(P)))]).toEqual([`${P}|2.0.0`, P]);
   });
 
   it('an empty version pins nothing', async () => {
