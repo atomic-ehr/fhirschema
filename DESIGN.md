@@ -3009,7 +3009,16 @@ answer is translated, put in memory and in the files, and what it refers to is a
 the same round (`base`, the profiles of its types, `elementReference.profile`, the url of
 its extension slices — the closure the walk will need). Then the data is walked again.
 Rounds stop when a walk misses nothing new; a url the source did not resolve is not asked
-again in that validation and stays `fs701`, as before. The walks that only look for what is
+again in that validation and stays `fs701`, as before.
+
+**What a context keeps.** Each answer is kept under the exact question it answers — the
+reference as written (`P`, `P|2`) and the package it is written in — and the walk reads
+only that: a validation that asked `P|2` does not make `P` mean version 2 for the next one;
+`P` is asked of the source, which chooses. A miss is not kept: the next validation with the
+same context asks it again (the source may have it by then — fcm with `resolveMissing`, a
+package installed meanwhile). Validations may run at once on one context: each has its own
+list of misses, and a question already being asked is waited for, not asked twice. The
+addresses of the settings are checked against everything answered so far. The walks that only look for what is
 missing evaluate no FHIRPath; the last walk — the one whose findings are returned — is a
 full one, so an invariant is evaluated once. The schemas named by the addresses of `skip`
 and `severity` (and the types on their paths) are asked of the source before the first

@@ -196,7 +196,10 @@ Version 11 and the validator change that came with it remove the last of this ki
   down what it missed; the misses — and what each answer refers to — are asked at once,
   with the package a reference is written in as `sourceContext`, and the data is walked
   again; `settings.maxRounds` (default 10) bounds it, what is still missing is in
-  `notChecked`. A url is asked once per package per context; a miss is `fs701`. The
+  `notChecked`. An answer is kept per context under its exact question (the reference as
+  written and the package it is written in) — a loaded `P|2` does not answer `P`; a miss is
+  `fs701` and is asked again by the next validation; validations at once on one context
+  wait for one question. The
   addresses in the settings are checked against what is loaded, never asked of the source.
   fhirschema never goes to the network: installing a missing package is the manager's, and
   only with its `resolveMissing` switched on (DESIGN.md §11.2, docs/canonical-versions.md).

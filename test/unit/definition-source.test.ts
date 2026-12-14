@@ -13,9 +13,11 @@ import {
   memorySchemaCache,
   refsOfData,
   refsOfSchema,
+  sourceOf,
   translate,
   validate,
 } from '../../src/index';
+import { createRegistry } from '../../src/validator/registry';
 import { askMisses, type DefinitionSource, emptyLearned } from '../../src/validator/source';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
@@ -197,6 +199,14 @@ describe('askMisses: the source, its answers and their closure', () => {
     expect(learned.registry.packageOf(learned.registry.resolve(PROFILE) as FHIRSchema)).toEqual(MY);
   });
 
+  it('a question answered already (by another validation meanwhile) counts as found, asked of nobody', async () => {
+    const { source, calls } = plain();
+    const learned = emptyLearned();
+    learned.answers.set(cacheKey(PROFILE), translate(profileSd));
+    expect(await askMisses(source, memorySchemaCache(), learned, [{ ref: PROFILE }])).toBe(1);
+    expect(calls).toEqual([]);
+  });
+
   it('url|version is asked with the version', async () => {
     const { source, calls } = plain();
     await askMisses(source, memorySchemaCache(), emptyLearned(), [{ ref: `${BASE}|1.0.0` }]);
@@ -311,21 +321,134 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in rounds, on the R4 co
     expect(humanName.every((c) => c.within === R4)).toBe(true);
   });
 
-  it('what is not found is fs701, and asked once per context, not every validation', async () => {
+  it('what is not found is fs701, asked once per validation; the next one asks again', async () => {
     const { source, calls } = over({});
     const ctx = { source };
     expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
-    expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
     expect(asked(calls, PROFILE)).toHaveLength(1);
+    expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
+    expect(asked(calls, PROFILE)).toHaveLength(2);
   });
 
-  it('a second validation with the same context asks nothing', async () => {
+  it('a miss is not kept: when the source has the profile later, the same context finds it', async () => {
+    let ready = false;
+    const { source } = sourceOver((url) => {
+      const c = core.get(url);
+      if (c) return { sd: c, pkg: R4PKG };
+      return ready ? held[url] : undefined;
+    });
+    const ctx = { source };
+    expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
+    ready = true;
+    const r = await validate(ctx, [], patient, { strict: true });
+    expect(codes(r)).not.toContain('fs701');
+    expect(r.issues.some((i) => i.code === 'fs301' && i.path.join('.') === 'gender')).toBe(true);
+  });
+
+  it('a second validation with the same context asks nothing that was found', async () => {
     const { source, calls } = over();
     const ctx = { source };
     await validate(ctx, [], patient);
     const before = calls.length;
     await validate(ctx, [], { ...patient, gender: 'male' });
-    expect(calls.length).toBe(before);
+    for (const url of [PROFILE, BASE, EXT, CORE_PATIENT])
+      expect(asked(calls.slice(before), url)).toHaveLength(0);
+  });
+
+  it('validations at once on one context wait for the same answer', async () => {
+    const calls: string[] = [];
+    const slow: DefinitionSource = {
+      async resolve(url, options) {
+        calls.push(url);
+        await Bun.sleep(1);
+        const c = core.get(url);
+        const h = c ? { sd: c, pkg: R4PKG } : held[url];
+        if (!h) throw new Error(`Cannot resolve canonical URL: ${url}`);
+        void options;
+        return { ...h.sd, package_name: h.pkg.name, package_version: h.pkg.version };
+      },
+    };
+    const ctx = { source: slow };
+    const all = await Promise.all(
+      [1, 2, 3].map(() => validate(ctx, [], patient, { strict: true })),
+    );
+    for (const r of all) {
+      expect(codes(r)).not.toContain('fs701');
+      expect(r.issues.some((i) => i.code === 'fs301' && i.path.join('.') === 'gender')).toBe(true);
+    }
+    expect(calls.filter((u) => u === PROFILE)).toHaveLength(1);
+  });
+
+  it('an answer is kept for its exact question: P|2 does not answer P', async () => {
+    // The source answers P with version 1 (gender required), P|2 with version 2 (birthDate).
+    const P = 'http://example.org/fhir/StructureDefinition/p';
+    const p1 = sd({
+      url: P,
+      version: '1',
+      baseDefinition: CORE_PATIENT,
+      differential: {
+        element: [
+          { id: 'Patient', path: 'Patient' },
+          { id: 'Patient.gender', path: 'Patient.gender', min: 1 },
+        ],
+      },
+    });
+    const p2 = sd({
+      url: P,
+      version: '2',
+      baseDefinition: CORE_PATIENT,
+      differential: {
+        element: [
+          { id: 'Patient', path: 'Patient' },
+          { id: 'Patient.birthDate', path: 'Patient.birthDate', min: 1 },
+        ],
+      },
+    });
+    const make = () =>
+      sourceOver((url, version) => {
+        const c = core.get(url);
+        if (c) return { sd: c, pkg: R4PKG };
+        if (url !== P) return undefined;
+        return version === '2'
+          ? { sd: p2, pkg: { name: 'p', version: '2' } }
+          : { sd: p1, pkg: { name: 'p', version: '1' } };
+      });
+    const missing = (r: { issues: Array<{ code: string; path: string[] }> }) =>
+      r.issues.filter((i) => i.code === 'fs301').map((i) => i.path.join('.'));
+    const ctx = { source: make().source };
+    const pinned = { resourceType: 'Patient', meta: { profile: [`${P}|2`] } };
+    const plainP = { resourceType: 'Patient', meta: { profile: [P] } };
+    expect(missing(await validate(ctx, [], pinned))).toEqual(['birthDate']);
+    expect(missing(await validate(ctx, [], plainP))).toEqual(['gender']);
+    expect(missing(await validate({ source: make().source }, [], plainP))).toEqual(['gender']);
+    // The same over a registry whose root guide depends on p#1, with p#2 loaded too.
+    const registry = createRegistry({
+      packages: [
+        { name: 'app', version: '1', schemas: [], dependencies: { p: '1', [R4]: '4.0.1' } },
+        { name: 'p', version: '1', schemas: [translate(p1)] },
+        { name: 'p', version: '2', schemas: [translate(p2)] },
+        { name: R4, version: '4.0.1', schemas: [...core.values()] },
+      ],
+      root: ['app#1'],
+    });
+    // A source that has only P|2: P without a version is not found, not answered by the
+    // version another question loaded.
+    const onlyPinned = {
+      source: sourceOver((url, version) => {
+        const c = core.get(url);
+        if (c) return { sd: c, pkg: R4PKG };
+        return url === P && version === '2'
+          ? { sd: p2, pkg: { name: 'p', version: '2' } }
+          : undefined;
+      }).source,
+    };
+    expect(missing(await validate(onlyPinned, [], pinned))).toEqual(['birthDate']);
+    const unpinned = await validate(onlyPinned, [], plainP, { strict: true });
+    expect(missing(unpinned)).toEqual([]);
+    expect(unpinned.issues.some((i) => i.code === 'fs701')).toBe(true);
+    const shared = { source: sourceOf(registry) };
+    expect(missing(await validate(shared, [], pinned))).toEqual(['birthDate']);
+    expect(missing(await validate(shared, [], plainP))).toEqual(['gender']);
   });
 
   it('a new context over the same cache asks the source nothing', async () => {

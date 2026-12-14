@@ -134,15 +134,24 @@ function registryFinder(
 
 export type Miss = { ref: string; within?: PackageRef };
 
-/** What a context has learned from its source: kept across validations with it. */
+/**
+ * What a context has learned from its source, kept across validations with it: each answer
+ * under the exact question it answers (the reference as written, in the package it is
+ * written in) — never another version that happens to be loaded. A miss is not kept: the
+ * next validation asks it again. A question in flight is shared, so validations running at
+ * once on one context wait for the same answer.
+ */
 export interface Learned {
+  /** Answers by `cacheKey(ref, within)`: what the walk reads. */
+  answers: Map<string, FHIRSchema>;
+  /** Questions being asked now, by the same key. */
+  inflight: Map<string, Promise<FHIRSchema | undefined>>;
+  /** Everything answered, by package: the addresses of the settings are checked here. */
   registry: Registry;
-  /** Questions asked already — a miss is asked once per context. */
-  asked: Set<string>;
 }
 
 export function emptyLearned(): Learned {
-  return { registry: createRegistry({ packages: [] }), asked: new Set() };
+  return { answers: new Map(), inflight: new Map(), registry: createRegistry({ packages: [] }) };
 }
 
 function splitCanonical(ref: string): [string, string | undefined] {
@@ -154,15 +163,18 @@ const CORE_TYPE = /^[A-Za-z][A-Za-z0-9]*$/;
 
 /**
  * Asks the misses of a walk — the cache, then the source — and what each answer refers
- * to. Returns the new registry; `learned` is updated. An answer for a reference written in
- * a package, without a version, becomes a dependency of that package (the source chose it
- * by that package's dependencies).
+ * to. Returns how many of the misses have an answer now (asked here, waited for, or
+ * answered meanwhile by another validation on the same context); `learned` is updated.
+ * `asked` is the questions of one validation: a miss is asked once in it. In the registry,
+ * an answer for a reference written in a package, without a version, becomes a dependency
+ * of that package (the source chose it by that package's dependencies).
  */
 export async function askMisses(
   source: DefinitionSource,
   cache: SchemaCache,
   learned: Learned,
   misses: Miss[],
+  asked: Set<string> = new Set(),
 ): Promise<number> {
   const byPackage = new Map<string, RegistryPackage>();
   const packageOf = (ref: PackageRef): RegistryPackage => {
@@ -179,51 +191,83 @@ export async function askMisses(
   while (queue.length > 0) {
     const { ref, within } = queue.shift() as Miss;
     const key = cacheKey(ref, within);
-    if (learned.asked.has(key)) continue;
-    learned.asked.add(key);
-    // A type name (`Patient`) is the core definition of that name.
-    const canonical = CORE_TYPE.test(ref) ? `http://hl7.org/fhir/StructureDefinition/${ref}` : ref;
-    const [url, version] = splitCanonical(canonical);
-    let schema = await cache.get(key);
-    if (!schema) {
-      let answer: SourceAnswer | undefined;
-      const options: SourceOptions = {
-        ...(version ? { version } : {}),
-        ...(within ? { sourceContext: { package: within } } : {}),
-      };
-      try {
-        answer = (await source.resolve(url, options)) as SourceAnswer | undefined;
-        if (answer && source.resolveEntry && !answer.package_name) {
-          const entry = await source.resolveEntry(url, options);
-          if (entry?.package) {
-            answer = {
-              ...answer,
-              package_name: entry.package.name,
-              package_version: entry.package.version,
-            };
-          }
-        }
-      } catch {
-        answer = undefined;
-      }
-      schema = answer ? toSchema(answer) : undefined;
-      if (!schema) continue;
-      await cache.set(key, schema);
+    if (asked.has(key)) continue;
+    asked.add(key);
+    if (learned.answers.has(key)) {
+      found++;
+      continue;
     }
+    const pending = learned.inflight.get(key);
+    if (pending) {
+      if (await pending) found++;
+      continue;
+    }
+    const question = askOne(source, cache, ref, within, key).then((answer) => {
+      if (answer) learned.answers.set(key, answer);
+      return answer;
+    });
+    learned.inflight.set(key, question);
+    let schema: FHIRSchema | undefined;
+    try {
+      schema = await question;
+    } finally {
+      learned.inflight.delete(key);
+    }
+    if (!schema) continue;
     const home =
       schema.package_name && schema.package_version
         ? { name: schema.package_name, version: schema.package_version }
-        : { name: 'unknown', version: '0' };
-    if (within && within.name !== home.name && !version) {
+        : undefined;
+    if (within && home && within.name !== home.name && !splitCanonical(ref)[1]) {
       const from = packageOf(within);
       from.dependencies = { ...from.dependencies, [home.name]: home.version };
     }
-    packageOf(home).schemas.push(schema);
+    packageOf(home ?? { name: 'unknown', version: '0' }).schemas.push(schema);
     found++;
-    for (const next of refsOfSchema(schema)) queue.push({ ref: next, within: home });
+    for (const next of refsOfSchema(schema))
+      queue.push({ ref: next, ...(home ? { within: home } : {}) });
   }
   if (byPackage.size > 0) learned.registry = learned.registry.with([...byPackage.values()]);
   return found;
+}
+
+// One question: the cache, then the source. A miss or a throw is no answer; an answer is
+// translated and kept in the cache.
+async function askOne(
+  source: DefinitionSource,
+  cache: SchemaCache,
+  ref: string,
+  within: PackageRef | undefined,
+  key: string,
+): Promise<FHIRSchema | undefined> {
+  const cached = await cache.get(key);
+  if (cached) return cached;
+  // A type name (`Patient`) is the core definition of that name.
+  const canonical = CORE_TYPE.test(ref) ? `http://hl7.org/fhir/StructureDefinition/${ref}` : ref;
+  const [url, version] = splitCanonical(canonical);
+  const options: SourceOptions = {
+    ...(version ? { version } : {}),
+    ...(within ? { sourceContext: { package: within } } : {}),
+  };
+  let answer: SourceAnswer | undefined;
+  try {
+    answer = (await source.resolve(url, options)) as SourceAnswer | undefined;
+    if (answer && source.resolveEntry && !answer.package_name) {
+      const entry = await source.resolveEntry(url, options);
+      if (entry?.package) {
+        answer = {
+          ...answer,
+          package_name: entry.package.name,
+          package_version: entry.package.version,
+        };
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  const schema = answer ? toSchema(answer) : undefined;
+  if (schema) await cache.set(key, schema);
+  return schema;
 }
 
 function toSchema(answer: SourceAnswer): FHIRSchema | undefined {

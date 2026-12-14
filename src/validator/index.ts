@@ -61,6 +61,7 @@ import {
   type Learned,
   type Miss,
   memorySchemaCache,
+  type PackageRef,
   type SchemaCache,
 } from './source.js';
 
@@ -670,13 +671,14 @@ export async function validate(
 ): Promise<ValidationResult> {
   refuseRemovedOptions(options);
   const state = sourceState(ctx);
+  // The questions of this validation: a miss is asked once in it. The next validation
+  // asks it again — the source may have it by then.
+  const asked = new Set<string>();
   // What the settings name by address is asked first: the address is checked before the
-  // first walk. Asked once per context, like every miss.
-  const named = schemasNamedBySettings(ctx.settings)
-    .map((ref) => ({ ref }))
-    .filter((m) => !state.learned.asked.has(cacheKey(m.ref, undefined)));
-  if (named.length > 0) await askMisses(ctx.source, state.cache, state.learned, named);
-  await askSettingsAddresses(ctx, state);
+  // first walk.
+  const named = schemasNamedBySettings(ctx.settings).map((ref) => ({ ref }));
+  if (named.length > 0) await askMisses(ctx.source, state.cache, state.learned, named, asked);
+  await askSettingsAddresses(ctx, state, asked);
   // One way for every source: walk, ask what was missed at once, walk again. The walks
   // that only find what is missing run without FHIRPath: invariants are evaluated by the
   // walk whose result is returned, so an engine the caller gives is not run once per round.
@@ -687,21 +689,28 @@ export async function validate(
   let discovering = options?.fhirpath !== false;
   for (let round = 1; ; round++) {
     const misses: Miss[] = [];
-    state.sink = misses;
+    state.sinks.add(misses);
     let result: ValidationResult | undefined;
     let failure: unknown;
     try {
       const walkOptions = discovering ? finding : options;
-      result = await walkOnce(ctx, state.resolve, schemas, data, walkOptions, state.quietFor());
+      result = await walkOnce(
+        ctx,
+        state.resolveFor(),
+        schemas,
+        data,
+        walkOptions,
+        state.quietFor(),
+      );
     } catch (e) {
       failure = e;
     } finally {
-      state.sink = undefined;
+      state.sinks.delete(misses);
     }
-    const fresh = misses.filter((m) => !state.learned.asked.has(cacheKey(m.ref, m.within)));
+    const fresh = misses.filter((m) => !asked.has(cacheKey(m.ref, m.within)));
     const found =
       fresh.length > 0 && round <= maxRounds
-        ? await askMisses(ctx.source, state.cache, state.learned, fresh)
+        ? await askMisses(ctx.source, state.cache, state.learned, fresh, asked)
         : 0;
     if (found > 0) continue;
     if (discovering) {
@@ -724,7 +733,11 @@ export async function validate(
 // types their paths cross (`title.kind` crosses into the type of `title`): those are asked
 // of the source before the first walk, until checking the addresses misses nothing new.
 // `replace` is left out — its addresses are checked against what is loaded, never asked.
-async function askSettingsAddresses(ctx: ValidateContext, state: SourceState): Promise<void> {
+async function askSettingsAddresses(
+  ctx: ValidateContext,
+  state: SourceState,
+  asked: Set<string>,
+): Promise<void> {
   const settings = ctx.settings;
   if (!settings || (settings.skip === undefined && settings.severity === undefined)) return;
   const addressesOnly: ValidatorConfig = {
@@ -745,19 +758,25 @@ async function askSettingsAddresses(ctx: ValidateContext, state: SourceState): P
     } catch {
       // A wrong address is reported by the walk, with what is known by then.
     }
-    const fresh = misses.filter((m) => !state.learned.asked.has(cacheKey(m.ref, m.within)));
+    const fresh = misses.filter((m) => !asked.has(cacheKey(m.ref, m.within)));
     if (fresh.length === 0) return;
-    if ((await askMisses(ctx.source, state.cache, state.learned, fresh)) === 0) return;
+    if ((await askMisses(ctx.source, state.cache, state.learned, fresh, asked)) === 0) return;
   }
 }
 
-// What a context has learned from its source, and the resolve its walks use: the schemas
-// in memory, a miss written down for the round.
+// What a context has learned from its source, and the resolve its walks use: the answer to
+// that exact question, else a miss written down for the round. The misses go to the walks
+// running now — each validation has its own list, and validations on one context may run
+// at once. The FHIRPath engine is built once per resolve and keeps what its type model
+// did not find: so the resolve is one function per set of answers — the same across
+// validations once nothing new is learned, a new one (and a new engine) when it grows.
 type SourceState = {
   learned: Learned;
   cache: SchemaCache;
-  sink: Miss[] | undefined;
+  sinks: Set<Miss[]>;
   resolve: Resolve;
+  resolveFor: () => Resolve;
+  resolveAt: { size: number; fn: Resolve } | undefined;
   /** The schemas in memory only: what the settings name is checked, not asked for. */
   quiet: Resolve;
   /** `quiet` as one function per state of the registry. */
@@ -771,27 +790,34 @@ function sourceState(ctx: ValidateContext): SourceState {
     const s: SourceState = {
       learned: emptyLearned(),
       cache: ctx.cache ?? memorySchemaCache(),
-      sink: undefined,
-      quiet: (ref, from) => s.learned.registry.resolve(ref, from),
+      sinks: new Set(),
+      resolveAt: undefined,
+      resolveFor: () => {
+        const size = s.learned.answers.size;
+        if (s.resolveAt?.size !== size) {
+          const fn: Resolve = (ref, from) => s.resolve(ref, from);
+          s.resolveAt = { size, fn };
+        }
+        return s.resolveAt.fn;
+      },
+      quiet: (ref, from) => answerOf(s.learned, ref, from) ?? s.learned.registry.resolve(ref, from),
       quietFor: () => {
         // One function per registry: the compiled settings are kept per resolve, and the
         // registry grows from round to round.
         const registry = s.learned.registry;
         let fn = quietByRegistry.get(registry);
         if (!fn) {
-          fn = (ref, from) => registry.resolve(ref, from);
+          fn = (ref, from) => answerOf(s.learned, ref, from) ?? registry.resolve(ref, from);
           quietByRegistry.set(registry, fn);
         }
         return fn;
       },
       resolve: (ref, from) => {
-        const found = s.learned.registry.resolve(ref, from);
-        if (found || typeof ref !== 'string') return found;
-        const within =
-          from?.package_name && from.package_version
-            ? { name: from.package_name, version: from.package_version }
-            : undefined;
-        s.sink?.push({ ref, ...(within ? { within } : {}) });
+        if (typeof ref !== 'string') return undefined;
+        const found = answerOf(s.learned, ref, from);
+        if (found) return found;
+        const within = packageRefOf(from);
+        for (const sink of s.sinks) sink.push({ ref, ...(within ? { within } : {}) });
         return undefined;
       },
     };
@@ -799,6 +825,18 @@ function sourceState(ctx: ValidateContext): SourceState {
     sourceStates.set(ctx, state);
   }
   return state;
+}
+
+function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
+  return from?.package_name && from.package_version
+    ? { name: from.package_name, version: from.package_version }
+    : undefined;
+}
+
+// The answer to this exact question: the reference as written, in the package of the schema
+// it is written in — never another version that happens to be loaded.
+function answerOf(learned: Learned, ref: string, from?: FHIRSchema): FHIRSchema | undefined {
+  return learned.answers.get(cacheKey(ref, packageRefOf(from)));
 }
 
 async function walkOnce(
