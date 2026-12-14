@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import { parsePath } from '../../src/converter/path-parser.js';
-import { type ValidateContext, validate, sourceOf } from '../../src/validator/index.js';
+import { type ValidateContext, validate, fromSchemas } from '../../src/validator/index.js';
 import {
   buildResolverMap,
   loadPackageFixtures,
@@ -26,7 +26,7 @@ const hasR4 = packageFixturesAvailable('hl7.fhir.r4.core');
 describe('playground: validate() direct call', () => {
   it.skipIf(!hasR4)('quick smoke: valid Patient.name', async () => {
     const base = buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'));
-    const ctx: ValidateContext = { source: sourceOf((ref) => base.get(ref)) };
+    const ctx: ValidateContext = { resolve: fromSchemas((ref) => base.get(ref)) };
     const r = await validate(ctx, [], {
       resourceType: 'Patient',
       name: [{ family: 'Smith', given: ['John', 'A.'] }],

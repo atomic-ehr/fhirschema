@@ -55,13 +55,19 @@ export type { Registry, RegistryOptions, RegistryPackage } from './validator/reg
 export { compareVersions, createRegistry } from './validator/registry.js';
 export { refsOfData, refsOfSchema } from './validator/manager.js';
 export type {
-  DefinitionSource,
+  DefinitionResolver,
+  PackageManager,
   PackageRef,
-  SchemaCache,
-  SourceAnswer,
-  SourceOptions,
+  ResolveOptions,
 } from './validator/source.js';
-export { cacheKey, fileSchemaCache, memorySchemaCache, sourceOf } from './validator/source.js';
+export {
+  definitionKey,
+  firstOf,
+  fromFcm,
+  fromSchemas,
+  withFileCache,
+  withMemoryCache,
+} from './validator/source.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
 export type { AtomicFhirpath } from './validator/fhirpath-atomic.js';
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';

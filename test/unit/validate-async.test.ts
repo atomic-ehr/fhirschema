@@ -4,7 +4,7 @@ import {
   type FHIRPathEvaluator,
   type ValidateContext,
   validate,
-  sourceOf,
+  fromSchemas,
 } from '../../src/validator/index';
 import { validateWith } from '../test-helpers';
 
@@ -45,7 +45,7 @@ const schemas: Record<string, FHIRSchema> = {
   } as FHIRSchema,
 };
 const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const ctx: ValidateContext = { source: sourceOf((ref) => schemas[ref] ?? byUrl.get(ref)) };
+const ctx: ValidateContext = { resolve: fromSchemas((ref) => schemas[ref] ?? byUrl.get(ref)) };
 
 const codes = (r: { issues: Array<{ code: string; severity?: string; expected?: unknown }> }) =>
   r.issues.map((i) =>
@@ -70,7 +70,7 @@ describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
 
   it('answers type tests from the schema resolver', async () => {
     const typed: ValidateContext = {
-      source: sourceOf((ref) =>
+      resolve: fromSchemas((ref) =>
         ref === 'Thing' || ref === schemas.Thing?.url
           ? ({
               ...schemas.Thing,
@@ -98,7 +98,7 @@ describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
   // fails on such an engine.
   it('one non-Boolean operand of `or` / `and` is true (the engine from 0.2.0 on)', async () => {
     const withInvariant = (expression: string): ValidateContext => ({
-      source: sourceOf((ref) =>
+      resolve: fromSchemas((ref) =>
         ref === 'Thing' || ref === schemas.Thing?.url
           ? ({
               ...schemas.Thing,
@@ -131,7 +131,7 @@ describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
 
   it('an invariant the engine cannot evaluate is fs602 (warning), reported once, and the resource stays valid', async () => {
     const broken: ValidateContext = {
-      source: sourceOf((ref) =>
+      resolve: fromSchemas((ref) =>
         ref === 'Thing' || ref === schemas.Thing?.url
           ? ({
               ...schemas.Thing,

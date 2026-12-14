@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, sourceOf } from '../../src/index';
+import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // References between the entries of a Bundle. The reference validator (Java 7.0.10) was
@@ -43,7 +43,7 @@ const observation = (fullUrl: string, reference: string): Entry => ({
 const SUBJECT = 'entry.0.resource.subject.reference';
 
 const check = async (data: unknown, settings?: ValidateSettings) =>
-  validate({ source: sourceOf(resolve), settings }, [], data, { fhirpath: false });
+  validate({ resolve: fromSchemas(resolve), settings }, [], data, { fhirpath: false });
 const run = async (data: unknown, settings?: ValidateSettings) =>
   (await check(data, settings)).issues.map((i) => `${i.severity} ${i.code} ${i.path.join('.')}`);
 // The references left for the caller to answer (bindings are deferred too: not ours here).

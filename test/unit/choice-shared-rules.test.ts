@@ -5,7 +5,7 @@ import {
   translate,
   type ValidateSettings,
   validate,
-  sourceOf,
+  fromSchemas,
 } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
@@ -78,7 +78,7 @@ describe.skipIf(!READY)('validate(): rules under `value[x]` (R4 Observation)', (
     const all = new Map(r4);
     all.set(schema.url, schema);
     const result = await validate(
-      { source: sourceOf((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
+      { resolve: fromSchemas((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
       [],
       {
         resourceType: 'Observation',
@@ -173,7 +173,7 @@ describe.skipIf(!READY)('validate(): rules under `value[x]` (R4 Observation)', (
     all.set(base.url, base);
     all.set(leaf.url, leaf);
     const result = await validate(
-      { source: sourceOf((ref) => all.get(ref)) },
+      { resolve: fromSchemas((ref) => all.get(ref)) },
       [],
       {
         resourceType: 'Observation',

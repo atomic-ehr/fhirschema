@@ -5,7 +5,7 @@ import {
   translate,
   type ValidateSettings,
   validate,
-  sourceOf,
+  fromSchemas,
 } from '../../src/index';
 import { checkLimit, limitKey } from '../../src/validator/limits';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -305,7 +305,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
     const all = new Map(r4);
     all.set(schema.url, schema);
     const result = await validate(
-      { source: sourceOf((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
+      { resolve: fromSchemas((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
       [],
       { resourceType: schema.type, meta: { profile: [schema.url] }, ...data },
       { fhirpath: false, ...(now ? { now } : {}) },
@@ -504,7 +504,7 @@ describe('validate(): integer64 (a schema of its own)', () => {
       (
         await validate(
           {
-            source: sourceOf((ref) =>
+            resolve: fromSchemas((ref) =>
               ref === 'Counter' || ref === schema.url ? schema : undefined,
             ),
           },

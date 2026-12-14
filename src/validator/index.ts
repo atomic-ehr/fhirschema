@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
@@ -55,15 +54,13 @@ import {
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
 import {
+  answerKey,
   askMisses,
-  cacheKey,
-  type DefinitionSource,
+  type DefinitionResolver,
   emptyLearned,
   type Learned,
   type Miss,
-  memorySchemaCache,
   type PackageRef,
-  type SchemaCache,
 } from './source.js';
 
 export type {
@@ -97,8 +94,15 @@ export type {
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
-export { fileSchemaCache, memorySchemaCache, sourceOf } from './source.js';
-export type { DefinitionSource, SchemaCache } from './source.js';
+export {
+  definitionKey,
+  firstOf,
+  fromFcm,
+  fromSchemas,
+  withFileCache,
+  withMemoryCache,
+} from './source.js';
+export type { DefinitionResolver, PackageManager, ResolveOptions } from './source.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
 
@@ -109,13 +113,11 @@ type Resolve = (ref: SchemaRef, from?: FHIRSchema) => FHIRSchema | undefined;
 // This is what the caller builds once and reuses for many validate() calls.
 export interface ValidateContext {
   /**
-   * Where every definition comes from (DESIGN.md §11.2): the package manager fcm, or any
-   * implementation of the interface; `sourceOf(…)` for schemas in memory. There is no mode
-   * without a source.
+   * Where every definition comes from (DESIGN.md §11.2): one function. A package manager
+   * (`fromFcm`), schemas in memory (`fromSchemas`), caches (`withMemoryCache`,
+   * `withFileCache`) and an order (`firstOf`) are wrappers around it, chosen by the caller.
    */
-  source: DefinitionSource;
-  /** Translated schemas: memory always; `fileSchemaCache(dir)` keeps them in files too. */
-  cache?: SchemaCache;
+  resolve: DefinitionResolver;
   settings?: ValidateSettings;
 }
 
@@ -671,16 +673,16 @@ export async function validate(
   options?: ValidateOptions,
 ): Promise<ValidationResult> {
   refuseRemovedOptions(options);
-  const state = sourceState(ctx);
-  // The questions of this validation: a miss is asked once in it. The next validation
-  // asks it again — the source may have it by then.
-  const asked = new Set<string>();
+  // What this validation learns from `resolve`: answers by the exact question, the questions
+  // asked. Nothing of it outlives the call — a cache around `resolve` does that.
+  const state = callState();
+  const ask = (misses: Miss[]) => askMisses(ctx.resolve, state.learned, misses);
   // What the settings name by address is asked first: the address is checked before the
   // first walk.
   const named = schemasNamedBySettings(ctx.settings).map((ref) => ({ ref }));
-  if (named.length > 0) await askMisses(ctx.source, state.cache, state.learned, named, asked);
-  await askSettingsAddresses(ctx, state, asked);
-  // One way for every source: walk, ask what was missed at once, walk again. The walks
+  if (named.length > 0) await ask(named);
+  await askSettingsAddresses(ctx.settings, state, ask);
+  // One way for every resolve: walk, ask what was missed at once, walk again. The walks
   // that only find what is missing run without FHIRPath: invariants are evaluated by the
   // walk whose result is returned, so an engine the caller gives is not run once per round.
   // A walk with FHIRPath that still misses something (the type model of the engine asks
@@ -694,19 +696,20 @@ export async function validate(
     let failure: unknown;
     try {
       const walkOptions = discovering ? finding : options;
-      // The misses of this walk go to this walk only, however many validations of the
-      // context run at once: the shared resolve finds its walk by the async context.
-      result = await walkMisses.run(misses, () =>
-        walkOnce(ctx, state.resolveFor(), schemas, data, walkOptions, state.quietFor()),
+      state.misses = misses;
+      result = await walkOnce(
+        ctx,
+        state.resolveFor(),
+        schemas,
+        data,
+        walkOptions,
+        state.quietFor(),
       );
     } catch (e) {
       failure = e;
     }
-    const fresh = misses.filter((m) => !asked.has(cacheKey(m.ref, m.within)));
-    const found =
-      fresh.length > 0 && round <= maxRounds
-        ? await askMisses(ctx.source, state.cache, state.learned, fresh, asked)
-        : 0;
+    const fresh = misses.filter((m) => !state.learned.asked.has(answerKey(m.ref, m.within)));
+    const found = fresh.length > 0 && round <= maxRounds ? await ask(fresh) : 0;
     if (found > 0) continue;
     if (discovering) {
       // Nothing more to find without FHIRPath: the next walk is the one that counts.
@@ -726,14 +729,13 @@ export async function validate(
 
 // The addresses of `skip` and `severity` are checked through the schemas they name and the
 // types their paths cross (`title.kind` crosses into the type of `title`): those are asked
-// of the source before the first walk, until checking the addresses misses nothing new.
-// `replace` is left out — its addresses are checked against what is loaded, never asked.
+// before the first walk, until checking the addresses misses nothing new. `replace` is left
+// out — its addresses are checked against what is loaded, never asked.
 async function askSettingsAddresses(
-  ctx: ValidateContext,
-  state: SourceState,
-  asked: Set<string>,
+  settings: ValidateSettings | undefined,
+  state: CallState,
+  ask: (misses: Miss[]) => Promise<number>,
 ): Promise<void> {
-  const settings = ctx.settings;
   if (!settings || (settings.skip === undefined && settings.severity === undefined)) return;
   const addressesOnly: ValidatorConfig = {
     ...(settings.skip !== undefined ? { skip: settings.skip } : {}),
@@ -753,73 +755,58 @@ async function askSettingsAddresses(
     } catch {
       // A wrong address is reported by the walk, with what is known by then.
     }
-    const fresh = misses.filter((m) => !asked.has(cacheKey(m.ref, m.within)));
+    const fresh = misses.filter((m) => !state.learned.asked.has(answerKey(m.ref, m.within)));
     if (fresh.length === 0) return;
-    if ((await askMisses(ctx.source, state.cache, state.learned, fresh, asked)) === 0) return;
+    if ((await ask(fresh)) === 0) return;
   }
 }
 
-// What a context has learned from its source, and the resolve its walks use: the answer to
-// that exact question, else a miss written down for the round. The misses go to the walks
-// running now — each validation has its own list, and validations on one context may run
-// at once. The FHIRPath engine is built once per resolve and keeps what its type model
-// did not find: so the resolve is one function per set of answers — the same across
-// validations once nothing new is learned, a new one (and a new engine) when it grows.
-type SourceState = {
+// What one validation has learned, and the resolve its walks use: the answer to that exact
+// question, else a miss written down for the round. The FHIRPath engine is built once per
+// resolve and keeps what its type model did not find: so the resolve is a new function
+// (and a new engine) when the answers grow, the same one while they do not.
+type CallState = {
   learned: Learned;
-  cache: SchemaCache;
-  resolve: Resolve;
+  misses: Miss[] | undefined;
   resolveFor: () => Resolve;
-  resolveAt: { size: number; fn: Resolve } | undefined;
-  /** The schemas in memory only: what the settings name is checked, not asked for. */
-  quiet: Resolve;
-  /** `quiet` as one function per state of the registry. */
+  /** The schemas learned only: what the settings name is checked, not asked for. */
   quietFor: () => Resolve;
 };
-const sourceStates = new WeakMap<ValidateContext, SourceState>();
-// The misses of the walk that is running: set by validate around each walk.
-const walkMisses = new AsyncLocalStorage<Miss[]>();
-const quietByRegistry = new WeakMap<object, Resolve>();
-function sourceState(ctx: ValidateContext): SourceState {
-  let state = sourceStates.get(ctx);
-  if (!state) {
-    const s: SourceState = {
-      learned: emptyLearned(),
-      cache: ctx.cache ?? memorySchemaCache(),
-      resolveAt: undefined,
-      resolveFor: () => {
-        const size = s.learned.answers.size;
-        if (s.resolveAt?.size !== size) {
-          const fn: Resolve = (ref, from) => s.resolve(ref, from);
-          s.resolveAt = { size, fn };
-        }
-        return s.resolveAt.fn;
-      },
-      quiet: (ref, from) => answerOf(s.learned, ref, from) ?? s.learned.registry.resolve(ref, from),
-      quietFor: () => {
-        // One function per registry: the compiled settings are kept per resolve, and the
-        // registry grows from round to round.
-        const registry = s.learned.registry;
-        let fn = quietByRegistry.get(registry);
-        if (!fn) {
-          fn = (ref, from) => answerOf(s.learned, ref, from) ?? registry.resolve(ref, from);
-          quietByRegistry.set(registry, fn);
-        }
-        return fn;
-      },
-      resolve: (ref, from) => {
-        if (typeof ref !== 'string') return undefined;
-        const found = answerOf(s.learned, ref, from);
-        if (found) return found;
-        const within = packageRefOf(from);
-        walkMisses.getStore()?.push({ ref, ...(within ? { within } : {}) });
-        return undefined;
-      },
-    };
-    state = s;
-    sourceStates.set(ctx, state);
-  }
-  return state;
+function callState(): CallState {
+  let resolveAt: { size: number; fn: Resolve } | undefined;
+  let quietAt: { registry: object; fn: Resolve } | undefined;
+  const s: CallState = {
+    learned: emptyLearned(),
+    misses: undefined,
+    resolveFor: () => {
+      const size = s.learned.answers.size;
+      if (resolveAt?.size !== size) {
+        const fn: Resolve = (ref, from) => {
+          if (typeof ref !== 'string') return undefined;
+          const found = answerOf(s.learned, ref, from);
+          if (found) return found;
+          const within = packageRefOf(from);
+          s.misses?.push({ ref, ...(within ? { within } : {}) });
+          return undefined;
+        };
+        resolveAt = { size, fn };
+      }
+      return resolveAt.fn;
+    },
+    quietFor: () => {
+      // One function per registry: the compiled settings are kept per resolve, and the
+      // registry grows from round to round.
+      const registry = s.learned.registry;
+      if (quietAt?.registry !== registry) {
+        quietAt = {
+          registry,
+          fn: (ref, from) => answerOf(s.learned, ref, from) ?? registry.resolve(ref, from),
+        };
+      }
+      return quietAt.fn;
+    },
+  };
+  return s;
 }
 
 function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
@@ -831,7 +818,7 @@ function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
 // The answer to this exact question: the reference as written, in the package of the schema
 // it is written in — never another version that happens to be loaded.
 function answerOf(learned: Learned, ref: string, from?: FHIRSchema): FHIRSchema | undefined {
-  return learned.answers.get(cacheKey(ref, packageRefOf(from)));
+  return learned.answers.get(answerKey(ref, packageRefOf(from)));
 }
 
 async function walkOnce(

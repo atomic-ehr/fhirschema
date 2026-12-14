@@ -46,7 +46,7 @@ import type {
   ValidateContext,
   ValidationIssue,
 } from '../src/validator/index.js';
-import { sourceOf } from '../src/validator/index.js';
+import { fromSchemas } from '../src/validator/index.js';
 import { createTerminology, jsonTerminologyCache } from '../src/validator/terminology.js';
 
 const TEST_VALUESETS: Record<string, Set<string>> = {
@@ -118,7 +118,7 @@ function makeCtx(
 ): ValidateContext {
   const overlay = buildResolverMap(schemas);
   return {
-    source: sourceOf((ref: string) => overlay.get(ref) ?? base?.get(ref)),
+    resolve: fromSchemas((ref: string) => overlay.get(ref) ?? base?.get(ref)),
     ...(settings && Object.keys(settings).length > 0 ? { settings } : {}),
   };
 }

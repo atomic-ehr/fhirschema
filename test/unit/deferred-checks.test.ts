@@ -9,7 +9,7 @@ import {
   type TerminologyResult,
   type ValidateOptions,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import { validateWith } from '../test-helpers';
@@ -102,7 +102,10 @@ const what = (deferred: Deferred[] | undefined) =>
 type Engines = Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
 // `validate`, then — when engines are given — `resolveDeferred` with them (validateWith).
 const check = (data: unknown, engines: Engines = {}, settings?: ValidateSettings) =>
-  validateWith({ source: sourceOf(resolve), settings }, [], data, { fhirpath: false, ...engines });
+  validateWith({ resolve: fromSchemas(resolve), settings }, [], data, {
+    fhirpath: false,
+    ...engines,
+  });
 
 const thing = (more: Record<string, unknown> = {}) => ({ resourceType: 'Thing', ...more });
 const full = thing({
@@ -419,7 +422,7 @@ describe('a resource inside a resource', () => {
 describe('resolveDeferred: validate now, ask later', () => {
   it('validate() asks no engine: the options that took them are refused, not ignored', async () => {
     const run = (options: Record<string, unknown>) =>
-      validate({ source: sourceOf(resolve) }, [], full, {
+      validate({ resolve: fromSchemas(resolve) }, [], full, {
         fhirpath: false,
         ...options,
       } as ValidateOptions);

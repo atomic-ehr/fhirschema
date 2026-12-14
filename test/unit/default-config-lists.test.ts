@@ -8,7 +8,7 @@ import {
   defaultPackagesFor,
   matchesUrl,
   validate,
-  sourceOf,
+  fromSchemas,
 } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
@@ -71,7 +71,7 @@ describe('matchesUrl', () => {
 
 describe('the lists are checked when settings are read', () => {
   const run = (settings: Record<string, unknown>) =>
-    validate({ source: sourceOf(() => undefined), settings }, [], { resourceType: 'Basic' });
+    validate({ resolve: fromSchemas(() => undefined), settings }, [], { resourceType: 'Basic' });
 
   it('a url entry with two fields, or none, is refused', async () => {
     await expect(
@@ -133,7 +133,7 @@ describe.skipIf(!R4)(
       ],
     };
     const run = (settings: Record<string, unknown>) =>
-      validate({ source: sourceOf(r4), settings }, [], data);
+      validate({ resolve: fromSchemas(r4), settings }, [], data);
     const codes = (r: Awaited<ReturnType<typeof run>>) =>
       r.issues
         .filter((i) => i.code.startsWith('fs11'))
@@ -165,7 +165,7 @@ describe.skipIf(!R4)(
   () => {
     it('instance-name and instance-description stay warnings with errorOnUnknownExtension', async () => {
       const r = await validate(
-        { source: sourceOf(r4), settings: { errorOnUnknownExtension: true } },
+        { resolve: fromSchemas(r4), settings: { errorOnUnknownExtension: true } },
         [],
         {
           resourceType: 'Basic',
@@ -187,7 +187,7 @@ describe.skipIf(!R4)(
 
 describe('a list setting is a list; null is a mistake, not the default', () => {
   const run = (settings: Record<string, unknown>) =>
-    validate({ source: sourceOf(() => undefined), settings }, [], { resourceType: 'Basic' });
+    validate({ resolve: fromSchemas(() => undefined), settings }, [], { resourceType: 'Basic' });
   const exception = DEFAULT_CONFIG.bindingExceptions[0] as Record<string, unknown>;
 
   it('values given as a string are refused, not spread into letters', async () => {

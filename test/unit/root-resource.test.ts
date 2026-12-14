@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, sourceOf } from '../../src/index';
+import { type ValidateContext, validate, fromSchemas } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // %rootResource of an invariant is the resource that CONTAINS %resource: the same
@@ -96,7 +96,7 @@ const MODEL: FHIRSchema[] = [
   resource('Person', { elements: { name: { type: 'string' } } }),
 ];
 const map = buildResolverMap(MODEL);
-const ctx: ValidateContext = { source: sourceOf((ref) => map.get(ref)) };
+const ctx: ValidateContext = { resolve: fromSchemas((ref) => map.get(ref)) };
 type Options = NonNullable<Parameters<typeof validate>[3]>;
 // The invariants that failed. (Nothing else is looked at here.)
 const errors = async (data: unknown, options?: Options) =>
@@ -237,7 +237,7 @@ describe('an invariant written on the place of a resource', () => {
   const failed = async (profileName: string, data: unknown) => {
     const applied = withSlots.get(`${P}${profileName}`) as FHIRSchema;
     const result = await validate(
-      { source: sourceOf((ref) => withSlots.get(ref)) },
+      { resolve: fromSchemas((ref) => withSlots.get(ref)) },
       [applied],
       data,
     );
@@ -374,7 +374,7 @@ describe('resolve() in an entry still finds the other entries', () => {
 const R4 = packageFixturesAvailable('hl7.fhir.r4.core');
 describe.skipIf(!R4)('%rootResource on R4 core: ref-1', () => {
   const r4 = R4 ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const real: ValidateContext = { source: sourceOf((ref) => r4.get(ref)) };
+  const real: ValidateContext = { resolve: fromSchemas((ref) => r4.get(ref)) };
   const found = async (data: unknown) =>
     (await validate(real, [], data)).issues
       .filter((i) => i.severity === 'error')

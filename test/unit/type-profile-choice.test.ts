@@ -5,7 +5,7 @@ import {
   toOperationOutcome,
   translate,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -136,7 +136,7 @@ async function check(
   const evaluated: string[] = [];
   const result = await validate(
     {
-      source: sourceOf((ref) => (ref === options.drop ? undefined : schemas[ref as string])),
+      resolve: fromSchemas((ref) => (ref === options.drop ? undefined : schemas[ref as string])),
       ...(options.settings ? { settings: options.settings } : {}),
     },
     options.against ? [schemas[options.against] as FHIRSchema] : [],
@@ -593,7 +593,7 @@ describe.skipIf(!REAL)('several profiles of a type: on R4 core, as compared with
   );
   const run = async (name: string, data: object) => {
     const result = await validate(
-      { source: sourceOf((ref) => local.get(ref as string) ?? core.get(ref as string)) },
+      { resolve: fromSchemas((ref) => local.get(ref as string) ?? core.get(ref as string)) },
       [local.get(`http://t/${name}`) as FHIRSchema],
       data,
       { fhirpath: false },

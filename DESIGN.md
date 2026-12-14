@@ -53,7 +53,7 @@ Three reasons, all from the design conversations:
 2. **Snapshot-less validation.** A FHIRSchema is intentionally a fragment of
    information; cross-schema knowledge (base type elements, profile chains,
    slice discriminators that live on parents) is resolved **at validation
-   time** through `ctx.source` (§11.2), asked in rounds through a cache. That keeps the
+   time** through `ctx.resolve` (§11.2), asked in rounds. That keeps the
    translator pure and lets the runtime decide caching, lazy fetch, JIT
    compilation, etc.
 3. **Portability.** Other-language implementations can reuse the test suite
@@ -849,7 +849,7 @@ docs/canonical-versions.md.
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`
     ([src/validator/fhirpath-atomic.ts](src/validator/fhirpath-atomic.ts)).
-    Its type model is the schemas the walk uses (what `ctx.source` gave) — so
+    Its type model is the schemas the walk uses (what `ctx.resolve` answered) — so
     `is(Composition)`, `ofType(canonical)` and `children()` need no package
     download. One engine is built per lookup and reused across calls;
     the package is imported lazily.
@@ -953,7 +953,7 @@ docs/canonical-versions.md.
     `urn:` and a reference to an entry of the same Bundle are never deferred.
   - `resolve?: (ref) => unknown` — where definitions come from, to follow `base`: a
     target that claims a profile derived from a required one has it. It may answer
-    later (a Promise): `ctx.source.resolve` will do (§11.2).
+    later (a Promise): `ctx.resolve` will do (§11.2).
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
@@ -2933,102 +2933,103 @@ returns `{ valid: true, issues: [] }` silently — matching the
 both unresolved-`resourceType` and unresolved-`meta.profile` into hard
 `fs701` errors.
 
-#### Where definitions come from: a source and a cache
+#### Where definitions come from: one function, `resolve`
 
 Every definition the validator looks up — the type of the resource, `meta.profile`, `base`,
-the profile of a type, an extension, a contained resource — goes the same way: **the
-cache, then the source.** There is no mode without a source; a registry built up front is
-not an input of `validate()` any more.
+the profile of a type, an extension, a contained resource — is asked of **one function**,
+`ctx.resolve`. What stands behind it — a package manager, schemas in memory, a cache, several
+of them in order — is the caller's choice, built from wrappers that all have the same shape.
+There is no second input: no registry, no cache field, no mode without `resolve`.
 
 ```ts
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
-import { fileSchemaCache, validate } from '@atomic-ehr/fhirschema';
+type DefinitionResolver = (
+  url: string,                                   // canonical, without |version
+  options?: {
+    version?: string;                            // when the reference names one
+    sourceContext?: { package?: { name: string; version: string } }; // where it is written
+  },
+) => Promise<FHIRSchema | undefined>;            // with package_name / package_version
+```
 
-const source = CanonicalManager({
+An answer is a translated schema; a miss is `undefined`; a throw is an error and is not
+hidden — validate fails with it.
+
+```ts
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { fromFcm, validate, withFileCache, withMemoryCache } from '@atomic-ehr/fhirschema';
+
+const fcm = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
   workingDir: '.fhir',
   // off unless written: on a miss, find the package in the catalog and install it
   resolveMissing: { catalog: 'https://packages2.fhir.org/packages', fhirVersion: '4.0.1' },
 });
-await source.init();
+await fcm.init();
 
-const result = await validate(
-  { source, cache: fileSchemaCache('.fhir/fhirschema-cache'), settings },
-  [],
-  resource,
+const resolve = withMemoryCache(
+  withFileCache(fromFcm(fcm), { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' }),
 );
+const ctx = { resolve, settings }; // reuse it for many validations
+const result = await validate(ctx, [], resource);
 ```
 
-**The source** is an interface; the package manager fcm is the one fhirschema is built
-for, and a test gives a source in memory. What the validator asks of it:
-
-```ts
-interface DefinitionSource {
-  resolve(
-    url: string,
-    options?: { version?: string; sourceContext?: { package?: { name: string; version: string } } },
-  ): Promise<SourceAnswer | undefined>;   // a miss is undefined (or a throw, as fcm does)
-}
-// a StructureDefinition (translated here) or an already translated schema,
-// and the package it is from
-type SourceAnswer = (StructureDefinition | FHIRSchema) & { package_name: string; package_version: string };
-```
-
-`sourceContext` is the package the reference is written in: the source answers in the
-version that package depends on. fhirschema keeps no index of packages and goes to no
-network; the source does both, when its configuration says so (fcm: `resolveMissing`, off
-by default — §14 rule 17).
-
-**The cache** keeps translated schemas, so a definition is translated once. It is an
-interface too:
-
-```ts
-interface SchemaCache {
-  get(key: string): FHIRSchema | undefined | Promise<FHIRSchema | undefined>;
-  set(key: string, schema: FHIRSchema): void | Promise<void>;
-}
-```
+The wrappers:
 
 ```yaml
-key: "<url>|<version> <package>#<version> v<CONVERTER_VERSION>"
-# a schema of another converter version is never read
-memory: always, for the life of the validator context
-files:  fileSchemaCache(dir) — one file per key; off unless given
+fromFcm(manager):        the package manager — resolveEntry says the package, resolve gives
+                         the StructureDefinition, translated here; fcm's "not found" is
+                         undefined, any other error is thrown
+fromSchemas(input):      schemas in memory — a list, a Map, a registry of packages, a lookup;
+                         a core url is also found by the name of its type; a registry answers
+                         in the package of sourceContext and names the package of its answer
+                         (a copy — the registry's schema is not changed)
+withMemoryCache(r):      answers in memory by the exact question; a question being asked is
+                         shared — validations running at once wait for one answer
+withFileCache(r, { dir, namespace }):
+                         one file per question; namespace names the packages behind r and
+                         their revision (the same question without a version means different
+                         things over R4 and R5)
+firstOf(a, b, …):        each in turn, the next only when the one before has no answer
+key of a question:       [namespace, url, version, package, package version, CONVERTER_VERSION]
+                         — a schema of another converter version is never read
+misses and errors:       never kept by any wrapper — the next question asks again
 ```
 
-**One way.** A source in memory (`sourceOf(schemas | Map | lookup | registry)`, for tests and
-for a caller who has the schemas) is asked the same way as fcm — asynchronously, between
-walks, through the cache; there is no second, synchronous path. `sourceOf(registry)` answers
-in the package a reference is written in (`sourceContext`) and names the package of its
-answer, as a package manager does.
+`sourceContext` is the package the reference is written in: a package manager answers in the
+version that package depends on. fhirschema keeps no index of packages and goes to no
+network; the package manager does both, when its configuration says so (fcm:
+`resolveMissing`, off by default — §14 rule 17).
 
-**Rounds.** The walk of the data stays synchronous — it reads only the schemas already in
-memory and writes down what it did not find (url, version, the package it was written
-in). Then the misses are asked at once — the file cache first, then the source; each
-answer is translated, put in memory and in the files, and what it refers to is asked in
-the same round (`base`, the profiles of its types, `elementReference.profile`, the url of
-its extension slices — the closure the walk will need). Then the data is walked again.
-Rounds stop when a walk misses nothing new; a url the source did not resolve is not asked
-again in that validation and stays `fs701`, as before.
+**One way.** Schemas in memory (`fromSchemas`) are asked the same way as fcm —
+asynchronously, between walks; there is no second, synchronous path.
 
-**What a context keeps.** Each answer is kept under the exact question it answers — the
-reference as written (`P`, `P|2`) and the package it is written in — and the walk reads
-only that: a validation that asked `P|2` does not make `P` mean version 2 for the next one;
-`P` is asked of the source, which chooses. A miss is not kept: the next validation with the
-same context asks it again (the source may have it by then — fcm with `resolveMissing`, a
-package installed meanwhile). Validations may run at once on one context: each walk has its own
-list of misses (the shared `resolve` finds the walk it serves by the async context —
-`AsyncLocalStorage`), so one validation neither reports nor asks what another one missed; and a question already being asked is waited for, not asked twice. The
-addresses of the settings are checked against everything answered so far. The walks that only look for what is
-missing evaluate no FHIRPath; the last walk — the one whose findings are returned — is a
-full one, so an invariant is evaluated once. The schemas named by the addresses of `skip`
-and `severity` (and the types on their paths) are asked of the source before the first
-walk — an address is checked against them. The addresses of `replace` and `versions` are
-checked against what is loaded and never asked of the source: they name invariants of many versions of many packages (US Core 3.0.0 … 6.1.0,
-core types of other FHIR versions), and asking would make a package manager install a
-package for each. `settings.maxRounds` (default 10)
-bounds the rounds; reaching it is reported as `notChecked` `{ rule: 'profile' }` for what
-was still missing, never silently.
+**Rounds.** The walk of the data stays synchronous — it reads only the answers this
+validation already has and writes down what it did not find (the reference as written, the
+package it is written in). Then the misses are asked of `resolve` at once; for each answer
+what it refers to is asked in the package of the answer, in the same round (`base`, the
+profiles of its types, `elementReference.profile`, the url of its extension slices — the
+closure the walk will need). Then the data is walked again. Rounds stop when a walk misses
+nothing new; a reference `resolve` did not answer is not asked again in that validation and
+stays `fs701`.
+
+**What a validation keeps — and nothing more.** validate keeps the answers and the
+questions of one call only. Each answer is kept under the exact question it answers — the
+reference as written (`P`, `P|2`) and the package it is written in — and the walk reads only
+that: `P|2` does not answer `P`; `P` is asked, and `resolve` chooses. What should outlive a
+call lives in the wrappers (`withMemoryCache`, `withFileCache`), which keep answers only:
+a miss is asked again by the next validation (the package manager may have it by then).
+Validations running at once share nothing inside validate, so one neither reports nor asks
+what another one missed; a shared `withMemoryCache` makes them wait for one answer.
+
+The walks that only look for what is missing evaluate no FHIRPath; the last walk — the one
+whose findings are returned — is a full one, so an invariant is evaluated once. The schemas
+named by the addresses of `skip` and `severity` (and the types on their paths) are asked
+before the first walk — an address is checked against them. The addresses of `replace` and
+`versions` are checked against what is answered and never asked: they name invariants of
+many versions of many packages (US Core 3.0.0 … 6.1.0, core types of other FHIR versions),
+and asking would make a package manager install a package for each. `settings.maxRounds`
+(default 10) bounds the rounds; reaching it is reported as `notChecked`
+`{ rule: 'profile' }` for what was still missing, never silently.
 
 ```yaml
 round 1: walk → misses [us-core-patient|6.1.0]   → ask → found (us.core#6.1.0)
@@ -3036,11 +3037,11 @@ round 1: walk → misses [us-core-patient|6.1.0]   → ask → found (us.core#6.
 round 2: walk → misses []                         → the result
 ```
 
-Measured on the 583 published US Core / mCODE examples: a warm cache 1.04 s; one context
-that starts empty 1.77 s (≈1.4 walks per example, at most 6 rounds); an empty cache for
-every example 3.43 s. The findings are the same in all three.
+Measured on the 583 published US Core / mCODE examples, each validated with its own
+call over `fromSchemas` of the loaded packages: 3.2 s; the findings are the same as with the
+earlier source-and-cache form.
 
-Versions and dependencies are kept as the answers show them: what the source answered for
+Versions and dependencies are kept as the answers show them: what `resolve` answered for
 a reference of a package without a version is that package's dependency, so the same
 reference finds the same version again; a `url|version` names its version itself. Two
 profiles on two versions of one base each get theirs, whatever the order of the data.

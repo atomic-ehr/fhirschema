@@ -18,7 +18,7 @@ import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
 import { createRegistry, type RegistryPackage } from '../validator/registry.js';
-import { sourceOf } from '../validator/source.js';
+import { fromSchemas } from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
 import { type CompileMessage, compileFsh } from './compile.js';
 import { loadPackageSchemas } from './packages.js';
@@ -147,7 +147,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       ],
       root: ['fsh#0.0.0'],
     });
-    const ctx: ValidateContext = { source: sourceOf(registry.resolve), settings: options.settings };
+    const ctx: ValidateContext = { resolve: fromSchemas(registry), settings: options.settings };
     const local = localTerminology(compiled.terminology);
     const terminology = options.terminology
       ? createTerminology({ servers: [local, options.terminology], cache: false })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { resolveDeferred, type ValidateSettings, validate, sourceOf } from '../../src/index';
+import { resolveDeferred, type ValidateSettings, validate, fromSchemas } from '../../src/index';
 
 // A slot that holds a resource (`Bundle.entry.resource`), sliced by `type` or by `profile`:
 //   - a slice may name several types — an item belongs to it when it is one of them;
@@ -85,7 +85,7 @@ async function run(
 ) {
   const schemas = registry(profile, more);
   const result = await validate(
-    { source: sourceOf((ref) => schemas[ref]), ...(settings ? { settings } : {}) },
+    { resolve: fromSchemas((ref) => schemas[ref]), ...(settings ? { settings } : {}) },
     [],
     { resourceType: 'Box', meta: { profile: [P] }, entry },
     { fhirpath: false },
@@ -314,7 +314,7 @@ describe('sliced by profile', () => {
     });
     const schemas = registry(byProfile, [coded]);
     const result = await validate(
-      { source: sourceOf((ref) => schemas[ref]) },
+      { resolve: fromSchemas((ref) => schemas[ref]) },
       [],
       { resourceType: 'Box', meta: { profile: [P] }, entry: [res('Patient', { note: 'zz' })] },
       { fhirpath: false },

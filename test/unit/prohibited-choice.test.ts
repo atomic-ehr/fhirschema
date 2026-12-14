@@ -5,7 +5,7 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from '../../src/converter/types';
-import { sourceOf, validate } from '../../src/validator/index';
+import { fromSchemas, validate } from '../../src/validator/index';
 
 // A complex extension prohibits its own value: `Extension.value[x]` with max=0 and no
 // type list. translate() used to drop the row, so the schema allowed any value[x].
@@ -63,7 +63,9 @@ describe('translate -> validate: a value where the profile prohibits value[x]', 
     },
   };
   const ctx = {
-    source: sourceOf((ref: string) => (ref === base.url || ref === base.name ? base : undefined)),
+    resolve: fromSchemas((ref: string) =>
+      ref === base.url || ref === base.name ? base : undefined,
+    ),
   };
   const codes = async (data: unknown): Promise<string[]> => {
     const result = await validate(ctx, [translate(source)], data, { fhirpath: false });

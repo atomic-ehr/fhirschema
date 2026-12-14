@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, sourceOf } from '../../src/index';
+import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
 import { validateWith } from '../test-helpers';
 
 // The targets of a reference (`refers`) in the validator: every list is a rule of its
@@ -137,7 +137,7 @@ type Opts = { profile?: string; settings?: ValidateSettings; resolver?: 'unresol
 async function check(field: string, reference: string | object, opts: Opts = {}) {
   const asked: string[] = [];
   const result = await validateWith(
-    { source: sourceOf(resolve), settings: opts.settings },
+    { resolve: fromSchemas(resolve), settings: opts.settings },
     [],
     {
       resourceType: 'Thing',
@@ -262,7 +262,10 @@ describe('every list of targets is a rule of its own', () => {
     });
     const run = async (item: object) =>
       (
-        await validate({ source: sourceOf(resolve) }, [], { resourceType: 'Thing', parts: [item] })
+        await validate({ resolve: fromSchemas(resolve) }, [], {
+          resourceType: 'Thing',
+          parts: [item],
+        })
       ).issues
         .filter((i) => i.code.startsWith('fs100'))
         .map((i) => `${i.code} ${String(i.rule?.path)} ${JSON.stringify(i.expected)}`);
@@ -313,7 +316,7 @@ describe('fs1006: the schema of a target is not found', () => {
   });
 
   it('it is said with the type the data has (`got`)', async () => {
-    const result = await validate({ source: sourceOf(resolve) }, [], {
+    const result = await validate({ resolve: fromSchemas(resolve) }, [], {
       resourceType: 'Thing',
       partial: { reference: 'Patient/1' },
     });
@@ -338,7 +341,7 @@ describe('fs1006: the schema of a target is not found', () => {
     const settings = {
       severity: [{ rule: 'reference-target' as const, level: 'warning' as const }],
     };
-    const result = await validate({ source: sourceOf(resolve), settings }, [], {
+    const result = await validate({ resolve: fromSchemas(resolve), settings }, [], {
       resourceType: 'Thing',
       partial: { reference: 'Patient/1' },
     });
@@ -357,7 +360,7 @@ describe('fs1006: the schema of a target is not found', () => {
 
   it('is reported once per target and validation, at the first reference it left unjudged', async () => {
     const run = async (data: Record<string, unknown>, settings?: ValidateSettings) => {
-      const result = await validate({ source: sourceOf(resolve), settings }, [], {
+      const result = await validate({ resolve: fromSchemas(resolve), settings }, [], {
         resourceType: 'Thing',
         ...data,
       });

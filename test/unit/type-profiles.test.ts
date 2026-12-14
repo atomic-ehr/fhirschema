@@ -6,7 +6,7 @@ import {
   toStructureDefinition,
   translate,
   validate,
-  sourceOf,
+  fromSchemas,
 } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
@@ -240,7 +240,7 @@ async function check(
   const schemas = model(amount);
   const evaluated: string[] = [];
   const result = await validate(
-    { source: sourceOf((ref) => (ref === options.drop ? undefined : schemas[ref])) },
+    { resolve: fromSchemas((ref) => (ref === options.drop ? undefined : schemas[ref])) },
     [],
     { resourceType: 'T', amount: data },
     {
@@ -347,7 +347,7 @@ describe('validate: a profile of a primitive type', () => {
 
   it('is not applied, and the result says so; the type itself as a profile is nothing to apply', async () => {
     const r = await validate(
-      { source: sourceOf((ref) => schemas[ref]) },
+      { resolve: fromSchemas((ref) => schemas[ref]) },
       [],
       { resourceType: 'T', short: 'a long string', plain: 'x' },
       { fhirpath: false },
@@ -377,7 +377,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core)', () => {
 
   it('a comparator there is reported, with the invariant of the profile', async () => {
     const r = await validate(
-      { source: sourceOf((ref) => map.get(ref)) },
+      { resolve: fromSchemas((ref) => map.get(ref)) },
       [],
       observation({ value: 1, comparator: '<' }),
     );
@@ -392,7 +392,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core)', () => {
 
   it('a quantity without a comparator is not', async () => {
     const r = await validate(
-      { source: sourceOf((ref) => map.get(ref)) },
+      { resolve: fromSchemas((ref) => map.get(ref)) },
       [],
       observation({ value: 1, unit: 'mg' }),
     );

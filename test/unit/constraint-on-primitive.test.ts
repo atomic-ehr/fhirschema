@@ -6,7 +6,7 @@ import {
   type FHIRPathNode,
   type ValidateContext,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/validator/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -51,7 +51,7 @@ const schemas: Record<string, FHIRSchema> = {
 const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
 const resolve: (ref: string) => FHIRSchema | undefined = (ref) => schemas[ref] ?? byUrl.get(ref);
 const ctx = (settings?: ValidateSettings): ValidateContext => ({
-  source: sourceOf(resolve),
+  resolve: fromSchemas(resolve),
   settings,
 });
 
@@ -199,7 +199,7 @@ const REAL = packageFixturesAvailable('hl7.fhir.r4.core');
 describe.skipIf(!REAL)('on the published R4 definitions', () => {
   const map = REAL ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
   const r4 = (settings?: ValidateSettings): ValidateContext => ({
-    source: sourceOf((ref) => map.get(ref)),
+    resolve: fromSchemas((ref) => map.get(ref)),
     settings,
   });
   const NARRATIVE = 'http://hl7.org/fhir/StructureDefinition/Narrative';

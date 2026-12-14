@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, sourceOf } from '../../src/index';
+import { type ValidateContext, validate, fromSchemas } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // Formats of values the validator used to let through: base64 that is not whole groups of
@@ -19,7 +19,7 @@ const schema = (type: string) =>
 const check = async (type: string, v: unknown, settings?: ValidateContext['settings']) => {
   const s = schema(type);
   const ctx: ValidateContext = {
-    source: sourceOf((ref) => (ref === 'Thing' || ref === s.url ? s : undefined)),
+    resolve: fromSchemas((ref) => (ref === 'Thing' || ref === s.url ? s : undefined)),
     ...(settings ? { settings } : {}),
   };
   const r = await validate(ctx, [], { resourceType: 'Thing', v }, { fhirpath: false });
@@ -150,7 +150,7 @@ describe('the id of an ElementDefinition is not held to the format of an id', ()
   const byUrl = new Map(Object.values(model).map((s) => [s.url, s]));
   const run = async (data: unknown) => {
     const r = await validate(
-      { source: sourceOf((ref) => model[ref] ?? byUrl.get(ref)) },
+      { resolve: fromSchemas((ref) => model[ref] ?? byUrl.get(ref)) },
       [],
       data,
       {
@@ -191,7 +191,7 @@ describe.skipIf(!packageFixturesAvailable(R4B))('ids on the real R4B core (4.3.0
     ? buildResolverMap(loadPackageFixtures(R4B))
     : new Map<string, FHIRSchema>();
   const run = async (data: unknown) => {
-    const r = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data, {
+    const r = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, {
       fhirpath: false,
     });
     return r.issues.map((i) => `${i.code} ${i.path.join('.')}`);
@@ -231,7 +231,7 @@ describe.skipIf(!packageFixturesAvailable(R4) || !packageFixturesAvailable(R5))(
     const run = async (pkg: string, data: unknown, settings?: ValidateContext['settings']) => {
       const map = buildResolverMap(loadPackageFixtures(pkg));
       const ctx: ValidateContext = {
-        source: sourceOf((ref) => map.get(ref)),
+        resolve: fromSchemas((ref) => map.get(ref)),
         ...(settings ? { settings } : {}),
       };
       const r = await validate(ctx, [], data, { fhirpath: false });

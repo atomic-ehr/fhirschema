@@ -5,7 +5,7 @@ import {
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
@@ -282,7 +282,7 @@ async function check(
   }
   const result = await validate(
     {
-      source: sourceOf((ref) => schemas[ref as string]),
+      resolve: fromSchemas((ref) => schemas[ref as string]),
       ...(options.settings ? { settings: options.settings } : {}),
     },
     options.profile ? [schemas[P] as FHIRSchema] : [],
@@ -534,7 +534,7 @@ describe.skipIf(!READY)(
     const run = async (schema: FHIRSchema, data: Row) => {
       const all = new Map(r4);
       all.set(schema.url, schema);
-      const result = await validate({ source: sourceOf((ref) => all.get(ref)) }, [schema], {
+      const result = await validate({ resolve: fromSchemas((ref) => all.get(ref)) }, [schema], {
         resourceType: 'Patient',
         id: 'x',
         ...data,

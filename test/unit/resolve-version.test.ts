@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, sourceOf } from '../../src/validator/index';
+import { type ValidateContext, validate, fromSchemas } from '../../src/validator/index';
 
 // A canonical may pin a version (`url|version`). Every lookup of a schema understands
 // that, whatever the registry is keyed by. A pinned version that is not loaded is an
@@ -97,7 +97,7 @@ function byUrl(...schemas: FHIRSchema[]) {
   }
   const asked: string[] = [];
   const ctx: ValidateContext = {
-    source: sourceOf((ref) => {
+    resolve: fromSchemas((ref) => {
       asked.push(ref);
       return map.get(ref);
     }),
@@ -113,7 +113,7 @@ function byVersion(...schemas: FHIRSchema[]): ValidateContext {
     map.set(s.name, s);
     if (s.version) map.set(`${s.url}|${s.version}`, s);
   }
-  return { source: sourceOf((ref) => map.get(ref)) };
+  return { resolve: fromSchemas((ref) => map.get(ref)) };
 }
 
 const thing = (profiles: string[], rest: Record<string, unknown> = {}) => ({
@@ -181,7 +181,7 @@ describe('meta.profile with a version, a registry keyed by url', () => {
   it('a registry that answers a pinned reference with another version is not believed', async () => {
     // Asked for `…|1.0.0`, it hands out the only version it has.
     const sloppy: ValidateContext = {
-      source: sourceOf((ref) =>
+      resolve: fromSchemas((ref) =>
         ref.startsWith(P) ? V2 : CORE.find((c) => c.url === ref || c.name === ref),
       ),
     };

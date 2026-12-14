@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, type ValidateSettings, validate, sourceOf } from '../../src/index';
+import {
+  type ValidateContext,
+  type ValidateSettings,
+  validate,
+  fromSchemas,
+} from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // dom-3: a contained resource is referred to from elsewhere in the resource that contains
@@ -92,7 +97,7 @@ const run = async (
   options?: Parameters<typeof validate>[3],
 ) => {
   const ctx: ValidateContext = {
-    source: sourceOf(registry(MODEL)),
+    resolve: fromSchemas(registry(MODEL)),
     ...(settings ? { settings } : {}),
   };
   return validate(ctx, [], data, options);
@@ -289,7 +294,7 @@ describe('dom-3: the rule', () => {
         ? ({ ...s, constraint: { 'dom-3': { ...DOM_3, severity: 'warning' } } } as FHIRSchema)
         : s,
     );
-    const result = await validate({ source: sourceOf(registry(asWarning)) }, [], orphan);
+    const result = await validate({ resolve: fromSchemas(registry(asWarning)) }, [], orphan);
     expect(result.issues.map((i) => `${i.code} ${i.severity} @${i.path.join('.')}`)).toEqual([
       'fs601 warning @contained.0',
     ]);
@@ -308,7 +313,7 @@ describe('dom-3: the rule', () => {
         'dom-3': { expression: 'name.exists()', human: 'has a name', severity: 'error' },
       },
     });
-    const ctx: ValidateContext = { source: sourceOf(registry([...MODEL, named])) };
+    const ctx: ValidateContext = { resolve: fromSchemas(registry([...MODEL, named])) };
     const check = async (data: unknown) => brief((await validate(ctx, [named], data)).issues);
     expect(await check({ resourceType: 'Patient' })).toEqual(['fs601 dom-3 @']);
     expect(await check({ resourceType: 'Patient', name: 'A' })).toEqual([]);
@@ -362,7 +367,7 @@ describe('dom-3: the rule', () => {
       ],
     });
     const check = async (data: unknown) =>
-      brief((await validate({ source: sourceOf(registry(model)) }, [], data)).issues);
+      brief((await validate({ resolve: fromSchemas(registry(model)) }, [], data)).issues);
     expect(await check(bundle('#c1'))).toEqual(['fs601 dom-3 @entry.0.resource.contained.0']);
     expect(await check(bundle('#other'))).toEqual(['fs601 dom-3 @entry.0.resource.contained.0']);
   });
@@ -376,7 +381,7 @@ const R5 = packageFixturesAvailable('hl7.fhir.r5.core');
 describe.skipIf(!R4)('dom-3 on R4 core', () => {
   const map = R4 ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
   const errors = async (data: unknown) => {
-    const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data);
+    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
     return brief(result.issues.filter((i) => i.severity === 'error'));
   };
   const practitioner = (id: string) => ({ resourceType: 'Practitioner', id });
@@ -508,7 +513,7 @@ describe.skipIf(!R5)('dom-3 on R5 core', () => {
   const map = R5 ? buildResolverMap(loadPackageFixtures('hl7.fhir.r5.core')) : new Map();
   it('the same check', async () => {
     const errors = async (data: unknown) => {
-      const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data);
+      const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
       return brief(result.issues.filter((i) => i.severity === 'error'));
     };
     const contained = [{ resourceType: 'Practitioner', id: 'p1' }];

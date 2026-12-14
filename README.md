@@ -86,10 +86,11 @@ Pipeline and parity against official IG snapshots: `docs/snapshoting.md`.
 ### Validate a resource
 
 ```ts
-import { sourceOf, validate } from '@atomic-ehr/fhirschema';
+import { fromSchemas, validate } from '@atomic-ehr/fhirschema';
 
-// where definitions come from: a package manager (fcm, below) or, in a test, schemas in memory
-const ctx = { source: sourceOf(schemas) };
+// where definitions come from: one function — a package manager (fcm, below) or, in a test,
+// schemas in memory
+const ctx = { resolve: fromSchemas(schemas) };
 
 const result = await validate(ctx, [patientProfile], resource);
 if (!result.valid) {
@@ -101,7 +102,7 @@ if (!result.valid) {
 
 `validate` is **async**. FHIRPath invariants are evaluated by default with
 [`@atomic-ehr/fhirpath`](https://github.com/atomic-ehr/fhirpath); its type model
-is the schemas of `ctx.source`, so nothing is downloaded. Pass `{ fhirpath: false }` to
+is the schemas `ctx.resolve` answers, so nothing is downloaded. Pass `{ fhirpath: false }` to
 skip invariants, or `{ fhirpath: myEngine }` to use another engine: it is called
 as `evaluate(expression, value, variables, node)`, where `node` says what the
 value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`).
@@ -132,30 +133,36 @@ const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx')
 
 See [docs/deferred-checks.md](docs/deferred-checks.md).
 
-Every definition the validator looks up comes from `ctx.source` through a cache — there is
-no mode without a source. The source is an interface; the package manager
+Every definition the validator looks up is asked of one function, `ctx.resolve(url,
+{ version?, sourceContext? })` → a schema or `undefined`. What stands behind it is built from
+wrappers of the same shape: the package manager
 [`@atomic-ehr/fhir-canonical-manager`](https://github.com/atomic-ehr/fhir-canonical-manager)
-(fcm) is the one it is built for. The walk of the data reads only what is in memory and
-writes down what it did not find; the misses are asked of the source at once, and the data
-is walked again (DESIGN.md §11.2). `validate()` itself never goes to the network; fcm does,
+(fcm) through `fromFcm`, schemas in memory through `fromSchemas`, caches (`withMemoryCache`,
+`withFileCache`) and an order (`firstOf`). The walk of the data reads only what this
+validation has learned and writes down what it did not find; the misses are asked at once,
+and the data is walked again (DESIGN.md §11.2). `validate()` itself never goes to the network; fcm does,
 only with `resolveMissing` switched on in its configuration:
 
 ```ts
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
-import { fileSchemaCache, validate } from '@atomic-ehr/fhirschema';
+import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { fromFcm, validate, withFileCache, withMemoryCache } from '@atomic-ehr/fhirschema';
 
-const source = CanonicalManager({
+const fcm = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
   workingDir: '.fhir',
   resolveMissing: { catalog: 'https://packages2.fhir.org/packages', fhirVersion: '4.0.1' }, // off unless written
 });
-await source.init();
+await fcm.init();
 
-const ctx = { source, cache: fileSchemaCache('.fhir/fhirschema-cache') }; // reuse it for many validations
+// answers kept in memory and in files; misses are asked again by the next validation
+const resolve = withMemoryCache(
+  withFileCache(fromFcm(fcm), { dir: '.fhir/fhirschema-cache', namespace: 'r4' }),
+);
+const ctx = { resolve }; // reuse it for many validations
 const result = await validate(ctx, [], resource);
 ```
 
-A definition the source does not have is `fs701`. `settings.maxRounds` (default 10) bounds
+A definition `resolve` does not have is `fs701`; an error it throws is not hidden. `settings.maxRounds` (default 10) bounds
 the rounds; what is still missing then is in `notChecked`.
 
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
@@ -167,7 +174,7 @@ without `strict` — and another version is never used in its place.
 
 A reference without a version means the version in the package of the schema it
 is written in and in that package's dependencies (FHIR R6). That takes a
-source that knows packages: the validator asks it with `sourceContext` — the package the
+`resolve` that knows packages: the validator asks it with `sourceContext` — the package the
 reference is written in — and fcm answers in the version that package depends on. In
 memory, `createRegistry` does the same:
 
@@ -180,11 +187,11 @@ const registry = createRegistry({
   ],
   root: ['hl7.fhir.us.core#6.1.0'],   // where references written in data resolve from
 });
-await validate({ source: sourceOf(registry) }, [], resource);
+await validate({ resolve: fromSchemas(registry) }, [], resource);
 ```
 
 `settings.versions: ['url|version', …]` is the version manifest: it says which
-version a reference without one means, whatever the source;
+version a reference without one means, whatever `resolve` answers;
 `versionsFromParameters(manifest)` reads it out of a FHIR `Parameters` resource.
 
 See [docs/canonical-versions.md](docs/canonical-versions.md).
@@ -197,7 +204,7 @@ switch the rule off, or into `ctx.settings.severity` to re-grade it:
 import { DEFAULT_CONFIG, validate } from '@atomic-ehr/fhirschema';
 
 const ctx = {
-  source,
+  resolve,
   settings: {
     skip: [
       ...DEFAULT_CONFIG.skip,
@@ -228,7 +235,7 @@ name → type HumanName → use`. See
 [docs/validator-schema-paths.md](docs/validator-schema-paths.md).
 
 The validator iterates over **data**, not schema; inheritance and type
-references resolve at runtime through `ctx.source`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
+references resolve at runtime through `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
 
 ## Development
 

@@ -10,7 +10,7 @@ import {
   RULE_TYPES,
   type ValidateOptions,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/validator/index';
 import {
@@ -197,7 +197,7 @@ async function run(data: unknown, { settings, failing = [], broken = [], options
       return [!failing.includes(expression)];
     },
   };
-  const r = await validateWith({ source: sourceOf(resolve), settings }, [], data, {
+  const r = await validateWith({ resolve: fromSchemas(resolve), settings }, [], data, {
     fhirpath,
     terminology: {
       validateCode(valueSet, value) {
@@ -868,9 +868,14 @@ describe('metaProfiles: false — a choice of input schemas, not a rule', () => 
 
 describe('invalid configuration throws', () => {
   const bad = (settings: unknown) =>
-    validate({ source: sourceOf(resolve), settings: settings as ValidateSettings }, [], thing(), {
-      fhirpath: false,
-    });
+    validate(
+      { resolve: fromSchemas(resolve), settings: settings as ValidateSettings },
+      [],
+      thing(),
+      {
+        fhirpath: false,
+      },
+    );
   const skip = (entry: unknown) => bad({ skip: [entry] });
 
   it('unknown setting', async () => {
@@ -1024,7 +1029,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
 
   async function check(settings?: ValidateSettings) {
     const asked: string[] = [];
-    const r = await validateWith({ source: sourceOf(real), settings }, [], patient, {
+    const r = await validateWith({ resolve: fromSchemas(real), settings }, [], patient, {
       terminology: {
         validateCode(valueSet, value) {
           asked.push(valueSet);

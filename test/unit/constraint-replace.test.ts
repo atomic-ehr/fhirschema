@@ -4,7 +4,7 @@ import {
   DEFAULT_CONFIG,
   type FHIRPathEvaluator,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -72,7 +72,7 @@ async function run(settings: ValidateSettings | undefined, ...schemas: FHIRSchem
   }
   const fhirpath = engine();
   const result = await validate(
-    { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
+    { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
     [],
     data,
     { fhirpath },
@@ -444,7 +444,7 @@ describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
     : new Map<string, FHIRSchema>();
   const check = async (resource: unknown, settings?: ValidateSettings) => {
     const result = await validate(
-      { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
+      { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
       [],
       resource,
     );
@@ -581,7 +581,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
       : new Map<string, FHIRSchema>();
     const check = async (resource: unknown, settings?: ValidateSettings) => {
       const result = await validate(
-        { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
+        { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
         [],
         resource,
       );
@@ -657,7 +657,7 @@ describe.skipIf(!packageFixturesAvailable(STU3))(
     const KEYS = ['ref-1', 'bdl-8', 'opd-2', 'con-4', 'mny-1', 'age-1', 'sdf-3', 'per-1'];
     const check = async (resource: unknown, settings?: ValidateSettings) => {
       const result = await validate(
-        { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
+        { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
         [],
         resource,
       );
@@ -792,7 +792,7 @@ describe.skipIf(!packageFixturesAvailable(R4B))('default replacements on R4B cor
     : new Map<string, FHIRSchema>();
   const check = async (resource: unknown, settings?: ValidateSettings) => {
     const result = await validate(
-      { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
+      { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
       [],
       resource,
     );
@@ -874,7 +874,7 @@ const found = async (
   settings?: ValidateSettings,
 ) => {
   const result = await validate(
-    { source: sourceOf((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
+    { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
     [],
     resource,
   );

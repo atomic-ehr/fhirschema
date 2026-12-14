@@ -5,7 +5,7 @@ import {
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
@@ -601,7 +601,7 @@ async function check(definitions: unknown[], data: Record<string, unknown>, opti
   const resource = { resourceType: 'Thing', ...data };
   const result = await validate(
     {
-      source: sourceOf((ref) => schemas[ref as string]),
+      resolve: fromSchemas((ref) => schemas[ref as string]),
       ...(options.settings ? { settings: options.settings } : {}),
     },
     options.profile ? [schemas[`${X}P`] as FHIRSchema] : [],
@@ -1423,7 +1423,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
         const found: Record<string, string[]> = {};
         for (const [place, build] of Object.entries(PLACES)) {
           const result = await validate(
-            { source: sourceOf((ref) => map.get(ref as string)) },
+            { resolve: fromSchemas((ref) => map.get(ref as string)) },
             [],
             build({ url: `${T}${id}`, valueString: 'v' }),
           );
@@ -1445,7 +1445,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
       const map = registry();
       const use = { url: `${T}name`, valueString: 'v' };
       const paths = async (data: unknown) =>
-        (await validate({ source: sourceOf((ref) => map.get(ref as string)) }, [], data)).issues
+        (await validate({ resolve: fromSchemas((ref) => map.get(ref as string)) }, [], data)).issues
           .filter((i) => i.code === 'fs1103')
           .map((i) => i.path.join('.'));
       expect(await paths(PLACES.entry?.(use))).toEqual(['entry.0.resource.extension.0']);
@@ -1455,7 +1455,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
     it('what the element is, in R4 words', async () => {
       const map = registry();
       const result = await validate(
-        { source: sourceOf((ref) => map.get(ref as string)) },
+        { resolve: fromSchemas((ref) => map.get(ref as string)) },
         [],
         PLACES.vq?.({ url: `${T}patient`, valueString: 'v' }),
       );

@@ -4,7 +4,7 @@ import {
   type FHIRPathEvaluator,
   type FHIRPathNode,
   type ValidateContext,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/validator/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -104,7 +104,7 @@ const schemas: Record<string, FHIRSchema> = {
   } as unknown as FHIRSchema,
 };
 const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const ctx: ValidateContext = { source: sourceOf((ref) => schemas[ref] ?? byUrl.get(ref)) };
+const ctx: ValidateContext = { resolve: fromSchemas((ref) => schemas[ref] ?? byUrl.get(ref)) };
 
 const failed = (r: {
   issues: Array<{ code: string; path: (string | number)[]; expected?: unknown }>;
@@ -220,7 +220,7 @@ describe('default engine: dates are dates', () => {
   // (`elementReference`) with `undefined`. A resolver need not put up with that.
   it('a resolver that takes only strings keeps the type', async () => {
     const strict: ValidateContext = {
-      source: sourceOf((ref) => {
+      resolve: fromSchemas((ref) => {
         if (typeof ref !== 'string') throw new Error('resolve: a string, please');
         return schemas[ref] ?? byUrl.get(ref);
       }),
@@ -243,7 +243,7 @@ const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.r5.core'].every(packageFixturesAvail
 describe.skipIf(!REAL)('on the published definitions (per-1)', () => {
   const load = (pkg: string): ValidateContext => {
     const map = REAL ? buildResolverMap(loadPackageFixtures(pkg)) : new Map<string, FHIRSchema>();
-    return { source: sourceOf((ref) => map.get(ref)) };
+    return { resolve: fromSchemas((ref) => map.get(ref)) };
   };
   const r4 = load('hl7.fhir.r4.core');
   const r5 = load('hl7.fhir.r5.core');

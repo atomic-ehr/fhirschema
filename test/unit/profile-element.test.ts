@@ -7,7 +7,7 @@ import {
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import { fhirXmlToJson } from '../support/fhir-xml';
@@ -492,7 +492,9 @@ type Options = { strict?: boolean; settings?: ValidateSettings; drop?: string };
 async function run(profile: string, data: object, options: Options = {}) {
   const result = await validate(
     {
-      source: sourceOf((ref) => (ref === options.drop ? undefined : registry.get(ref as string))),
+      resolve: fromSchemas((ref) =>
+        ref === options.drop ? undefined : registry.get(ref as string),
+      ),
       settings: options.settings,
     },
     [registry.get(`${U}${profile}`) as FHIRSchema],
@@ -864,7 +866,7 @@ describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () =>
   const plan = sectionOf('18776-5', 'Discharge Treatment Plan');
   const check = async (sections: unknown[]) => {
     const result = await validate(
-      { source: sourceOf((ref) => map.get(ref as string)) },
+      { resolve: fromSchemas((ref) => map.get(ref as string)) },
       [map.get(DOCUMENT) as FHIRSchema],
       {
         resourceType: 'Composition',
@@ -952,7 +954,7 @@ describe.skipIf(!withCases)('profile-element: fhir-test-cases document-* (R4)', 
       'utf8',
     );
     const result = await validate(
-      { source: sourceOf(resolve) },
+      { resolve: fromSchemas(resolve) },
       [structure as FHIRSchema],
       fhirXmlToJson(xml, resolve),
     );

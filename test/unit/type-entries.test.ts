@@ -9,7 +9,7 @@ import {
   toStructureDefinition,
   translate,
   validate,
-  sourceOf,
+  fromSchemas,
 } from '../../src/index';
 
 // What a type entry (ElementDefinition.type) says beyond its code: the targets of a
@@ -490,7 +490,7 @@ describe('validator: a target is allowed whatever its mark', () => {
   const context = { resolve: (ref: string) => schemas[ref] ?? byUrl.get(ref) };
   const issues = async (data: Record<string, unknown>, set = schemas) => {
     const result = await validate(
-      { source: sourceOf((ref: string) => set[ref] ?? byUrl.get(ref)) },
+      { resolve: fromSchemas((ref: string) => set[ref] ?? byUrl.get(ref)) },
       ['Thing'],
       { resourceType: 'Thing', ...data },
     );

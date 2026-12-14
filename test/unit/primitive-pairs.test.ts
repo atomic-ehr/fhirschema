@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, sourceOf } from '../../src/index';
+import { type ValidateContext, validate, fromSchemas } from '../../src/index';
 import {
   buildResolverMap,
   loadPackageFixtures,
@@ -65,7 +65,10 @@ const run = async (
   settings?: ValidateContext['settings'],
   terminology?: { validateCode: (valueSet: string, value: unknown) => 'in' | 'not-in' },
 ) => {
-  const ctx: ValidateContext = { source: sourceOf(resolver(Thing, Part, ...profiles)), settings };
+  const ctx: ValidateContext = {
+    resolve: fromSchemas(resolver(Thing, Part, ...profiles)),
+    settings,
+  };
   const result = await validateWith(
     ctx,
     profiles,
@@ -171,7 +174,7 @@ describe('the value half that is not there is not checked', () => {
   describe('a required binding and a cross-version extension', () => {
     const X = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-';
     const levels = async (extension: unknown[]) => {
-      const ctx: ValidateContext = { source: sourceOf(resolver(Thing, Part)) };
+      const ctx: ValidateContext = { resolve: fromSchemas(resolver(Thing, Part)) };
       const data = { resourceType: 'Thing', _colors: [{ extension }] };
       const result = await validate(ctx, [], data, { fhirpath: false });
       return result.issues
@@ -221,7 +224,7 @@ describe('the value half that is not there is not checked', () => {
 
     it('`severity` in the settings still decides the level', async () => {
       const ctx: ValidateContext = {
-        source: sourceOf(resolver(Thing, Part)),
+        resolve: fromSchemas(resolver(Thing, Part)),
         settings: { severity: [{ rule: 'binding', level: 'information' }] },
       };
       const data = {
@@ -285,7 +288,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))('on R4', () => {
   );
   const resolve: (ref: string) => FHIRSchema | undefined = (ref) => map.get(ref);
   const issues = async (data: unknown) => {
-    const result = await validate({ source: sourceOf(resolve) }, [], data, { fhirpath: false });
+    const result = await validate({ resolve: fromSchemas(resolve) }, [], data, { fhirpath: false });
     return result.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);

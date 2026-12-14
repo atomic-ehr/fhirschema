@@ -28,13 +28,15 @@ import { join, relative } from 'node:path';
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
-  type DefinitionSource,
+  type DefinitionResolver,
+  firstOf,
+  fromFcm,
+  fromSchemas,
   createTerminology,
   DEFAULT_CONFIG,
   defaultPackagesFor,
   fileTerminologyCache,
   jsonTerminologyCache,
-  sourceOf,
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
@@ -139,8 +141,8 @@ const FETCH_DIR =
     ? (args[FETCH_AT + 1] as string)
     : join(import.meta.dir, '..', '.cache', 'fetch');
 const PACKAGE_CATALOG = 'https://packages2.fhir.org/packages';
-const managers = new Map<string, Promise<DefinitionSource>>();
-function managerFor(version: string): Promise<DefinitionSource> {
+const managers = new Map<string, Promise<DefinitionResolver>>();
+function managerFor(version: string): Promise<DefinitionResolver> {
   let manager = managers.get(version);
   if (!manager) {
     // fcm joins its working directory to the current one: a relative path keeps it there.
@@ -150,7 +152,7 @@ function managerFor(version: string): Promise<DefinitionSource> {
       workingDir: dir,
       resolveMissing: { catalog: PACKAGE_CATALOG, fhirVersion: version },
     });
-    manager = fcm.init().then(() => fcm);
+    manager = fcm.init().then(() => fromFcm(fcm));
     managers.set(version, manager);
   }
   return manager;
@@ -473,20 +475,15 @@ async function runOne(
   };
   const started = performance.now();
   try {
-    // The packages of the case answer during the walk. A case that lets the Java validator
-    // fetch is given a source that asks the package manager for what they lack — the
-    // validator walks, asks the misses at once, walks again (DESIGN.md §11.2).
-    let source: DefinitionSource = sourceOf(lookup);
-    if (FETCH && test['fetch-canonicals'] === true) {
-      const manager = await managerFor(version);
-      const local = (url: string, version?: string) => lookup(version ? `${url}|${version}` : url);
-      source = {
-        resolve: async (url, options) => local(url, options?.version) ?? manager.resolve(url, options),
-        resolveEntry: async (url, options) =>
-          local(url, options?.version) ? {} : (manager.resolveEntry?.(url, options) ?? {}),
-      };
-    }
-    const ctx: ValidateContext = { source, settings };
+    // The packages of the case answer first. A case that lets the Java validator fetch asks
+    // the package manager for what they lack — the validator walks, asks the misses at
+    // once, walks again (DESIGN.md §11.2).
+    const own = fromSchemas(lookup);
+    const resolve =
+      FETCH && test['fetch-canonicals'] === true
+        ? firstOf(own, await managerFor(version))
+        : own;
+    const ctx: ValidateContext = { resolve, settings };
     let answer = await validate(ctx, profile ? [profile] : [], data);
     // Bindings are answered from the value sets of the case, then — with --tx — by a
     // terminology server. A question neither can answer stays unanswered.

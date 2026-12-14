@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, sourceOf } from '../../src/index';
+import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // An element with `elementReference` (FHIR `contentReference`) has the CONTENT of another
@@ -69,7 +69,7 @@ const byRef: Record<string, FHIRSchema> = {
   [`${U}BackboneElement`]: BackboneElement,
 };
 const check = (data: Record<string, unknown>, settings?: ValidateSettings) =>
-  validate({ source: sourceOf((ref) => byRef[ref]), settings }, [], {
+  validate({ resolve: fromSchemas((ref) => byRef[ref]), settings }, [], {
     resourceType: 'Thing',
     ...data,
   });
@@ -77,7 +77,7 @@ const check = (data: Record<string, unknown>, settings?: ValidateSettings) =>
 const shape = async (data: Record<string, unknown>) =>
   (
     await validate(
-      { source: sourceOf((ref) => byRef[ref]) },
+      { resolve: fromSchemas((ref) => byRef[ref]) },
       [],
       { resourceType: 'Thing', ...data },
       {
@@ -193,7 +193,7 @@ describe.skipIf(!available)('elementReference on R4 core', () => {
   const map = buildResolverMap(available ? loadPackageFixtures(R4) : []);
   const errors = async (data: unknown, fhirpath = true) => {
     const result = await validate(
-      { source: sourceOf((ref) => map.get(ref)) },
+      { resolve: fromSchemas((ref) => map.get(ref)) },
       [],
       data,
       fhirpath ? {} : { fhirpath: false },

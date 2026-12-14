@@ -3,7 +3,7 @@ import type { FHIRSchema } from '../../src/converter/types';
 import {
   createRegistry,
   type ValidateContext,
-  sourceOf,
+  fromSchemas,
   validate,
   versionsFromParameters,
 } from '../../src/index';
@@ -76,13 +76,13 @@ function byUrl(...schemas: FHIRSchema[]): (ref: string) => FHIRSchema | undefine
 }
 
 const run = async (
-  resolve: Parameters<typeof sourceOf>[0],
+  resolve: Parameters<typeof fromSchemas>[0],
   versions: string[] | undefined,
   data: unknown,
   strict = false,
 ) => {
   const ctx: ValidateContext = {
-    source: sourceOf(resolve),
+    resolve: fromSchemas(resolve),
     ...(versions ? { settings: { versions } } : {}),
   };
   const result = await validate(ctx, [], data, { fhirpath: false, strict });
@@ -141,7 +141,7 @@ describe('settings.versions: a reference without a version', () => {
   it('the rule keeps the address as written, so it can be switched off', async () => {
     const one = byUrl(Thing, Extension, P2);
     const ctx: ValidateContext = {
-      source: sourceOf(one),
+      resolve: fromSchemas(one),
       settings: { versions: [`${P}|1.0.0`], skip: [{ rule: 'profile', key: P }] },
     };
     expect((await validate(ctx, [], thing([P]), { fhirpath: false })).issues).toEqual([]);
@@ -232,7 +232,7 @@ describe('settings.versions: binding.valueSet', () => {
       },
     };
     const result = await validateWith(
-      { source: sourceOf(byUrl(Bound)), ...(versions ? { settings: { versions } } : {}) },
+      { resolve: fromSchemas(byUrl(Bound)), ...(versions ? { settings: { versions } } : {}) },
       [],
       { resourceType: 'Bound', color: 'red', shade: 'dark' },
       { fhirpath: false, terminology },
@@ -259,7 +259,7 @@ describe('settings.versions: binding.valueSet', () => {
     const asked: string[] = [];
     const result = await validateWith(
       {
-        source: sourceOf(byUrl(Bound)),
+        resolve: fromSchemas(byUrl(Bound)),
         settings: {
           versions: [`${VS}|1.0.0`],
           skip: [{ rule: 'binding', schema: `${U}Bound`, path: 'color' }],
@@ -285,7 +285,11 @@ describe('settings.versions: errors in the configuration', () => {
   const resolve = byUrl(Thing, Extension);
   const error = async (versions: unknown) => {
     try {
-      await validate({ source: sourceOf(resolve), settings: { versions } as never }, [], thing([]));
+      await validate(
+        { resolve: fromSchemas(resolve), settings: { versions } as never },
+        [],
+        thing([]),
+      );
     } catch (e) {
       return (e as Error).message;
     }

@@ -6,7 +6,7 @@ import {
   snapshotSchema,
   toStructureDefinition,
   translate,
-  sourceOf,
+  fromSchemas,
   validate,
 } from '../../src/index';
 import {
@@ -105,7 +105,7 @@ async function run(
   const schemas = registry(definitions);
   const asked: string[] = [];
   const result = await validateWith(
-    { source: sourceOf((ref) => schemas[ref]), settings },
+    { resolve: fromSchemas((ref) => schemas[ref]), settings },
     [],
     { resourceType: 'T', meta: { profile: [`http://test/${profile}`] }, ...data },
     {
@@ -458,7 +458,7 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
   async function check(profile: string, categoryCode: string) {
     const asked: string[] = [];
     const r = await validateWith(
-      { source: sourceOf((ref) => map.get(ref)) },
+      { resolve: fromSchemas((ref) => map.get(ref)) },
       [],
       observation(profile, categoryCode),
       {
@@ -501,7 +501,7 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
   // The two known gaps above, on the published profiles they come from.
   const errors = async (data: unknown) =>
     (
-      await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data, { fhirpath: false })
+      await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, { fhirpath: false })
     ).issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);

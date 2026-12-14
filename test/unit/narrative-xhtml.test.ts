@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, sourceOf, validate } from '../../src/index';
+import { type ValidateSettings, fromSchemas, validate } from '../../src/index';
 import { checkNarrative, narrativeAnchors } from '../../src/validator/xhtml';
 import cases from '../cases/narrative/java-7.0.10.json';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
@@ -468,7 +468,7 @@ const registry = (schemas: FHIRSchema[]): ((ref: string) => FHIRSchema | undefin
   return (ref) => map.get(ref);
 };
 const run = (data: unknown, settings?: ValidateSettings) =>
-  validate({ source: sourceOf(registry(MODEL)), ...(settings ? { settings } : {}) }, [], data);
+  validate({ resolve: fromSchemas(registry(MODEL)), ...(settings ? { settings } : {}) }, [], data);
 const thing = (inner: string | undefined, more: Record<string, unknown> = {}) => ({
   resourceType: 'Thing',
   ...(inner === undefined ? {} : { text: { status: 'generated', div: div(inner) } }),
@@ -728,7 +728,7 @@ const available = packageFixturesAvailable(R4);
 const schemas: FHIRSchema[] = available ? loadPackageFixtures(R4) : [];
 const map = buildResolverMap(schemas);
 const real = async (data: unknown) => {
-  const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data);
+  const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
   return result.issues
     .filter((i) => (i.severity ?? 'error') === 'error')
     .map((i) => `${i.code} ${String(i.rule?.key ?? '')} @${i.path.join('.')}`);

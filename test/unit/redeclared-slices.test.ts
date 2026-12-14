@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FHIRSchema } from '../../src/converter/types';
-import { validate, sourceOf } from '../../src/index';
+import { validate, fromSchemas } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // A profile may state again a slice its base already has — to raise its `min`, to add a
@@ -70,7 +70,7 @@ async function run(schemas: unknown[], profiles: string[], data: Record<string, 
     if (s.derivation !== 'constraint') map.set(s.name as string, s);
   }
   const result = await validate(
-    { source: sourceOf((ref) => map.get(ref)) },
+    { resolve: fromSchemas((ref) => map.get(ref)) },
     [],
     { resourceType: 'Thing', meta: { profile: profiles.map((p) => `${T}${p}`) }, ...data },
     { fhirpath: false },
@@ -180,7 +180,7 @@ describe('one statement of a slice reached by two ways is one statement', () => 
     }
     const part = { resourceType: 'Thing', meta: { profile: [`${T}Leaf`] }, tags };
     const result = await validate(
-      { source: sourceOf((ref) => map.get(ref)) },
+      { resolve: fromSchemas((ref) => map.get(ref)) },
       [],
       { resourceType: 'Holder', part },
       { fhirpath: false },
@@ -351,7 +351,7 @@ describe.skipIf(!kbvReady)('on real packages: KBV base profiles and what derives
   const named = (name: string) => all.find((s) => s.name === name) as FHIRSchema;
   const errors = async (schema: FHIRSchema, data: unknown) =>
     (
-      await validate({ source: sourceOf((ref) => map.get(ref)) }, [schema], data, {
+      await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [schema], data, {
         fhirpath: false,
       })
     ).issues
@@ -404,7 +404,7 @@ describe.skipIf(!shcReady)('on real packages: SMART Health Cards vaccination', (
     };
     for (const name of ['SHCVaccinationAD', 'SHCVaccinationDM']) {
       const result = await validate(
-        { source: sourceOf((ref) => map.get(ref)) },
+        { resolve: fromSchemas((ref) => map.get(ref)) },
         [named(name)],
         immunization,
         {
@@ -433,7 +433,7 @@ describe.skipIf(!digaReady)('on real packages: KBV MIO DiGA body weight (obs-de)
     );
     const map = buildResolverMap(all);
     const data = JSON.parse(readFileSync(OBS_DE, 'utf8'));
-    const result = await validate({ source: sourceOf((ref) => map.get(ref)) }, [], data, {
+    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, {
       fhirpath: false,
     });
     expect(

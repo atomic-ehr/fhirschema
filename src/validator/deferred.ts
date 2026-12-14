@@ -74,7 +74,7 @@ export interface DeferredEngines {
   /**
    * Where definitions come from, to follow `base`: a target that claims a profile DERIVED
    * from a required one has it. Without it only the claimed profiles themselves are
-   * compared. The validator's source will do (`ctx.source.resolve`): a schema or a
+   * compared. The validator's `resolve` will do (`ctx.resolve`): a schema or a
    * StructureDefinition, now or later.
    */
   resolve?: (ref: string) => unknown;

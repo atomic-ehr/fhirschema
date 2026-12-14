@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compileFsh } from '../../src/fsh/compile';
 import { createFshParser, type FshParser } from '../../src/fsh/parse';
-import { resolveDeferred, validate, sourceOf } from '../../src/validator/index';
+import { resolveDeferred, validate, fromSchemas } from '../../src/validator/index';
 import { localTerminology } from '../../src/validator/local-terminology';
 import { createRegistry } from '../../src/validator/registry';
 import { loadRegistryPackage, registryPackageAvailable } from '../test-helpers';
@@ -111,7 +111,7 @@ describe.skipIf(!core)('FSH compiler = SUSHI', () => {
           expect(normal(mine.resource)).toEqual(normal(instance.resource));
           const profile = mine.instanceOf ? resolve(mine.instanceOf) : undefined;
           let result = await validate(
-            { source: sourceOf(resolve) },
+            { resolve: fromSchemas(resolve) },
             profile ? [profile] : [],
             mine.resource,
           );

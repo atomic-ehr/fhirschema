@@ -108,14 +108,14 @@ The address of the rule stays the reference as written, so
 
 ## A registry of packages: `createRegistry`
 
-In production the source of definitions is the package manager (fcm, DESIGN.md §11.2): it
+In production definitions come from the package manager (`fromFcm(fcm)`, DESIGN.md §11.2): it
 keeps the packages and answers a reference with `sourceContext` — the package it is written
 in — in the version that package depends on. `createRegistry` does the same in memory, for
-tests and for a fixed set of packages; `sourceOf(registry)` makes it a source that answers in
-the package a reference is written in (`sourceContext`), as fcm does.
+tests and for a fixed set of packages; `fromSchemas(registry)` makes it a `resolve` that
+answers in the package a reference is written in (`sourceContext`), as fcm does.
 
 ```ts
-import { createRegistry, sourceOf, validate } from '@atomic-ehr/fhirschema';
+import { createRegistry, fromSchemas, validate } from '@atomic-ehr/fhirschema';
 
 const registry = createRegistry({
   packages: [
@@ -132,7 +132,7 @@ const registry = createRegistry({
   root: ['hl7.fhir.us.mcode#4.0.0'],
 });
 
-const result = await validate({ source: sourceOf(registry) }, [], resource);
+const result = await validate({ resolve: fromSchemas(registry) }, [], resource);
 ```
 
 | Field | Meaning |
@@ -215,7 +215,7 @@ A schema with no version is before any version. `status` is not looked at.
 
 ## A registry of your own
 
-`sourceOf((ref, from?) => schema)` makes any lookup a source. A lookup by url that
+`fromSchemas((ref) => schema)` makes any lookup a `resolve`. A lookup by url that
 ignores `from` keeps working, and gets rules 1 and 2 from the validator. It does not get
 rules 3 and 4: it answers with whatever it holds for the url.
 

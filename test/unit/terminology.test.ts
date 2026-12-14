@@ -12,7 +12,7 @@ import {
   type TerminologyCache,
   terminologyKey,
   validateCodeParameters,
-  sourceOf,
+  fromSchemas,
 } from '../../src/index';
 
 // The terminology engine that asks servers (`ValueSet/$validate-code`), like the Java
@@ -621,7 +621,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
   const MIME = 'http://hl7.org/fhir/ValueSet/mimetypes';
   const asked = async (resource: unknown) => {
     const result = await validate(
-      { source: sourceOf((ref: string) => map.get(ref)) },
+      { resolve: fromSchemas((ref: string) => map.get(ref)) },
       [],
       resource,
     );
@@ -652,7 +652,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
       format: ['xml', 'json'],
     };
     const result = await validate(
-      { source: sourceOf((ref: string) => map.get(ref)), settings: { bindingExceptions: [] } },
+      { resolve: fromSchemas((ref: string) => map.get(ref)), settings: { bindingExceptions: [] } },
       [],
       cs,
     );
@@ -699,7 +699,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
         },
       ];
       const result = await validate(
-        { source: sourceOf((ref: string) => map.get(ref)), settings: { bindingExceptions } },
+        { resolve: fromSchemas((ref: string) => map.get(ref)), settings: { bindingExceptions } },
         [],
         cs,
       );

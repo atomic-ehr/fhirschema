@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
 import { mergeFHIRSchema } from '../../src/converter/merge';
-import { toStructureDefinition, translate, validate, sourceOf } from '../../src/index';
+import { toStructureDefinition, translate, validate, fromSchemas } from '../../src/index';
 import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // The slices of `extension` in the form of their own (DESIGN.md §3.8): what the validator
@@ -84,7 +84,7 @@ const run = async (
   const map = buildResolverMap([...core, ...extra]);
   const resolve = (ref: string) => map.get(ref);
   const result = await validate(
-    { source: sourceOf(resolve), settings },
+    { resolve: fromSchemas(resolve), settings },
     schemas.map((url) => resolve(url) as FHIRSchema),
     data,
   );
@@ -695,7 +695,7 @@ describe('extension slices: found in review', () => {
     expect(() =>
       validate(
         {
-          source: sourceOf(resolve),
+          resolve: fromSchemas(resolve),
           settings: { skip: [{ rule: 'constraint', schema: K, key: 'k-1' }] },
         },
         [],
