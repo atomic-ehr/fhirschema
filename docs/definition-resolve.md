@@ -132,9 +132,11 @@ const resolve: DefinitionResolver = async (url, options) => {
   used. If another version is loaded instead, the validator reports `fs701` and does not
   apply that version.
 - **`P` without a version, written in a package**, is asked with
-  `sourceContext: { package }`. fcm answers with the version that package depends on;
-  `fromSchemas(registry)` answers in the same package. Within one call, an answer is kept
-  under that exact question, so `P|2` never answers `P`.
+  `sourceContext: { package }`. `fromSchemas(registry)` answers as the registry resolves
+  it: in that package, then by the package's dependencies and the registry's fallback.
+  fcm 0.0.31 does not follow dependencies: it prefers the entry of that package itself,
+  otherwise the first entry it has for the url. Within one call, an answer is kept under
+  that exact question, so `P|2` never answers `P`.
 - The references inside an answer (its `base`, extensions and type profiles) are asked in
   the **package of the answer**.
 
