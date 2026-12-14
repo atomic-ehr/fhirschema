@@ -3016,8 +3016,9 @@ reference as written (`P`, `P|2`) and the package it is written in — and the w
 only that: a validation that asked `P|2` does not make `P` mean version 2 for the next one;
 `P` is asked of the source, which chooses. A miss is not kept: the next validation with the
 same context asks it again (the source may have it by then — fcm with `resolveMissing`, a
-package installed meanwhile). Validations may run at once on one context: each has its own
-list of misses, and a question already being asked is waited for, not asked twice. The
+package installed meanwhile). Validations may run at once on one context: each walk has its own
+list of misses (the shared `resolve` finds the walk it serves by the async context —
+`AsyncLocalStorage`), so one validation neither reports nor asks what another one missed; and a question already being asked is waited for, not asked twice. The
 addresses of the settings are checked against everything answered so far. The walks that only look for what is
 missing evaluate no FHIRPath; the last walk — the one whose findings are returned — is a
 full one, so an invariant is evaluated once. The schemas named by the addresses of `skip`

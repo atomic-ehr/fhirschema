@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
@@ -689,23 +690,17 @@ export async function validate(
   let discovering = options?.fhirpath !== false;
   for (let round = 1; ; round++) {
     const misses: Miss[] = [];
-    state.sinks.add(misses);
     let result: ValidationResult | undefined;
     let failure: unknown;
     try {
       const walkOptions = discovering ? finding : options;
-      result = await walkOnce(
-        ctx,
-        state.resolveFor(),
-        schemas,
-        data,
-        walkOptions,
-        state.quietFor(),
+      // The misses of this walk go to this walk only, however many validations of the
+      // context run at once: the shared resolve finds its walk by the async context.
+      result = await walkMisses.run(misses, () =>
+        walkOnce(ctx, state.resolveFor(), schemas, data, walkOptions, state.quietFor()),
       );
     } catch (e) {
       failure = e;
-    } finally {
-      state.sinks.delete(misses);
     }
     const fresh = misses.filter((m) => !asked.has(cacheKey(m.ref, m.within)));
     const found =
@@ -773,7 +768,6 @@ async function askSettingsAddresses(
 type SourceState = {
   learned: Learned;
   cache: SchemaCache;
-  sinks: Set<Miss[]>;
   resolve: Resolve;
   resolveFor: () => Resolve;
   resolveAt: { size: number; fn: Resolve } | undefined;
@@ -783,6 +777,8 @@ type SourceState = {
   quietFor: () => Resolve;
 };
 const sourceStates = new WeakMap<ValidateContext, SourceState>();
+// The misses of the walk that is running: set by validate around each walk.
+const walkMisses = new AsyncLocalStorage<Miss[]>();
 const quietByRegistry = new WeakMap<object, Resolve>();
 function sourceState(ctx: ValidateContext): SourceState {
   let state = sourceStates.get(ctx);
@@ -790,7 +786,6 @@ function sourceState(ctx: ValidateContext): SourceState {
     const s: SourceState = {
       learned: emptyLearned(),
       cache: ctx.cache ?? memorySchemaCache(),
-      sinks: new Set(),
       resolveAt: undefined,
       resolveFor: () => {
         const size = s.learned.answers.size;
@@ -817,7 +812,7 @@ function sourceState(ctx: ValidateContext): SourceState {
         const found = answerOf(s.learned, ref, from);
         if (found) return found;
         const within = packageRefOf(from);
-        for (const sink of s.sinks) sink.push({ ref, ...(within ? { within } : {}) });
+        walkMisses.getStore()?.push({ ref, ...(within ? { within } : {}) });
         return undefined;
       },
     };

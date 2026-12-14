@@ -286,6 +286,36 @@ describe('askMisses: the source, its answers and their closure', () => {
 
 const R4 = 'hl7.fhir.r4.core';
 
+describe('validations at once on one context', () => {
+  // Each walk keeps its own misses: one validation does not report or ask what another one
+  // missed, however they interleave.
+  const slow: DefinitionSource = {
+    resolve: async () => {
+      await Bun.sleep(1);
+      return undefined;
+    },
+  };
+  const run = (c: { source: DefinitionSource; settings?: { maxRounds: number } }, t: string) =>
+    validate(
+      c,
+      [],
+      { resourceType: t, meta: { profile: [`http://ex/${t}`] } },
+      { strict: true, fhirpath: false },
+    );
+  const keys = (r: { notChecked?: { rule: string; key?: string }[] }) =>
+    (r.notChecked ?? [])
+      .filter((n) => n.rule === 'profile')
+      .map((n) => n.key)
+      .sort();
+
+  it('with maxRounds 0, each reports only what it missed itself', async () => {
+    const c = { source: slow, settings: { maxRounds: 0 } };
+    const [p, o] = await Promise.all([run(c, 'Patient'), run(c, 'Observation')]);
+    expect(keys(p)).toEqual(['Patient', 'http://ex/Patient']);
+    expect(keys(o)).toEqual(['Observation', 'http://ex/Observation']);
+  });
+});
+
 describe.skipIf(!packageFixturesAvailable(R4))('validate in rounds, on the R4 core', () => {
   const core = new Map<string, FHIRSchema>();
   if (packageFixturesAvailable(R4)) for (const s of loadPackageFixtures(R4)) core.set(s.url, s);
