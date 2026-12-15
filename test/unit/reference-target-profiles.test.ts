@@ -6,6 +6,7 @@ import {
   type ValidateSettings,
   fromSchemas,
   validate,
+  type DefinitionResolver,
 } from '../../src/index';
 import {
   buildResolverMap,
@@ -605,6 +606,44 @@ describe('resolveDeferred: the same answers, later', () => {
     expect(brief(await resolveDeferred(result, derived)).map(short)).toEqual([
       'fs1007 error owner.reference expected ["…/named-thing"] got "Thing/1"',
     ]);
+  });
+});
+
+describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
+  const claims = (...claimed: string[]) => ({
+    referenceResolver: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
+  });
+  const P = `${U}derived-p`;
+  const B = `${U}between-b`;
+
+  it('the base of an answer is asked in the package of that answer', async () => {
+    const result = await check(thing({ owner: ref('Thing/1') }));
+    const asked: string[] = [];
+    // B derives from named-thing only in the package of P (ig#1); elsewhere from another.
+    const inPackages: DefinitionResolver = async (url, options) => {
+      const pkg = options?.sourceContext?.package;
+      asked.push(`${url} ${pkg ? `${pkg.name}#${pkg.version}` : '-'}`);
+      if (url === P)
+        return { url: P, base: B, package_name: 'ig', package_version: '1' } as FHIRSchema;
+      if (url === B)
+        return { url: B, base: pkg?.name === 'ig' ? NAMED : `${U}other-profile` } as FHIRSchema;
+      return undefined;
+    };
+    expect(brief(await resolveDeferred(result, { ...claims(P), resolve: inPackages }))).toEqual([]);
+    expect(asked).toEqual([`${P} -`, `${B} ig#1`]);
+  });
+
+  it('a base answered in another version is not the version required', async () => {
+    const result = await check(thing({ pinned: ref('Thing/1') }));
+    const versions: DefinitionResolver = async (url) => {
+      // P names its base with the version: B|2 is asked, and B|2 is what comes back.
+      if (url === P) return { url: P, base: `${NAMED}|2.0.0` } as FHIRSchema;
+      if (url === NAMED) return { url: NAMED, version: '2.0.0' } as FHIRSchema;
+      return undefined;
+    };
+    expect(
+      brief(await resolveDeferred(result, { ...claims(P), resolve: versions })).map(short),
+    ).toEqual(['fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"']);
   });
 });
 

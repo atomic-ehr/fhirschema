@@ -333,15 +333,26 @@ async function derivesFrom(
   resolve: DeferredEngines['resolve'],
 ): Promise<boolean> {
   let current: string | undefined = profile;
+  // The package of the definition that names `current`: its base is asked there, as the walk
+  // asks a reference in the package it is written in.
+  let within: { name: string; version: string } | undefined;
   for (let step = 0; current !== undefined && step < MAX_BASE_STEPS; step++) {
     if (sameCanonical(current, required)) return true;
     if (!resolve) return false;
     const question = refOfQuestion(current);
-    const def = await resolve(
-      question.url,
-      question.version ? { version: question.version } : undefined,
-    );
-    if (def?.url && current !== profile && sameCanonical(def.url, required)) return true;
+    const def = await resolve(question.url, {
+      ...(question.version ? { version: question.version } : {}),
+      ...(within ? { sourceContext: { package: within } } : {}),
+    });
+    // The answer with the version it says it has: B|1 is not the B|2 that is required.
+    if (def?.url && current !== profile) {
+      const answered = def.version ? `${def.url}|${def.version}` : def.url;
+      if (sameCanonical(answered, required)) return true;
+    }
+    within =
+      def?.package_name && def.package_version
+        ? { name: def.package_name, version: def.package_version }
+        : undefined;
     current = def?.base;
   }
   return false;
