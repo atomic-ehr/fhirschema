@@ -53,7 +53,12 @@ import {
 } from './primitives.js';
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
-import { type DefinitionResolver, type PackageRef, refOfQuestion } from './source.js';
+import {
+  type DefinitionResolver,
+  type PackageRef,
+  refOfQuestion,
+  type SchemaLookup,
+} from './source.js';
 
 export type {
   ConstraintReplacement,
@@ -94,12 +99,12 @@ export {
   withFileCache,
   withMemoryCache,
 } from './source.js';
+import { coreUrl } from '../converter/core-url.js';
 export type { DefinitionResolver, PackageManager, ResolveOptions } from './source.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
 
 export type SchemaRef = string;
-type Resolve = (ref: SchemaRef, from?: FHIRSchema) => Promise<FHIRSchema | undefined>;
 
 // System context (immutable across validations): schema resolution + settings.
 // This is what the caller builds once and reuses for many validate() calls.
@@ -363,9 +368,9 @@ export type InputSchema = FHIRSchema & { additionalProfiles?: string[] };
 interface Ctx {
   // Version-aware (`versionAware` below): every lookup of a schema goes through it.
   // `from`: the schema the reference is written in (`SchemaNode.owner`).
-  resolve: Resolve;
+  resolve: SchemaLookup;
   // The caller's registry, asked as written — for a value that is not a canonical.
-  asWritten: Resolve;
+  asWritten: SchemaLookup;
   settings: ValidateSettings;
   // `settings.skip` + `settings.severity`, compiled into lookup tables.
   config: CompiledConfig;
@@ -667,7 +672,7 @@ export async function validate(
 // needs it, and the answer is kept for the rest of the call under the exact question — the
 // reference as written, in the package it is written in (DESIGN.md §11.2). A question in
 // flight is shared. Nothing outlives the call: a cache around `ctx.resolve` does that.
-function callResolve(user: DefinitionResolver): Resolve {
+function callResolve(user: DefinitionResolver): SchemaLookup {
   const answers = new Map<string, Promise<FHIRSchema | undefined>>();
   return (ref, from) => {
     if (typeof ref !== 'string') return Promise.resolve(undefined);
@@ -715,7 +720,7 @@ async function validateOnce(
   // error of the validation — also when it is raised inside the FHIRPath engine, which
   // reports what fails in an expression as fs602 and goes on.
   let failure: { error: unknown } | undefined;
-  const answered: Resolve = async (ref, from) => {
+  const answered: SchemaLookup = async (ref, from) => {
     try {
       const schema = await asked(ref, from);
       if (schema) await checkReplacementsFor(config, schema);
@@ -867,10 +872,10 @@ export async function resolveDeferred(
 
 // The default engine is built once per schema resolver: its type model is that
 // resolver, so it can be shared by every validation that uses the same one.
-const defaultEngines = new WeakMap<Resolve, Promise<AtomicFhirpath>>();
+const defaultEngines = new WeakMap<SchemaLookup, Promise<AtomicFhirpath>>();
 
 async function fhirpathFor(
-  resolve: Resolve,
+  resolve: SchemaLookup,
   options: ValidateOptions | undefined,
   bundlesOf: WeakMap<object, object[]>,
 ): Promise<FHIRPathEvaluator | undefined> {
@@ -1202,7 +1207,7 @@ function splitCanonical(ref: string): { url: string; version?: string } {
 // keeps several versions answers exactly), then for the url alone (a registry keyed by
 // url knows nothing of `url|version`).
 async function lookup(
-  resolve: Resolve,
+  resolve: SchemaLookup,
   ref: SchemaRef,
   from?: FHIRSchema,
   alias?: string,
@@ -1213,8 +1218,6 @@ async function lookup(
   const byUrl = url === ref ? undefined : await resolve(url, from);
   return byUrl ?? (alias === undefined ? undefined : await resolve(alias, from));
 }
-
-const CORE_DEFINITIONS = 'http://hl7.org/fhir/StructureDefinition/';
 
 // The reference with the version the manifest (`settings.versions`) gives it. A reference
 // that states a version keeps it. A type name (`Quantity`) is the name of
@@ -1227,8 +1230,8 @@ function pinned(pins: Map<string, string>, ref: string): { ref: string; alias?: 
   const own = pins.get(url);
   if (own !== undefined) return { ref: `${url}|${own}` };
   if (!url.includes(':')) {
-    const core = pins.get(CORE_DEFINITIONS + url);
-    if (core !== undefined) return { ref: `${CORE_DEFINITIONS}${url}|${core}`, alias: url };
+    const core = pins.get(coreUrl(url));
+    if (core !== undefined) return { ref: `${coreUrl(url)}|${core}`, alias: url };
   }
   return { ref };
 }
@@ -1236,7 +1239,7 @@ function pinned(pins: Map<string, string>, ref: string): { ref: string; alias?: 
 // A pinned version is the version of the schema, or the schema states none. A schema
 // of another version is not the one that was asked for, whoever answered with it: it
 // is never used in its place.
-function versionAware(resolve: Resolve, pins: Map<string, string>): Resolve {
+function versionAware(resolve: SchemaLookup, pins: Map<string, string>): SchemaLookup {
   return async (ref, from) => {
     if (typeof ref !== 'string') return resolve(ref, from);
     const target = pinned(pins, ref);
@@ -2291,7 +2294,7 @@ async function contextAllows(
     // `profile#Path`: only where the resource conforms to the profile — not judged,
     // unless the "profile" is the definition of the resource type itself.
     const profile = expression.slice(0, hash);
-    if (profile !== `${HL7_STRUCTURE}${ctx.currentResourceType ?? ''}`) return undefined;
+    if (profile !== coreUrl(ctx.currentResourceType ?? '')) return undefined;
     expression = expression.slice(hash + 1);
   }
   if (expression === 'Element' || expression === 'Any' || expression === 'Base') return true;
@@ -2304,8 +2307,6 @@ async function contextAllows(
   if (!isPrimitiveType(first) && !(await ctx.resolve(first))) return undefined;
   return false;
 }
-
-const HL7_STRUCTURE = 'http://hl7.org/fhir/StructureDefinition/';
 
 // What the element at `hostPath` is, in the words a context uses: its path from the
 // resource type (`Patient.name.family`), its place in every schema it was walked with
@@ -2363,7 +2364,7 @@ function placesOf(ctx: Ctx, hostPath: (string | number)[], nodes: SchemaNode[]):
 async function fhirVersionOf(ctx: Ctx): Promise<string | undefined> {
   const type = ctx.currentResourceType;
   if (typeof type !== 'string') return undefined;
-  const version = (await ctx.resolve(`${HL7_STRUCTURE}${type}`))?.version;
+  const version = (await ctx.resolve(coreUrl(type)))?.version;
   return typeof version === 'string' && /^\d+\.\d+/.test(version) ? version : undefined;
 }
 
@@ -3136,7 +3137,7 @@ async function expandTypeSchemas(
   for (const o of schemaSet) {
     const type = fhirTypeOf(o.el);
     if (!type || isPrimitiveType(type) || PRIMITIVE_TYPES.has(type)) continue;
-    // Resolve named complex type into its element-def.
+    // SchemaLookup named complex type into its element-def.
     const sch = await ctx.resolve(type, o.owner);
     if (!sch) {
       const rule: RuleAddress = { rule: 'profile', key: type };

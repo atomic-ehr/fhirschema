@@ -3,10 +3,11 @@
 // DESIGN.md §5.18.
 
 import type { FHIRSchemaExtensionContext } from '../converter/types.js';
+import { CORE_STRUCTURE_DEFINITION } from '../converter/core-url.js';
 
 type Range = { startFhirVersion?: string; endFhirVersion?: string };
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
+const H = CORE_STRUCTURE_DEFINITION;
 
 // On these values of an ElementDefinition any extension may stand: they are data of some
 // other place, written down as an example or as a fixed value. Places are written without

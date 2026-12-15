@@ -181,6 +181,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **One resolve for every lookup.** `resolveDeferred({ resolve })` takes the same
+  `DefinitionResolver` validate was given (`ctx.resolve`) to follow `base` of a target's
+  profile; inside, the walk, the settings and the FHIRPath type model share one lookup type.
+  The core address `http://hl7.org/fhir/StructureDefinition/` and the type-name ↔ core-url
+  rules live in one file, `src/converter/core-url.ts`.
+
 - **The default packages are configuration.** `DEFAULT_CONFIG.defaultPackages` names, per
   FHIR version, the packages a registry is built from — the core, the HL7 extensions
   package (`hl7.fhir.uv.extensions.r3` / `.r4` / `.r5` `5.2.0`) and the HL7 terminology

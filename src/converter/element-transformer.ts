@@ -15,6 +15,7 @@ import type {
   StructureDefinitionElement,
   StructureDefinitionExtension,
 } from './types.js';
+import { typeUrl } from './core-url.js';
 
 const DEFAULT_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-defaulttype';
 // `<profile url>#<element id>`: the element is validated against that element of that
@@ -403,7 +404,7 @@ function buildElementCardinality(
 function contentReferenceHome(structureDefinition: StructureDefinition): string {
   if (structureDefinition.derivation !== 'constraint') return structureDefinition.url;
   const type = structureDefinition.type;
-  return type.includes(':') ? type : `http://hl7.org/fhir/StructureDefinition/${type}`;
+  return typeUrl(type);
 }
 
 function contentReferenceToElementReference(

@@ -190,7 +190,7 @@ export async function validateWith(
   return resolveDeferred(result, {
     terminology,
     referenceResolver,
-    resolve: (ref) => ctx.resolve(ref),
+    resolve: ctx.resolve,
   });
 }
 

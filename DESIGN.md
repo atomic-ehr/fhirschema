@@ -951,9 +951,9 @@ docs/canonical-versions.md.
     claims. fs1002 (warning) on `unresolved`; fs1007 when the profiles required
     of the target (§5.10) are not among the claimed ones. A fragment (`#x`), a
     `urn:` and a reference to an entry of the same Bundle are never deferred.
-  - `resolve?: (ref) => unknown` — where definitions come from, to follow `base`: a
-    target that claims a profile derived from a required one has it. It may answer
-    later (a Promise): `ctx.resolve` will do (§11.2).
+  - `resolve?: DefinitionResolver` — where definitions come from, to follow `base`: a
+    target that claims a profile derived from a required one has it. The same function
+    validate was given (`ctx.resolve`, §11.2): one resolve for every lookup.
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.

@@ -10,8 +10,7 @@
 import type { TypeInfo } from '@atomic-ehr/fhirpath';
 import type { FHIRSchema } from '../converter/types.js';
 import type { FHIRPathEvaluator, FHIRPathNode, ResolveReference } from './index.js';
-
-type Resolve = (ref: string) => Promise<FHIRSchema | undefined>;
+import type { SchemaLookup } from './source.js';
 
 // FHIR R4 invariants were written against FHIRPath STU1, where the FUNCTION form
 // `as(T)` filtered a collection (what `ofType(T)` does today). The current spec —
@@ -32,7 +31,7 @@ export interface AtomicFhirpath extends FHIRPathEvaluator {
 }
 
 export async function createAtomicFhirpath(
-  resolve: Resolve,
+  resolve: SchemaLookup,
   options?: { resolveReference?: ResolveReference },
 ): Promise<AtomicFhirpath> {
   const fp = await import('@atomic-ehr/fhirpath');

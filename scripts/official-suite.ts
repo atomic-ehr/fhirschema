@@ -496,7 +496,7 @@ async function runOne(
       if (server) chain.push(server);
       answer = await resolveDeferred(answer, {
         terminology: chain.length === 1 ? (chain[0] as TerminologyEvaluator) : createTerminology({ servers: chain, cache: false }),
-        resolve: lookup,
+        resolve: ctx.resolve,
       });
     }
     // `suppress`: findings the case tells the validator not to count. Java matches them

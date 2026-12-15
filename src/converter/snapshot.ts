@@ -7,6 +7,7 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from './types.js';
+import { coreUrl } from './core-url.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -288,7 +289,7 @@ async function buildTypeElementTemplates(
   const cached = cache.get(typeCode);
   if (cached) return cached;
 
-  const typeCanonical = `http://hl7.org/fhir/StructureDefinition/${typeCode}`;
+  const typeCanonical = coreUrl(typeCode);
   const typeDefinition = await resolveByCanonical(resolver, typeCanonical, from);
   if (!typeDefinition) {
     cache.set(typeCode, []);
@@ -871,11 +872,7 @@ async function typeAsSchema(
 ): Promise<FHIRSchemaElement | undefined> {
   if (cache.has(typeCode)) return cache.get(typeCode);
   cache.set(typeCode, undefined);
-  const definition = await resolveByCanonical(
-    options.resolver,
-    `http://hl7.org/fhir/StructureDefinition/${typeCode}`,
-    from,
-  );
+  const definition = await resolveByCanonical(options.resolver, coreUrl(typeCode), from);
   if (!definition) return undefined;
   const chain = await buildBaseDefinitionChain(definition, options.resolver, maxDepth);
   const merged = mergeFHIRSchemaChain(

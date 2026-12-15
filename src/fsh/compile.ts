@@ -13,6 +13,7 @@ import type { FHIRSchema, FHIRSchemaElement, FHIRValue } from '../converter/type
 import type { Entity, FshDoc, Rule } from './ast.js';
 import { type PathPart, splitPath } from './paths.js';
 import { fhirValue, plainValue, type ValueNames } from './values.js';
+import { CORE_STRUCTURE_DEFINITION, coreNameOf } from '../converter/core-url.js';
 
 type Json = Record<string, unknown>;
 type Node = FHIRSchemaElement;
@@ -68,7 +69,7 @@ export interface CompileResult {
   warnings: CompileMessage[];
 }
 
-const SD = 'http://hl7.org/fhir/StructureDefinition/';
+const SD = CORE_STRUCTURE_DEFINITION;
 const BASE = {
   name: 'Base',
   type: 'Base',
@@ -567,7 +568,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   // not a Resource. Profiles of this FSH are followed by their Parent, not compiled: a
   // profile may name itself (`hasMember only Reference(ThisProfile)`).
   function isA(ref: string, target: string): boolean {
-    const name = target.startsWith(SD) ? target.slice(SD.length) : target;
+    const name = coreNameOf(target) ?? target;
     let current: string | undefined = ref;
     for (let depth = 0; current && depth < 32; depth++) {
       const mine = byName.get(current);

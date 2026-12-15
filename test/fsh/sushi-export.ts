@@ -187,7 +187,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
         result = await resolveDeferred(result, {
           terminology,
           referenceResolver,
-          resolve: registry.resolve,
+          resolve: ctx.resolve,
         });
       }
       const source = pkg.fshMap.get(instance.getFileName()) as Json | undefined;

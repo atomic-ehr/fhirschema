@@ -13,8 +13,17 @@ import { createHash } from 'node:crypto';
 import { CONVERTER_VERSION, translate } from '../converter/index.js';
 import type { FHIRSchema, StructureDefinition } from '../converter/types.js';
 import { createRegistry, type Registry } from './registry.js';
+import { coreNameOf, coreUrl, isTypeName } from '../converter/core-url.js';
 
 export type PackageRef = { name: string; version: string };
+
+/**
+ * How the walk looks a definition up: the reference as written (`Patient`, `url`,
+ * `url|version`) and the schema it is written in (its package is the context). Built by
+ * validate over the one `DefinitionResolver` it was given — every lookup of a validation,
+ * the settings and the FHIRPath type model included, goes through it.
+ */
+export type SchemaLookup = (ref: string, from?: FHIRSchema) => Promise<FHIRSchema | undefined>;
 export type ResolveOptions = { version?: string; sourceContext?: { package?: PackageRef } };
 
 /**
@@ -40,8 +49,6 @@ export function definitionKey(url: string, options?: ResolveOptions, namespace?:
     CONVERTER_VERSION,
   ]);
 }
-
-const CORE_PREFIX = 'http://hl7.org/fhir/StructureDefinition/';
 
 /**
  * Schemas in memory — a list, a Map (url or name → schema), a registry of packages, a lookup
@@ -77,10 +84,11 @@ export function fromSchemas(
   return async (url, options) => {
     const within = options?.sourceContext?.package;
     const found = findVersion(url, options?.version, within);
-    if (found || !url.startsWith(CORE_PREFIX)) return found;
+    const name = coreNameOf(url);
+    if (found || name === undefined) return found;
     // By the name of the type only — as the registry keys a schema: a profile (a
     // constraint) is found by its url, never by its name.
-    const byName = findVersion(url.slice(CORE_PREFIX.length), options?.version, within);
+    const byName = findVersion(name, options?.version, within);
     return byName && byName.derivation !== 'constraint' ? byName : undefined;
   };
 }
@@ -228,7 +236,7 @@ export function firstOf(...resolvers: DefinitionResolver[]): DefinitionResolver 
  * name (`Patient`) is the core url of that name; `url|version` is the url and the version.
  */
 export function refOfQuestion(ref: string): { url: string; version?: string } {
-  const canonical = /^[A-Za-z][A-Za-z0-9]*$/.test(ref) ? `${CORE_PREFIX}${ref}` : ref;
+  const canonical = isTypeName(ref) ? coreUrl(ref) : ref;
   const at = canonical.indexOf('|');
   if (at < 0) return { url: canonical };
   const version = canonical.slice(at + 1);

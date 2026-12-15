@@ -7,6 +7,7 @@
 
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
+import { type DefinitionResolver, refOfQuestion } from './source.js';
 import type {
   IssueSeverity,
   ReferenceAnswer,
@@ -74,10 +75,9 @@ export interface DeferredEngines {
   /**
    * Where definitions come from, to follow `base`: a target that claims a profile DERIVED
    * from a required one has it. Without it only the claimed profiles themselves are
-   * compared. The validator's `resolve` will do (`ctx.resolve`): a schema or a
-   * StructureDefinition, now or later.
+   * compared. The same function validate was given (`ctx.resolve`): one resolve for all.
    */
-  resolve?: (ref: string) => unknown;
+  resolve?: DefinitionResolver;
 }
 
 /** One question to a terminology engine. */
@@ -335,18 +335,14 @@ async function derivesFrom(
   let current: string | undefined = profile;
   for (let step = 0; current !== undefined && step < MAX_BASE_STEPS; step++) {
     if (sameCanonical(current, required)) return true;
-    let answer: unknown;
-    try {
-      answer = await resolve?.(current);
-    } catch {
-      answer = undefined;
-    }
-    // A schema says `base`; a StructureDefinition `baseDefinition`.
-    const def = answer as { url?: unknown; base?: unknown; baseDefinition?: unknown } | undefined;
-    const url = typeof def?.url === 'string' ? def.url : undefined;
-    if (url && current !== profile && sameCanonical(url, required)) return true;
-    const next = def?.base ?? def?.baseDefinition;
-    current = typeof next === 'string' ? next : undefined;
+    if (!resolve) return false;
+    const question = refOfQuestion(current);
+    const def = await resolve(
+      question.url,
+      question.version ? { version: question.version } : undefined,
+    );
+    if (def?.url && current !== profile && sameCanonical(def.url, required)) return true;
+    current = def?.base;
   }
   return false;
 }

@@ -8,6 +8,8 @@
 import type { FHIRSchema } from '../converter/types.js';
 import { FS } from './errors.js';
 import { limitKey } from './limits.js';
+import type { SchemaLookup } from './source.js';
+import { CORE_STRUCTURE_DEFINITION } from '../converter/core-url.js';
 
 export const RULE_TYPES = [
   'type',
@@ -194,7 +196,7 @@ export interface ConstraintReplacement {
  *   expressions without those escapes; `eld-19` / `eld-20` of R4, published without
  *   `^…$`, get the anchors of the later versions.
  */
-const CORE = 'http://hl7.org/fhir/StructureDefinition/';
+const CORE = CORE_STRUCTURE_DEFINITION;
 const US_CORE_PRACTITIONER_ROLE =
   'http://hl7.org/fhir/us/core/StructureDefinition/us-core-practitionerrole';
 const REF_1 =
@@ -585,8 +587,6 @@ interface ReplacementAddress {
   key: string;
 }
 
-export type Resolve = (ref: string) => Promise<FHIRSchema | undefined>;
-
 // Which address fields a rule type has. A selector may use only these.
 const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> = {
   type: ['schema', 'path'],
@@ -666,8 +666,8 @@ function list(value: unknown, where: string): string[] {
   return items as string[];
 }
 
-const byResolve = new WeakMap<Resolve, WeakMap<object, Promise<CompiledConfig>>>();
-const defaults = new WeakMap<Resolve, Promise<CompiledConfig>>();
+const byResolve = new WeakMap<SchemaLookup, WeakMap<object, Promise<CompiledConfig>>>();
+const defaults = new WeakMap<SchemaLookup, Promise<CompiledConfig>>();
 
 /**
  * Compile the settings. Cached per settings object and resolver: settings are part of the
@@ -680,7 +680,7 @@ const defaults = new WeakMap<Resolve, Promise<CompiledConfig>>();
  */
 export function compileConfig(
   settings: ValidatorConfig | undefined,
-  resolve: Resolve,
+  resolve: SchemaLookup,
 ): Promise<CompiledConfig> {
   if (!settings) {
     let config = defaults.get(resolve);
@@ -713,7 +713,7 @@ export function compileConfig(
 
 async function build(
   settings: ValidatorConfig | undefined,
-  resolve: Resolve,
+  resolve: SchemaLookup,
 ): Promise<CompiledConfig> {
   const s = settings ?? {};
   if (s.defaultPackages !== undefined) compileDefaultPackages(s.defaultPackages);
@@ -1013,7 +1013,7 @@ async function addEntries(
   config: CompiledConfig,
   listName: 'skip' | 'severity',
   entries: unknown,
-  resolve: Resolve,
+  resolve: SchemaLookup,
 ): Promise<void> {
   if (!Array.isArray(entries)) bad(`${listName} must be a list`);
   const tables = config[listName];
@@ -1166,11 +1166,11 @@ function anywhere(node: Node, test: (node: Node) => boolean): boolean {
   return false;
 }
 
-const nothing: Resolve = async () => undefined;
+const nothing: SchemaLookup = async () => undefined;
 
 /** The problem with this address, or `undefined` when it names a real rule. */
 async function checkAddress(
-  resolve: Resolve,
+  resolve: SchemaLookup,
   rule: RuleType,
   schemaUrl: string,
   path: string | undefined,
