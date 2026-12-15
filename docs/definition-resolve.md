@@ -18,7 +18,9 @@ type DefinitionResolver = (
 
 - An answer is a translated schema.
 - `undefined` means there is no such definition. The validator reports it as `fs701`.
-- If `resolve` throws, that is an error, not a miss: `validate()` fails with it.
+- If `resolve` throws, that is an error, not a miss: `validate()` fails with it — also when
+  the question was asked by the FHIRPath engine in the middle of an invariant (the engine
+  would report it as `fs602` and go on; validate throws the first such error instead).
 
 ## How a validation runs
 

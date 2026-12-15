@@ -924,13 +924,14 @@ function compileReplacements(
 export async function checkReplacementsFor(
   config: CompiledConfig,
   schema: FHIRSchema,
-  resolve: Resolve,
 ): Promise<void> {
   if (config.replaceChecked.has(schema)) return;
   config.replaceChecked.add(schema);
   for (const a of config.replaceAddresses.get(schema.url) ?? []) {
     if (a.version !== undefined && a.version !== schema.version) continue;
-    const problem = await checkAddress(resolve, 'constraint', a.ref, a.path, a.key, schema);
+    // Nothing is asked for the address of a replacement: the type on a path is not looked up
+    // even for the hint of the message.
+    const problem = await checkAddress(nothing, 'constraint', a.ref, a.path, a.key, schema);
     if (problem) bad(`${a.where}: ${problem}`);
   }
 }
@@ -1164,6 +1165,8 @@ function anywhere(node: Node, test: (node: Node) => boolean): boolean {
   }
   return false;
 }
+
+const nothing: Resolve = async () => undefined;
 
 /** The problem with this address, or `undefined` when it names a real rule. */
 async function checkAddress(

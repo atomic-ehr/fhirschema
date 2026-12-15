@@ -3023,7 +3023,8 @@ manager may have it by then). Validations running at once share nothing inside v
 shared `withMemoryCache` makes them wait for one answer.
 
 The questions go one after another, in the order of the walk, so the findings come in the
-same order whatever the timing. A throw of `resolve` is thrown by validate. There is no batch
+same order whatever the timing. A throw of `resolve` is thrown by validate — the first one, also when the FHIRPath engine
+asked the question inside an invariant and would have reported it as `fs602`. There is no batch
 method on `resolve`: a package manager answers from its local index, and a source with a real
 batch request (a remote server) can add one when it exists.
 

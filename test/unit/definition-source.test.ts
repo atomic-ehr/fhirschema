@@ -385,6 +385,95 @@ describe('validations at once on one context', () => {
   });
 });
 
+describe('an error of resolve is the error of the validation', () => {
+  // A Thing with an invariant: the FHIRPath engine asks for the type of `name` (HumanName)
+  // while it evaluates the expression — the error must not become fs602 and valid: true.
+  const thing = {
+    url: 'http://x/Thing',
+    name: 'Thing',
+    type: 'Thing',
+    kind: 'resource',
+    class: 'resource',
+    elements: { name: { type: 'HumanName' } },
+    constraint: { test: { expression: 'name.empty()', severity: 'error' } },
+  } as unknown as FHIRSchema;
+  const humanName = {
+    url: 'http://x/HumanName',
+    name: 'HumanName',
+    type: 'HumanName',
+    kind: 'complex-type',
+    class: 'complex-type',
+    elements: { family: { type: 'string' } },
+  } as unknown as FHIRSchema;
+  const resolver =
+    (onHumanName: () => FHIRSchema): DefinitionResolver =>
+    async (url) => {
+      if (url.endsWith('/Thing')) return thing;
+      if (url.endsWith('/HumanName')) return onHumanName();
+      return undefined;
+    };
+
+  it('a throw of resolve inside the FHIRPath engine is thrown by validate', async () => {
+    const resolve = resolver(() => {
+      throw new Error('offline');
+    });
+    await expect(validate({ resolve }, [], { resourceType: 'Thing' })).rejects.toThrow('offline');
+  });
+
+  it('a wrong replace entry met on an answer inside the FHIRPath engine is thrown by validate', async () => {
+    const resolve = resolver(() => humanName);
+    const settings = {
+      replace: [
+        { rule: 'constraint', schema: 'http://x/HumanName', key: 'bad', expression: 'true' },
+      ],
+    };
+    await expect(
+      validate({ resolve, settings } as never, [], { resourceType: 'Thing' }),
+    ).rejects.toThrow('bad');
+  });
+
+  it('a replace entry whose path crosses into a type asks nothing for it: the address error, not the error of resolve', async () => {
+    const resolve = resolver(() => {
+      throw new Error('offline');
+    });
+    const settings = {
+      replace: [
+        {
+          rule: 'constraint',
+          schema: 'http://x/Thing',
+          path: 'name.foo',
+          key: 'x',
+          expression: 'true',
+        },
+      ],
+    };
+    const run = validate(
+      { resolve, settings } as never,
+      [],
+      { resourceType: 'Thing' },
+      { fhirpath: false },
+    );
+    await expect(run).rejects.toThrow('has no element "name.foo"');
+  });
+
+  it('a replace entry naming a schema given as an argument is checked against it', async () => {
+    const resolve: DefinitionResolver = async () => undefined;
+    const settings = {
+      replace: [{ rule: 'constraint', schema: 'http://x/Thing', key: 'bad', expression: 'true' }],
+    };
+    await expect(
+      validate({ resolve, settings } as never, [thing], { resourceType: 'Thing' }),
+    ).rejects.toThrow('bad');
+  });
+
+  it('without an error, the invariant is evaluated', async () => {
+    const result = await validate({ resolve: resolver(() => humanName) }, [], {
+      resourceType: 'Thing',
+    });
+    expect(result.issues.map((i) => i.code)).not.toContain('fs602');
+  });
+});
+
 describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 core', () => {
   const core = new Map<string, FHIRSchema>();
   if (packageFixturesAvailable(R4)) for (const s of loadPackageFixtures(R4)) core.set(s.url, s);

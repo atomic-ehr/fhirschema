@@ -711,10 +711,19 @@ async function validateOnce(
   // package manager install US Core 3.1.0).
   const asked = callResolve(ctx.resolve);
   const config = await compileConfig(ctx.settings, (ref) => asked(ref));
+  // The first error of `resolve` (or of a wrong `replace` entry met on an answer) is the
+  // error of the validation — also when it is raised inside the FHIRPath engine, which
+  // reports what fails in an expression as fs602 and goes on.
+  let failure: { error: unknown } | undefined;
   const answered: Resolve = async (ref, from) => {
-    const schema = await asked(ref, from);
-    if (schema) await checkReplacementsFor(config, schema, (r) => asked(r));
-    return schema;
+    try {
+      const schema = await asked(ref, from);
+      if (schema) await checkReplacementsFor(config, schema);
+      return schema;
+    } catch (error) {
+      failure ??= { error };
+      throw error;
+    }
   };
   const resolve = answered;
   const session: Ctx = {
@@ -749,7 +758,17 @@ async function validateOnce(
     throw new Error('fhirschema validator: options.now is not a date');
   session.fhirpath = await fhirpathFor(resolve, options, session.bundlesOf);
 
-  await runValidation(session, schemas, data);
+  try {
+    // The schemas given as arguments are used as they are, not answered by `resolve`: the
+    // `replace` entries that name them are checked here.
+    for (const s of schemas) {
+      if (s !== null && typeof s === 'object') await checkReplacementsFor(config, s);
+    }
+    await runValidation(session, schemas, data);
+  } catch (error) {
+    throw failure ? failure.error : error;
+  }
+  if (failure) throw failure.error;
   const deferred = session.deferred;
 
   // Normalize severity: default 'error' if not set by emit site.

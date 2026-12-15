@@ -629,8 +629,11 @@ expression to evaluate instead of the published one.
   `issue.rule.schema` — not a profile that inherits it.
 - **A schema that is not loaded leaves the entry without effect**, and that is
   not an error: the default entries cover several FHIR versions, of which a
-  registry holds one. A schema that is loaded is checked: the invariant has to
-  be written there (`schema Thing has no constraint "thing-9"`).
+  registry holds one. A schema that is used is checked — answered by `resolve`
+  or given to `validate()` as an argument: the invariant has to be written there
+  (`schema Thing has no constraint "thing-9"`). Nothing is asked of `resolve` for
+  the address of a replacement, not even the type on its path for the hint of
+  the message.
 - **`url|` — an empty version — is the schema that states no version.** The
   core definitions of STU3 have none, so `…/Reference|` is the `Reference` of
   STU3 and nothing else. It is a weak address — a schema written by hand often
