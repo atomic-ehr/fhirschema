@@ -17,8 +17,6 @@ import {
   fromFcm,
   fromSchemas,
   type PackageManager,
-  refsOfData,
-  refsOfSchema,
   translate,
   validate,
   withFileCache,
@@ -131,32 +129,6 @@ const asked = (calls: Call[], url: string) => calls.filter((c) => c.url === url)
 
 const MY = { name: 'my.ig', version: '2.0.0' };
 const BASE_PKG = { name: 'base.ig', version: '1.0.0' };
-
-describe('what a definition refers to', () => {
-  it('from the data: meta.profile and extension urls of the resource and of resources in it', () => {
-    expect(
-      refsOfData({
-        resourceType: 'Bundle',
-        meta: { profile: [PROFILE] },
-        entry: [
-          { resource: { resourceType: 'Patient', extension: [{ url: EXT }, { url: 'short' }] } },
-        ],
-      }),
-    ).toEqual([PROFILE, EXT]);
-  });
-
-  it('from an answer: base, profiles of types, elementReference.profile and extension slices', () => {
-    expect(refsOfSchema(translate(profileSd))).toEqual([BASE, EXT]);
-    const s = {
-      url: 'x',
-      elements: {
-        a: { profiles: [{ schema: 'http://a' }] },
-        b: { elementReference: { profile: { schema: 'http://b' } } },
-      },
-    };
-    expect(refsOfSchema(s as never)).toEqual(['http://a', 'http://b']);
-  });
-});
 
 describe('the wrappers', () => {
   const held: Record<string, Held> = {

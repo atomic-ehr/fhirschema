@@ -53,7 +53,6 @@ export type {
 // FHIR R6 says (docs/canonical-versions.md).
 export type { Registry, RegistryOptions, RegistryPackage } from './validator/registry.js';
 export { compareVersions, createRegistry } from './validator/registry.js';
-export { refsOfData, refsOfSchema } from './validator/manager.js';
 export type {
   DefinitionResolver,
   PackageManager,
