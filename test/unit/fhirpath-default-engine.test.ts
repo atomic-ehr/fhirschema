@@ -121,6 +121,14 @@ describe('default engine: a resolver that throws', () => {
 });
 
 describe('default engine: an expression it refuses', () => {
+  it('an expression is evaluated as written, once: as() on several values is not retried as ofType()', async () => {
+    const engine = await createAtomicFhirpath(async () => undefined);
+    const patient = { resourceType: 'Patient', name: [{ family: 'a' }, { family: 'b' }] };
+    await expect(engine.evaluate('name.as(HumanName)', patient, {})).rejects.toThrow(
+      'as() can only be used on single values',
+    );
+  });
+
   it('one value that is not a Boolean is true — with the type as well', async () => {
     expect(await check({ notes: ['x'] }, SKIP_2)).toEqual([]);
     const neither = await validate({ resolve: fromSchemas(resolve), settings: SKIP_2 }, [], {

@@ -12,15 +12,6 @@ import type { FHIRSchema } from '../converter/types.js';
 import type { FHIRPathEvaluator, FHIRPathNode, ResolveReference } from './index.js';
 import type { SchemaLookup } from './source.js';
 
-// FHIR R4 invariants were written against FHIRPath STU1, where the FUNCTION form
-// `as(T)` filtered a collection (what `ofType(T)` does today). The current spec —
-// and this engine — reject `as()` on a collection, which breaks published
-// expressions such as dom-3 of R4 (`%resource.descendants().as(canonical)`; the validator
-// checks dom-3 itself in code, but a profile may write the same form). When the engine
-// reports exactly that, the expression is retried with the STU1 reading.
-const AS_ON_COLLECTION = 'as() can only be used on single values';
-const AS_FUNCTION = /(^|[.(\s])as\(/g;
-
 /** The default engine, and the same engine with another source of referenced resources. */
 export interface AtomicFhirpath extends FHIRPathEvaluator {
   /**
@@ -70,9 +61,6 @@ export async function createAtomicFhirpath(
   const modelProvider: any = new SchemaModelProvider();
   await modelProvider.initialize();
 
-  // Expressions known to need the STU1 `as()` reading — decided once per expression.
-  const legacyAs = new Map<string, string>();
-
   // The engine's description of the value an invariant runs on. Without it the
   // input is untyped: a date is a string, `start <= end` compares text and
   // `lowBoundary()` answers nothing. Looked up once per place.
@@ -117,20 +105,10 @@ export async function createAtomicFhirpath(
       }) as Promise<unknown[]>;
 
     return {
-      async evaluate(expression, root, context, node) {
-        const rewritten = legacyAs.get(expression);
-        if (rewritten) return run(rewritten, root, context, node);
-        try {
-          return await run(expression, root, context, node);
-        } catch (e) {
-          if (!(e instanceof Error) || !e.message.includes(AS_ON_COLLECTION)) throw e;
-          const legacy = expression.replace(AS_FUNCTION, '$1ofType(');
-          if (legacy === expression) throw e;
-          const result = await run(legacy, root, context, node);
-          legacyAs.set(expression, legacy);
-          return result;
-        }
-      },
+      // An expression is evaluated as written, once. An engine error (R4 invariants written
+      // for FHIRPath STU1, where `as(T)` on a collection filtered) is reported by the
+      // validator as fs602 — it is not retried with a rewritten expression.
+      evaluate: (expression, root, context, node) => run(expression, root, context, node),
     };
   };
 

@@ -17,6 +17,11 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **No retry with a rewritten expression.** An invariant is evaluated as written, once. The
+  default engine no longer catches `as() can only be used on single values` and retries with
+  `as(` → `ofType(` (FHIRPath STU1 reading): such an expression is `fs602`. Reading it the
+  STU1 way will be a switch of the engine, set up front.
+
 | what | before | after | what to do |
 | --- | --- | --- | --- |
 | Where `validate()` gets definitions | `ctx.resolve(ref, from?)` — a synchronous lookup the caller built up front; `loadReferenced` / `CanonicalSource` to fetch what was missing before | one function, `ctx.resolve(url, { version?, sourceContext? })` → a schema or `undefined`, awaited where the walk needs it (one walk); `fromFcm`, `fromSchemas`, `withMemoryCache`, `withFileCache`, `firstOf` build it; `loadReferenced`, `CanonicalSource`, `refsOfData`, `refsOfSchema` (and the short-lived `source` / `cache` / `sourceOf` / `fileSchemaCache`) are removed; validate keeps nothing between calls | `{ resolve: fromSchemas(registry) }` for a registry you have; `withMemoryCache(withFileCache(fromFcm(fcm), { dir, namespace }))` with a package manager — DESIGN.md §11.2 |

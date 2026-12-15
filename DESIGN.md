@@ -933,10 +933,12 @@ docs/canonical-versions.md.
 
   An expression the engine cannot evaluate (unknown function, type error)
   is **not** a violation: it is reported once per validation as `fs602`
-  (warning) and the resource stays valid. R4 invariants written against
-  FHIRPath STU1 call the function form `as(T)` on a collection; the default
-  engine retries those with `ofType(T)`, which is what STU1 meant. (`dom-3` is
-  such an invariant, but it is checked in code and not evaluated: §5.12.)
+  (warning) and the resource stays valid. An expression is evaluated as written,
+  once: R4 invariants written against FHIRPath STU1 call the function form `as(T)`
+  on a collection, and the engine rejects that — it is `fs602`, not retried with a
+  rewritten expression. Reading them the STU1 way is a switch of the engine, set
+  up front, never a guess after an error. (`dom-3` is such an invariant, but it
+  is checked in code and not evaluated: §5.12.)
 - No terminology engine and no reference resolver: `validate` asks neither.
   Bindings and references to other resources are returned in `result.deferred`
   and answered by `resolveDeferred(result, engines)` (§12). The options
