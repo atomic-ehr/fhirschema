@@ -8,7 +8,7 @@ Six packages: `hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mc
 `davinci-hrex` 1.1.0, `davinci-cdex` 2.1.0. How each number is counted, and the history of
 every cause: [converter-status.md](converter-status.md).
 
-Now: `bfb2274`. Was: `03dffc0`.
+Now: `d4ef8d9`. Was: `bfb2274`.
 
 Status: **open** — to be fixed; **by design** — the format does not carry it on purpose;
 **decided** — a deliberate difference from the published result; **notation** — the same
@@ -23,14 +23,14 @@ thing written another way; **fixed** — gone since the previous run.
 | roundtrip: source rows lost | 86 | 86 |  |
 | roundtrip: rows the source does not have | 104 | 104 |  |
 | roundtrip: definitions with the same rows and no difference in validator fields | 551 | 551 |  |
-| roundtrip: differences in validator fields | 746 | 847 | +101 |
-| roundtrip: differences in documentation fields, mode `all` | 1806 | 1919 | +113 |
+| roundtrip: differences in validator fields | 847 | 828 | −19 |
+| roundtrip: differences in documentation fields, mode `all` | 1919 | 1806 | −113 |
 | roundtrip: definitions identical in every field, mode `all` | 0 | 0 |  |
 | snapshot: shipped rows | 23120 | 23120 |  |
 | snapshot: shipped rows we do not generate | 50 | 50 |  |
 | snapshot: generated rows the shipped one does not have | 45 | 45 |  |
 | snapshot: definitions with the same rows in the same order | 819 | 819 |  |
-| snapshot: differences in validator fields | 23087 | 23576 | +489 |
+| snapshot: differences in validator fields | 23576 | 23404 | −172 |
 | snapshot: differences in other fields, mode `all` | 6815 | 6815 |  |
 
 ## SD → schema → SD: rows lost or added
@@ -50,25 +50,24 @@ thing written another way; **fixed** — gone since the previous run.
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| R-F5 | explicit `0..1` / `..1` / `0..` restated by a profile is dropped | 173 | 219 | +46 | open | a stated default cannot be told from an unstated one |
+| R-F5 | explicit `0..1` / `..1` / `0..` restated by a profile is dropped | 219 | 219 |  | open | a stated default cannot be told from an unstated one |
 | R-F18 | constraint `xpath` / `source` / `requirements` / extension dropped | 177 | 177 |  | open | the schema constraint has expression, human, severity only |
-| R-F16 | `type` added by the reverse (inferred from pattern / sliced element) | 135 | 141 | +6 | open |  |
-| R-F7 | other cardinality change | 118 | 137 | +19 | open |  |
-| R-F19 | slicing: `description` dropped, empty `slicing: {}` added, type slicing lost | 32 | 45 | +13 | open |  |
-| R-F20 | `mustSupport: false` / `isModifier: false` dropped | 4 | 21 | +17 | open |  |
+| R-F16 | `type` added by the reverse (inferred from pattern / sliced element) | 141 | 141 |  | open |  |
+| R-F7 | other cardinality change | 137 | 137 |  | open |  |
+| R-F19 | slicing: `description` dropped, empty `slicing: {}` added, type slicing lost | 45 | 45 |  | open |  |
+| R-F20 | `mustSupport: false` / `isModifier: false` dropped | 21 | 21 |  | open |  |
 | R-F17 | `type` lost | 19 | 19 |  | open |  |
 | R-F15 | `type.extension` / `aggregation` / `_targetProfile` dropped | 11 | 11 |  | open | left: `hierarchy`, `aggregation`, `profile-element`; type-entries.md |
 | R-F3 | reverse adds a `min` the source did not state (`..N` -> `0..N`) | 10 | 10 |  | open |  |
 | R-F21 | `mustSupport: true` lost | 10 | 10 |  | open |  |
 | R-F6 | required array loses `min` (`1..` / `2..` -> `0..*`) | 8 | 8 |  | open |  |
 | R-F23 | `short` lost on a non-root row | 3 | 3 |  | open |  |
-| R-F22 | `patternUri` added on an extension slice row (from `match.url`) | 19 | 0 | −19 | fixed | |
 
 ## SD → schema → SD: documentation fields, mode `all`
 
 | code | cause | was | now | change | status | note |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-|  | id | 1390 | 1503 | +113 | open | mode `all` is meant to carry it |
+|  | id | 1503 | 1390 | −113 | open | mode `all` is meant to carry it |
 |  | mapping | 317 | 317 |  | open | mode `all` is meant to carry it |
 |  | extension | 43 | 43 |  | open | mode `all` is meant to carry it |
 |  | alias | 41 | 41 |  | open | mode `all` is meant to carry it |
@@ -107,18 +106,18 @@ thing written another way; **fixed** — gone since the previous run.
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | S-F1 | inherited constraints absent (`ele-1`, `ext-1`, `dom-*`) | 18967 | 18967 |  | by design | the validator checks ele-1 / ext-1 in code; not repeated per row |
 | S-F10 | `slicing` added on `extension` rows the official leaves unsliced | 1036 | 1036 |  | notation | the same slot, written with its slicing block |
-| S-F12 | `short` absent or different | 762 | 990 | +228 | open |  |
+| S-F12 | `short` absent or different | 990 | 856 | −134 | open |  |
 | S-F2 | constraint `xpath` / `source` dropped | 842 | 842 |  | open | same cause as R-F18 |
-| S-F11 | `slicing` absent or its `discriminator` / `rules` / `description` dropped | 693 | 709 | +16 | open |  |
-| S-F7 | FHIRPath `System.*` type code replaced by the FHIR type | 176 | 179 | +3 | decided | what is left differs in the packages themselves; system-types.md |
+| S-F11 | `slicing` absent or its `discriminator` / `rules` / `description` dropped | 709 | 709 |  | open |  |
+| S-F7 | FHIRPath `System.*` type code replaced by the FHIR type | 179 | 179 |  | decided | what is left differs in the packages themselves; system-types.md |
 | S-F14 | `contentReference` written as `#X.y` instead of the absolute form | 170 | 170 |  | notation | the same reference, local form |
 | S-F5 | `binding.description` / binding extensions dropped | 162 | 162 |  | open | what is left is mostly an `isCommonBinding` the shipped row does not have; §16 |
-| S-F4 | other cardinality difference | 36 | 149 | +113 | open |  |
-| S-F13 | `mustSupport` absent | 80 | 118 | +38 | open |  |
-| S-F15 | `representation` / `orderMeaning` / `maxLength` / `meaningWhenMissing` dropped |  | 113 |  | open |  |
-| S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 99 | 96 | −3 | open | left: a `type.profile` added, `hierarchy`, a mark the shipped row repeats; type-entries.md |
+| S-F4 | other cardinality difference | 149 | 130 | −19 | open |  |
+| S-F13 | `mustSupport` absent | 118 | 118 |  | open |  |
+| S-F8 | `type.targetProfile` order / `type.profile` / type extensions | 96 | 96 |  | open | left: a `type.profile` added, `hierarchy`, a mark the shipped row repeats; type-entries.md |
+| S-F15 | `representation` / `orderMeaning` / `maxLength` / `meaningWhenMissing` dropped | 113 | 94 | −19 | open |  |
 | S-F6 | binding absent | 27 | 27 |  | open |  |
-| S-F16 | `pattern[x]` / `fixed[x]` differs | 27 | 8 | −19 | open |  |
+| S-F16 | `pattern[x]` / `fixed[x]` differs | 8 | 8 |  | open |  |
 | S-F9 | `type` absent | 3 | 3 |  | open |  |
 | | other, not grouped | | 7 | | open | see converter-status.md |
 
