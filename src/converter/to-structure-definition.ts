@@ -422,6 +422,46 @@ function writeTargets(entry: TypeEntry, refers: FHIRSchemaElement['refers']): vo
   }
 }
 
+// The keys buildBaseElement writes in its own way (or not at all); every other key of an
+// element is copied onto its row as it is (minValueDecimal, maxLength, …).
+const STRUCTURAL_KEYS = new Set([
+  'fhir',
+  'type',
+  'fhirType',
+  'regex',
+  'profiles',
+  'array',
+  'min',
+  'max',
+  'refers',
+  'typeMustSupport',
+  'short',
+  'binding',
+  'pattern',
+  'fixed',
+  'constraint',
+  'elements',
+  'choiceOf',
+  'choices',
+  'url',
+  'mustSupport',
+  'isModifier',
+  'isModifierReason',
+  'isSummary',
+  'elementReference',
+  'elementReferenceProfile',
+  'minLength',
+  'mustHaveValue',
+  'valueAlternatives',
+  'slicing',
+  'slices',
+  'rules',
+  'required',
+  'excluded',
+  '_required',
+  'index',
+]);
+
 function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
   const {
     type,
@@ -471,8 +511,41 @@ function hasMeaningfulFields(element: FHIRSchemaElement): boolean {
       // mode `all`: a row may state nothing but its documentation
       element.definition !== undefined ||
       element.comment !== undefined ||
-      (element.fhir && Object.keys(element.fhir).length > 0),
+      (element.fhir && Object.keys(element.fhir).length > 0) ||
+      // what is copied onto the row as it is (minValueDecimal, maxLength, …)
+      Object.keys(element).some(
+        (key) =>
+          !STRUCTURAL_KEYS.has(key) && (element as Record<string, unknown>)[key] !== undefined,
+      ),
   );
+}
+
+// What a slice is recognised by (`match`), written where FHIR states it: for a value
+// discriminator at a child, a pattern on that child of the slice (`Thing.item:a` +
+// `Thing.item.system` patternUri) — unless the slice states a pattern or fixed value
+// there itself. Only a value whose type is known (stated, or a primitive) is written.
+function withMatchPatterns(
+  match: unknown,
+  own: Record<string, FHIRSchemaElement> | undefined,
+  discriminator: { type?: string; path?: string }[] | undefined,
+  ofExtension: boolean,
+): Record<string, FHIRSchemaElement> | undefined {
+  if (match === null || typeof match !== 'object' || Array.isArray(match)) return own;
+  const paths = new Set(
+    (discriminator ?? [])
+      .filter((d) => d.type === 'value' || d.type === 'pattern' || d.type === undefined)
+      .map((d) => d.path),
+  );
+  let out = own;
+  for (const [key, value] of Object.entries(match as Record<string, unknown>)) {
+    if (!paths.has(key) || (ofExtension && key === 'url')) continue;
+    const stated = own?.[key];
+    if (stated?.pattern || stated?.fixed) continue;
+    const type = stated?.type ?? inferPatternType(value);
+    if (!type) continue;
+    out = { ...out, [key]: { ...stated, pattern: { type, value } } as FHIRSchemaElement };
+  }
+  return out;
 }
 
 function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: boolean): boolean {
@@ -678,46 +751,9 @@ function buildBaseElement(
   }
 
   // Preserve unknown passthrough fields that are neither structural nor derived.
-  const structuralKeys = new Set([
-    'fhir',
-    'type',
-    'fhirType',
-    'regex',
-    'profiles',
-    'array',
-    'min',
-    'max',
-    'refers',
-    'typeMustSupport',
-    'short',
-    'binding',
-    'pattern',
-    'fixed',
-    'constraint',
-    'elements',
-    'choiceOf',
-    'choices',
-    'url',
-    'mustSupport',
-    'isModifier',
-    'isModifierReason',
-    'isSummary',
-    'elementReference',
-    'elementReferenceProfile',
-    'minLength',
-    'mustHaveValue',
-    'valueAlternatives',
-    'slicing',
-    'slices',
-    'rules',
-    'required',
-    'excluded',
-    '_required',
-    'index',
-  ]);
 
   for (const [key, value] of Object.entries(source)) {
-    if (structuralKeys.has(key)) {
+    if (STRUCTURAL_KEYS.has(key)) {
       continue;
     }
     if (/^(fixed|defaultValue|pattern)[A-Z]/.test(key)) {
@@ -786,10 +822,12 @@ function addElementTree(
       if (ownChildrenEmitted) return;
       ownChildrenEmitted = true;
       appendExcludedRows(elements, elementPath, child.excluded, 'leading', child.elements);
-      if (child.elements) {
+      // A child that only says which of its children are required still has rows to write:
+      // one `min 1` row per required name.
+      if (child.elements || child.required?.length) {
         addElementTree(
           elements,
-          child.elements,
+          child.elements ?? {},
           elementPath,
           rootType,
           rootUrl,
@@ -1024,8 +1062,15 @@ function addElementTree(
             if (inheritedType) {
               // On an extension slot the node's `url` is ONE specific extension folded
               // onto it; another slice must not take that profile — only the type code.
+              // The extension a slice is, when its schema names it: the profile of its row.
+              const sliceUrl =
+                isExtensionSlot && typeof sliceNode.schema?.url === 'string'
+                  ? sliceNode.schema.url
+                  : undefined;
               sliceElement.type = isExtensionSlot
-                ? inheritedType.map(({ profile: _profile, ...rest }) => rest)
+                ? inheritedType.map(({ profile: _profile, ...rest }) =>
+                    sliceUrl ? { ...rest, profile: [sliceUrl] } : rest,
+                  )
                 : inheritedType;
             }
           }
@@ -1059,10 +1104,16 @@ function addElementTree(
           elements.push(sliceElement);
 
           appendExcludedRows(elements, elementPath, schema.excluded, 'leading', schema.elements);
-          if (schema.elements) {
+          const sliceElements = withMatchPatterns(
+            sliceNode.match,
+            schema.elements,
+            child.slicing.discriminator,
+            name === 'extension' || name === 'modifierExtension',
+          );
+          if (sliceElements || schema.required) {
             addElementTree(
               elements,
-              schema.elements,
+              sliceElements ?? {},
               elementPath,
               rootType,
               rootUrl,
@@ -1077,6 +1128,13 @@ function addElementTree(
     }
 
     emitOwnChildren();
+  }
+
+  // A name in `required` with no element of its own is still a row: `min 1` is all the
+  // profile states about it.
+  for (const name of requiredSet) {
+    if (Object.hasOwn(elementMap, name) || excludedSet.has(name)) continue;
+    elements.push({ path: `${parentPath}.${name}`, min: 1 });
   }
 }
 
@@ -1114,10 +1172,10 @@ export function toStructureDefinition(
   const differential: StructureDefinitionElement[] = [rootElement];
 
   appendExcludedRows(differential, schema.type, schema.excluded, 'leading', schema.elements);
-  if (schema.elements) {
+  if (schema.elements || schema.required) {
     addElementTree(
       differential,
-      schema.elements,
+      schema.elements ?? {},
       schema.type,
       schema.type,
       schema.url,

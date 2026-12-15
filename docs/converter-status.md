@@ -2233,3 +2233,29 @@ only defaults — `min: 0`, `mustSupport: false`, `ordered: false` (field distan
 HRex 123 → 125, CDex 54 → 56). The validator turns the form back into slicing by `url`;
 the 583 published examples and the official suite give the same findings, plus `fs1107`
 where Java reports an undefined sub-extension. DESIGN.md §3.8.
+
+## 33. Change: what the reverse converter lost (no `CONVERTER_VERSION` change)
+
+`translate()` is unchanged; `toStructureDefinition()` writes rows it used to drop. Found by
+passing every hand-written schema of the test suite through schema → StructureDefinition →
+schema before the validator saw it (FHIR-98): 150 of 3071 tests failed; after these fixes the
+rest are schemas a StructureDefinition cannot state (a slice matched without a discriminator,
+a schema without a type) and the copies the round trip makes (one schema answered as two
+objects).
+
+```yaml
+# schema                                   → rows written now
+required: [code]                           # Thing.code { min: 1 }
+elements: { node: { required: [name] } }   # Thing.node.name { min: 1 }
+valueQuantity: { elements: { value: { maxValueDecimal: 5 } } }
+                                           # Observation.valueQuantity.value { maxValueDecimal: 5 }
+item: { slicing: { discriminator: [{ type: value, path: system }],
+                   slices: { a: { match: { system: urn:a } } } } }
+                                           # Thing.item:a, Thing.item.system { patternString: urn:a }
+extension: { slicing: { slices: { a: { schema: { url: http://test/a } } } } }
+                                           # Thing.extension:a { type: [{ code: Extension, profile: [http://test/a] }] }
+```
+
+Tests: `test/unit/reverse-schema-rows.test.ts`. The package baselines (roundtrip, snapshot)
+do not change.
+

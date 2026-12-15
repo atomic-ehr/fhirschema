@@ -164,6 +164,11 @@ Version 11 and the validator change that came with it remove the last of this ki
 | a prohibited `value[x]` | lost | a row `value[x] ..0` |
 | a `binding` on `value[x]` | lost | on the `value[x]` row |
 | a profile of the type | lost | back in `type[].profile` |
+| a name in `required` with no element of its own (at the root or inside an element) | lost | a row `<path>.<name>` with `min: 1` |
+| rules under a variant of a choice (`valueQuantity.value` with only `maxValueDecimal`) | lost | a row of their own |
+| the match of a slice by a `value` / `pattern` discriminator | lost | a `pattern[x]` on the child the discriminator names (when the slice does not state that child itself); without a discriminator a StructureDefinition cannot say it |
+| the children of a slice when the slice states only `required` | lost | a `min 1` row per name |
+| the extension an extension slice is (`schema.url`) | lost | `type[].profile` of the slice row |
 
 ### Changed: `generateSnapshot()`
 
