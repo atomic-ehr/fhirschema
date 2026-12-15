@@ -170,3 +170,105 @@ describe('an extension slice that names its extension', () => {
     expect(row?.type).toEqual([{ code: 'Extension' }]);
   });
 });
+
+// Review of d4ef8d9: what the first fix still left out.
+describe('a slice recognised by a value deeper than one step, or by itself', () => {
+  it('coding.system: the pattern goes on the element at that path', () => {
+    const schema = profile({
+      elements: {
+        code: {
+          type: 'CodeableConcept',
+          array: true,
+          slicing: {
+            rules: 'open',
+            discriminator: [{ type: 'value', path: 'coding.system' }],
+            slices: { a: { match: { coding: { system: 'urn:a' } }, schema: {} } },
+          },
+        },
+      },
+    });
+    expect(rowsOf(schema)).toContainEqual({
+      path: 'Thing.code.coding.system',
+      patternString: 'urn:a',
+    });
+    expect(back(schema).elements.code.slicing.slices.a.match).toEqual({
+      coding: { system: 'urn:a' },
+    });
+  });
+
+  it('$this: the slice row itself carries the pattern', () => {
+    const schema = profile({
+      elements: {
+        tag: {
+          type: 'Coding',
+          array: true,
+          slicing: {
+            rules: 'open',
+            discriminator: [{ type: 'value', path: '$this' }],
+            slices: { a: { match: { system: 'urn:a' }, schema: {} } },
+          },
+        },
+      },
+    });
+    const row = rowsOf(schema).find((r) => r.sliceName === 'a');
+    expect(row?.patternCoding).toEqual({ system: 'urn:a' });
+    expect(back(schema).elements.tag.slicing.slices.a.match).toEqual({ system: 'urn:a' });
+  });
+
+  it('a match on url of an Attachment is not a patternUri of the Attachment', () => {
+    const sliced = (discriminator?: unknown[]) =>
+      profile({
+        elements: {
+          content: {
+            type: 'Attachment',
+            array: true,
+            slicing: {
+              rules: 'open',
+              ...(discriminator ? { discriminator } : {}),
+              slices: { a: { match: { url: 'http://x' }, schema: {} } },
+            },
+          },
+        },
+      });
+    const withPath = rowsOf(sliced([{ type: 'value', path: 'url' }]));
+    expect(withPath.find((r) => r.sliceName === 'a')?.patternUri).toBeUndefined();
+    expect(withPath).toContainEqual({ path: 'Thing.content.url', patternString: 'http://x' });
+    const without = rowsOf(sliced());
+    expect(without.find((r) => r.sliceName === 'a')?.patternUri).toBeUndefined();
+    expect(without.some((r) => r.path === 'Thing.content.url')).toBe(false);
+  });
+});
+
+describe('an extension slot that does not name its type', () => {
+  it('the slice row is an Extension with the profile of its schema', () => {
+    const schema = definition({
+      elements: {
+        extension: {
+          array: true,
+          slicing: {
+            rules: 'open',
+            discriminator: [{ type: 'value', path: 'url' }],
+            slices: { a: { match: { url: 'http://x' }, schema: { url: 'http://x' } } },
+          },
+        },
+      },
+    });
+    const row = rowsOf(schema).find((r) => r.sliceName === 'a');
+    expect(row?.type).toEqual([{ code: 'Extension', profile: ['http://x'] }]);
+  });
+});
+
+describe('a variant of a choice that only requires a child', () => {
+  it('valueQuantity required value, no elements: a `min 1` row under the variant', () => {
+    const schema = profile({
+      type: 'Observation',
+      base: 'http://hl7.org/fhir/StructureDefinition/Observation',
+      elements: {
+        value: { choices: ['valueQuantity'] },
+        valueQuantity: { type: 'Quantity', choiceOf: 'value', required: ['value'] },
+      },
+    });
+    expect(rowsOf(schema)).toContainEqual({ path: 'Observation.valueQuantity.value', min: 1 });
+    expect(back(schema).elements.valueQuantity.required).toEqual(['value']);
+  });
+});

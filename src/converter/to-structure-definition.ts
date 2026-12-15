@@ -531,21 +531,48 @@ function withMatchPatterns(
   ofExtension: boolean,
 ): Record<string, FHIRSchemaElement> | undefined {
   if (match === null || typeof match !== 'object' || Array.isArray(match)) return own;
-  const paths = new Set(
-    (discriminator ?? [])
-      .filter((d) => d.type === 'value' || d.type === 'pattern' || d.type === undefined)
-      .map((d) => d.path),
-  );
   let out = own;
-  for (const [key, value] of Object.entries(match as Record<string, unknown>)) {
-    if (!paths.has(key) || (ofExtension && key === 'url')) continue;
-    const stated = own?.[key];
-    if (stated?.pattern || stated?.fixed) continue;
-    const type = stated?.type ?? inferPatternType(value);
-    if (!type) continue;
-    out = { ...out, [key]: { ...stated, pattern: { type, value } } as FHIRSchemaElement };
+  for (const d of discriminator ?? []) {
+    if (!(d.type === 'value' || d.type === 'pattern' || d.type === undefined)) continue;
+    // `$this` is the slice row itself: written there (see the slice rows).
+    if (!d.path || d.path === '$this') continue;
+    const steps = d.path.split('.');
+    if (ofExtension && steps[0] === 'url') continue;
+    // The value the match holds at the path: `coding.system` reads `{ coding: { system } }`.
+    let value: unknown = match;
+    for (const step of steps) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        value = undefined;
+        break;
+      }
+      value = (value as Record<string, unknown>)[step];
+    }
+    if (value === undefined) continue;
+    out = withPatternAt(out, steps, value);
   }
   return out;
+}
+
+// A pattern on the element at the path (`coding.system`), below the elements the slice
+// states; an element that states a pattern or fixed value itself is left as it is.
+function withPatternAt(
+  own: Record<string, FHIRSchemaElement> | undefined,
+  steps: string[],
+  value: unknown,
+): Record<string, FHIRSchemaElement> | undefined {
+  const [head, ...rest] = steps as [string, ...string[]];
+  const stated = own?.[head];
+  // A value stated there, or reached through slices of its own (`code.coding` sliced by
+  // system and code): the rows already say it.
+  if (stated?.pattern || stated?.fixed || stated?.slicing) return own;
+  if (rest.length === 0) {
+    const type = stated?.type ?? inferPatternType(value);
+    if (!type) return own;
+    return { ...own, [head]: { ...stated, pattern: { type, value } } as FHIRSchemaElement };
+  }
+  const inner = withPatternAt(stated?.elements, rest, value);
+  if (inner === stated?.elements) return own;
+  return { ...own, [head]: { ...stated, elements: inner } as FHIRSchemaElement };
 }
 
 function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: boolean): boolean {
@@ -976,10 +1003,10 @@ function addElementTree(
           elements.push(variantElement);
         }
 
-        if (choiceVariant.elements) {
+        if (choiceVariant.elements || choiceVariant.required?.length) {
           addElementTree(
             elements,
-            choiceVariant.elements,
+            choiceVariant.elements ?? {},
             `${parentPath}.${choiceName}`,
             rootType,
             rootUrl,
@@ -1058,7 +1085,14 @@ function addElementTree(
           // A slice constrains the sliced element, so it carries the same FHIR type.
           // FHIRSchema keeps the type on the parent only; restore it on the slice row.
           if (!sliceElement.type || sliceElement.type.length === 0) {
-            const inheritedType = buildType(child, undefined, true, rootType);
+            // A slice that names its extension (the url of its schema) is an Extension of
+            // that profile, whether or not the slot names its type; a slice that names
+            // nothing says no more than its source did.
+            const inheritedType =
+              buildType(child, undefined, true, rootType) ??
+              (isExtensionSlot && typeof sliceNode.schema?.url === 'string'
+                ? [{ code: 'Extension' }]
+                : undefined);
             if (inheritedType) {
               // On an extension slot the node's `url` is ONE specific extension folded
               // onto it; another slice must not take that profile — only the type code.
@@ -1091,14 +1125,26 @@ function addElementTree(
             }
           }
 
-          if (sliceNode.match !== undefined) {
-            const matchPattern = sliceNode.match as Record<string, unknown>;
-            // An extension is matched by its url, which its rows state (type.profile or the
-            // row `url`): a pattern on the slice row of an Extension would be wrong.
-            const ofExtension = name === 'extension' || name === 'modifierExtension';
-            if (Object.hasOwn(matchPattern, 'url') && !ofExtension) {
-              sliceElement.patternUri = matchPattern.url as string;
-            }
+          // A value discriminator at `$this` is the slice row itself: the match is its pattern
+          // — unless the slice states a pattern or fixed value of its own. Other paths are
+          // patterns on children (withMatchPatterns).
+          const match = sliceNode.match;
+          const atThis = child.slicing.discriminator?.some(
+            (d) => (d.type === 'value' || d.type === 'pattern') && d.path === '$this',
+          );
+          const statesValue = Object.keys(sliceElement).some(
+            (key) => key.startsWith('pattern') || key.startsWith('fixed'),
+          );
+          if (
+            atThis &&
+            !statesValue &&
+            match !== null &&
+            typeof match === 'object' &&
+            !Array.isArray(match) &&
+            Object.keys(match).length > 0
+          ) {
+            const type = sliceElement.type?.[0]?.code ?? child.type;
+            if (type) Object.assign(sliceElement, buildPatternFields({ type, value: match }));
           }
 
           elements.push(sliceElement);
