@@ -538,7 +538,6 @@ data. A system that must know every extension it receives turns it into an error
 | `extensionsWithoutDefinition` | Java's list | urls that stay warnings whatever the flag; `{ url }`, `{ prefix }`, `{ contains }` |
 | `exampleExtensionUrls` | `example.org`, `acme.com` | what `allowExampleExtensions` lets through |
 | `crossVersionExtensions` | `http://hl7.org/fhir/<version>/StructureDefinition/extension-` for 1.0 … 6.0 | without a definition — `notChecked`, not `fs1101` |
-| `maxRounds` | `10` | how many times the source is asked for what a walk missed (DESIGN.md §11.2); what is still missing then is `notChecked` `{ rule: 'profile' }` |
 
 By default these stay warnings, as in the Java validator: `nema.org` (DICOM),
 `http://hl7.org/fhir/tools/StructureDefinition/…`,

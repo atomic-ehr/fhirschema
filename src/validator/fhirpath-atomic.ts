@@ -11,7 +11,7 @@ import type { TypeInfo } from '@atomic-ehr/fhirpath';
 import type { FHIRSchema } from '../converter/types.js';
 import type { FHIRPathEvaluator, FHIRPathNode, ResolveReference } from './index.js';
 
-type Resolve = (ref: string) => FHIRSchema | undefined;
+type Resolve = (ref: string) => Promise<FHIRSchema | undefined>;
 
 // FHIR R4 invariants were written against FHIRPath STU1, where the FUNCTION form
 // `as(T)` filtered a collection (what `ofType(T)` does today). The current spec —

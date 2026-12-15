@@ -9,9 +9,9 @@ import type {
 } from '../converter/types.js';
 import {
   type CompiledConfig,
+  checkReplacementsFor,
   compileConfig,
   isSkipped,
-  schemasNamedBySettings,
   levelFor,
   type NotChecked,
   type Replaced,
@@ -53,15 +53,7 @@ import {
 } from './primitives.js';
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
-import {
-  answerKey,
-  askMisses,
-  type DefinitionResolver,
-  emptyLearned,
-  type Learned,
-  type Miss,
-  type PackageRef,
-} from './source.js';
+import { type DefinitionResolver, type PackageRef, refOfQuestion } from './source.js';
 
 export type {
   ConstraintReplacement,
@@ -107,7 +99,7 @@ export type { DefinitionResolver, PackageManager, ResolveOptions } from './sourc
 // ─── public surface ────────────────────────────────────────────────────────
 
 export type SchemaRef = string;
-type Resolve = (ref: SchemaRef, from?: FHIRSchema) => FHIRSchema | undefined;
+type Resolve = (ref: SchemaRef, from?: FHIRSchema) => Promise<FHIRSchema | undefined>;
 
 // System context (immutable across validations): schema resolution + settings.
 // This is what the caller builds once and reuses for many validate() calls.
@@ -132,11 +124,6 @@ export interface ValidateSettings extends ValidatorConfig {
    */
   understoodModifierExtensions?: string[];
   errorOnUnknownModifierExtension?: boolean;
-  /**
-   * How many times the data is walked again after asking the source for what a walk did
-   * not find (DESIGN.md §11.2). Default 10; what is still missing then is in `notChecked`.
-   */
-  maxRounds?: number;
   /**
    * An extension whose definition is not found is fs1101: a warning by default. `true`
    * makes it an error, as the Java validator does — except for the addresses it lets
@@ -632,7 +619,7 @@ type SchemaNode = {
   declared?: string;
   at?: string;
   // The schema these rules are written in. A reference found here (`type`, `base`,
-  // `profiles`, a target) is resolved from it: `ctx.resolve(ref, owner)`.
+  // `profiles`, a target) is resolved from it: `await ctx.resolve(ref, owner)`.
   owner?: FHIRSchema;
 };
 
@@ -673,140 +660,37 @@ export async function validate(
   options?: ValidateOptions,
 ): Promise<ValidationResult> {
   refuseRemovedOptions(options);
-  // What this validation learns from `resolve`: answers by the exact question, the questions
-  // asked. Nothing of it outlives the call — a cache around `resolve` does that.
-  const state = callState();
-  const ask = (misses: Miss[]) => askMisses(ctx.resolve, state.learned, misses);
-  // What the settings name by address is asked first: the address is checked before the
-  // first walk.
-  const named = schemasNamedBySettings(ctx.settings).map((ref) => ({ ref }));
-  if (named.length > 0) await ask(named);
-  await askSettingsAddresses(ctx.settings, state, ask);
-  // One way for every resolve: walk, ask what was missed at once, walk again. The walks
-  // that only find what is missing run without FHIRPath: invariants are evaluated by the
-  // walk whose result is returned, so an engine the caller gives is not run once per round.
-  // A walk with FHIRPath that still misses something (the type model of the engine asks
-  // for schemas too) is followed by another one.
-  const maxRounds = ctx.settings?.maxRounds ?? 10;
-  const finding: ValidateOptions = { ...options, fhirpath: false };
-  let discovering = options?.fhirpath !== false;
-  for (let round = 1; ; round++) {
-    const misses: Miss[] = [];
-    let result: ValidationResult | undefined;
-    let failure: unknown;
-    try {
-      const walkOptions = discovering ? finding : options;
-      state.misses = misses;
-      result = await walkOnce(
-        ctx,
-        state.resolveFor(),
-        schemas,
-        data,
-        walkOptions,
-        state.quietFor(),
-      );
-    } catch (e) {
-      failure = e;
-    }
-    const fresh = misses.filter((m) => !state.learned.asked.has(answerKey(m.ref, m.within)));
-    const found = fresh.length > 0 && round <= maxRounds ? await ask(fresh) : 0;
-    if (found > 0) continue;
-    if (discovering) {
-      // Nothing more to find without FHIRPath: the next walk is the one that counts.
-      discovering = false;
-      continue;
-    }
-    if (failure !== undefined) throw failure;
-    const out = result as ValidationResult;
-    if (fresh.length > 0 && round > maxRounds) {
-      const notChecked = out.notChecked ?? [];
-      for (const m of fresh) notChecked.push({ rule: 'profile', key: m.ref, count: 1 });
-      out.notChecked = notChecked;
-    }
-    return out;
-  }
+  return validateOnce(ctx, schemas, data, options);
 }
 
-// The addresses of `skip` and `severity` are checked through the schemas they name and the
-// types their paths cross (`title.kind` crosses into the type of `title`): those are asked
-// before the first walk, until checking the addresses misses nothing new. `replace` is left
-// out — its addresses are checked against what is loaded, never asked.
-async function askSettingsAddresses(
-  settings: ValidateSettings | undefined,
-  state: CallState,
-  ask: (misses: Miss[]) => Promise<number>,
-): Promise<void> {
-  if (!settings || (settings.skip === undefined && settings.severity === undefined)) return;
-  const addressesOnly: ValidatorConfig = {
-    ...(settings.skip !== undefined ? { skip: settings.skip } : {}),
-    ...(settings.severity !== undefined ? { severity: settings.severity } : {}),
-    replace: [],
-  };
-  const maxRounds = settings.maxRounds ?? 10;
-  for (let round = 0; round < maxRounds; round++) {
-    const misses: Miss[] = [];
-    const recording: Resolve = (ref, from) => {
-      const found = state.learned.registry.resolve(ref, from);
-      if (!found && typeof ref === 'string') misses.push({ ref });
-      return found;
-    };
-    try {
-      compileConfig(addressesOnly, recording);
-    } catch {
-      // A wrong address is reported by the walk, with what is known by then.
+// The resolve of one validation: every definition is asked of `ctx.resolve` where the walk
+// needs it, and the answer is kept for the rest of the call under the exact question — the
+// reference as written, in the package it is written in (DESIGN.md §11.2). A question in
+// flight is shared. Nothing outlives the call: a cache around `ctx.resolve` does that.
+function callResolve(user: DefinitionResolver): Resolve {
+  const answers = new Map<string, Promise<FHIRSchema | undefined>>();
+  return (ref, from) => {
+    if (typeof ref !== 'string') return Promise.resolve(undefined);
+    const within = packageRefOf(from);
+    // One question per url, version and package: `Patient` and the core url of Patient are
+    // the same question.
+    const { url, version } = refOfQuestion(ref);
+    const key = JSON.stringify([
+      url,
+      version ?? null,
+      within?.name ?? null,
+      within?.version ?? null,
+    ]);
+    let answer = answers.get(key);
+    if (!answer) {
+      answer = user(url, {
+        ...(version ? { version } : {}),
+        ...(within ? { sourceContext: { package: within } } : {}),
+      });
+      answers.set(key, answer);
     }
-    const fresh = misses.filter((m) => !state.learned.asked.has(answerKey(m.ref, m.within)));
-    if (fresh.length === 0) return;
-    if ((await ask(fresh)) === 0) return;
-  }
-}
-
-// What one validation has learned, and the resolve its walks use: the answer to that exact
-// question, else a miss written down for the round. The FHIRPath engine is built once per
-// resolve and keeps what its type model did not find: so the resolve is a new function
-// (and a new engine) when the answers grow, the same one while they do not.
-type CallState = {
-  learned: Learned;
-  misses: Miss[] | undefined;
-  resolveFor: () => Resolve;
-  /** The schemas learned only: what the settings name is checked, not asked for. */
-  quietFor: () => Resolve;
-};
-function callState(): CallState {
-  let resolveAt: { size: number; fn: Resolve } | undefined;
-  let quietAt: { registry: object; fn: Resolve } | undefined;
-  const s: CallState = {
-    learned: emptyLearned(),
-    misses: undefined,
-    resolveFor: () => {
-      const size = s.learned.answers.size;
-      if (resolveAt?.size !== size) {
-        const fn: Resolve = (ref, from) => {
-          if (typeof ref !== 'string') return undefined;
-          const found = answerOf(s.learned, ref, from);
-          if (found) return found;
-          const within = packageRefOf(from);
-          s.misses?.push({ ref, ...(within ? { within } : {}) });
-          return undefined;
-        };
-        resolveAt = { size, fn };
-      }
-      return resolveAt.fn;
-    },
-    quietFor: () => {
-      // One function per registry: the compiled settings are kept per resolve, and the
-      // registry grows from round to round.
-      const registry = s.learned.registry;
-      if (quietAt?.registry !== registry) {
-        quietAt = {
-          registry,
-          fn: (ref, from) => answerOf(s.learned, ref, from) ?? registry.resolve(ref, from),
-        };
-      }
-      return quietAt.fn;
-    },
+    return answer;
   };
-  return s;
 }
 
 function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
@@ -815,24 +699,24 @@ function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
     : undefined;
 }
 
-// The answer to this exact question: the reference as written, in the package of the schema
-// it is written in — never another version that happens to be loaded.
-function answerOf(learned: Learned, ref: string, from?: FHIRSchema): FHIRSchema | undefined {
-  return learned.answers.get(answerKey(ref, packageRefOf(from)));
-}
-
-async function walkOnce(
+async function validateOnce(
   ctx: ValidateContext,
-  resolve: Resolve,
   schemas: InputSchema[],
   data: unknown,
   options: ValidateOptions | undefined,
-  settingsResolve: Resolve = resolve,
 ): Promise<ValidationResult> {
-  // Build the per-call session from the system context + options. The addresses of the
-  // settings (replacements, skip, severity) are checked against what is loaded: a
-  // replacement for US Core 3.1.0 does not make the source install US Core 3.1.0.
-  const config = compileConfig(ctx.settings, settingsResolve);
+  // Build the per-call session from the system context + options. The addresses of `skip`
+  // and `severity` are checked here, through `resolve`; the addresses of `replace` when the
+  // schema they name is answered (a replacement for US Core 3.1.0 does not make the
+  // package manager install US Core 3.1.0).
+  const asked = callResolve(ctx.resolve);
+  const config = await compileConfig(ctx.settings, (ref) => asked(ref));
+  const answered: Resolve = async (ref, from) => {
+    const schema = await asked(ref, from);
+    if (schema) await checkReplacementsFor(config, schema, (r) => asked(r));
+    return schema;
+  };
+  const resolve = answered;
   const session: Ctx = {
     resolve: versionAware(resolve, config.versions),
     asWritten: resolve,
@@ -1038,7 +922,7 @@ function entryForResolve(bundle: object, reference: string): object | undefined 
 // Collect the SchemaSet and walk, into the given session. Reused for inner
 // resources (Bundle.entry, contained) with a child session.
 async function runValidation(ctx: Ctx, schemas: InputSchema[], data: unknown): Promise<void> {
-  const schemaSet = collectSchemaSet(ctx, schemas, data);
+  const schemaSet = await collectSchemaSet(ctx, schemas, data);
   if (schemaSet.length > 0) {
     await walkResource(ctx, schemaSet, data);
   }
@@ -1227,8 +1111,8 @@ async function tryInnerResource(
   if (typeof obj.resourceType !== 'string') return false;
   const type = pickType(schemaSet);
   const owner = schemaSet.find((o) => o.el.type)?.owner;
-  if (!type || !isResourceType(ctx, type, owner)) return false;
-  if (!ctx.resolve(obj.resourceType)) return false;
+  if (!type || !(await isResourceType(ctx, type, owner))) return false;
+  if (!(await ctx.resolve(obj.resourceType))) return false;
 
   // A contained resource is rooted in its container — the resource it is directly in,
   // also when that one is contained itself (dom-2 forbids that; the Java validator roots
@@ -1249,7 +1133,7 @@ async function tryInnerResource(
   };
   ctx.refsOf.set(obj, innerCtx.own.refs);
   ctx.bundlesOf.set(obj, innerCtx.bundles);
-  const innerOverlays = collectSchemaSet(innerCtx, [], obj);
+  const innerOverlays = await collectSchemaSet(innerCtx, [], obj);
   await walkResource(innerCtx, [...schemaSet, ...innerOverlays], obj);
   // Pushed directly, not through addIssue: skip / severity were already
   // applied inside the inner resource.
@@ -1271,16 +1155,16 @@ function bundlesAround(ctx: Ctx): object[] {
 }
 
 // Whether `type` is (or descends from) the FHIR `Resource` meta-type.
-function isResourceType(ctx: Ctx, type: string, from?: FHIRSchema): boolean {
+async function isResourceType(ctx: Ctx, type: string, from?: FHIRSchema): Promise<boolean> {
   if (type === 'Resource' || type === 'DomainResource') return true;
-  let cur: FHIRSchema | undefined = ctx.resolve(type, from);
+  let cur: FHIRSchema | undefined = await ctx.resolve(type, from);
   const seen = new Set<string>();
   while (cur) {
     if (cur.kind === 'resource') return true;
     const key = cur.url ?? cur.name ?? '';
     if (!key || seen.has(key)) break;
     seen.add(key);
-    cur = cur.base ? ctx.resolve(cur.base, cur) : undefined;
+    cur = cur.base ? await ctx.resolve(cur.base, cur) : undefined;
   }
   return false;
 }
@@ -1298,17 +1182,17 @@ function splitCanonical(ref: string): { url: string; version?: string } {
 // What the registry has for a reference: asked for it as written first (a registry that
 // keeps several versions answers exactly), then for the url alone (a registry keyed by
 // url knows nothing of `url|version`).
-function lookup(
+async function lookup(
   resolve: Resolve,
   ref: SchemaRef,
   from?: FHIRSchema,
   alias?: string,
-): FHIRSchema | undefined {
-  const asWritten = resolve(ref, from);
+): Promise<FHIRSchema | undefined> {
+  const asWritten = await resolve(ref, from);
   if (asWritten || typeof ref !== 'string') return asWritten;
   const { url } = splitCanonical(ref);
-  const byUrl = url === ref ? undefined : resolve(url, from);
-  return byUrl ?? (alias === undefined ? undefined : resolve(alias, from));
+  const byUrl = url === ref ? undefined : await resolve(url, from);
+  return byUrl ?? (alias === undefined ? undefined : await resolve(alias, from));
 }
 
 const CORE_DEFINITIONS = 'http://hl7.org/fhir/StructureDefinition/';
@@ -1334,10 +1218,10 @@ function pinned(pins: Map<string, string>, ref: string): { ref: string; alias?: 
 // of another version is not the one that was asked for, whoever answered with it: it
 // is never used in its place.
 function versionAware(resolve: Resolve, pins: Map<string, string>): Resolve {
-  return (ref, from) => {
+  return async (ref, from) => {
     if (typeof ref !== 'string') return resolve(ref, from);
     const target = pinned(pins, ref);
-    const found = lookup(resolve, target.ref, from, target.alias);
+    const found = await lookup(resolve, target.ref, from, target.alias);
     if (!found) return found;
     const { version } = splitCanonical(target.ref);
     return version === undefined || found.version === undefined || found.version === version
@@ -1350,13 +1234,17 @@ function versionAware(resolve: Resolve, pins: Map<string, string>): Resolve {
 // manifest gave it), and — when the registry has the url in another version — that
 // version. `got` set means "the pinned version is not loaded": an error wherever it
 // happens, `strict` or not.
-function notFound(ctx: Ctx, ref: string, from?: FHIRSchema): { expected: string; got?: string } {
+async function notFound(
+  ctx: Ctx,
+  ref: string,
+  from?: FHIRSchema,
+): Promise<{ expected: string; got?: string }> {
   const target = pinned(ctx.config.versions, ref);
   const { url, version } = splitCanonical(target.ref);
   const other =
     version === undefined
       ? undefined
-      : lookup(ctx.asWritten, target.ref, from, target.alias)?.version;
+      : (await lookup(ctx.asWritten, target.ref, from, target.alias))?.version;
   return other === undefined
     ? { expected: target.ref }
     : { expected: target.ref, got: `${url}|${other}` };
@@ -1368,14 +1256,18 @@ function notFound(ctx: Ctx, ref: string, from?: FHIRSchema): { expected: string;
 // (+ their `additionalProfiles`), then data-driven discovery from the resource
 // itself (`data.resourceType` → base schema, `data.meta.profile[]` → profiles).
 // Each entry brings its full inheritance chain.
-function collectSchemaSet(ctx: Ctx, schemas: InputSchema[], data: unknown): SchemaNode[] {
+async function collectSchemaSet(
+  ctx: Ctx,
+  schemas: InputSchema[],
+  data: unknown,
+): Promise<SchemaNode[]> {
   const schemaSet: SchemaNode[] = [];
   const strict = ctx.opts.strict === true;
 
   for (const s of schemas) {
-    addSchemas(ctx, s, s.url, schemaSet, 'argument');
+    await addSchemas(ctx, s, s.url, schemaSet, 'argument');
     for (const ap of s.additionalProfiles ?? []) {
-      addResolvedProfile(ctx, ap, schemaSet, 'additionalProfiles', {
+      await addResolvedProfile(ctx, ap, schemaSet, 'additionalProfiles', {
         reportMissing: true,
         path: [],
         schema: s.url,
@@ -1388,7 +1280,7 @@ function collectSchemaSet(ctx: Ctx, schemas: InputSchema[], data: unknown): Sche
       noteNotChecked(ctx, { rule: 'profile', key: declared.ref });
       continue;
     }
-    addResolvedProfile(
+    await addResolvedProfile(
       ctx,
       declared.ref,
       schemaSet,
@@ -1401,30 +1293,30 @@ function collectSchemaSet(ctx: Ctx, schemas: InputSchema[], data: unknown): Sche
 }
 
 // Add a schema the validation starts from, with its whole `base` chain.
-function addSchemas(
+async function addSchemas(
   ctx: Ctx,
   schema: FHIRSchema,
   source: string | undefined,
   out: SchemaNode[],
   via: SchemaRootVia,
-): void {
+): Promise<void> {
   const step: SchemaStep = { step: 'root', schema: schema.url ?? schema.name ?? '', via };
-  collectChain(ctx, schema, source, out, new Set(), { step });
+  await collectChain(ctx, schema, source, out, new Set(), { step });
 }
 
-function addResolvedProfile(
+async function addResolvedProfile(
   ctx: Ctx,
   ref: string,
   out: SchemaNode[],
   via: SchemaRootVia,
   missing: { reportMissing: boolean; path: (string | number)[]; schema?: string },
-): void {
-  const resolved = ctx.resolve(ref);
+): Promise<void> {
+  const resolved = await ctx.resolve(ref);
   if (resolved) {
-    addSchemas(ctx, resolved, resolved.url, out, via);
+    await addSchemas(ctx, resolved, resolved.url, out, via);
     return;
   }
-  const what = notFound(ctx, ref);
+  const what = await notFound(ctx, ref);
   if (!missing.reportMissing && what.got === undefined) return;
   addIssue(ctx, {
     code: FS.PROFILE_NOT_FOUND,
@@ -1459,14 +1351,14 @@ function findDeclaredProfiles(data: unknown): DeclaredProfile[] {
 
 // Add `schema` and, before it, its `base` chain (base-first order). A schema
 // already in the set only gains an origin: its bases hang off it already.
-function collectChain(
+async function collectChain(
   ctx: Ctx,
   schema: FHIRSchema,
   source: string | undefined,
   out: SchemaNode[],
   visited: Set<string>,
   origin: Origin,
-): void {
+): Promise<void> {
   const existing = out.find((o) => o.def === schema);
   if (existing) {
     addNode(out, { ...existing, origins: [origin] });
@@ -1493,7 +1385,7 @@ function collectChain(
   };
 
   if (schema.base) {
-    const parent = ctx.resolve(schema.base, schema);
+    const parent = await ctx.resolve(schema.base, schema);
     if (!parent) {
       const rule: RuleAddress = { rule: 'profile', key: schema.base };
       ruleNodes.set(rule, [node]);
@@ -1502,11 +1394,11 @@ function collectChain(
         path: [],
         schema: source,
         rule,
-        ...notFound(ctx, schema.base, schema),
+        ...(await notFound(ctx, schema.base, schema)),
       });
     } else {
       const step: SchemaStep = { step: 'base', schema: parent.url ?? schema.base };
-      collectChain(ctx, parent, source, out, visited, { parent: node, step });
+      await collectChain(ctx, parent, source, out, visited, { parent: node, step });
     }
   }
 
@@ -1526,7 +1418,7 @@ async function walk(
   // An element may take its content from another element (`elementReference`) and be
   // held to an element of a profile as well (`elementReference.profile`): DESIGN.md §5.15.
   // Cyclic references work because resolution happens fresh on each walk-in.
-  const resolvedSchemas = resolveElementReferences(
+  const resolvedSchemas = await resolveElementReferences(
     ctx,
     schemaSet,
     Array.isArray(input) ? [...path, 0] : path,
@@ -1545,11 +1437,11 @@ async function walk(
     if (pair.hasShadow) await walkShadow(ctx, pair, rule, resolvedSchemas);
     else if (pair.hasValue) {
       checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
-      checkAbsentSlices(ctx, shadowSchemas(resolvedSchemas), {}, pair.shadowPath);
+      await checkAbsentSlices(ctx, shadowSchemas(resolvedSchemas), {}, pair.shadowPath);
     }
     if (!pair.hasValue) {
       if (pair.hasShadow) {
-        checkExtensionOnly(ctx, resolvedSchemas, path, pair.shadow);
+        await checkExtensionOnly(ctx, resolvedSchemas, path, pair.shadow);
         checkValueDemanded(ctx, resolvedSchemas, path, pair.shadow);
       } else {
         // `null` on both sides (or one array shorter than the other, and `null` here):
@@ -1627,7 +1519,7 @@ async function walk(
   checkValueConstraints(ctx, resolvedSchemas, value, path);
 
   // Terminology bindings (fs5xx): collected here, answered after the walk.
-  deferBindings(ctx, resolvedSchemas, value, path);
+  await deferBindings(ctx, resolvedSchemas, value, path);
   if (checkCodeSystemAddress(ctx, resolvedSchemas, value, path)) {
     deferCode(ctx, resolvedSchemas, value, path);
   }
@@ -1636,7 +1528,7 @@ async function walk(
   const type = pickType(resolvedSchemas);
 
   if (type && isPrimitiveType(type)) {
-    notePrimitiveTypeProfiles(ctx, resolvedSchemas, type);
+    await notePrimitiveTypeProfiles(ctx, resolvedSchemas, type);
     if (value === null) return; // primitive extension placeholder
     if (typeof value === 'object') {
       // object/array where a primitive value was expected
@@ -1743,7 +1635,7 @@ async function walkObject(
   // Expand schemaSet through `type` references: e.g. element typed `HumanName`
   // pulls in HumanName's elements as additional schemaSet at this scope.
   const choice = decided ?? (await chooseTypeProfiles(ctx, schemaSet, obj, path, atRoot));
-  let expanded = expandTypeSchemas(ctx, schemaSet, path, choice);
+  let expanded = await expandTypeSchemas(ctx, schemaSet, path, choice);
   ctx.nodesOf.set(obj, expanded);
 
   // Corner-case dispatch by current data type (e.g. Extension URL deref).
@@ -1769,7 +1661,7 @@ async function walkObject(
 
   // FHIRPath constraints (fs601). Skipped with `fhirpath: false`.
   if (ctx.fhirpath) {
-    await checkConstraints(ctx, expanded, obj, path, fhirpathNodeOf(ctx, schemaSet));
+    await checkConstraints(ctx, expanded, obj, path, await fhirpathNodeOf(ctx, schemaSet));
   }
 
   // Empty composite check (only at non-root). Continue afterwards — a
@@ -1791,7 +1683,7 @@ async function walkObject(
   // Profile narrowing intersects; base widening is not allowed.
   const choiceGroups = collectChoiceGroups(ctx, expanded);
   // A resource slot a profile narrowed to several types is not a choice (below).
-  const narrowedSlots = takeNarrowedResourceSlots(ctx, expanded, choiceGroups);
+  const narrowedSlots = await takeNarrowedResourceSlots(ctx, expanded, choiceGroups);
 
   // Excluded keys union across the SchemaSet — any node forbidding the key
   // makes it forbidden globally.
@@ -1832,7 +1724,7 @@ async function walkObject(
   checkNarrowedResourceSlots(ctx, narrowedSlots, obj, path);
 
   // Slices that need an item, on elements that are not in the data.
-  checkAbsentSlices(ctx, expanded, obj, path);
+  await checkAbsentSlices(ctx, expanded, obj, path);
 
   // Iterate over data keys (data-driven traversal).
   for (const key of Object.keys(obj)) {
@@ -1856,7 +1748,7 @@ async function walkObject(
       }
     }
 
-    const childSchemas = findChildSchemas(ctx, expanded, baseKey);
+    const childSchemas = await findChildSchemas(ctx, expanded, baseKey);
 
     if (childSchemas.length === 0) {
       addIssue(ctx, { code: FS.UNKNOWN_ELEMENT, path: [...path, key], got: key });
@@ -1967,17 +1859,17 @@ const DATATYPE_HANDLERS: Record<
 //
 // A value that is not well-formed (`data` or `hash` not base64, `size` not a number) is
 // reported as that and compared with nothing.
-function handleAttachment(
+async function handleAttachment(
   ctx: Ctx,
   expanded: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
-): SchemaNode[] {
+): Promise<SchemaNode[]> {
   const { data, size, hash } = obj;
   if (size === undefined && hash === undefined) return expanded;
 
   // `size` is a number up to R4B and a string (integer64) from R5 on.
-  const asText = pickType(findChildSchemas(ctx, expanded, 'size')) === 'integer64';
+  const asText = pickType(await findChildSchemas(ctx, expanded, 'size')) === 'integer64';
   let stated: string | undefined;
   if (asText) {
     if (typeof size === 'string' && checkPrimitive('integer64', size).ok) stated = size;
@@ -2050,7 +1942,11 @@ const ABSOLUTE_URI = /^[a-z][a-z0-9+.-]*:\S+$/;
 
 // Bundle integrity + every entry's `fullUrl` must be an absolute URI. Runs once at the
 // Bundle root. An empty `fullUrl` is a wrong uri already (fs120): not reported twice.
-function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | number)[]): void {
+async function handleBundle(
+  ctx: Ctx,
+  obj: Record<string, unknown>,
+  path: (string | number)[],
+): Promise<void> {
   if (ruleOff(ctx, { rule: 'bundle' })) return;
   checkBundleIntegrity(ctx, obj, path);
 
@@ -2065,7 +1961,7 @@ function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | nu
         got: fullUrl,
       });
     }
-    checkRestFullUrl(ctx, entries[i], fullUrl, [...path, 'entry', i, 'fullUrl']);
+    await checkRestFullUrl(ctx, entries[i], fullUrl, [...path, 'entry', i, 'fullUrl']);
   }
 }
 
@@ -2079,17 +1975,17 @@ function handleBundle(ctx: Ctx, obj: Record<string, unknown>, path: (string | nu
 const REST_FULL_URL =
   /^https?:\/\/(?:[A-Za-z0-9\\.:%$_-]*\/)*([A-Za-z0-9]+)\/[A-Za-z0-9.-]{1,64}(?:\/_history\/[A-Za-z0-9.-]{1,64})?$/;
 
-function checkRestFullUrl(
+async function checkRestFullUrl(
   ctx: Ctx,
   entry: unknown,
   fullUrl: string,
   path: (string | number)[],
-): void {
+): Promise<void> {
   const resource = (entry as { resource?: unknown } | null)?.resource;
   const type = resourceTypeOf(resource);
   if (type === undefined) return;
   const named = REST_FULL_URL.exec(fullUrl)?.[1];
-  if (named === undefined || !isNameOfResource(ctx, named)) return;
+  if (named === undefined || !(await isNameOfResource(ctx, named))) return;
   const id = (resource as { id?: unknown }).id;
   // An id that is not a string is reported as that; an empty one is no id (fs120).
   if (id !== undefined && typeof id !== 'string') return;
@@ -2118,8 +2014,8 @@ function checkRestFullUrl(
 // resource of this type by this name (a profile has a name of its own, and its type is
 // another). `Resource` is one only where it has a base — from R5 on — as in the
 // reference validator.
-function isNameOfResource(ctx: Ctx, name: string): boolean {
-  const schema = ctx.resolve(name);
+async function isNameOfResource(ctx: Ctx, name: string): Promise<boolean> {
+  const schema = await ctx.resolve(name);
   return (
     schema !== undefined &&
     schema.kind === 'resource' &&
@@ -2160,9 +2056,10 @@ async function handleExtension(
   // `Extension.url` is a uri, not a canonical: a `|version` is not read out of it. The
   // manifest may still say which version of the definition it means.
   const pin = ctx.config.versions.get(obj.url);
-  const extSchema = pin === undefined ? ctx.asWritten(obj.url) : ctx.resolve(`${obj.url}|${pin}`);
+  const extSchema =
+    pin === undefined ? await ctx.asWritten(obj.url) : await ctx.resolve(`${obj.url}|${pin}`);
   if (!extSchema && pin !== undefined) {
-    const what = notFound(ctx, `${obj.url}|${pin}`);
+    const what = await notFound(ctx, `${obj.url}|${pin}`);
     if (what.got !== undefined) {
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
@@ -2191,7 +2088,7 @@ async function handleExtension(
   }
   await checkExtensionContext(ctx, extSchema, obj, path, rule);
   const out = [...expanded];
-  addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
+  await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
   return out;
 }
 
@@ -2235,7 +2132,7 @@ async function checkExtensionContext(
   const places = placesOf(ctx, hostPath, nodes);
   if ([...places].some(isFreePlace)) return;
 
-  const version = fhirVersionOf(ctx);
+  const version = await fhirVersionOf(ctx);
   let unjudged = false;
   if (hasVersionRange(definition)) {
     // Which version this is is not known: the range is not judged, wherever the
@@ -2304,7 +2201,7 @@ async function checkExtensionContext(
           rootResource: ctx.rootResource ?? ctx.resource,
           context: host,
         },
-        fhirpathNodeOf(ctx, nodes),
+        await fhirpathNodeOf(ctx, nodes),
       );
     } catch {
       noteNotChecked(ctx, rule);
@@ -2385,7 +2282,7 @@ async function contextAllows(
   // Is the resource one of an interface, is a type the registry does not have this type:
   // neither can be told. A primitive type is known without a schema.
   if (isInterface(first)) return undefined;
-  if (!isPrimitiveType(first) && !ctx.resolve(first)) return undefined;
+  if (!isPrimitiveType(first) && !(await ctx.resolve(first))) return undefined;
   return false;
 }
 
@@ -2444,10 +2341,10 @@ function placesOf(ctx: Ctx, hostPath: (string | number)[], nodes: SchemaNode[]):
 
 // The version of FHIR the resource is written in: the version of the definition of its
 // type, when that is a definition of the core.
-function fhirVersionOf(ctx: Ctx): string | undefined {
+async function fhirVersionOf(ctx: Ctx): Promise<string | undefined> {
   const type = ctx.currentResourceType;
   if (typeof type !== 'string') return undefined;
-  const version = ctx.resolve(`${HL7_STRUCTURE}${type}`)?.version;
+  const version = (await ctx.resolve(`${HL7_STRUCTURE}${type}`))?.version;
   return typeof version === 'string' && /^\d+\.\d+/.test(version) ? version : undefined;
 }
 
@@ -2679,7 +2576,7 @@ async function walkShadow(
   }
   // Walking into the Element shape requires the Extension type to be resolvable
   // (R4 loaded). Otherwise shape-check only.
-  if (ctx.resolve('Extension') === undefined) return;
+  if ((await ctx.resolve('Extension')) === undefined) return;
   ctx.shadowOf.set(payload, schemaSet);
   await walkObject(ctx, shadowSchemas(schemaSet), payload, pair.shadowPath, false);
 }
@@ -2696,14 +2593,14 @@ async function walkShadow(
 // extension (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`). That is how a
 // code of another FHIR version is written where this version has no code for it — the
 // code is there, in the extension. Like the Java validator, only the url is looked at.
-function checkExtensionOnly(
+async function checkExtensionOnly(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   path: (string | number)[],
   shadow: unknown,
-): void {
+): Promise<void> {
   for (const o of schemaSet) {
-    const b = effectiveBinding(ctx, schemaSet, o);
+    const b = await effectiveBinding(ctx, schemaSet, o);
     if (b?.strength !== 'required' || !b.valueSet) continue;
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue;
@@ -2797,7 +2694,7 @@ async function validateShadowPayload(
   }
   // Walking into the Element shape requires the Extension type to be resolvable
   // (R4 loaded). Otherwise shape-check only.
-  const deep = ctx.resolve('Extension') !== undefined;
+  const deep = (await ctx.resolve('Extension')) !== undefined;
   for (let i = 0; i < payload.length; i++) {
     const item = payload[i];
     if (item === null) continue;
@@ -2892,7 +2789,11 @@ function asWalked(
   return walked;
 }
 
-function findChildSchemas(ctx: Ctx, schemaSet: SchemaNode[], key: string): SchemaNode[] {
+async function findChildSchemas(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  key: string,
+): Promise<SchemaNode[]> {
   const out: SchemaNode[] = [];
   // `value[x]` is how a schema keys the rules shared by the variants of a choice (below).
   // It is never the name of a JSON property.
@@ -2919,7 +2820,7 @@ function findChildSchemas(ctx: Ctx, schemaSet: SchemaNode[], key: string): Schem
     if (typeof child.choiceOf === 'string') {
       // `resourcePractitioner` of a narrowed resource slot is how the schema states a
       // type, not a JSON property.
-      if (resourceSlotOf(ctx, schemaSet, child.choiceOf)) continue;
+      if (await resourceSlotOf(ctx, schemaSet, child.choiceOf)) continue;
       choice = child.choiceOf;
     }
     add(o, key, child);
@@ -3034,17 +2935,17 @@ function ownOf(el: FHIRSchemaElement): FHIRSchemaElement {
 // the element of a profile it is held to — and whatever those refer to in turn. A
 // definition is taken once, which is also what ends a cycle of references. `path`: the
 // value being validated, for a reference that cannot be followed; absent — say nothing.
-function resolveElementReferences(
+async function resolveElementReferences(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   path?: (string | number)[],
-): SchemaNode[] {
+): Promise<SchemaNode[]> {
   if (!schemaSet.some((o) => refersElsewhere(o.el))) return schemaSet;
   const out: SchemaNode[] = [];
   // A node of the set keeps its place: it is never added as the mere content of itself.
   const given = new Set(schemaSet.map((o) => o.def));
   const followed = new Set<object>();
-  const add = (o: SchemaNode): void => {
+  const add = async (o: SchemaNode): Promise<void> => {
     if (!refersElsewhere(o.el)) {
       addNode(out, o);
       return;
@@ -3055,24 +2956,24 @@ function resolveElementReferences(
       return;
     }
     followed.add(o.def);
-    const target = elementReferenceTarget(ctx, o);
-    if (target && !given.has(target.def)) add(target);
+    const target = await elementReferenceTarget(ctx, o);
+    if (target && !given.has(target.def)) await add(target);
     addNode(out, own);
-    for (const node of elementProfileTargets(ctx, o, path)) {
-      if (!given.has(node.def)) add(node);
+    for (const node of await elementProfileTargets(ctx, o, path)) {
+      if (!given.has(node.def)) await add(node);
     }
   };
-  for (const o of schemaSet) add(o);
+  for (const o of schemaSet) await add(o);
   return out;
 }
 
 // `elementReference: { schema, path: item }` — the element \`item\` of that schema.
-function elementReferenceTarget(ctx: Ctx, o: SchemaNode): SchemaNode | undefined {
+async function elementReferenceTarget(ctx: Ctx, o: SchemaNode): Promise<SchemaNode | undefined> {
   const ref = (o.el as Referring).elementReference;
   if (ref?.schema === undefined) return undefined;
   const segments = placeOf(ref.path);
   if (!segments || segments.length === 0) return undefined;
-  const schema = ctx.resolve(ref.schema, o.owner);
+  const schema = await ctx.resolve(ref.schema, o.owner);
   if (!schema) return undefined;
   const target = elementById(schema, segments);
   if (!target) return undefined;
@@ -3120,11 +3021,11 @@ function elementById(schema: FHIRSchema, segments: string[]): object | undefined
 //
 // A profile that leads nowhere is a fault of the profile, reported on the data it left
 // unjudged: fs703, once per validation for each such row.
-function elementProfileTargets(
+async function elementProfileTargets(
   ctx: Ctx,
   o: SchemaNode,
   path: (string | number)[] | undefined,
-): SchemaNode[] {
+): Promise<SchemaNode[]> {
   const ref = (o.el as Referring).elementReference?.profile;
   if (ref === undefined) return [];
   const key = refKey(ref);
@@ -3154,7 +3055,7 @@ function elementProfileTargets(
   const profile =
     o.owner && (url === o.owner.url || url === `${o.owner.url}|${o.owner.version}`)
       ? o.owner
-      : ctx.resolve(url, o.owner);
+      : await ctx.resolve(url, o.owner);
   // A value the converter could not read as \`<profile>#<element id>\` is kept as written,
   // as the schema: no schema has that address.
   if (!profile) return fail(`the profile ${url} is not found`);
@@ -3166,7 +3067,7 @@ function elementProfileTargets(
     if (path) noteNotChecked(ctx, rule);
     return [];
   }
-  const nodes = nodesOfProfileElement(ctx, o, profile, segments, 'elementReferenceProfile');
+  const nodes = await nodesOfProfileElement(ctx, o, profile, segments, 'elementReferenceProfile');
   if (nodes.length === 0) {
     return fail(`the profile ${profile.url ?? url} has no element ${ref.path}`);
   }
@@ -3176,17 +3077,17 @@ function elementProfileTargets(
 // One element of a profile, as the profile and every schema it is based on state it, the
 // base first: what the element holds, without its place and its slicing. Empty when none
 // of them says anything about it.
-function nodesOfProfileElement(
+async function nodesOfProfileElement(
   ctx: Ctx,
   o: SchemaNode,
   profile: FHIRSchema,
   segments: string[],
   step: 'elementReferenceProfile' | 'typeProfile',
-): SchemaNode[] {
+): Promise<SchemaNode[]> {
   const chain: FHIRSchema[] = [];
   for (let sch: FHIRSchema | undefined = profile; sch && !chain.includes(sch); ) {
     chain.unshift(sch);
-    sch = sch.base ? ctx.resolve(sch.base, sch) : undefined;
+    sch = sch.base ? await ctx.resolve(sch.base, sch) : undefined;
   }
   const at = segments.join('.');
   const nodes: SchemaNode[] = [];
@@ -3206,18 +3107,18 @@ function nodesOfProfileElement(
   return nodes;
 }
 
-function expandTypeSchemas(
+async function expandTypeSchemas(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   path: (string | number)[],
   choice?: ProfileChoice,
-): SchemaNode[] {
+): Promise<SchemaNode[]> {
   const out: SchemaNode[] = [...schemaSet];
   for (const o of schemaSet) {
     const type = fhirTypeOf(o.el);
     if (!type || isPrimitiveType(type) || PRIMITIVE_TYPES.has(type)) continue;
     // Resolve named complex type into its element-def.
-    const sch = ctx.resolve(type, o.owner);
+    const sch = await ctx.resolve(type, o.owner);
     if (!sch) {
       const rule: RuleAddress = { rule: 'profile', key: type };
       ruleNodes.set(rule, [o]);
@@ -3226,7 +3127,7 @@ function expandTypeSchemas(
         path,
         schema: o.source,
         rule,
-        ...notFound(ctx, type, o.owner),
+        ...(await notFound(ctx, type, o.owner)),
       });
       continue;
     }
@@ -3234,9 +3135,9 @@ function expandTypeSchemas(
     // same type, or a resource reached both by its type and by `resourceType`)
     // is not added again.
     const step: SchemaStep = { step: 'type', schema: sch.url ?? type };
-    collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
+    await collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
   }
-  addTypeProfiles(ctx, schemaSet, out, path, choice);
+  await addTypeProfiles(ctx, schemaSet, out, path, choice);
   return out;
 }
 
@@ -3395,7 +3296,7 @@ async function chooseTypeProfiles(
       }
       // What is not found is the profile.
       const missing: RuleAddress = { rule: 'profile', key: url };
-      const sch = ctx.resolve(url, o.owner);
+      const sch = await ctx.resolve(url, o.owner);
       if (sch) {
         candidates.push({ entry, sch, whole: entry.path === undefined });
         continue;
@@ -3403,7 +3304,7 @@ async function chooseTypeProfiles(
       // Like a single profile that is not found: a missing part of the schemas.
       unresolved = true;
       ruleNodes.set(missing, [o]);
-      const what = notFound(ctx, url, o.owner);
+      const what = await notFound(ctx, url, o.owner);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
         severity: ctx.opts.strict === true || what.got !== undefined ? 'error' : 'warning',
@@ -3467,10 +3368,14 @@ async function chooseTypeProfiles(
 // A primitive value is validated in code, without a node set, so a profile of a primitive
 // type is not applied. The result says so — unless the "profile" is the type's own
 // definition (logical models write `code` with profile `…/StructureDefinition/code`).
-function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: string): void {
+async function notePrimitiveTypeProfiles(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  type: string,
+): Promise<void> {
   for (const o of schemaSet) {
     for (const entry of o.el.profiles ?? []) {
-      const sch = entry.path === undefined ? ctx.resolve(entry.schema, o.owner) : undefined;
+      const sch = entry.path === undefined ? await ctx.resolve(entry.schema, o.owner) : undefined;
       if (sch && sch.type === type && sch.derivation !== 'constraint') continue;
       noteNotChecked(ctx, { rule: 'profile', key: refKey(entry) });
     }
@@ -3480,13 +3385,13 @@ function notePrimitiveTypeProfiles(ctx: Ctx, schemaSet: SchemaNode[], type: stri
 // `profiles`: profiles of the element's type (`Quantity` that must be a SimpleQuantity).
 // The profile's schema joins the set like any other; through `base` it leads to the
 // type, which is in the set once however it was reached.
-function addTypeProfiles(
+async function addTypeProfiles(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   out: SchemaNode[],
   path: (string | number)[],
   choice?: ProfileChoice,
-): void {
+): Promise<void> {
   for (const o of schemaSet) {
     const profiles = o.el.profiles;
     if (!profiles || profiles.length === 0) continue;
@@ -3499,10 +3404,10 @@ function addTypeProfiles(
         for (const entry of profiles) noteNotChecked(ctx, { rule: 'profile', key: refKey(entry) });
         continue;
       }
-      for (const entry of taken) addTypeProfile(ctx, o, entry, out, path);
+      for (const entry of taken) await addTypeProfile(ctx, o, entry, out, path);
       continue;
     }
-    addTypeProfile(ctx, o, profiles[0] as FHIRSchemaElementRef, out, path);
+    await addTypeProfile(ctx, o, profiles[0] as FHIRSchemaElementRef, out, path);
   }
 }
 
@@ -3510,22 +3415,22 @@ function addTypeProfiles(
 // set. `{ schema: …/library, path: section:codeA }` — the element of that profile does: what the
 // profile and its bases say the element holds (DESIGN.md §5.3). The value is not a
 // resource of that profile, so nothing else of the profile applies.
-function addTypeProfile(
+async function addTypeProfile(
   ctx: Ctx,
   o: SchemaNode,
   entry: FHIRSchemaElementRef,
   out: SchemaNode[],
   path: (string | number)[],
-): void {
+): Promise<void> {
   const url = entry.schema;
   const key = refKey(entry);
-  const sch = ctx.resolve(url, o.owner);
+  const sch = await ctx.resolve(url, o.owner);
   if (!sch) {
     // The node is still validated against its type. A missing profile is a missing
     // part of the schemas, not a fault of the data: a warning unless `strict`.
     const rule: RuleAddress = { rule: 'profile', key: url };
     ruleNodes.set(rule, [o]);
-    const what = notFound(ctx, url, o.owner);
+    const what = await notFound(ctx, url, o.owner);
     addIssue(ctx, {
       code: FS.PROFILE_NOT_FOUND,
       severity: ctx.opts.strict === true || what.got !== undefined ? 'error' : 'warning',
@@ -3550,10 +3455,10 @@ function addTypeProfile(
       return;
     }
     const step: SchemaStep = { step: 'typeProfile', schema: sch.url ?? url };
-    collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
+    await collectChain(ctx, sch, o.source, out, new Set(), { parent: o, step });
     return;
   }
-  const nodes = nodesOfProfileElement(ctx, o, sch, segments, 'typeProfile');
+  const nodes = await nodesOfProfileElement(ctx, o, sch, segments, 'typeProfile');
   if (nodes.length === 0) {
     // A fault of the schema that names the element, reported on the data it left
     // unjudged — once per validation for each such row, like `elementReference.profile`.
@@ -3573,7 +3478,7 @@ function addTypeProfile(
     return;
   }
   // The element may itself be defined through another one.
-  for (const node of resolveElementReferences(ctx, nodes, path)) addNode(out, node);
+  for (const node of await resolveElementReferences(ctx, nodes, path)) addNode(out, node);
 }
 
 /**
@@ -3645,22 +3550,27 @@ type NarrowedSlot = {
 const VARIANT_OWN_KEYS = new Set(['type', 'choiceOf', 'index', 'array']);
 
 // The node that states `name` as a property holding a resource, if any.
-function resourceSlotOf(ctx: Ctx, schemaSet: SchemaNode[], name: string): SchemaNode | undefined {
-  return schemaSet.find((o) => {
+async function resourceSlotOf(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  name: string,
+): Promise<SchemaNode | undefined> {
+  for (const o of schemaSet) {
     const el = o.el.elements?.[name];
-    return typeof el?.type === 'string' && isResourceType(ctx, el.type, o.owner);
-  });
+    if (typeof el?.type === 'string' && (await isResourceType(ctx, el.type, o.owner))) return o;
+  }
+  return undefined;
 }
 
 // Takes such slots out of the choice groups; what is left there are choices.
-function takeNarrowedResourceSlots(
+async function takeNarrowedResourceSlots(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   groups: Map<string, string[]>,
-): Map<string, NarrowedSlot> {
+): Promise<Map<string, NarrowedSlot>> {
   const out = new Map<string, NarrowedSlot>();
   for (const name of [...groups.keys()]) {
-    if (!resourceSlotOf(ctx, schemaSet, name)) continue;
+    if (!(await resourceSlotOf(ctx, schemaSet, name))) continue;
     groups.delete(name);
     let types: string[] | undefined;
     const nodes: SchemaNode[] = [];
@@ -3672,7 +3582,8 @@ function takeNarrowedResourceSlots(
       const saysMore: NarrowedSlot['more'] = [];
       for (const variant of variants) {
         const el = o.el.elements?.[variant];
-        const schema = typeof el?.type === 'string' ? ctx.resolve(el.type, o.owner) : undefined;
+        const schema =
+          typeof el?.type === 'string' ? await ctx.resolve(el.type, o.owner) : undefined;
         // A type that is not a concrete resource type tells nothing about `resourceType`.
         if (!el || schema?.kind !== 'resource' || schema.abstract === true) {
           stated.length = 0;
@@ -3782,16 +3693,16 @@ function checkChoiceGroups(
 // the piece as stated (it sees one definition); the missing part is taken here, from the
 // nearest ancestor of `o`'s schema along `base` that states it at the same place.
 // Every ancestor is a node of the set already, so this is a walk over canonicals.
-function inheritedPart<T>(
+async function inheritedPart<T>(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   o: SchemaNode,
   part: (node: SchemaNode) => T | undefined,
-): T | undefined {
+): Promise<T | undefined> {
   let from = o.owner;
   let url = from?.base;
   for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
-    const schema = ctx.resolve(url, from);
+    const schema = await ctx.resolve(url, from);
     const canonical = schema?.url ?? url;
     for (const node of schemaSet) {
       if (node.declared !== canonical || node.at !== o.at) continue;
@@ -3859,7 +3770,7 @@ type Slicing = {
  * - `ordered`: any node claiming `true`.
  * Returns undefined if no node declared slicing.
  */
-function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
+async function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Promise<Slicing | undefined> {
   let merged: Slicing | undefined;
   const tightness: Record<string, number> = { open: 0, openAtEnd: 1, closed: 2 };
   for (const o of schemaSet) {
@@ -3869,12 +3780,12 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
     const target = merged.slices as Record<string, SliceDef>;
     for (const [name, stated] of Object.entries(s.slices ?? {})) {
       const existing = target[name];
-      const def = withComputedMatch(ctx, schemaSet, o, name, stated);
+      const def = await withComputedMatch(ctx, schemaSet, o, name, stated);
       const layer: SliceLayer = { stated, schema: def.schema, origin: o };
       if (!existing) {
         target[name] = { ...def, layers: [layer], minBy: o, maxBy: o };
-      } else if (sameSlice(ctx, existing, def, o)) {
-        target[name] = foldSlice(ctx, schemaSet, o, existing, def, layer);
+      } else if (await sameSlice(ctx, existing, def, o)) {
+        target[name] = await foldSlice(ctx, schemaSet, o, existing, def, layer);
       } else {
         // Two slices that only share a name: profiles that are not related, each telling
         // its slice apart by something else. One table of slices holds one of them; the
@@ -3894,7 +3805,7 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
     }
     if (s.ordered === true) merged.ordered = true;
   }
-  if (merged) addResourceMatches(ctx, schemaSet, merged);
+  if (merged) await addResourceMatches(ctx, schemaSet, merged);
   return merged;
 }
 
@@ -3903,23 +3814,31 @@ function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Slicing | undefined {
 // that derives from one that stated the slice before, or when the two are recognised by
 // the same thing — one `match` is empty or contains the other (a profile constraining a
 // part of an extension its definition slices: the two schemas are not related by `base`).
-function sameSlice(ctx: Ctx, existing: SliceDef, def: SliceDef, o: SchemaNode): boolean {
+async function sameSlice(
+  ctx: Ctx,
+  existing: SliceDef,
+  def: SliceDef,
+  o: SchemaNode,
+): Promise<boolean> {
   if (def.sliceIsConstraining === true) return true;
   if (isEmptyMatch(def.match) || isEmptyMatch(existing.match)) return true;
   if (matchPattern(existing.match, def.match) || matchPattern(def.match, existing.match)) {
     return true;
   }
-  return (existing.layers ?? []).some((layer) => derivesFrom(ctx, o, layer.origin));
+  for (const layer of existing.layers ?? []) {
+    if (await derivesFrom(ctx, o, layer.origin)) return true;
+  }
+  return false;
 }
 
 // Is the rule at node `o` written in the schema of `other`, or in one that derives from it?
-function derivesFrom(ctx: Ctx, o: SchemaNode, other: SchemaNode): boolean {
+async function derivesFrom(ctx: Ctx, o: SchemaNode, other: SchemaNode): Promise<boolean> {
   if (other.declared === undefined) return false;
   if (o.declared === other.declared) return true;
   let from = o.owner;
   let url = from?.base;
   for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
-    const schema = ctx.resolve(url, from);
+    const schema = await ctx.resolve(url, from);
     if ((schema?.url ?? url) === other.declared) return true;
     from = schema;
     url = schema?.base;
@@ -3936,14 +3855,14 @@ function derivesFrom(ctx: Ctx, o: SchemaNode, other: SchemaNode): boolean {
 //   that says nothing (a differential that does not repeat the pattern) changes nothing;
 // - the rules of the slice's schema: all of them apply — one layer per statement, each
 //   keeping the address of the schema it is written in.
-function foldSlice(
+async function foldSlice(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   o: SchemaNode,
   existing: SliceDef,
   def: SliceDef,
   layer: SliceLayer,
-): SliceDef {
+): Promise<SliceDef> {
   const layers = [...(existing.layers ?? []), layer];
   const alsoMatch = [...(existing.alsoMatch ?? [])];
   const restated = !isEmptyMatch(def.match);
@@ -3970,7 +3889,8 @@ function foldSlice(
   folded.maxBy = tighterMax ? o : existing.maxBy;
   // Told apart by a value set: judged over all the layers — a later one may state the
   // value an earlier one left to a binding.
-  const discriminator = discriminatorOf(o) ?? inheritedPart(ctx, schemaSet, o, discriminatorOf);
+  const discriminator =
+    discriminatorOf(o) ?? (await inheritedPart(ctx, schemaSet, o, discriminatorOf));
   const schemas = layers.flatMap((l) => (l.schema ? [l.schema] : []));
   const byBinding = discriminator
     ? toldApartByBinding(discriminator, schemas)
@@ -4010,15 +3930,16 @@ const discriminatorOf = (node: SchemaNode): Discriminator | undefined =>
 // slice and the fixed / pattern values the slice states. Done per node, before the slices
 // of the chain are folded: a profile further down may re-declare the slice without
 // repeating those values, and then keeps this match.
-function withComputedMatch(
+async function withComputedMatch(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   o: SchemaNode,
   name: string,
   def: SliceDef,
-): SliceDef {
+): Promise<SliceDef> {
   if (name === '@default' || !def.schema) return def;
-  const discriminator = discriminatorOf(o) ?? inheritedPart(ctx, schemaSet, o, discriminatorOf);
+  const discriminator =
+    discriminatorOf(o) ?? (await inheritedPart(ctx, schemaSet, o, discriminatorOf));
   if (!discriminator) return def;
   let out = def;
   if (isEmptyMatch(def.match)) {
@@ -4026,7 +3947,7 @@ function withComputedMatch(
     if (!isEmptyMatch(match)) out = { ...def, match };
   }
   if (isEmptyMatch(out.match)) {
-    const match = matchOfNamedElement(ctx, o, def.schema, discriminator);
+    const match = await matchOfNamedElement(ctx, o, def.schema, discriminator);
     if (match !== undefined) out = { ...out, match };
   }
   return toldApartByBinding(discriminator, [def.schema]) ? { ...out, byBinding: true } : out;
@@ -4036,19 +3957,19 @@ function withComputedMatch(
 // ['…/library#Composition.section:codeA']`) states nothing itself: the values that tell it
 // apart are written on that element. The latest statement of the element that has them
 // decides.
-function matchOfNamedElement(
+async function matchOfNamedElement(
   ctx: Ctx,
   o: SchemaNode,
   schema: FHIRSchemaElement,
   discriminator: Discriminator,
-): unknown {
+): Promise<unknown> {
   if (schema.profiles?.length !== 1) return undefined;
   const entry = schema.profiles[0] as FHIRSchemaElementRef;
   const segments = placeOf(entry.path);
   if (!segments || segments.length === 0) return undefined;
-  const profile = ctx.resolve(entry.schema, o.owner);
+  const profile = await ctx.resolve(entry.schema, o.owner);
   if (!profile) return undefined;
-  const nodes = nodesOfProfileElement(ctx, o, profile, segments, 'typeProfile');
+  const nodes = await nodesOfProfileElement(ctx, o, profile, segments, 'typeProfile');
   for (const node of nodes.reverse()) {
     const match = buildSliceMatch(discriminator, node.el as Record<string, unknown>);
     if (!isEmptyMatch(match)) return match;
@@ -4096,7 +4017,11 @@ function toldApartByBinding(discriminator: Discriminator, schemas: FHIRSchemaEle
 // same type. (hl7.fhir.uv.cgm slices `Bundle.entry` by type AND by
 // `resource.ofType(Observation).code`, with ten slices of type Observation: matching
 // those by type would put one item into all ten.)
-function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing): void {
+async function addResourceMatches(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  slicing: Slicing,
+): Promise<void> {
   let discriminator: Discriminator | undefined;
   let owner: FHIRSchema | undefined;
   for (const o of schemaSet) {
@@ -4132,8 +4057,8 @@ function addResourceMatches(ctx: Ctx, schemaSet: SchemaNode[], slicing: Slicing)
     for (const schema of schemas.reverse()) {
       const alternatives =
         hop === -1
-          ? resourceAlternatives(ctx, schema, at, owner, by === 'profile')
-          : referenceAlternatives(ctx, schema, at, owner, by, beyond);
+          ? await resourceAlternatives(ctx, schema, at, owner, by === 'profile')
+          : await referenceAlternatives(ctx, schema, at, owner, by, beyond);
       if (!alternatives) continue;
       found.set(name, alternatives);
       break;
@@ -4175,20 +4100,20 @@ type ResourceAlternative = {
 //
 // Undefined when the slice names no target, a target that is not loaded or not a
 // resource, or a profile that fixes no value at the path: the slice is not recognisable.
-function referenceAlternatives(
+async function referenceAlternatives(
   ctx: Ctx,
   sliceSchema: FHIRSchemaElement | undefined,
   at: string[],
   owner: FHIRSchema | undefined,
   by: string,
   beyond: string[],
-): ResourceAlternative[] | undefined {
+): Promise<ResourceAlternative[] | undefined> {
   let node: FHIRSchemaElement | undefined = sliceSchema;
   for (const part of at) node = node?.elements?.[part];
   const targets = node?.refers ?? [];
   const out: ResourceAlternative[] = [];
   for (const { profile: canonical } of targets) {
-    const schema = ctx.resolve(canonical, owner);
+    const schema = await ctx.resolve(canonical, owner);
     if (schema?.kind !== 'resource') return undefined;
     const isProfile = schema.derivation === 'constraint';
     // `Reference(Resource)` tells nothing apart.
@@ -4225,13 +4150,13 @@ function referencedAtHand(ctx: Ctx, value: unknown): Record<string, unknown> | n
 // What a slice says about the resource at the discriminator path: one alternative per
 // type it names. Undefined when it names none, or names something that is not a resource
 // type or a profile that is not loaded — the slice is then not recognisable.
-function resourceAlternatives(
+async function resourceAlternatives(
   ctx: Ctx,
   sliceSchema: FHIRSchemaElement | undefined,
   at: string[],
   owner: FHIRSchema | undefined,
   byProfile: boolean,
-): ResourceAlternative[] | undefined {
+): Promise<ResourceAlternative[] | undefined> {
   let holder: FHIRSchemaElement | undefined = sliceSchema;
   for (const part of at.slice(0, -1)) holder = holder?.elements?.[part];
   const last = at[at.length - 1];
@@ -4245,13 +4170,13 @@ function resourceAlternatives(
 
   const out: ResourceAlternative[] = [];
   for (const el of stated) {
-    const schema = el?.type ? ctx.resolve(el.type, owner) : undefined;
+    const schema = el?.type ? await ctx.resolve(el.type, owner) : undefined;
     if (schema?.kind !== 'resource' || schema.derivation === 'constraint') return undefined;
     const profiles: FHIRSchema[] = [];
     for (const entry of byProfile ? (el?.profiles ?? []) : []) {
       // An element of a profile says nothing about which resource a target is.
       if (entry.path !== undefined) return undefined;
-      const profile = ctx.resolve(entry.schema, owner);
+      const profile = await ctx.resolve(entry.schema, owner);
       if (!profile) return undefined;
       profiles.push(profile);
     }
@@ -4343,7 +4268,7 @@ async function conformsTo(
     currentResourceType: resource.resourceType as string,
   };
   const schemaSet: SchemaNode[] = [];
-  addSchemas(trial, profile, profile.url, schemaSet, 'argument');
+  await addSchemas(trial, profile, profile.url, schemaSet, 'argument');
   await walkResource(trial, schemaSet, resource);
   // What the trial deferred (bindings, targets elsewhere) is not part of the verdict: the
   // walk asks no engine, and "conforms" has to be known now, to place the item.
@@ -4487,7 +4412,7 @@ async function walkArrayItems(
     el: stripArrayAndSlicing(o.el),
   }));
 
-  const slicing = mergeSlicing(ctx, schemaSet);
+  const slicing = await mergeSlicing(ctx, schemaSet);
   const lastKey = [...path].reverse().find((segment) => typeof segment === 'string');
   const ofExtensions =
     lastKey === 'extension' ||
@@ -4690,12 +4615,12 @@ async function walkArrayItems(
 // whatever it is told apart by. The element itself may be optional: the slice is required
 // of the object that is there (`Observation.code.coding:loinc` of a `code` that is present),
 // not of a parent that is absent. Reported where the array would be, like the count.
-function checkAbsentSlices(
+async function checkAbsentSlices(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
-): void {
+): Promise<void> {
   const done = new Set<string>();
   let excluded: Set<string> | undefined;
   for (const o of schemaSet) {
@@ -4709,8 +4634,11 @@ function checkAbsentSlices(
       // An element a profile forbids has no slices to fill.
       excluded ??= collectStrings(schemaSet, (node) => node.el.excluded);
       if (excluded.has(key)) continue;
-      const nodes = resolveElementReferences(ctx, findChildSchemas(ctx, schemaSet, key));
-      const slicing = mergeSlicing(ctx, nodes);
+      const nodes = await resolveElementReferences(
+        ctx,
+        await findChildSchemas(ctx, schemaSet, key),
+      );
+      const slicing = await mergeSlicing(ctx, nodes);
       // A slice that names no extension is a fault of the profile, data or no data (fs1106).
       if (slicing && (key === 'extension' || key === 'modifierExtension')) {
         for (const [name, slice] of Object.entries(slicing.slices ?? {})) {
@@ -4971,12 +4899,15 @@ async function checkConstraints(
 // type is that type; a nested element without one (`Bundle.entry`, a slice of
 // `Observation.component`) is addressed from the type its schema describes. A
 // profile describes the type it constrains, and a slice is the element it slices.
-function fhirpathNodeOf(ctx: Ctx, schemaSet: SchemaNode[]): FHIRPathNode | undefined {
+async function fhirpathNodeOf(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+): Promise<FHIRPathNode | undefined> {
   const type = pickType(schemaSet);
   if (type && type !== 'BackboneElement' && type !== 'Element') return { type };
   for (const o of schemaSet) {
     if (o.declared === undefined || o.at === undefined) continue;
-    const of = (o.owner ?? ctx.resolve(o.declared))?.type;
+    const of = (o.owner ?? (await ctx.resolve(o.declared)))?.type;
     if (!of) continue;
     const path = o.at
       .split('.')
@@ -5045,7 +4976,7 @@ async function checkReferenceTarget(
   const required: string[][] = [];
   if (targetType) {
     for (const o of active) {
-      const through = checkTargetList(ctx, o, targetType, refPath);
+      const through = await checkTargetList(ctx, o, targetType, refPath);
       if (!through) continue;
       if (target) await checkTargetProfiles(ctx, o, target, through, ref, refPath);
       // With a target whose schema is not found the list cannot be judged from outside.
@@ -5217,12 +5148,12 @@ type ThroughProfiles = { profiles: FHIRSchema[]; canonicals: string[]; unresolve
 // type it allows is the `type` of its schema (`…/us-core-patient` -> `Patient`).
 // Answers with the profiles when it is only they that allow the type; reports when
 // nothing does.
-function checkTargetList(
+async function checkTargetList(
   ctx: Ctx,
   o: SchemaNode,
   targetType: string,
   path: (string | number)[],
-): ThroughProfiles | undefined {
+): Promise<ThroughProfiles | undefined> {
   const allowed = new Set<string>();
   const unresolved: string[] = [];
   const profiles: FHIRSchema[] = [];
@@ -5234,7 +5165,7 @@ function checkTargetList(
         'fhirschema: `refers` is a list of { profile, mustSupport? } — regenerate the schema',
       );
     }
-    const schema = targetSchema(ctx, target.profile, o.owner);
+    const schema = await targetSchema(ctx, target.profile, o.owner);
     const type = schema?.type;
     if (!schema || !type) {
       unresolved.push(target.profile);
@@ -5321,8 +5252,12 @@ async function checkTargetProfiles(
 
 // A target may name a version of the profile (`…/us-core-practitioner|7.0.0`). A version
 // that is not loaded is a target whose schema is not found, like any other.
-function targetSchema(ctx: Ctx, canonical: string, from?: FHIRSchema): FHIRSchema | undefined {
-  return ctx.resolve(canonical, from);
+async function targetSchema(
+  ctx: Ctx,
+  canonical: string,
+  from?: FHIRSchema,
+): Promise<FHIRSchema | undefined> {
+  return await ctx.resolve(canonical, from);
 }
 
 const REF_TYPE_RX = /(?:^|\/)([A-Z][A-Za-z]+)\/[^/]+(?:\/_history\/.+)?$/;
@@ -5345,21 +5280,25 @@ const bindingOf = (node: SchemaNode): Binding | undefined =>
 // the strength of a binding (`extensible` over the base's `example`) and leave the value
 // set to its base. The rule is the profile's — its strength, its address — with the
 // inherited value set.
-function effectiveBinding(ctx: Ctx, schemaSet: SchemaNode[], o: SchemaNode): Binding | undefined {
+async function effectiveBinding(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  o: SchemaNode,
+): Promise<Binding | undefined> {
   const own = bindingOf(o);
   if (!own || own.valueSet) return own;
-  const valueSet = inheritedPart(ctx, schemaSet, o, (node) => bindingOf(node)?.valueSet);
+  const valueSet = await inheritedPart(ctx, schemaSet, o, (node) => bindingOf(node)?.valueSet);
   return valueSet === undefined ? own : { ...own, valueSet };
 }
 
-function deferBindings(
+async function deferBindings(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   value: unknown,
   path: (string | number)[],
-): void {
+): Promise<void> {
   for (const o of schemaSet) {
-    const b = effectiveBinding(ctx, schemaSet, o);
+    const b = await effectiveBinding(ctx, schemaSet, o);
     if (!b?.valueSet || !b.strength) continue;
     // Examples are never validated; a strength that is none of the four says nothing.
     if (b.strength !== 'required' && b.strength !== 'extensible' && b.strength !== 'preferred') {
@@ -5367,7 +5306,7 @@ function deferBindings(
     }
     const rule = addressOf('binding', o);
     if (ruleOff(ctx, rule)) continue;
-    if (bindingExcepted(ctx, o, b.valueSet, value)) continue;
+    if (await bindingExcepted(ctx, o, b.valueSet, value)) continue;
     const item: Deferred = {
       type: 'terminology',
       path,
@@ -5451,14 +5390,19 @@ function deferCode(
 // A value an entry of bindingExceptions (DEFAULT_CONFIG) says is not asked of this value
 // set under this element: by default xml | json | ttl in CapabilityStatement.format before
 // R6. Any other binding of the element still applies.
-function bindingExcepted(ctx: Ctx, o: SchemaNode, valueSet: string, value: unknown): boolean {
+async function bindingExcepted(
+  ctx: Ctx,
+  o: SchemaNode,
+  valueSet: string,
+  value: unknown,
+): Promise<boolean> {
   if (typeof value !== 'string') return false;
   const url = valueSet.split('|')[0];
   for (const e of ctx.config.bindingExceptions) {
     if (e.valueSet !== url || o.at !== e.path || o.owner?.type !== e.type) continue;
     if (!e.values.includes(value)) continue;
     if (e.beforeFhirVersion !== undefined) {
-      const version = fhirVersionOf(ctx);
+      const version = await fhirVersionOf(ctx);
       if (version !== undefined && Number.parseInt(version, 10) >= Number(e.beforeFhirVersion)) {
         continue;
       }

@@ -138,9 +138,8 @@ Every definition the validator looks up is asked of one function, `ctx.resolve(u
 wrappers of the same shape: the package manager
 [`@atomic-ehr/fhir-canonical-manager`](https://github.com/atomic-ehr/fhir-canonical-manager)
 (fcm) through `fromFcm`, schemas in memory through `fromSchemas`, caches (`withMemoryCache`,
-`withFileCache`) and an order (`firstOf`). The walk of the data reads only what this
-validation has learned and writes down what it did not find; the misses are asked at once,
-and the data is walked again (DESIGN.md §11.2). `validate()` itself never goes to the network; fcm does,
+`withFileCache`) and an order (`firstOf`). The walk of the data is async and asks `resolve`
+where it needs a definition, in one walk (DESIGN.md §11.2). `validate()` itself never goes to the network; fcm does,
 only with `resolveMissing` switched on in its configuration:
 
 ```ts
@@ -164,8 +163,7 @@ const result = await validate(ctx, [], resource);
 
 How it works, with examples: [docs/definition-resolve.md](docs/definition-resolve.md).
 
-A definition `resolve` does not have is `fs701`; an error it throws is not hidden. `settings.maxRounds` (default 10) bounds
-the rounds; what is still missing then is in `notChecked`.
+A definition `resolve` does not have is `fs701`; an error it throws is not hidden.
 
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
 a `base`, in a reference target). `resolve` is asked for it as written; a

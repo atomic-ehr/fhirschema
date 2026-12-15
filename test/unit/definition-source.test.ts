@@ -1,5 +1,6 @@
 // Where definitions come from (DESIGN.md §11.2): validate() asks one function, `resolve`,
-// in rounds; caches, a package manager and an order are wrappers around it. No network:
+// where the walk needs a definition, in one walk; caches, a package manager and an order are
+// wrappers around it. No network:
 // the resolvers here are functions over Maps, and every question is counted.
 
 import { describe, expect, it } from 'bun:test';
@@ -24,7 +25,6 @@ import {
   withMemoryCache,
 } from '../../src/index';
 import { createRegistry } from '../../src/validator/registry';
-import { askMisses, emptyLearned } from '../../src/validator/source';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 const BASE = 'http://example.org/fhir/StructureDefinition/base-patient';
@@ -132,7 +132,7 @@ const asked = (calls: Call[], url: string) => calls.filter((c) => c.url === url)
 const MY = { name: 'my.ig', version: '2.0.0' };
 const BASE_PKG = { name: 'base.ig', version: '1.0.0' };
 
-describe('what a round asks for', () => {
+describe('what a definition refers to', () => {
   it('from the data: meta.profile and extension urls of the resource and of resources in it', () => {
     expect(
       refsOfData({
@@ -155,152 +155,6 @@ describe('what a round asks for', () => {
       },
     };
     expect(refsOfSchema(s as never)).toEqual(['http://a', 'http://b']);
-  });
-});
-
-describe('askMisses: one validation asks its misses and their closure', () => {
-  const held: Record<string, Held> = {
-    [PROFILE]: { sd: profileSd, pkg: MY },
-    [BASE]: { sd: baseSd, pkg: BASE_PKG },
-    [EXT]: { sd: extSd, pkg: MY },
-  };
-  const plain = () =>
-    sourceOver((url) => (url.startsWith('http://example.org/') ? held[url] : undefined));
-
-  it('the profile, its base and its extension, each in its package; core misses are not found', async () => {
-    const { resolve, calls } = plain();
-    const learned = emptyLearned();
-    expect(await askMisses(resolve, learned, [{ ref: PROFILE }])).toBe(3);
-    expect(learned.registry.resolve(PROFILE)?.url).toBe(PROFILE);
-    expect(learned.registry.packageOf(learned.registry.resolve(BASE) as FHIRSchema)).toEqual(
-      BASE_PKG,
-    );
-    expect(asked(calls, CORE_PATIENT)).toHaveLength(1);
-  });
-
-  it('the questions of one wave are asked at once; the answers are taken in the order asked', async () => {
-    const { resolve: inner } = plain();
-    let running = 0;
-    let most = 0;
-    const order: string[] = [];
-    // The first question answers last: taken in the order asked all the same.
-    const resolve: DefinitionResolver = async (url, options) => {
-      running++;
-      most = Math.max(most, running);
-      await Bun.sleep(url === PROFILE ? 20 : 1);
-      running--;
-      order.push(url);
-      return inner(url, options);
-    };
-    const learned = emptyLearned();
-    // PROFILE, EXT as written; then BASE and EXT from inside the profile, in my.ig.
-    expect(await askMisses(resolve, learned, [{ ref: PROFILE }, { ref: EXT }])).toBe(4);
-    // Wave 1 is PROFILE and EXT; wave 2 is what the profile refers to. One at a time, it is 1.
-    expect(most).toBeGreaterThanOrEqual(2);
-    expect(order.slice(0, 2)).toEqual([EXT, PROFILE]);
-    expect([...learned.answers.values()].map((s) => s.url).slice(0, 2)).toEqual([PROFILE, EXT]);
-  });
-
-  it('an error of one question of a wave is thrown', async () => {
-    const { resolve: inner } = plain();
-    const resolve: DefinitionResolver = async (url, options) => {
-      if (url === EXT) throw new Error('down');
-      return inner(url, options);
-    };
-    await expect(
-      askMisses(resolve, emptyLearned(), [{ ref: PROFILE }, { ref: EXT }]),
-    ).rejects.toThrow('down');
-  });
-
-  it('a resolve that throws at once: the error is thrown, the other questions are not left unhandled', async () => {
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown) => void unhandled.push(reason);
-    process.on('unhandledRejection', onUnhandled);
-    try {
-      const resolve = ((url: string) => {
-        if (url === EXT) throw new Error('at once');
-        return Bun.sleep(5).then(() => {
-          throw new Error('later');
-        });
-      }) as DefinitionResolver;
-      await expect(
-        askMisses(resolve, emptyLearned(), [{ ref: PROFILE }, { ref: EXT }]),
-      ).rejects.toThrow();
-      await Bun.sleep(20);
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off('unhandledRejection', onUnhandled);
-    }
-  });
-
-  it('a reference written in a package is asked in its context; the answer becomes its dependency', async () => {
-    const { resolve, calls } = plain();
-    const learned = emptyLearned();
-    await askMisses(resolve, learned, [{ ref: PROFILE }]);
-    expect(asked(calls, BASE)).toEqual([{ url: BASE, within: 'my.ig' }]);
-    const profile = learned.registry.resolve(PROFILE) as FHIRSchema;
-    expect(learned.registry.resolve(BASE, profile)?.version).toBe('1.0.0');
-  });
-
-  it('a reference is asked once per package it is written in, in one validation', async () => {
-    const { resolve, calls } = plain();
-    const learned = emptyLearned();
-    await askMisses(resolve, learned, [{ ref: PROFILE }, { ref: PROFILE }]);
-    await askMisses(resolve, learned, [{ ref: PROFILE }]);
-    expect(asked(calls, PROFILE)).toHaveLength(1);
-    await askMisses(resolve, learned, [{ ref: PROFILE, within: { name: 'other', version: '1' } }]);
-    expect(asked(calls, PROFILE)).toHaveLength(2);
-    // another validation asks again: nothing outlives one
-    await askMisses(resolve, emptyLearned(), [{ ref: PROFILE }]);
-    expect(asked(calls, PROFILE)).toHaveLength(3);
-  });
-
-  it('url|version is asked with the version; a type name as the core url', async () => {
-    const { resolve, calls } = plain();
-    await askMisses(resolve, emptyLearned(), [{ ref: `${BASE}|1.0.0` }, { ref: 'Patient' }]);
-    expect(asked(calls, BASE)).toEqual([{ url: BASE, version: '1.0.0' }]);
-    // `Patient` as written, then the base of BASE in its package
-    expect(asked(calls, CORE_PATIENT)[0]).toEqual({ url: CORE_PATIENT });
-  });
-
-  it('a pinned reference does not become a dependency of the package it is written in', async () => {
-    const PB = 'http://example.org/fhir/StructureDefinition/shared-base';
-    const A = 'http://example.org/fhir/StructureDefinition/a';
-    const C = 'http://example.org/fhir/StructureDefinition/c';
-    const { resolve } = sourceOver((url, version) => {
-      if (url === A) return { sd: onBase(A, PB), pkg: { name: 'ac', version: '1' } };
-      if (url === C) return { sd: onBase(C, `${PB}|2`), pkg: { name: 'ac', version: '1' } };
-      if (url === PB) {
-        const v = version ?? '1';
-        return { sd: onBase(PB, CORE_PATIENT, v), pkg: { name: 'b', version: v } };
-      }
-      return undefined;
-    });
-    for (const order of [
-      [A, C],
-      [C, A],
-    ]) {
-      const learned = emptyLearned();
-      await askMisses(
-        resolve,
-        learned,
-        order.map((ref) => ({ ref })),
-      );
-      const a = learned.registry.resolve(A) as FHIRSchema;
-      expect(learned.registry.resolve(PB, a)?.version).toBe('1');
-      expect(learned.registry.resolve(`${PB}|2`)?.version).toBe('2');
-    }
-  });
-
-  it('a miss is not found; an error of resolve is thrown, not taken for a miss', async () => {
-    const learned = emptyLearned();
-    expect(await askMisses(async () => undefined, learned, [{ ref: PROFILE }])).toBe(0);
-    const failing: DefinitionResolver = async () => {
-      throw new Error('the package registry is down');
-    };
-    await expect(askMisses(failing, emptyLearned(), [{ ref: PROFILE }])).rejects.toThrow(
-      'the package registry is down',
-    );
   });
 });
 
@@ -438,12 +292,14 @@ describe('the wrappers', () => {
       ],
     });
     expect(registry.resolve(X_BASE, profile)?.version).toBe('1');
-    const learned = emptyLearned();
-    await askMisses(fromSchemas(registry), learned, [{ ref: 'http://x/p' }]);
-    const bases = [...learned.answers.values()].filter((a) => a.url === X_BASE);
-    expect(bases.map((a) => a.version)).toEqual(['1']);
-    const answer = [...learned.answers.values()].find((a) => a.url === 'http://x/p');
+    const resolve = fromSchemas(registry);
+    const answer = await resolve('http://x/p');
     expect([answer?.package_name, answer?.package_version]).toEqual(['x', '2']);
+    // the walk asks the base in the package of the answer
+    const base = await resolve(X_BASE, {
+      sourceContext: { package: { name: 'x', version: '2' } },
+    });
+    expect(base?.version).toBe('1');
     expect(profile.package_version).toBeUndefined();
   });
 
@@ -508,28 +364,28 @@ describe('validations at once on one context', () => {
     await Bun.sleep(1);
     return undefined;
   };
-  const run = (c: { resolve: DefinitionResolver; settings?: { maxRounds: number } }, t: string) =>
+  const run = (c: { resolve: DefinitionResolver }, t: string) =>
     validate(
       c,
       [],
       { resourceType: t, meta: { profile: [`http://ex/${t}`] } },
       { strict: true, fhirpath: false },
     );
-  const keys = (r: { notChecked?: { rule: string; key?: string }[] }) =>
-    (r.notChecked ?? [])
-      .filter((n) => n.rule === 'profile')
-      .map((n) => n.key)
+  const missed = (r: { issues: { code: string; expected?: unknown }[] }) =>
+    r.issues
+      .filter((i) => i.code === 'fs701')
+      .map((i) => String(i.expected))
       .sort();
 
-  it('with maxRounds 0, each reports only what it missed itself', async () => {
-    const c = { resolve: slow, settings: { maxRounds: 0 } };
+  it('each reports only what it missed itself', async () => {
+    const c = { resolve: slow };
     const [p, o] = await Promise.all([run(c, 'Patient'), run(c, 'Observation')]);
-    expect(keys(p)).toEqual(['Patient', 'http://ex/Patient']);
-    expect(keys(o)).toEqual(['Observation', 'http://ex/Observation']);
+    expect(missed(p)).toEqual(['Patient', 'http://ex/Patient']);
+    expect(missed(o)).toEqual(['Observation', 'http://ex/Observation']);
   });
 });
 
-describe.skipIf(!packageFixturesAvailable(R4))('validate in rounds, on the R4 core', () => {
+describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 core', () => {
   const core = new Map<string, FHIRSchema>();
   if (packageFixturesAvailable(R4)) for (const s of loadPackageFixtures(R4)) core.set(s.url, s);
   const R4PKG = { name: R4, version: '4.0.1' };
@@ -625,9 +481,9 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in rounds, on the R4 co
     expect(calls.filter((u) => u === PROFILE)).toHaveLength(1);
   });
 
-  it('a cold and a warm cache give the same result, also with few rounds', async () => {
+  it('a cold and a warm cache give the same result', async () => {
     const { resolve } = over();
-    const ctx = { resolve: withMemoryCache(resolve), settings: { maxRounds: 1 } };
+    const ctx = { resolve: withMemoryCache(resolve) };
     const cold = await validate(ctx, [], patient, { strict: true });
     const warm = await validate(ctx, [], patient, { strict: true });
     expect(warm.notChecked).toEqual(cold.notChecked);
@@ -725,9 +581,34 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in rounds, on the R4 co
     expect(calls.filter((c) => c.version !== undefined)).toEqual([]);
   });
 
-  it('maxRounds: what was still missing is notChecked, not silently passed', async () => {
-    const { resolve } = over();
-    const r = await validate({ resolve, settings: { maxRounds: 0 } }, [], patient);
-    expect(r.notChecked?.some((n) => n.rule === 'profile' && n.key === 'Patient')).toBe(true);
+  it('one walk: each definition is asked where the walk needs it, once per validation and package', async () => {
+    const { resolve, calls } = over();
+    const withExt = { ...patient, extension: [{ url: EXT, valueString: 'x' }] };
+    await validate({ resolve }, [], withExt, { strict: true });
+    expect(asked(calls, PROFILE)).toEqual([{ url: PROFILE }]);
+    // the base of the profile is asked in the package the profile is from
+    expect(asked(calls, BASE)).toEqual([{ url: BASE, within: 'my.ig' }]);
+    expect(asked(calls, EXT).length).toBeGreaterThanOrEqual(1);
+    for (const c of calls) {
+      const same = calls.filter((d) => JSON.stringify(d) === JSON.stringify(c));
+      expect(same).toHaveLength(1);
+    }
+  });
+
+  it('url|version is asked with the version', async () => {
+    const { resolve, calls } = over();
+    await validate({ resolve }, [], {
+      resourceType: 'Patient',
+      meta: { profile: [`${BASE}|1.0.0`] },
+    });
+    expect(asked(calls, BASE)).toEqual([{ url: BASE, version: '1.0.0' }]);
+  });
+
+  it('a resolve that throws at once is an error of validate', async () => {
+    const throwing = ((url: string) => {
+      if (url === PROFILE) throw new Error('at once');
+      return Promise.resolve(core.get(url));
+    }) as DefinitionResolver;
+    await expect(validate({ resolve: throwing }, [], patient)).rejects.toThrow('at once');
   });
 });

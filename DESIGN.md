@@ -53,7 +53,7 @@ Three reasons, all from the design conversations:
 2. **Snapshot-less validation.** A FHIRSchema is intentionally a fragment of
    information; cross-schema knowledge (base type elements, profile chains,
    slice discriminators that live on parents) is resolved **at validation
-   time** through `ctx.resolve` (§11.2), asked in rounds. That keeps the
+   time** through `ctx.resolve` (§11.2), awaited where the walk needs it. That keeps the
    translator pure and lets the runtime decide caching, lazy fetch, JIT
    compilation, etc.
 3. **Portability.** Other-language implementations can reuse the test suite
@@ -3006,48 +3006,40 @@ version that package depends on. fhirschema keeps no index of packages and goes 
 network; the package manager does both, when its configuration says so (fcm:
 `resolveMissing`, off by default — §14 rule 17).
 
-**One way.** Schemas in memory (`fromSchemas`) are asked the same way as fcm —
-asynchronously, between walks; there is no second, synchronous path.
+**One way, one walk.** Every lookup of the walk — the type of a resource, a profile in
+`meta.profile`, a base, the profile of a type, the definition of an extension, the target of
+a reference — awaits `resolve` where it is needed, and the walk goes on with the answer.
+The walk is async; there is one walk, and no second, synchronous path: schemas in memory
+(`fromSchemas`) are asked the same way as fcm.
 
-**Rounds.** The walk of the data stays synchronous — it reads only the answers this
-validation already has and writes down what it did not find (the reference as written, the
-package it is written in). Then the misses are asked of `resolve` at once; for each answer
-what it refers to is asked in the package of the answer, in the same round (`base`, the
-profiles of its types, `elementReference.profile`, the url of its extension slices — the
-closure the walk will need). Then the data is walked again. Rounds stop when a walk misses
-nothing new; a reference `resolve` did not answer is not asked again in that validation and
-stays `fs701`.
+**What a validation keeps — and nothing more.** Within one call each question is asked once:
+the walk keeps one promise per question — the url, the version, the package the reference
+is written in — so a reference met many times is one call of `resolve`. An answer is kept
+under its exact question: `P|2` does not answer `P`; `P` is asked, and `resolve` chooses. A
+question answered `undefined` is `fs701` and is not asked again in that call. Nothing
+outlives the call: what should — answers, never misses — lives in the wrappers
+(`withMemoryCache`, `withFileCache`), and the next validation asks a miss again (the package
+manager may have it by then). Validations running at once share nothing inside validate; a
+shared `withMemoryCache` makes them wait for one answer.
 
-**What a validation keeps — and nothing more.** validate keeps the answers and the
-questions of one call only. Each answer is kept under the exact question it answers — the
-reference as written (`P`, `P|2`) and the package it is written in — and the walk reads only
-that: `P|2` does not answer `P`; `P` is asked, and `resolve` chooses. What should outlive a
-call lives in the wrappers (`withMemoryCache`, `withFileCache`), which keep answers only:
-a miss is asked again by the next validation (the package manager may have it by then).
-Validations running at once share nothing inside validate, so one neither reports nor asks
-what another one missed; a shared `withMemoryCache` makes them wait for one answer.
+The questions go one after another, in the order of the walk, so the findings come in the
+same order whatever the timing. A throw of `resolve` is thrown by validate. There is no batch
+method on `resolve`: a package manager answers from its local index, and a source with a real
+batch request (a remote server) can add one when it exists.
 
-The misses of a round are asked at once, in waves: the questions of a wave go out together
-(`Promise.all`), the references inside their answers make the next wave. The answers are
-taken in the order of the questions, so what is learned — answers, the dependencies of the
-packages — does not depend on which answer arrives first. A throw of any question is thrown
-by validate. There is no batch method on `resolve`: a package manager answers from its local
-index, and a source with a real batch request (a remote server) can add one when it exists.
-
-The walks that only look for what is missing evaluate no FHIRPath; the last walk — the one
-whose findings are returned — is a full one, so an invariant is evaluated once. The schemas
-named by the addresses of `skip` and `severity` (and the types on their paths) are asked
-before the first walk — an address is checked against them. The addresses of `replace` and
-`versions` are checked against what is answered and never asked: they name invariants of
-many versions of many packages (US Core 3.0.0 … 6.1.0, core types of other FHIR versions),
-and asking would make a package manager install a package for each. `settings.maxRounds`
-(default 10) bounds the rounds; reaching it is reported as `notChecked`
-`{ rule: 'profile' }` for what was still missing, never silently.
+The addresses of `skip` and `severity` are checked when the settings are compiled, at the
+start of the call: the schemas they name and the types their paths cross are asked of
+`resolve` then. The addresses of `replace` are checked against a schema when `resolve`
+answers with it, never asked for themselves: they name invariants of many versions of many
+packages (US Core 3.0.0 … 6.1.0, core types of other FHIR versions), and asking would make a
+package manager install a package for each.
 
 ```yaml
-round 1: walk → misses [us-core-patient|6.1.0]   → ask → found (us.core#6.1.0)
-                                                   + its closure: us-core-race, us-core-ethnicity …
-round 2: walk → misses []                         → the result
+walk: Patient, meta.profile us-core-patient|6.1.0
+  resolve(us-core-patient, version 6.1.0)          → us.core#6.1.0
+  its base: resolve(Patient, in us.core#6.1.0)     → hl7.fhir.r4.core#4.0.1
+  extension: resolve(us-core-race, in us.core#6.1.0)
+  … one walk → the result
 ```
 
 Measured on the 583 published US Core / mCODE examples, each validated with its own

@@ -12,8 +12,7 @@
 import { createHash } from 'node:crypto';
 import { CONVERTER_VERSION, translate } from '../converter/index.js';
 import type { FHIRSchema, StructureDefinition } from '../converter/types.js';
-import { refsOfSchema } from './manager.js';
-import { createRegistry, type Registry, type RegistryPackage } from './registry.js';
+import { createRegistry, type Registry } from './registry.js';
 
 export type PackageRef = { name: string; version: string };
 export type ResolveOptions = { version?: string; sourceContext?: { package?: PackageRef } };
@@ -224,108 +223,14 @@ export function firstOf(...resolvers: DefinitionResolver[]): DefinitionResolver 
   };
 }
 
-// ─── rounds ────────────────────────────────────────────────────────────────
-
-export type Miss = { ref: string; within?: PackageRef };
-
 /**
- * What one validation has learned: each answer under the exact question it answers (the
- * reference as written, in the package it is written in) — never another version that
- * happens to be loaded — and the questions it has asked. Nothing of it outlives the
- * validation: a cache outside `resolve` does that.
+ * A reference as the walk writes it, turned into the question `resolve` is asked: a type
+ * name (`Patient`) is the core url of that name; `url|version` is the url and the version.
  */
-export interface Learned {
-  /** Answers by `answerKey(ref, within)`: what the walk reads. */
-  answers: Map<string, FHIRSchema>;
-  /** The questions asked, by the same key: a miss is asked once in a validation. */
-  asked: Set<string>;
-  /** Everything answered, by package: the addresses of the settings are checked here. */
-  registry: Registry;
-}
-
-export function emptyLearned(): Learned {
-  return { answers: new Map(), asked: new Set(), registry: createRegistry({ packages: [] }) };
-}
-
-/** The key of a reference as the walk writes it: as written, in the package it is in. */
-export function answerKey(ref: string, within?: PackageRef): string {
-  return JSON.stringify([ref, within?.name ?? null, within?.version ?? null]);
-}
-
-function splitCanonical(ref: string): [string, string | undefined] {
-  const at = ref.indexOf('|');
-  return at < 0 ? [ref, undefined] : [ref.slice(0, at), ref.slice(at + 1) || undefined];
-}
-
-const CORE_TYPE = /^[A-Za-z][A-Za-z0-9]*$/;
-
-/**
- * Asks the misses of a walk, and what each answer refers to (in the package of the
- * answer). Returns how many have an answer now; `learned` is updated. A reference is turned
- * into the question once: a type name (`Patient`) is the core url of that name, `url|v` is
- * the url and the version. In the registry, an answer for a reference written in a package,
- * without a version, becomes a dependency of that package (`resolve` chose it by that
- * package's dependencies).
- */
-export async function askMisses(
-  resolve: DefinitionResolver,
-  learned: Learned,
-  misses: Miss[],
-): Promise<number> {
-  const byPackage = new Map<string, RegistryPackage>();
-  const packageOf = (ref: PackageRef): RegistryPackage => {
-    const key = `${ref.name}#${ref.version}`;
-    let pkg = byPackage.get(key);
-    if (!pkg) {
-      pkg = { name: ref.name, version: ref.version, schemas: [] };
-      byPackage.set(key, pkg);
-    }
-    return pkg;
-  };
-  let wave = [...misses];
-  let found = 0;
-  // In waves: the questions of a wave are asked at once; the references inside the answers
-  // make the next wave. The answers are taken in the order of the questions, so the result
-  // does not depend on which answer comes first.
-  while (wave.length > 0) {
-    const questions: { key: string; within?: PackageRef; version?: string; url: string }[] = [];
-    for (const { ref, within } of wave) {
-      const key = answerKey(ref, within);
-      if (learned.asked.has(key)) continue;
-      learned.asked.add(key);
-      const canonical = CORE_TYPE.test(ref) ? `${CORE_PREFIX}${ref}` : ref;
-      const [url, version] = splitCanonical(canonical);
-      questions.push({ key, url, ...(within ? { within } : {}), ...(version ? { version } : {}) });
-    }
-    // An async wrapper: a resolve that throws at once still gives a promise, so every
-    // question of the wave is awaited by Promise.all and none is left unhandled.
-    const answers = await Promise.all(
-      questions.map(async ({ url, version, within }) =>
-        resolve(url, {
-          ...(version ? { version } : {}),
-          ...(within ? { sourceContext: { package: within } } : {}),
-        }),
-      ),
-    );
-    const next: Miss[] = [];
-    questions.forEach(({ key, within, version }, i) => {
-      const schema = answers[i];
-      if (!schema) return;
-      learned.answers.set(key, schema);
-      const home =
-        schema.package_name && schema.package_version
-          ? { name: schema.package_name, version: schema.package_version }
-          : undefined;
-      if (within && home && within.name !== home.name && !version) {
-        const from = packageOf(within);
-        from.dependencies = { ...from.dependencies, [home.name]: home.version };
-      }
-      packageOf(home ?? { name: 'unknown', version: '0' }).schemas.push(schema);
-      found++;
-      for (const ref of refsOfSchema(schema)) next.push({ ref, ...(home ? { within: home } : {}) });
-    });
-    wave = next;
-  }
-  if (byPackage.size > 0) learned.registry = learned.registry.with([...byPackage.values()]);
-  return found;
+export function refOfQuestion(ref: string): { url: string; version?: string } {
+  const canonical = /^[A-Za-z][A-Za-z0-9]*$/.test(ref) ? `${CORE_PREFIX}${ref}` : ref;
+  const at = canonical.indexOf('|');
+  if (at < 0) return { url: canonical };
+  const version = canonical.slice(at + 1);
+  return { url: canonical.slice(0, at), ...(version ? { version } : {}) };
 }

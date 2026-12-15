@@ -24,30 +24,24 @@ type DefinitionResolver = (
 
 ```mermaid
 sequenceDiagram
-  participant V as validate()
-  participant W as walk of the data
+  participant V as validate() — the walk
   participant R as ctx.resolve
-  V->>W: walk 1 — reads only what this call has learned
-  W-->>V: misses: [us-core-patient|6.1.0]
-  V->>R: ask the misses (async, all at once)
+  V->>R: Patient has meta.profile us-core-patient|6.1.0 — ask it here
   R-->>V: us-core-patient (us.core#6.1.0)
-  V->>R: and what it refers to, in its package: base, extensions, type profiles
-  R-->>V: us-core-race, us-core-ethnicity, Patient …
-  V->>W: walk 2
-  W-->>V: misses: [] → the result
+  V->>R: its base, in us.core#6.1.0
+  R-->>V: Patient (hl7.fhir.r4.core#4.0.1)
+  V->>R: extension us-core-race, in us.core#6.1.0
+  R-->>V: us-core-race
+  Note over V: one walk → the result
 ```
 
-The asking is async. Each walk itself is a synchronous pass over the answers already learned.
-It writes down what it did not find, and the next round asks `resolve` for those misses.
-The misses of a round are asked at once, not one by one: they go out together, and the
-references inside the answers (base, extensions, type profiles) go out together as the next
-wave. The answers are taken in the order the questions were asked, so the result does not
-depend on which answer comes back first. A round therefore takes about as long as its
-slowest question per wave, not the sum of all of them. If one question throws, `validate()`
-fails with that error.
-The walks that only look for misses run without FHIRPath; only the last walk evaluates
-invariants. `settings.maxRounds` (default 10) caps the number of rounds. Anything still
-missing when the cap is reached goes into `notChecked` as `{ rule: 'profile' }`.
+The walk is async and asks `resolve` where it needs a definition — the profile in
+`meta.profile`, its base, the profile of a type, the definition of an extension, the target
+of a reference — and goes on with the answer. There is one walk. Within one call each
+question (url, version, the package the reference is written in) is asked once and its
+promise is shared, so a reference met many times is one call of `resolve`. The questions go
+one after another in the order of the walk, so the findings come in the same order whatever
+the timing. If one question throws, `validate()` fails with that error.
 
 `validate()` keeps nothing between calls. Answers and the questions it asked belong to that
 one call. Anything that should last longer belongs in a cache wrapper.
@@ -87,7 +81,7 @@ await fcm.init();
 const resolve = withMemoryCache(
   withFileCache(fromFcm(fcm), { dir: '.fhir/fhirschema-cache', namespace: 'r4 us.core#6.1.0' }),
 );
-const ctx = { resolve, settings: { maxRounds: 10 } }; // build once, use for many validations
+const ctx = { resolve }; // build once, use for many validations
 const result = await validate(ctx, [], patient);
 ```
 

@@ -557,6 +557,13 @@ export interface CompiledConfig {
   versions: Map<string, string>;
   /** `settings.replace`: invariant key → the entries for it. */
   replace: Map<string, CompiledReplacement[]>;
+  /**
+   * The addresses of `settings.replace` by the url of the schema they name: checked when
+   * that schema is met (`checkReplacementsFor`), never asked for.
+   */
+  replaceAddresses: Map<string, ReplacementAddress[]>;
+  /** The schemas whose replacement addresses are checked already. */
+  replaceChecked: WeakSet<object>;
   extensionsWithoutDefinition: UrlMatch[];
   crossVersionExtensions: UrlMatch[];
   exampleExtensionUrls: UrlMatch[];
@@ -570,7 +577,15 @@ interface CompiledReplacement {
   expression: string;
 }
 
-export type Resolve = (ref: string) => FHIRSchema | undefined;
+interface ReplacementAddress {
+  where: string;
+  ref: string;
+  version?: string;
+  path?: string;
+  key: string;
+}
+
+export type Resolve = (ref: string) => Promise<FHIRSchema | undefined>;
 
 // Which address fields a rule type has. A selector may use only these.
 const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> = {
@@ -621,7 +636,6 @@ const SETTINGS_KEYS = new Set<string>([
   'crossVersionExtensions',
   'exampleExtensionUrls',
   'bindingExceptions',
-  'maxRounds',
 ]);
 const LEVELS = new Set<string>(['error', 'warning', 'information']);
 
@@ -652,27 +666,28 @@ function list(value: unknown, where: string): string[] {
   return items as string[];
 }
 
-const byResolve = new WeakMap<Resolve, WeakMap<object, CompiledConfig>>();
-const defaults = new WeakMap<Resolve, CompiledConfig>();
+const byResolve = new WeakMap<Resolve, WeakMap<object, Promise<CompiledConfig>>>();
+const defaults = new WeakMap<Resolve, Promise<CompiledConfig>>();
 
 /**
- * Compile `settings.skip` + `settings.severity`. Cached per settings object and
- * resolver: settings are part of the immutable system context, so build a new
- * object to change them.
+ * Compile the settings. Cached per settings object and resolver: settings are part of the
+ * immutable system context, so build a new object to change them.
  *
- * Throws on an unknown rule type, field or level, and on an address that names
- * nothing: an entry with `schema` is checked against that schema (does the
- * schema resolve, does the path exist, is such a rule written there).
+ * Throws on an unknown rule type, field or level, and on an address that names nothing:
+ * an entry of `skip` / `severity` with `schema` is checked against that schema (does the
+ * schema resolve, does the path exist, is such a rule written there). An entry of `replace`
+ * is checked when the schema it names is met (`checkReplacementsFor`).
  */
 export function compileConfig(
   settings: ValidatorConfig | undefined,
   resolve: Resolve,
-): CompiledConfig {
+): Promise<CompiledConfig> {
   if (!settings) {
     let config = defaults.get(resolve);
     if (!config) {
       config = build(undefined, resolve);
       defaults.set(resolve, config);
+      config.catch(() => defaults.delete(resolve));
     }
     return config;
   }
@@ -683,46 +698,33 @@ export function compileConfig(
   }
   let config = perSettings.get(settings);
   if (!config) {
-    for (const field of Object.keys(settings)) {
-      if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
-    }
-    config = build(settings, resolve);
-    perSettings.set(settings, config);
+    const known = perSettings;
+    config = (async () => {
+      for (const field of Object.keys(settings)) {
+        if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
+      }
+      return build(settings, resolve);
+    })();
+    known.set(settings, config);
+    config.catch(() => known.delete(settings));
   }
   return config;
 }
 
-/**
- * The schemas `skip` and `severity` name by address. The caller named them: they are asked
- * of the source before the first walk, so that the address can be checked. (`replace` is
- * not: its entries are for many versions, and one applies only where its schema is loaded.)
- */
-export function schemasNamedBySettings(settings: ValidatorConfig | undefined): string[] {
-  const out = new Set<string>();
-  for (const name of ['skip', 'severity'] as const) {
-    const entries = (settings as Record<string, unknown> | undefined)?.[name];
-    if (!Array.isArray(entries)) continue;
-    for (const entry of entries) {
-      const schema = (entry as { schema?: unknown } | null)?.schema;
-      for (const ref of Array.isArray(schema) ? schema : [schema]) {
-        if (typeof ref === 'string' && ref !== '') out.add(ref);
-      }
-    }
-  }
-  return [...out];
-}
-
-function build(settings: ValidatorConfig | undefined, resolve: Resolve): CompiledConfig {
+async function build(
+  settings: ValidatorConfig | undefined,
+  resolve: Resolve,
+): Promise<CompiledConfig> {
   const s = settings ?? {};
   if (s.defaultPackages !== undefined) compileDefaultPackages(s.defaultPackages);
-  const rounds = (s as { maxRounds?: unknown }).maxRounds;
-  if (rounds !== undefined && !(Number.isInteger(rounds) && (rounds as number) >= 0))
-    bad('maxRounds must be a whole number, 0 or more');
+  const replaceAddresses = new Map<string, ReplacementAddress[]>();
   const config: CompiledConfig = {
     skip: new Map(),
     severity: new Map(),
     versions: compileVersions(s.versions),
-    replace: compileReplacements(given(s.replace, DEFAULT_CONFIG.replace), resolve),
+    replace: compileReplacements(given(s.replace, DEFAULT_CONFIG.replace), replaceAddresses),
+    replaceAddresses,
+    replaceChecked: new WeakSet(),
     extensionsWithoutDefinition: compileUrlMatches(
       given(s.extensionsWithoutDefinition, DEFAULT_CONFIG.extensionsWithoutDefinition),
       'extensionsWithoutDefinition',
@@ -739,8 +741,8 @@ function build(settings: ValidatorConfig | undefined, resolve: Resolve): Compile
       given(s.bindingExceptions, DEFAULT_CONFIG.bindingExceptions),
     ),
   };
-  addEntries(config, 'skip', given(s.skip, DEFAULT_CONFIG.skip), resolve);
-  addEntries(config, 'severity', given(s.severity, DEFAULT_CONFIG.severity), resolve);
+  await addEntries(config, 'skip', given(s.skip, DEFAULT_CONFIG.skip), resolve);
+  await addEntries(config, 'severity', given(s.severity, DEFAULT_CONFIG.severity), resolve);
   return config;
 }
 
@@ -836,13 +838,15 @@ export function defaultPackagesFor(fhirVersion: string, settings?: ValidatorConf
 const REPLACEMENT_KEYS = new Set<string>(['rule', 'schema', 'path', 'key', 'expression']);
 
 // `settings.replace`. An entry names one invariant; its schema may be one version of a
-// schema (`url|version`). A schema that is not loaded leaves the entry without effect —
-// the default entries cover several FHIR versions, of which a registry holds one. A
-// schema that is loaded is checked like an entry of `skip`: the invariant has to be
-// written there.
+// schema (`url|version`). The schema is never asked for: the default entries cover many
+// versions of many packages (US Core 3.0.0 … 6.1.0, core types of other FHIR versions), and
+// asking would make a package manager install a package for each. When a validation meets
+// the schema an entry names, the entry is checked like an entry of `skip` — the invariant
+// has to be written there (`checkReplacementsFor`); a schema never met leaves the entry
+// without effect.
 function compileReplacements(
   entries: unknown,
-  resolve: Resolve,
+  addresses: Map<string, ReplacementAddress[]>,
 ): Map<string, CompiledReplacement[]> {
   const byKey = new Map<string, CompiledReplacement[]>();
   if (!Array.isArray(entries)) bad('replace must be a list');
@@ -890,10 +894,15 @@ function compileReplacements(
       }
       seen.set(id, expression);
 
-      const loaded = loadedSchema(resolve, ref, url, version);
-      if (loaded) {
-        const problem = checkAddress(resolve, 'constraint', ref, path, key, loaded);
-        if (problem) bad(`${where}: ${problem}`);
+      // `url|` names no schema to check: a schema that states no version may be anyone's —
+      // one written by hand as well as the STU3 definition the entry is meant for.
+      if (version !== '') {
+        const address: ReplacementAddress = { where, ref, key };
+        if (version !== undefined) address.version = version;
+        if (path !== undefined) address.path = path;
+        const forUrl = addresses.get(url);
+        if (forUrl) forUrl.push(address);
+        else addresses.set(url, [address]);
       }
 
       const compiled: CompiledReplacement = { url, expression };
@@ -907,21 +916,23 @@ function compileReplacements(
   return byKey;
 }
 
-// The schema an entry names, when the registry has it: asked as written, then — a
-// registry keyed by url — by the url, and then it has to be that version.
-//
-// `url|` names no schema to check: a schema that states no version may be anyone's — one
-// written by hand as well as the STU3 definition the entry is meant for. Where the
-// invariant is not written the entry simply has no effect.
-function loadedSchema(
+/**
+ * Checks the entries of `settings.replace` that name this schema (its url, and its version
+ * when the entry names one): the invariant has to be written there. Once per schema; throws
+ * like a wrong entry of `skip`.
+ */
+export async function checkReplacementsFor(
+  config: CompiledConfig,
+  schema: FHIRSchema,
   resolve: Resolve,
-  ref: string,
-  url: string,
-  version: string | undefined,
-): FHIRSchema | undefined {
-  const schema = resolve(ref) ?? (version === undefined ? undefined : resolve(url));
-  if (!schema) return undefined;
-  return version === undefined || schema.version === version ? schema : undefined;
+): Promise<void> {
+  if (config.replaceChecked.has(schema)) return;
+  config.replaceChecked.add(schema);
+  for (const a of config.replaceAddresses.get(schema.url) ?? []) {
+    if (a.version !== undefined && a.version !== schema.version) continue;
+    const problem = await checkAddress(resolve, 'constraint', a.ref, a.path, a.key, schema);
+    if (problem) bad(`${a.where}: ${problem}`);
+  }
 }
 
 /**
@@ -997,12 +1008,12 @@ export function versionsFromParameters(parameters: unknown): string[] {
   return out;
 }
 
-function addEntries(
+async function addEntries(
   config: CompiledConfig,
   listName: 'skip' | 'severity',
   entries: unknown,
   resolve: Resolve,
-): void {
+): Promise<void> {
   if (!Array.isArray(entries)) bad(`${listName} must be a list`);
   const tables = config[listName];
   for (let i = 0; i < entries.length; i++) {
@@ -1041,7 +1052,7 @@ function addEntries(
     for (const schema of schemas ?? []) {
       for (const path of paths ?? [undefined]) {
         for (const key of keys ?? [undefined]) {
-          const problem = checkAddress(resolve, rule, schema, path, key);
+          const problem = await checkAddress(resolve, rule, schema, path, key);
           if (problem) bad(`${where}: ${problem}`);
         }
       }
@@ -1155,7 +1166,7 @@ function anywhere(node: Node, test: (node: Node) => boolean): boolean {
 }
 
 /** The problem with this address, or `undefined` when it names a real rule. */
-function checkAddress(
+async function checkAddress(
   resolve: Resolve,
   rule: RuleType,
   schemaUrl: string,
@@ -1163,8 +1174,8 @@ function checkAddress(
   key: string | undefined,
   // The schema, when the caller has found it already (`replace`: one version of it).
   loaded?: FHIRSchema,
-): string | undefined {
-  const schema = (loaded ?? resolve(schemaUrl)) as (Node & { name?: string }) | undefined;
+): Promise<string | undefined> {
+  const schema = (loaded ?? (await resolve(schemaUrl))) as (Node & { name?: string }) | undefined;
   if (!schema) return `schema not found: ${schemaUrl}`;
   const name = schema.name ?? schemaUrl;
   const ofKey = key === undefined ? '' : ` "${key}"`;
@@ -1197,7 +1208,7 @@ function checkAddress(
     if (!next) {
       const here = [...walked, element].join('.');
       const type =
-        node !== schema && typeof node.type === 'string' ? resolve(node.type) : undefined;
+        node !== schema && typeof node.type === 'string' ? await resolve(node.type) : undefined;
       if (type?.elements?.[element]) {
         const rest = path.split('.').slice(walked.length).join('.');
         return (

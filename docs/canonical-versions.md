@@ -263,7 +263,7 @@ for the validator to pin. No published manifest with
 
 ## A definition that is not loaded at all
 
-The validator asks its source for every definition it misses, in rounds (DESIGN.md §11.2):
+The validator asks `resolve` for every definition where the walk needs it (DESIGN.md §11.2):
 a reference written in a found definition is asked with the package of that definition
 (`sourceContext`), so the package manager answers in the version that package depends on —
 once per package, so two profiles on two versions of one base get both; the answer for a
