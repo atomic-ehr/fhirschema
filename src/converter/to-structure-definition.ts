@@ -553,6 +553,22 @@ function withMatchPatterns(
   return out;
 }
 
+// The value of a match at `$this`, as the pattern of a row of that type: a primitive is
+// matched as `{ value }` (buildSliceMatch) or as the value itself; a complex type as an object.
+function thisValueOf(match: unknown, type: string | undefined): unknown {
+  if (match === undefined || match === null) return undefined;
+  const primitive = type !== undefined && /^[a-z]/.test(type);
+  if (typeof match !== 'object' || Array.isArray(match)) return primitive ? match : undefined;
+  const keys = Object.keys(match);
+  if (keys.length === 0) return undefined;
+  if (primitive) {
+    return keys.length === 1 && keys[0] === 'value'
+      ? (match as { value: unknown }).value
+      : undefined;
+  }
+  return match;
+}
+
 // A pattern on the element at the path (`coding.system`), below the elements the slice
 // states; an element that states a pattern or fixed value itself is left as it is.
 function withPatternAt(
@@ -1135,27 +1151,31 @@ function addElementTree(
           const statesValue = Object.keys(sliceElement).some(
             (key) => key.startsWith('pattern') || key.startsWith('fixed'),
           );
-          if (
-            atThis &&
-            !statesValue &&
-            match !== null &&
-            typeof match === 'object' &&
-            !Array.isArray(match) &&
-            Object.keys(match).length > 0
-          ) {
+          if (atThis && !statesValue) {
             const type = sliceElement.type?.[0]?.code ?? child.type;
-            if (type) Object.assign(sliceElement, buildPatternFields({ type, value: match }));
+            const value = thisValueOf(match, type);
+            if (type && value !== undefined && value !== null) {
+              Object.assign(
+                sliceElement,
+                buildPatternFields({ type, value } as FHIRSchemaElement['pattern']),
+              );
+            }
           }
 
           elements.push(sliceElement);
 
           appendExcludedRows(elements, elementPath, schema.excluded, 'leading', schema.elements);
-          const sliceElements = withMatchPatterns(
-            sliceNode.match,
-            schema.elements,
-            child.slicing.discriminator,
-            name === 'extension' || name === 'modifierExtension',
-          );
+          // A slice that states its value as a whole (`fixedContactPoint: { use: home }`) is
+          // recognised by that value: its match is read from it, so it is not written again
+          // on the children.
+          const sliceElements = statesValue
+            ? schema.elements
+            : withMatchPatterns(
+                sliceNode.match,
+                schema.elements,
+                child.slicing.discriminator,
+                name === 'extension' || name === 'modifierExtension',
+              );
           if (sliceElements || schema.required) {
             addElementTree(
               elements,

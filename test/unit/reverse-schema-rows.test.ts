@@ -215,6 +215,54 @@ describe('a slice recognised by a value deeper than one step, or by itself', () 
     expect(back(schema).elements.tag.slicing.slices.a.match).toEqual({ system: 'urn:a' });
   });
 
+  it('a slice that states its value as a whole: the match read from it is not written again', () => {
+    const schema = profile({
+      elements: {
+        telecom: {
+          type: 'ContactPoint',
+          array: true,
+          slicing: {
+            rules: 'open',
+            discriminator: [{ type: 'value', path: 'use' }],
+            slices: {
+              a: {
+                match: { use: 'home' },
+                schema: { fixed: { type: 'ContactPoint', value: { use: 'home' } } },
+              },
+            },
+          },
+        },
+      },
+    });
+    const rows = rowsOf(schema);
+    expect(rows.find((r) => r.sliceName === 'a')?.fixedContactPoint).toEqual({ use: 'home' });
+    expect(rows.some((r) => r.path === 'Thing.telecom.use')).toBe(false);
+    expect(back(schema).elements.telecom.slicing.slices.a.match).toEqual({ use: 'home' });
+  });
+
+  it('$this on a primitive: the match `{ value }` or the value itself is the pattern', () => {
+    const sliced = (match: unknown) =>
+      profile({
+        elements: {
+          kind: {
+            type: 'code',
+            array: true,
+            slicing: {
+              rules: 'open',
+              discriminator: [{ type: 'value', path: '$this' }],
+              slices: { a: { match, schema: {} } },
+            },
+          },
+        },
+      });
+    for (const match of [{ value: 'x' }, 'x']) {
+      expect(rowsOf(sliced(match)).find((r) => r.sliceName === 'a')?.patternCode).toBe('x');
+    }
+    expect(back(sliced({ value: 'x' })).elements.kind.slicing.slices.a.match).toEqual({
+      value: 'x',
+    });
+  });
+
   it('a match on url of an Attachment is not a patternUri of the Attachment', () => {
     const sliced = (discriminator?: unknown[]) =>
       profile({
