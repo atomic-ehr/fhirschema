@@ -645,6 +645,19 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
       brief(await resolveDeferred(result, { ...claims(P), resolve: versions })).map(short),
     ).toEqual(['fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"']);
   });
+
+  it('an answer that names no version is the version asked for', async () => {
+    const result = await check(thing({ pinned: ref('Thing/1') }));
+    const versions: DefinitionResolver = async (url) => {
+      // B|2 is asked; the answer says no version of its own — it is still B|2.
+      if (url === P) return { url: P, base: `${NAMED}|2.0.0` } as FHIRSchema;
+      if (url === NAMED) return { url: NAMED } as FHIRSchema;
+      return undefined;
+    };
+    expect(
+      brief(await resolveDeferred(result, { ...claims(P), resolve: versions })).map(short),
+    ).toEqual(['fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"']);
+  });
 });
 
 // ─── real packages ────────────────────────────────────────────────────────────

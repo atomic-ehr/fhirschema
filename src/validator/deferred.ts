@@ -344,9 +344,11 @@ async function derivesFrom(
       ...(question.version ? { version: question.version } : {}),
       ...(within ? { sourceContext: { package: within } } : {}),
     });
-    // The answer with the version it says it has: B|1 is not the B|2 that is required.
+    // The answer with the version it says it has — or, when it says none, the version that
+    // was asked for: B|1 is not the B|2 that is required.
     if (def?.url && current !== profile) {
-      const answered = def.version ? `${def.url}|${def.version}` : def.url;
+      const version = def.version ?? question.version;
+      const answered = version ? `${def.url}|${version}` : def.url;
       if (sameCanonical(answered, required)) return true;
     }
     within =
