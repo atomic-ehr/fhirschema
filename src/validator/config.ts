@@ -7,6 +7,7 @@
 
 import type { FHIRSchema } from '../converter/types.js';
 import { FS } from './errors.js';
+import { isPrimitiveType } from './primitives.js';
 import { limitKey } from './limits.js';
 import type { SchemaLookup } from './source.js';
 import { CORE_STRUCTURE_DEFINITION } from '../converter/core-url.js';
@@ -881,6 +882,9 @@ function compileBindingExceptions(entries: unknown): BindingException[] {
 }
 
 const FORMAT_OVERRIDE_KEYS = new Set(['type', 'path', 'declared', 'format']);
+const JSON_NUMBERS = new Set(['integer', 'positiveInt', 'unsignedInt', 'decimal']);
+const jsonKindOf = (type: string) =>
+  type === 'boolean' ? 'boolean' : JSON_NUMBERS.has(type) ? 'number' : 'string';
 
 function compileFormatOverrides(entries: unknown): FormatOverride[] {
   if (!Array.isArray(entries)) bad('formatOverrides must be a list');
@@ -897,6 +901,16 @@ function compileFormatOverrides(entries: unknown): FormatOverride[] {
       if (typeof e[field] !== 'string' || (e[field] as string).length === 0) {
         bad(`${at}.${field} must be a non-empty string`);
       }
+    }
+    // Only the lexical form is read another way: both are primitive types of FHIR, and the
+    // value is the same JSON (boolean, number or string) either way.
+    for (const field of ['declared', 'format'] as const) {
+      if (!isPrimitiveType(e[field] as string)) {
+        bad(`${at}.${field} must be a primitive type of FHIR ("${e[field]}")`);
+      }
+    }
+    if (jsonKindOf(e.declared as string) !== jsonKindOf(e.format as string)) {
+      bad(`${at}: "${e.declared}" and "${e.format}" are not the same JSON type`);
     }
     return { ...(e as unknown as FormatOverride) };
   });
@@ -942,11 +956,13 @@ function compileExtensionContexts(entries: unknown): ExtensionContextAddition[] 
     ) {
       bad(`${at}.beforeFhirVersion must be a version number ("4.6")`);
     }
+    // "5" is "5.0": versions are compared by major and minor.
+    const before = e.beforeFhirVersion as string | undefined;
     return {
       url: e.url,
       contexts,
-      ...(e.beforeFhirVersion !== undefined
-        ? { beforeFhirVersion: e.beforeFhirVersion as string }
+      ...(before !== undefined
+        ? { beforeFhirVersion: before.includes('.') ? before : `${before}.0` }
         : {}),
     };
   });

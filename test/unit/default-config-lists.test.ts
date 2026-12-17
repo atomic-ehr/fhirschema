@@ -108,6 +108,46 @@ describe('the lists are checked when settings are read', () => {
     await expect(run({ formatOverrides: [{ ...ok, other: 1 }] })).rejects.toThrow('unknown field');
   });
 
+  it('a format override names primitive types of the same JSON type (review)', async () => {
+    const ok = { type: 'http://a.org/T', path: 'note', declared: 'string', format: 'id' };
+    await expect(run({ formatOverrides: [{ ...ok, format: 'idd' }] })).rejects.toThrow(
+      'primitive type',
+    );
+    await expect(run({ formatOverrides: [{ ...ok, declared: 'Thing' }] })).rejects.toThrow(
+      'primitive type',
+    );
+    await expect(run({ formatOverrides: [{ ...ok, format: 'boolean' }] })).rejects.toThrow(
+      'same JSON type',
+    );
+    await expect(
+      run({ formatOverrides: [{ ...ok, declared: 'integer', format: 'decimal' }] }),
+    ).resolves.toBeDefined();
+  });
+
+  it('beforeFhirVersion "5" is "5.0": compared by major and minor (review)', async () => {
+    const { compileConfig } = await import('../../src/validator/config');
+    const { contextsAsUsed } = await import('../../src/validator/extension-context');
+    const entry = {
+      url: 'http://a.org/x',
+      contexts: [{ type: 'element', expression: 'Added' }],
+    };
+    const nothing = async () => undefined;
+    const stated = [{ type: 'element', expression: 'Stated' }];
+    for (const before of ['5', '5.0']) {
+      const config = await compileConfig(
+        { extensionContexts: [{ ...entry, beforeFhirVersion: before }] } as never,
+        nothing,
+      );
+      const used = contextsAsUsed(
+        'http://a.org/x',
+        stated as never,
+        '4.3.0',
+        config.extensionContexts,
+      );
+      expect(used.map((c) => c.expression)).toEqual(['Stated', 'Added']);
+    }
+  });
+
   it('the defaults themselves are accepted', async () => {
     const r = await run({
       defaultPackages: DEFAULT_CONFIG.defaultPackages,

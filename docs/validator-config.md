@@ -296,11 +296,15 @@ the settings, and a list is a list — a string where a list is expected (`value
   states, as the Java validator reads five core definitions (fhir-type and regex on
   `ElementDefinition.type`, normative-version on any element, capabilitystatement
   expectation / prohibited on any element before 4.6). The stated contexts stay; these are
-  added. `beforeFhirVersion` — only for resources of an earlier FHIR version.
+  added. `beforeFhirVersion` — only for resources of an earlier FHIR version; versions are
+  compared by major and minor, so `"5"` is read as `"5.0"`.
 - `formatOverrides` — an element checked by another format than its definition states:
   `Resource.id` as an `id` where it is declared a `string` (R4), `ElementDefinition.id` as
   a `string` where it is declared an `id` (R4B). The entry holds only where the declared
-  type is `declared` and the node belongs to `type` (or a type derived from it).
+  type is `declared` and the node belongs to `type` (or a type derived from it). Both
+  `declared` and `format` are primitive types of FHIR of the same JSON type (a string read
+  as another string, a number as another number): an entry that would let a value of
+  another JSON type through is refused when the settings are read.
 
 ```yaml
 # a system that lets nothing through and asks about every value
