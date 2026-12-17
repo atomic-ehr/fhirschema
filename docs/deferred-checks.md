@@ -194,7 +194,10 @@ An element of `servers` may also be an engine of your own (`{ validateCode }`).
 
 For tests, `jsonTerminologyCache(file, { record })` keeps the answers in one JSON file
 that is read into memory on the first question: commit the file and the tests run
-without the network; with `record: true` new answers are written back, sorted.
+without the network; with `record: true` new answers are written back, sorted. Only the
+answers set since the last save are written, merged into what is on disk, one save per file
+at a time: two caches over one file in a process lose nothing. Record from one process per
+file — there is no lock between processes.
 
 ## Findings
 

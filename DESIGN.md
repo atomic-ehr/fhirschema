@@ -2187,7 +2187,11 @@ concurrency: 8
   answers of the tests live in the repository this way
   (`test/cases/validator/terminology-tx.answers.json`; `TX_RECORD=1` asks the server again). An unknown answer is
   not kept. A file that is not there is an empty cache; one that cannot be read or is
-  not JSON is an error with its cause — a broken cache is not read as no cache. With `ttlMs` an answer older than that is asked again and replaced; without
+  not JSON is an error with its cause — a broken cache is not read as no cache. A save
+  writes only what this cache answered since its last save, over what is on disk then, one
+  save per file at a time in the process — two caches over one file lose nothing, and an
+  older answer never overwrites a newer one. Between processes there is no lock: one file
+  per recording process. With `ttlMs` an answer older than that is asked again and replaced; without
   it an answer is kept for good.
 - **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is
   bound to `mimetypes`, which holds none of them. Those three are not asked about there,

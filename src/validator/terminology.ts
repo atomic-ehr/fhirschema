@@ -457,6 +457,26 @@ async function writeWhole(file: string, text: string): Promise<void> {
   await fs.rename(temp, file);
 }
 
+// One read → merge → write at a time per file, in this process: two caches over one file
+// do not lose each other's answers. Between processes there is no lock — give each process
+// its own file, or record in one process only.
+const fileQueues = new Map<string, Promise<void>>();
+async function inFileQueue(file: string, step: () => Promise<void>): Promise<void> {
+  const path = await import('node:path');
+  const key = path.resolve(file);
+  const run = (fileQueues.get(key) ?? Promise.resolve()).then(step);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  fileQueues.set(key, tail);
+  try {
+    await run;
+  } finally {
+    if (fileQueues.get(key) === tail) fileQueues.delete(key);
+  }
+}
+
 async function readAnswers(file: string): Promise<Map<string, CachedAnswer>> {
   const fs = await import('node:fs/promises');
   let text: string;
@@ -556,28 +576,30 @@ export function jsonTerminologyCache(
 ): TerminologyCache & { save(): Promise<void> } {
   let loaded: Promise<Map<string, CachedAnswer>> | undefined;
   let pending: Promise<void> | undefined;
-  let dirty = false;
-  // What this cache answered itself: written over what is on disk when saved.
-  const own = new Map<string, CachedAnswer>();
+  // The answers set since the last write: only these are written over what is on disk, so
+  // an older answer of this cache never overwrites a newer one another cache saved.
+  const dirty = new Map<string, CachedAnswer>();
   const load = () => {
     loaded ??= readAnswers(file);
     return loaded;
   };
   const write = async () => {
-    // Another cache over the same file may have saved meanwhile: what is on disk now is
-    // kept, and this cache's own answers are written over it.
-    const answers = await readAnswers(file);
-    for (const [key, answer] of own) answers.set(key, answer);
-    const sorted = Object.fromEntries(
-      [...answers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    );
-    await writeWhole(file, `${JSON.stringify(sorted, null, 1)}\n`);
+    const snapshot = new Map(dirty);
+    await inFileQueue(file, async () => {
+      const answers = await readAnswers(file);
+      for (const [key, answer] of snapshot) answers.set(key, answer);
+      const sorted = Object.fromEntries(
+        [...answers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      );
+      await writeWhole(file, `${JSON.stringify(sorted, null, 1)}\n`);
+    });
+    // Written: what was not set again meanwhile is clean.
+    for (const [key, answer] of snapshot) if (dirty.get(key) === answer) dirty.delete(key);
   };
   const save = async () => {
-    while (dirty || pending) {
+    while (dirty.size > 0 || pending) {
       if (pending) await pending;
       else {
-        dirty = false;
         pending = write().finally(() => {
           pending = undefined;
         });
@@ -591,8 +613,7 @@ export function jsonTerminologyCache(
     async set(key, answer) {
       (await load()).set(key, answer);
       if (!options.record) return;
-      own.set(key, answer);
-      dirty = true;
+      dirty.set(key, answer);
       // One write for a burst of answers: the batch of a run, say.
       if (!pending) {
         pending = new Promise<void>((done) => setTimeout(done, 0)).then(async () => {

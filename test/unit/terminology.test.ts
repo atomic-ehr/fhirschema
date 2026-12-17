@@ -1119,6 +1119,38 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
+  it('two recording caches saving at once over one file: no answer is lost', async () => {
+    for (let round = 0; round < 10; round++) {
+      const dir = await folder();
+      const file = join(dir, 'answers.json');
+      const a = jsonTerminologyCache(file, { record: true });
+      const b = jsonTerminologyCache(file, { record: true });
+      await Promise.all([a.get('x'), b.get('x')]);
+      await Promise.all([
+        a.set('a', { verdict: 'in', by: 'https://tx', at: 1 } as never),
+        b.set('b', { verdict: 'in', by: 'https://tx', at: 1 } as never),
+      ]);
+      await Promise.all([a.save(), b.save()]);
+      expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a', 'b']);
+    }
+  });
+
+  it('an older answer of one cache does not overwrite a newer one another cache saved', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const a = jsonTerminologyCache(file, { record: true });
+    const b = jsonTerminologyCache(file, { record: true });
+    await a.set('x', { verdict: 'in', by: 'https://tx', at: 1 } as never);
+    await a.save();
+    await b.set('x', { verdict: 'in', by: 'https://tx', at: 2 } as never);
+    await b.save();
+    await a.set('y', { verdict: 'in', by: 'https://tx', at: 3 } as never);
+    await a.save();
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    expect(saved.x.at).toBe(2);
+    expect(saved.y.at).toBe(3);
+  });
+
   it('a missing file is an empty cache; a broken one is an error, not an empty cache', async () => {
     const dir = await folder();
     expect(await jsonTerminologyCache(join(dir, 'none.json')).get('k')).toBeUndefined();
