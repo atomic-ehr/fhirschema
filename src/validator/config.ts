@@ -106,10 +106,39 @@ export interface ValidatorConfig {
   exampleExtensionUrls?: UrlMatch[];
   /** Values a binding does not ask about. */
   bindingExceptions?: BindingException[];
+  /** Places an extension is used beyond the contexts its definition states. */
+  extensionContexts?: ExtensionContextAddition[];
+  /** Elements whose value is checked by another format than the type they state. */
+  formatOverrides?: FormatOverride[];
 }
 
 /** One url, by the whole of it, its start, or a part of it. Exactly one field. */
 export type UrlMatch = { url: string } | { prefix: string } | { contains: string };
+
+/**
+ * Contexts added to those an extension definition states — for definitions of the core that
+ * are used in more places than they list (the HL7 Java validator reads them the same way).
+ * The stated contexts stay in force; these are added. `beforeFhirVersion` ("4.6"): only in
+ * data of an earlier FHIR version; with the version unknown the addition does not hold.
+ */
+export interface ExtensionContextAddition {
+  url: string;
+  contexts: { type: string; expression: string }[];
+  beforeFhirVersion?: string;
+}
+
+/**
+ * An element whose value is checked by `format` while its definition states `declared`:
+ * the element at `path` of the definition `type` — declared there, or inherited by it (the
+ * `id` that `Element` declares, as `ElementDefinition` has it). Only when the stated type
+ * is `declared`: a version that states the right type needs nothing.
+ */
+export interface FormatOverride {
+  type: string;
+  path: string;
+  declared: string;
+  format: string;
+}
 
 /**
  * Values that are not asked of a value set under one element: the set it is bound to, the
@@ -229,6 +258,8 @@ export const DEFAULT_CONFIG: {
   crossVersionExtensions: UrlMatch[];
   exampleExtensionUrls: UrlMatch[];
   bindingExceptions: BindingException[];
+  extensionContexts: ExtensionContextAddition[];
+  formatOverrides: FormatOverride[];
 } = {
   // As the Java validator 7.0.10 loads them (ValidationService): the core, the HL7
   // extensions package (5.2.0) and the HL7 terminology package, THO (6.2.0). Value sets and
@@ -297,6 +328,37 @@ export const DEFAULT_CONFIG: {
       values: ['xml', 'json', 'ttl'],
       beforeFhirVersion: '6',
     },
+  ],
+  // Definitions of the core used in more places than they state (Java 7.0.10 reads them the
+  // same way; FHIR-13328 for `regex`).
+  extensionContexts: [
+    {
+      url: `${CORE}structuredefinition-fhir-type`,
+      contexts: [{ type: 'element', expression: 'ElementDefinition.type' }],
+    },
+    { url: `${CORE}regex`, contexts: [{ type: 'element', expression: 'ElementDefinition.type' }] },
+    {
+      url: `${CORE}structuredefinition-normative-version`,
+      contexts: [{ type: 'element', expression: 'Element' }],
+    },
+    {
+      url: `${CORE}capabilitystatement-expectation`,
+      contexts: [{ type: 'element', expression: 'Element' }],
+      beforeFhirVersion: '4.6',
+    },
+    {
+      url: `${CORE}capabilitystatement-prohibited`,
+      contexts: [{ type: 'element', expression: 'Element' }],
+      beforeFhirVersion: '4.6',
+    },
+  ],
+  // `Resource.id` is an id in every FHIR version; R4 alone states it as a string (its text
+  // still gives the rule of an id). `ElementDefinition.id` is the path of the element with
+  // its slice names (`Patient.name:official.given`), never an id by format; R4B alone states
+  // `Element.id` as an id there. The Java validator 7.0.10 reads both the same way.
+  formatOverrides: [
+    { type: `${CORE}Resource`, path: 'id', declared: 'string', format: 'id' },
+    { type: `${CORE}ElementDefinition`, path: 'id', declared: 'id', format: 'string' },
   ],
   skip: [
     { rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] },
@@ -570,6 +632,8 @@ export interface CompiledConfig {
   crossVersionExtensions: UrlMatch[];
   exampleExtensionUrls: UrlMatch[];
   bindingExceptions: BindingException[];
+  extensionContexts: ExtensionContextAddition[];
+  formatOverrides: FormatOverride[];
 }
 
 interface CompiledReplacement {
@@ -636,6 +700,8 @@ const SETTINGS_KEYS = new Set<string>([
   'crossVersionExtensions',
   'exampleExtensionUrls',
   'bindingExceptions',
+  'extensionContexts',
+  'formatOverrides',
 ]);
 const LEVELS = new Set<string>(['error', 'warning', 'information']);
 
@@ -740,6 +806,12 @@ async function build(
     bindingExceptions: compileBindingExceptions(
       given(s.bindingExceptions, DEFAULT_CONFIG.bindingExceptions),
     ),
+    extensionContexts: compileExtensionContexts(
+      given(s.extensionContexts, DEFAULT_CONFIG.extensionContexts),
+    ),
+    formatOverrides: compileFormatOverrides(
+      given(s.formatOverrides, DEFAULT_CONFIG.formatOverrides),
+    ),
   };
   await addEntries(config, 'skip', given(s.skip, DEFAULT_CONFIG.skip), resolve);
   await addEntries(config, 'severity', given(s.severity, DEFAULT_CONFIG.severity), resolve);
@@ -805,6 +877,78 @@ function compileBindingExceptions(entries: unknown): BindingException[] {
       bad(`${at}.beforeFhirVersion must be a major version number ("6")`);
     }
     return { ...(e as unknown as BindingException), values: [...(e.values as string[])] };
+  });
+}
+
+const FORMAT_OVERRIDE_KEYS = new Set(['type', 'path', 'declared', 'format']);
+
+function compileFormatOverrides(entries: unknown): FormatOverride[] {
+  if (!Array.isArray(entries)) bad('formatOverrides must be a list');
+  return entries.map((entry, i) => {
+    const at = `formatOverrides[${i}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      bad(`${at} must be an object`);
+    }
+    const e = entry as Record<string, unknown>;
+    for (const field of Object.keys(e)) {
+      if (!FORMAT_OVERRIDE_KEYS.has(field)) bad(`${at} has an unknown field "${field}"`);
+    }
+    for (const field of ['type', 'path', 'declared', 'format'] as const) {
+      if (typeof e[field] !== 'string' || (e[field] as string).length === 0) {
+        bad(`${at}.${field} must be a non-empty string`);
+      }
+    }
+    return { ...(e as unknown as FormatOverride) };
+  });
+}
+
+const EXTENSION_CONTEXT_KEYS = new Set(['url', 'contexts', 'beforeFhirVersion']);
+const CONTEXT_TYPES = new Set(['element', 'extension', 'fhirpath']);
+
+function compileExtensionContexts(entries: unknown): ExtensionContextAddition[] {
+  if (!Array.isArray(entries)) bad('extensionContexts must be a list');
+  return entries.map((entry, i) => {
+    const at = `extensionContexts[${i}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      bad(`${at} must be an object`);
+    }
+    const e = entry as Record<string, unknown>;
+    for (const field of Object.keys(e)) {
+      if (!EXTENSION_CONTEXT_KEYS.has(field)) bad(`${at} has an unknown field "${field}"`);
+    }
+    if (typeof e.url !== 'string' || e.url.length === 0)
+      bad(`${at}.url must be a non-empty string`);
+    if (!Array.isArray(e.contexts) || e.contexts.length === 0) {
+      bad(`${at}.contexts must be a non-empty list`);
+    }
+    const contexts = (e.contexts as unknown[]).map((c, j) => {
+      const where = `${at}.contexts[${j}]`;
+      if (c === null || typeof c !== 'object' || Array.isArray(c))
+        bad(`${where} must be an object`);
+      const { type, expression, ...rest } = c as Record<string, unknown>;
+      if (Object.keys(rest).length > 0)
+        bad(`${where} has an unknown field "${Object.keys(rest)[0]}"`);
+      if (typeof type !== 'string' || !CONTEXT_TYPES.has(type)) {
+        bad(`${where}.type must be one of element, extension, fhirpath`);
+      }
+      if (typeof expression !== 'string' || expression.length === 0) {
+        bad(`${where}.expression must be a non-empty string`);
+      }
+      return { type, expression };
+    });
+    if (
+      e.beforeFhirVersion !== undefined &&
+      (typeof e.beforeFhirVersion !== 'string' || !/^\d+(\.\d+)?$/.test(e.beforeFhirVersion))
+    ) {
+      bad(`${at}.beforeFhirVersion must be a version number ("4.6")`);
+    }
+    return {
+      url: e.url,
+      contexts,
+      ...(e.beforeFhirVersion !== undefined
+        ? { beforeFhirVersion: e.beforeFhirVersion as string }
+        : {}),
+    };
   });
 }
 

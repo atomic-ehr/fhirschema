@@ -327,6 +327,8 @@ describe('default configuration', () => {
       'crossVersionExtensions',
       'exampleExtensionUrls',
       'bindingExceptions',
+      'extensionContexts',
+      'formatOverrides',
       'skip',
       'severity',
       'replace',

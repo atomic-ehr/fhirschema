@@ -56,9 +56,10 @@ export interface TerminologyOptions {
    * The chain, asked in order: a server, or an engine of your own (the value sets of a
    * package, say). The first definite answer — in the value set or not — is the answer;
    * an engine that cannot tell (`unknown`, no connection, a timeout, an error, a value set
-   * it does not have) passes the question on. Default: `[{ url: 'https://tx.fhir.org/r4' }]`.
+   * it does not have) passes the question on. Required: no server is asked unless it is
+   * named here — `DEFAULT_TERMINOLOGY_SERVER` is the address the Java validator uses.
    */
-  servers?: Array<TerminologyServer | TerminologyEvaluator>;
+  servers: Array<TerminologyServer | TerminologyEvaluator>;
   /**
    * Answers kept: in memory always; pass `fileTerminologyCache(dir)` to keep them on disk,
    * or a cache of your own. `false` — nothing is kept, every question goes to the chain.
@@ -101,8 +102,14 @@ export function terminologyKey(
 /**
  * The terminology engine. Pass it to `resolveDeferred(result, { terminology })`.
  */
-export function createTerminology(options: TerminologyOptions = {}): TerminologyEvaluator {
-  const chain = options.servers ?? [{ url: DEFAULT_TERMINOLOGY_SERVER }];
+export function createTerminology(options: TerminologyOptions): TerminologyEvaluator {
+  // Values are sent only where the caller says: there is no server by default.
+  if (!Array.isArray(options?.servers) || options.servers.length === 0) {
+    throw new Error(
+      'fhirschema: createTerminology needs servers — e.g. [{ url: DEFAULT_TERMINOLOGY_SERVER }]',
+    );
+  }
+  const chain = options.servers;
   const memory = new Map<string, CachedAnswer>();
   const store = options.cache === false ? undefined : options.cache;
   const doFetch = options.fetch ?? globalThis.fetch;

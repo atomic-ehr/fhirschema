@@ -8,7 +8,7 @@ import {
   validate,
 } from '../../src/index';
 import { packageAvailable, packageContext, sd, type SdRows, testContext } from '../support/sd';
-import { ruleOfCode } from '../../src/validator/config';
+import { DEFAULT_CONFIG, ruleOfCode } from '../../src/validator/config';
 import {
   contextsAsUsed,
   contextText,
@@ -392,18 +392,20 @@ describe('the parts that need no walk', () => {
     );
   });
 
-  describe('four definitions of the core are read as they are used', () => {
+  describe('extensionContexts: contexts the configuration adds to a definition', () => {
     const stated = [
       { type: 'element', expression: 'Stated.one' },
       { type: 'element', expression: 'Stated.two' },
     ];
+    const additions = DEFAULT_CONFIG.extensionContexts;
     const used = (id: string, version?: string) =>
-      contextsAsUsed(`${H}${id}`, stated, version).map((c) => c.expression);
+      contextsAsUsed(`${H}${id}`, stated, version, additions).map((c) => c.expression);
 
-    it('structuredefinition-fhir-type: on ElementDefinition.type', () => {
+    it('structuredefinition-fhir-type: on ElementDefinition.type too', () => {
       expect(used('structuredefinition-fhir-type')).toEqual([
-        'ElementDefinition.type',
+        'Stated.one',
         'Stated.two',
+        'ElementDefinition.type',
       ]);
     });
 
@@ -412,21 +414,29 @@ describe('the parts that need no walk', () => {
     });
 
     it('structuredefinition-normative-version: anywhere', () => {
-      expect(used('structuredefinition-normative-version')).toEqual(['Element', 'Stated.two']);
+      expect(used('structuredefinition-normative-version')).toEqual([
+        'Stated.one',
+        'Stated.two',
+        'Element',
+      ]);
     });
 
-    it('capabilitystatement-expectation / -prohibited: anywhere before 4.6', () => {
+    it('capabilitystatement-expectation / -prohibited: anywhere before 4.6, known', () => {
       for (const id of ['capabilitystatement-expectation', 'capabilitystatement-prohibited']) {
-        expect(used(id, '4.0.1')).toEqual(['Element', 'Stated.two']);
-        expect(used(id, '4.3.0')).toEqual(['Element', 'Stated.two']);
+        expect(used(id, '4.0.1')).toEqual(['Stated.one', 'Stated.two', 'Element']);
+        expect(used(id, '4.3.0')).toEqual(['Stated.one', 'Stated.two', 'Element']);
         expect(used(id, '5.0.0')).toEqual(['Stated.one', 'Stated.two']);
         expect(used(id, undefined)).toEqual(['Stated.one', 'Stated.two']);
       }
     });
 
     it('any other definition: as stated, the list itself', () => {
-      expect(contextsAsUsed('http://t/a', stated, '4.0.1')).toBe(stated);
+      expect(contextsAsUsed('http://t/a', stated, '4.0.1', additions)).toBe(stated);
       expect(used('regex-not')).toEqual(['Stated.one', 'Stated.two']);
+    });
+
+    it('no additions: every definition as stated', () => {
+      expect(contextsAsUsed(`${H}regex`, stated, '4.0.1', [])).toBe(stated);
     });
 
     it('the stated list is not modified', () => {
@@ -1250,6 +1260,15 @@ describe('validate: settings of the rule `extension`', () => {
     const r = await check(on('Thing.name'), data, { settings });
     expect(r.issues).toEqual(['fs1103/warning extension.0']);
     expect(r.valid).toBe(true);
+  });
+
+  it('extensionContexts: the contexts the configuration adds apply, and [] takes them away', async () => {
+    const url = `${H}structuredefinition-normative-version`;
+    const definitions = [def(url, { context: [el('Thing.part')] })];
+    const used = { extension: [ext(url, { valueString: 'x' })] };
+    expect((await check(definitions, used)).issues).toEqual([]);
+    const none = await check(definitions, used, { settings: { extensionContexts: [] } });
+    expect(none.issues).toEqual(['fs1103/error extension.0']);
   });
 
   it('… of the version finding and of the invariant too', async () => {

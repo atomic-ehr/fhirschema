@@ -228,8 +228,13 @@ describe('validateCodeParameters: the question', () => {
 });
 
 describe('createTerminology: asking a server', () => {
-  it('the default server is tx.fhir.org for R4', () => {
+  it('the address of tx.fhir.org for R4 is exported, never used unless named', () => {
     expect(DEFAULT_TERMINOLOGY_SERVER).toBe('https://tx.fhir.org/r4');
+  });
+
+  it('without servers there is no engine: no value is sent anywhere by default', () => {
+    expect(() => createTerminology({} as never)).toThrow('needs servers');
+    expect(() => createTerminology({ servers: [] })).toThrow('needs servers');
   });
 
   it('POSTs Parameters to <url>/ValueSet/$validate-code with the headers of the server', async () => {

@@ -81,6 +81,33 @@ describe('the lists are checked when settings are read', () => {
     await expect(run({ bindingExceptions: [{ valueSet: 'x' }] })).rejects.toThrow();
   });
 
+  it('an extension context addition is checked: url, contexts, their type, the version', async () => {
+    const ok = { url: 'http://a.org/x', contexts: [{ type: 'element', expression: 'Element' }] };
+    await expect(run({ extensionContexts: [ok] })).resolves.toBeDefined();
+    await expect(run({ extensionContexts: [{ ...ok, url: '' }] })).rejects.toThrow('url');
+    await expect(run({ extensionContexts: [{ ...ok, contexts: [] }] })).rejects.toThrow('contexts');
+    await expect(
+      run({ extensionContexts: [{ ...ok, contexts: [{ type: 'path', expression: 'X' }] }] }),
+    ).rejects.toThrow('type');
+    await expect(
+      run({ extensionContexts: [{ ...ok, contexts: [{ type: 'element' }] }] }),
+    ).rejects.toThrow('expression');
+    await expect(run({ extensionContexts: [{ ...ok, beforeFhirVersion: 4.6 }] })).rejects.toThrow(
+      'beforeFhirVersion',
+    );
+    await expect(run({ extensionContexts: [{ ...ok, other: 1 }] })).rejects.toThrow(
+      'unknown field',
+    );
+  });
+
+  it('a format override is checked: four non-empty strings, nothing else', async () => {
+    const ok = { type: 'http://a.org/T', path: 'id', declared: 'string', format: 'id' };
+    await expect(run({ formatOverrides: [ok] })).resolves.toBeDefined();
+    await expect(run({ formatOverrides: [{ ...ok, format: '' }] })).rejects.toThrow('format');
+    await expect(run({ formatOverrides: [{ ...ok, declared: 1 }] })).rejects.toThrow('declared');
+    await expect(run({ formatOverrides: [{ ...ok, other: 1 }] })).rejects.toThrow('unknown field');
+  });
+
   it('the defaults themselves are accepted', async () => {
     const r = await run({
       defaultPackages: DEFAULT_CONFIG.defaultPackages,
@@ -88,6 +115,8 @@ describe('the lists are checked when settings are read', () => {
       crossVersionExtensions: DEFAULT_CONFIG.crossVersionExtensions,
       exampleExtensionUrls: DEFAULT_CONFIG.exampleExtensionUrls,
       bindingExceptions: DEFAULT_CONFIG.bindingExceptions,
+      extensionContexts: DEFAULT_CONFIG.extensionContexts,
+      formatOverrides: DEFAULT_CONFIG.formatOverrides,
     });
     expect(r).toBeDefined();
   });
@@ -197,6 +226,8 @@ describe('a list setting is a list; null is a mistake, not the default', () => {
       'crossVersionExtensions',
       'exampleExtensionUrls',
       'bindingExceptions',
+      'extensionContexts',
+      'formatOverrides',
       'skip',
       'severity',
       'replace',

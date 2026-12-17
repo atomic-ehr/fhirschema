@@ -3,11 +3,9 @@
 // DESIGN.md §5.18.
 
 import type { FHIRSchemaExtensionContext } from '../converter/types.js';
-import { CORE_STRUCTURE_DEFINITION } from '../converter/core-url.js';
+import type { ExtensionContextAddition } from './config.js';
 
 type Range = { startFhirVersion?: string; endFhirVersion?: string };
-
-const H = CORE_STRUCTURE_DEFINITION;
 
 // On these values of an ElementDefinition any extension may stand: they are data of some
 // other place, written down as an example or as a fixed value. Places are written without
@@ -64,31 +62,27 @@ export function versionRangeText(range: Range): string {
   return `${range.startFhirVersion ?? '…'} – ${range.endFhirVersion ?? '…'}`;
 }
 
-// Four definitions of the core whose stated context is not where they are used; the HL7
-// Java validator reads them the same way (FHIR-13328 for `regex`).
+/**
+ * The contexts in force for an extension: those its definition states, then those the
+ * configuration adds for its url (`extensionContexts` of the settings). An addition with
+ * `beforeFhirVersion` holds only in data of an earlier FHIR version, known.
+ */
 export function contextsAsUsed(
   url: string,
   contexts: FHIRSchemaExtensionContext[],
   version: string | undefined,
+  additions: readonly ExtensionContextAddition[],
 ): FHIRSchemaExtensionContext[] {
-  const first = (expression: string): FHIRSchemaExtensionContext[] =>
-    contexts.map((context, i) => (i === 0 ? { ...context, expression } : context));
-  switch (url) {
-    case `${H}structuredefinition-fhir-type`:
-      return first('ElementDefinition.type');
-    case `${H}regex`:
-      return [...contexts, { type: 'element', expression: 'ElementDefinition.type' }];
-    case `${H}structuredefinition-normative-version`:
-      return first('Element');
-    case `${H}capabilitystatement-expectation`:
-    case `${H}capabilitystatement-prohibited`:
-      // Before R5 they are used on more elements than their definition lists.
-      return version !== undefined && !inVersionRange(version, { startFhirVersion: '4.6' })
-        ? first('Element')
-        : contexts;
-    default:
-      return contexts;
-  }
+  const added = additions
+    .filter((a) => a.url === url)
+    .filter(
+      (a) =>
+        a.beforeFhirVersion === undefined ||
+        (version !== undefined &&
+          !inVersionRange(version, { startFhirVersion: a.beforeFhirVersion })),
+    )
+    .flatMap((a) => a.contexts);
+  return added.length === 0 ? contexts : [...contexts, ...added];
 }
 
 export function contextText(context: FHIRSchemaExtensionContext): string {

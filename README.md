@@ -93,7 +93,13 @@ translations.
 
 ```ts
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
-import { createContext, createTerminology, resolveDeferred, validate } from '@atomic-ehr/fhirschema';
+import {
+  createContext,
+  createTerminology,
+  DEFAULT_TERMINOLOGY_SERVER,
+  resolveDeferred,
+  validate,
+} from '@atomic-ehr/fhirschema';
 
 const fcm = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
@@ -105,7 +111,7 @@ await fcm.init();
 const ctx = createContext({
   fcm,
   cache: { dir: '.fhir/fhirschema-cache', namespace: 'r4' }, // translations in files too (optional)
-  terminology: createTerminology({}),                         // tx.fhir.org/r4
+  terminology: createTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] }), // tx.fhir.org/r4
   settings: { skip: [{ rule: 'constraint', key: 'dom-6' }] },
 });
 
@@ -150,7 +156,10 @@ The terminology engine asks terminology servers, as the Java validator does — 
 them, with an answer cache in memory and, when you turn it on, on disk:
 
 ```ts
-const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx') }); // tx.fhir.org/r4
+const terminology = createTerminology({
+  servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }], // tx.fhir.org/r4 — named, never assumed
+  cache: fileTerminologyCache('.cache/tx'),
+});
 ```
 
 See [docs/deferred-checks.md](docs/deferred-checks.md).

@@ -84,11 +84,11 @@ describe('uri, url, canonical: no whitespace', () => {
     });
   }
 
-  it('the one sentence the R4 core definitions give as an example of a uri is let through', async () => {
+  it('no value is let through by being an example: a sentence is not a uri', async () => {
+    // The example of `Identifier.system` in the R4 core — once let through by value.
     const example =
       'http://www.acme.com/identifiers/patient or urn:ietf:rfc:3986 if the Identifier.value itself is a full uri';
-    expect(await check('uri', example)).toEqual([]);
-    expect(await check('uri', `${example} `)).toEqual(['fs120 v no whitespace']);
+    expect(await check('uri', example)).toEqual(['fs120 v no whitespace']);
   });
 
   it('a canonical may end in `|`: the type does not forbid it', async () => {

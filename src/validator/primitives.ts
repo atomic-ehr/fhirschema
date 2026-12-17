@@ -55,13 +55,8 @@ const INT64_MAX = 9223372036854775807n;
 
 const WHITESPACE = /\s/;
 
-// The example of `Identifier.system` in the R4 core definitions is a sentence, not a uri.
-// It is inherited into the snapshot of every profile that has an Identifier, so those
-// would all fail; the reference validator lets this one string through, and so do we.
-const R4_URI_EXAMPLE =
-  'http://www.acme.com/identifiers/patient or urn:ietf:rfc:3986 if the Identifier.value itself is a full uri';
-const hasWhitespace = (value: string): boolean =>
-  WHITESPACE.test(value) && value !== R4_URI_EXAMPLE;
+// No exceptions by value: a sentence is not a uri, whatever example it comes from.
+const hasWhitespace = (value: string): boolean => WHITESPACE.test(value);
 
 // RFC 4648 base64: whole groups of four characters, `=` only as the last one or two.
 // Whitespace inside the value is passed over: R4 allows it (line-folded payloads), R5

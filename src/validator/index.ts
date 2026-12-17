@@ -1542,12 +1542,7 @@ async function walk(
     noteInternalReference(ctx, type, value);
     // With the `format` rule skipped only the JSON type is checked.
     const formatOff = ruleOff(ctx, addressOf('format', self));
-    const format =
-      type === 'string' && isResourceId(resolvedSchemas)
-        ? 'id'
-        : type === 'id' && isElementDefinitionId(resolvedSchemas)
-          ? 'string'
-          : type;
+    const format = formatOf(ctx, type, resolvedSchemas);
     const check = formatOff ? checkPrimitiveJsonType(type, value) : checkPrimitive(format, value);
     if (!check.ok && check.code) {
       addIssue(ctx, {
@@ -2151,7 +2146,7 @@ async function checkExtensionContext(
 
   let allowed = false;
   const inForce: string[] = [];
-  for (const context of contextsAsUsed(url, stated, version)) {
+  for (const context of contextsAsUsed(url, stated, version, ctx.config.extensionContexts)) {
     if (hasVersionRange(context)) {
       // Which version this is is not known: the context may or may not be in force.
       if (version === undefined) {
@@ -2717,33 +2712,28 @@ function fhirTypeOf(el: FHIRSchemaElement): string | undefined {
   return isSystemType(el.type) ? fhirTypeOfSystemValue(el.type, el.fhirType) : el.type;
 }
 
-const RESOURCE = 'http://hl7.org/fhir/StructureDefinition/Resource';
-
-// `Resource.id` is an id in every FHIR version. R4 alone writes it as a string (the
-// fhir-type extension of its definition says `string`), while its text gives the rule of
-// an id: "up to 64 characters long … ASCII letters, numerals, '-' and '.'". R4B and later
-// state `id`, and so does the schema (docs/system-types.md).
-function isResourceId(schemaSet: SchemaNode[]): boolean {
-  return schemaSet.some((o) => o.declared === RESOURCE && o.at === 'id');
+// The format a value is checked by: the type its definition states, unless an entry of
+// `formatOverrides` names the element (DEFAULT_CONFIG — `Resource.id` of R4,
+// `ElementDefinition.id`).
+function formatOf(ctx: Ctx, type: string, schemaSet: SchemaNode[]): string {
+  for (const entry of ctx.config.formatOverrides) {
+    if (entry.declared !== type) continue;
+    if (schemaSet.some((o) => o.at === entry.path && isElementOf(o, entry.type))) {
+      return entry.format;
+    }
+  }
+  return type;
 }
 
-const ELEMENT_DEFINITION = 'http://hl7.org/fhir/StructureDefinition/ElementDefinition';
-
-// `ElementDefinition.id` is the path of the element with its slice names
-// (`Extension.value[x]`, `Patient.name:official.given`) — never an id by format. R4B
-// alone states `Element.id` as an id, and its own definitions break that. The Java
-// validator skips the format here too ("an old issue with ElementDefinition.id").
-function isElementDefinitionId(schemaSet: SchemaNode[]): boolean {
-  for (const o of schemaSet) {
-    if (o.at !== 'id') continue;
-    for (const origin of o.origins) {
-      // From the schema that writes `id` (Element) down the `base` steps to the type
-      // the value is of.
-      let node = origin.step.step === 'element' ? origin.parent : undefined;
-      for (let depth = 0; node && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
-        if (node.declared === ELEMENT_DEFINITION && node.at === '') return true;
-        node = node.origins.find((up) => up.step.step === 'base')?.parent;
-      }
+// The element is the one `type` declares, or one `type` inherits: from the schema that
+// declares it down the `base` steps to `type`.
+function isElementOf(o: SchemaNode, type: string): boolean {
+  if (o.declared === type) return true;
+  for (const origin of o.origins) {
+    let node = origin.step.step === 'element' ? origin.parent : undefined;
+    for (let depth = 0; node && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
+      if (node.declared === type && node.at === '') return true;
+      node = node.origins.find((up) => up.step.step === 'base')?.parent;
     }
   }
   return false;

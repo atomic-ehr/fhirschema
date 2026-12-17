@@ -17,6 +17,15 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **Nothing is let through by code** (FHIR-104). `createTerminology` needs `servers`:
+  without them it throws — no value is sent to tx.fhir.org unless the caller names it
+  (`DEFAULT_TERMINOLOGY_SERVER` is the address, exported). A uri / url / canonical that is
+  the sentence of one R4 example (acme) is no longer accepted as valid everywhere: it is
+  `fs120` like any value with spaces. The contexts five core extensions are read with, and
+  the formats of `Resource.id` / `ElementDefinition.id`, are entries of
+  `DEFAULT_CONFIG.extensionContexts` and `DEFAULT_CONFIG.formatOverrides` — a setting of the
+  same name replaces them; the stated contexts of a definition now stay and the listed ones
+  are added (before, the first was replaced).
 - **FSH compiles to StructureDefinitions** (FHIR-101). `compileFsh` returns
   `structureDefinitions` (differential only, as SUSHI writes them before a snapshot) instead
   of `schemas`; `FshResult.schemas` is `FshResult.structureDefinitions`. They reach the

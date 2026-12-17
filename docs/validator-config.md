@@ -254,6 +254,19 @@ DEFAULT_CONFIG = {
       beforeFhirVersion: '6',
     },
   ],
+  extensionContexts: [
+    { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type',
+      contexts: [{ type: 'element', expression: 'ElementDefinition.type' }] },
+    // … regex, structuredefinition-normative-version
+    { url: 'http://hl7.org/fhir/StructureDefinition/capabilitystatement-prohibited',
+      contexts: [{ type: 'element', expression: 'Element' }], beforeFhirVersion: '4.6' },
+  ],
+  formatOverrides: [
+    { type: 'http://hl7.org/fhir/StructureDefinition/Resource', path: 'id',
+      declared: 'string', format: 'id' },
+    { type: 'http://hl7.org/fhir/StructureDefinition/ElementDefinition', path: 'id',
+      declared: 'id', format: 'string' },
+  ],
 }
 ```
 
@@ -279,6 +292,15 @@ the settings, and a list is a list — a string where a list is expected (`value
   required-binding findings are warnings. Java builds these definitions itself.
 - `bindingExceptions` — values a binding does not ask about: `xml` / `json` / `ttl` in
   `CapabilityStatement.format`, bound to `mimetypes` that holds none of them, up to R5.
+- `extensionContexts` — places an extension may stand besides the contexts its definition
+  states, as the Java validator reads five core definitions (fhir-type and regex on
+  `ElementDefinition.type`, normative-version on any element, capabilitystatement
+  expectation / prohibited on any element before 4.6). The stated contexts stay; these are
+  added. `beforeFhirVersion` — only for resources of an earlier FHIR version.
+- `formatOverrides` — an element checked by another format than its definition states:
+  `Resource.id` as an `id` where it is declared a `string` (R4), `ElementDefinition.id` as
+  a `string` where it is declared an `id` (R4B). The entry holds only where the declared
+  type is `declared` and the node belongs to `type` (or a type derived from it).
 
 ```yaml
 # a system that lets nothing through and asks about every value
@@ -286,6 +308,8 @@ extensionsWithoutDefinition: []
 exampleExtensionUrls: []
 crossVersionExtensions: []
 bindingExceptions: []
+extensionContexts: []      # every extension definition read as written
+formatOverrides: []        # every element checked by the format it is declared with
 defaultPackages:
   "4.0": [hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.3.0-ballot]
 ```

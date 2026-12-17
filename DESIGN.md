@@ -2032,11 +2032,12 @@ that does not include the version is as if it were not there, and is not listed 
 `fixed[x]`: that value is data of another place. Only on the value itself — an extension
 deeper inside it is checked like any other, as in the Java validator.
 
-**Four definitions of the core are read the way they are used**, like in the Java
-validator: `structuredefinition-fhir-type` on `ElementDefinition.type`; `regex` on
-`ElementDefinition.type` too; `structuredefinition-normative-version` on any element;
+**Five definitions of the core are read the way they are used**, like in the Java
+validator — entries of `DEFAULT_CONFIG.extensionContexts`, added to the contexts the
+definition states (docs/validator-config.md): `structuredefinition-fhir-type` and `regex`
+on `ElementDefinition.type`; `structuredefinition-normative-version` on any element;
 `capabilitystatement-expectation` and `capabilitystatement-prohibited` on any element
-before FHIR 4.6.
+before FHIR 4.6. `extensionContexts: []` reads every definition as written.
 
 **A `contextInvariant`** is evaluated with the element as the focus and `%resource` as
 the resource; each one has to be true, and the first that is not is reported. It is not
@@ -2139,7 +2140,7 @@ servers:                         # the chain, asked in order
     timeoutMs: 5000              # default 10 000
     batchSize: 100               # default 100; 1 — one question per request
     headers: { Authorization: Bearer … }
-  - url: https://tx.fhir.org/r4  # the default when `servers` is not given
+  - url: https://tx.fhir.org/r4  # DEFAULT_TERMINOLOGY_SERVER — asked only when named
 cache: fileTerminologyCache('.cache/tx')   # optional; in memory always, `false` — none
 ttlMs: 86400000                  # optional: an answer older than this is asked again
 concurrency: 8
@@ -3475,9 +3476,10 @@ priority order:
   translator keeps what the SD says. The **validator** checks the value as
   an id all the same: the R4 text gives the rule of an id ("up to 64
   characters long … ASCII letters, numerals, '-' and '.'"), and the
-  reference validator reports `Invalid Resource id`. The node is recognised
-  by where it is written — schema `…/StructureDefinition/Resource`, path
-  `id` — so `Element.id` and every other string are untouched. Cases:
+  reference validator reports `Invalid Resource id`. It is an entry of
+  `DEFAULT_CONFIG.formatOverrides` (`{ type: …/Resource, path: id, declared: string,
+  format: id }`): the node is recognised by where it is written, so `Element.id` and
+  every other string are untouched. Cases:
   `patient-id-bad-1/3 / R4`, `resource-invalid-id-3`,
   `contained-resource-bad-id`.
 
@@ -3487,7 +3489,8 @@ priority order:
   `Patient.name:official`). The id of an ElementDefinition is checked as a
   string — the Java validator skips the format there too ("an old issue with
   ElementDefinition.id") — and every other `Element.id` of R4B as an id
-  (`Patient.name.id = 'a b'` is `fs110`, as in Java).
+  (`Patient.name.id = 'a b'` is `fs110`, as in Java). The second entry of
+  `formatOverrides`; `formatOverrides: []` checks both as their definitions state.
 
 - **Extension-only primitive with required binding.** A primitive field
   with `binding.strength: required` cannot be satisfied by `_field`

@@ -172,12 +172,17 @@ cannot tell passes the question on. Answers are kept in memory, and on disk with
 asked again. DESIGN.md §5.20.
 
 ```ts
-import { createTerminology, fileTerminologyCache, resolveDeferred } from '@atomic-ehr/fhirschema';
+import {
+  createTerminology,
+  DEFAULT_TERMINOLOGY_SERVER,
+  fileTerminologyCache,
+  resolveDeferred,
+} from '@atomic-ehr/fhirschema';
 
 const terminology = createTerminology({
   servers: [
     { url: 'https://tx.my.org/fhir', systems: ['http://my.org/cs'], batchSize: 1 },
-    { url: 'https://tx.fhir.org/r4' },               // the default
+    { url: DEFAULT_TERMINOLOGY_SERVER },              // tx.fhir.org/r4 — named, never assumed
   ],
   cache: fileTerminologyCache('.cache/tx'),           // optional
   ttlMs: 24 * 60 * 60 * 1000,                         // optional: ask again after a day

@@ -82,7 +82,7 @@ timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 | `packagesDir` | `~/.fhir/packages` | unpacked packages, `<name>#<version>/package` |
 | `cacheDir` | `~/.fhir/fhirschema-cache` | the file cache of `createContext` for the translations of the packages' definitions; its namespace is a hash of the package list, their directories and the size and time of every definition file (an edited `#current` or local package is translated again); `false` — none |
 | `settings` | | the validator settings (docs/validator-config.md) |
-| `terminology` | | asked after the FSH's own value sets — e.g. `createTerminology()` for tx.fhir.org |
+| `terminology` | | asked after the FSH's own value sets — e.g. `createTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] })` for tx.fhir.org |
 
 Packages are not downloaded: a package that is not in `packagesDir` is an error naming it
 (a profile whose parent silently went missing would make every Instance look wrong).
