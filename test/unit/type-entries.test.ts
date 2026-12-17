@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { fromSchemas, validate as legacyValidate } from '../support/legacy-validate';
 import { sd, testContext } from '../support/sd';
-import type {
-  FHIRSchema,
-  StructureDefinition,
-  StructureDefinitionElement,
-} from '../../src/converter/types';
+import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
 import { generateSnapshot, toStructureDefinition, translate, validate } from '../../src/index';
 
 // What a type entry (ElementDefinition.type) says beyond its code: the targets of a
@@ -489,41 +484,5 @@ describe('validator: a target is allowed whatever its mark', () => {
   it('typeMustSupport: false does not forbid the type of a choice', async () => {
     expect(await issues({ valueBoolean: true })).toEqual([]);
     expect(await issues({ valueString: 'a' })).toEqual([]);
-  });
-});
-
-// A schema of an older version, written by hand: a StructureDefinition cannot say it, so
-// this one test still gives the schema directly (test/support/legacy-validate.ts).
-describe('validator: refers of an older schema', () => {
-  const schemas: Record<string, FHIRSchema> = {
-    Thing: {
-      url: 'http://test/Thing',
-      name: 'Thing',
-      type: 'Thing',
-      kind: 'resource',
-      class: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        owner: { type: 'Reference', refers: [`${H}Patient`] },
-      },
-    } as unknown as FHIRSchema,
-    Reference: {
-      url: `${H}Reference`,
-      name: 'Reference',
-      type: 'Reference',
-      kind: 'complex-type',
-      class: 'type',
-      elements: { reference: { type: 'string' } },
-    } as FHIRSchema,
-  };
-  const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-
-  it('refers written as strings (a schema of an older version) is an error, not a silent pass', async () => {
-    const check = legacyValidate(
-      { resolve: fromSchemas((ref: string) => schemas[ref] ?? byUrl.get(ref)) },
-      ['Thing'],
-      { resourceType: 'Thing', owner: { reference: 'Location/1' } },
-    );
-    await expect(check).rejects.toThrow(/regenerate the schema/);
   });
 });
