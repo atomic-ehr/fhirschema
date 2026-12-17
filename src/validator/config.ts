@@ -111,6 +111,8 @@ export interface ValidatorConfig {
   extensionContexts?: ExtensionContextAddition[];
   /** Elements whose value is checked by another format than the type they state. */
   formatOverrides?: FormatOverride[];
+  /** Invariants checked by a named check of the validator instead of their expression. */
+  codeChecks?: CodeCheck[];
 }
 
 /** One url, by the whole of it, its start, or a part of it. Exactly one field. */
@@ -139,6 +141,19 @@ export interface FormatOverride {
   path: string;
   declared: string;
   format: string;
+}
+
+/**
+ * An invariant checked by a named check of the validator instead of its expression: the
+ * invariant `key` of the definition `schema`. The one check there is —
+ * `contained-referenced` — is what dom-3 says: a contained resource is referred to from
+ * elsewhere in the resource, or refers to it. An invariant with no entry is evaluated by
+ * the FHIRPath engine as written; `settings.replace` for it wins over the entry.
+ */
+export interface CodeCheck {
+  schema: string;
+  key: string;
+  check: 'contained-referenced';
 }
 
 /**
@@ -261,6 +276,7 @@ export const DEFAULT_CONFIG: {
   bindingExceptions: BindingException[];
   extensionContexts: ExtensionContextAddition[];
   formatOverrides: FormatOverride[];
+  codeChecks: CodeCheck[];
 } = {
   // As the Java validator 7.0.10 loads them (ValidationService): the core, the HL7
   // extensions package (5.2.0) and the HL7 terminology package, THO (6.2.0). Value sets and
@@ -361,6 +377,11 @@ export const DEFAULT_CONFIG: {
     { type: `${CORE}Resource`, path: 'id', declared: 'string', format: 'id' },
     { type: `${CORE}ElementDefinition`, path: 'id', declared: 'id', format: 'string' },
   ],
+  // dom-3 as an expression walks every descendant for every contained resource and cannot
+  // see a link in the narrative, a canonical of a nested resource or a value in the
+  // extension of a primitive. The Java validator 7.0.10 does not evaluate it either
+  // ("it takes too long (and is wrong)") and checks it in code (DESIGN.md §5.12).
+  codeChecks: [{ schema: `${CORE}DomainResource`, key: 'dom-3', check: 'contained-referenced' }],
   skip: [
     { rule: 'constraint', key: ['ele-1', 'txt-1', 'txt-2'] },
     { rule: 'system-value' },
@@ -640,6 +661,7 @@ export interface CompiledConfig {
   bindingExceptions: BindingException[];
   extensionContexts: ExtensionContextAddition[];
   formatOverrides: FormatOverride[];
+  codeChecks: CodeCheck[];
 }
 
 interface CompiledReplacement {
@@ -708,6 +730,7 @@ const SETTINGS_KEYS = new Set<string>([
   'bindingExceptions',
   'extensionContexts',
   'formatOverrides',
+  'codeChecks',
 ]);
 const LEVELS = new Set<string>(['error', 'warning', 'information']);
 
@@ -818,6 +841,7 @@ async function build(
     formatOverrides: compileFormatOverrides(
       given(s.formatOverrides, DEFAULT_CONFIG.formatOverrides),
     ),
+    codeChecks: compileCodeChecks(given(s.codeChecks, DEFAULT_CONFIG.codeChecks)),
   };
   await addEntries(config, 'skip', given(s.skip, DEFAULT_CONFIG.skip), resolve);
   await addEntries(config, 'severity', given(s.severity, DEFAULT_CONFIG.severity), resolve);
@@ -883,6 +907,32 @@ function compileBindingExceptions(entries: unknown): BindingException[] {
       bad(`${at}.beforeFhirVersion must be a major version number ("6")`);
     }
     return { ...(e as unknown as BindingException), values: [...(e.values as string[])] };
+  });
+}
+
+const CODE_CHECK_KEYS = new Set(['schema', 'key', 'check']);
+const CODE_CHECKS = new Set(['contained-referenced']);
+
+function compileCodeChecks(entries: unknown): CodeCheck[] {
+  if (!Array.isArray(entries)) bad('codeChecks must be a list');
+  return entries.map((entry, i) => {
+    const at = `codeChecks[${i}]`;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      bad(`${at} must be an object`);
+    }
+    const e = entry as Record<string, unknown>;
+    for (const field of Object.keys(e)) {
+      if (!CODE_CHECK_KEYS.has(field)) bad(`${at} has an unknown field "${field}"`);
+    }
+    for (const field of ['schema', 'key'] as const) {
+      if (typeof e[field] !== 'string' || (e[field] as string).length === 0) {
+        bad(`${at}.${field} must be a non-empty string`);
+      }
+    }
+    if (typeof e.check !== 'string' || !CODE_CHECKS.has(e.check)) {
+      bad(`${at}.check must be one of: ${[...CODE_CHECKS].join(', ')}`);
+    }
+    return { ...(e as unknown as CodeCheck) };
   });
 }
 

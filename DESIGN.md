@@ -1532,6 +1532,9 @@ resource, and it cannot see part of the references: a link in the narrative
 (`<img src="#b1"/>`), a `canonical` inside a nested resource, a value held in
 the extension of a primitive. The Java validator does the same — "we don't allow
 dom-3 to execute - it takes too long (and is wrong)" — and checks it in code.
+Here it is an entry of the configuration, not a name in the code:
+`DEFAULT_CONFIG.codeChecks` holds `{ schema: …/DomainResource, key: 'dom-3', check:
+'contained-referenced' }`; `codeChecks: []` evaluates the expression as written.
 
 **Internal references** are collected during the walk, a set per resource — the
 root, every contained resource, every entry of a Bundle each have their own:
@@ -1559,6 +1562,7 @@ count; a contained resource with no `id` cannot be referred to.
 | Case | Result |
 |---|---|
 | `settings.replace` gives `dom-3` another expression | that expression is evaluated by the engine, at the root, as any invariant |
+| `settings.codeChecks: []` | the expression of `dom-3` is evaluated by the engine, at the root |
 | `fhirpath: false` | not checked, like every invariant |
 | a contained resource of a type the registry does not know | nothing is said: its references were not read |
 | a value was reported and not walked (one value where a list is expected, `fs203`) | nothing is said: it may hold the reference |

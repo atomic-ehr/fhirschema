@@ -258,6 +258,41 @@ describe('dom-3: the rule', () => {
     expect(brief(fails.issues)).toEqual(['fs601 dom-3 @']);
   });
 
+  it('codeChecks: [] — the check in code is off, the expression is evaluated as written', async () => {
+    // The named check is an entry of the configuration (DEFAULT_CONFIG.codeChecks), not a
+    // key the validator knows: without it dom-3 is an invariant like any other.
+    const result = await run(orphan, { codeChecks: [] });
+    expect(brief(result.issues).every((line) => !line.endsWith('@contained.0'))).toBe(true);
+    expect(result.notChecked ?? []).toEqual([]);
+  });
+
+  it('codeChecks names the invariant: another key of another schema can be given the check', async () => {
+    const named = sd(
+      { type: 'Patient', url: `${CORE}keyed-patient`, name: 'KeyedPatient', base: 'Patient' },
+      {
+        Patient: {
+          constraint: [
+            {
+              key: 'my-1',
+              expression: 'true',
+              human: 'contained is referred to',
+              severity: 'error',
+            },
+          ],
+        } as SdRows[string],
+      },
+    );
+    const ctx = await testContext([...MODEL, named], {
+      settings: {
+        codeChecks: [
+          { schema: `${CORE}keyed-patient`, key: 'my-1', check: 'contained-referenced' },
+        ],
+      },
+    });
+    const result = await validate(ctx, orphan, { profiles: [`${CORE}keyed-patient`] });
+    expect(brief(result.issues)).toEqual(['fs601 my-1 @contained.0']);
+  });
+
   it('`fhirpath: false` switches invariants off, this one too', async () => {
     expect((await run(orphan, undefined, { fhirpath: false })).issues).toEqual([]);
   });

@@ -329,6 +329,7 @@ describe('default configuration', () => {
       'bindingExceptions',
       'extensionContexts',
       'formatOverrides',
+      'codeChecks',
       'skip',
       'severity',
       'replace',

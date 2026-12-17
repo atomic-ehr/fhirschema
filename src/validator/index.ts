@@ -425,7 +425,7 @@ type ResourceState = {
   refs: Set<string>;
   // dom-3 as written for this resource, when the rule is on: it is checked in code
   // once the resource is walked (`checkContainedAreReferenced`).
-  dom3?: { node: SchemaNode; rule: RuleAddress; def: ConstraintDef };
+  dom3?: { node: SchemaNode; rule: RuleAddress; def: ConstraintDef; key: string };
   // A value that was reported and not walked — one value where a list is expected. What
   // it refers to is not known, so `refs` is not all of them.
   partial?: true;
@@ -975,7 +975,6 @@ async function walkResource(ctx: Ctx, schemaSet: SchemaNode[], data: unknown): P
   checkContainedAreReferenced(ctx, data);
 }
 
-const DOMAIN_RESOURCE = 'http://hl7.org/fhir/StructureDefinition/DomainResource';
 const INTERNAL_REFERENCE_TYPES = new Set(['uri', 'url', 'canonical', 'oid', 'uuid']);
 const NARRATIVE_LINK = /\b(?:href|src)\s*=\s*(["'])(#[^"']*)\1/g;
 
@@ -1128,7 +1127,7 @@ function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
       path: ['contained', i],
       schema: dom3.node.source,
       rule: dom3.rule,
-      expected: 'dom-3',
+      expected: dom3.key,
       message: dom3.def.human,
     });
   });
@@ -4881,14 +4880,19 @@ async function checkConstraints(
       // `settings.replace`: another expression for this invariant of this version of
       // the schema it is written in.
       const replacement = replacementFor(ctx.config, rule, o.owner?.version);
-      // dom-3 as published is checked in code, once the whole resource is walked.
+      // An invariant the configuration gives to a named check (dom-3 → contained-referenced,
+      // `codeChecks`) is checked in code, once the whole resource is walked.
       if (
-        key === 'dom-3' &&
         replacement === undefined &&
-        o.declared === DOMAIN_RESOURCE &&
-        obj === ctx.resource
+        obj === ctx.resource &&
+        ctx.config.codeChecks.some(
+          (entry) =>
+            entry.check === 'contained-referenced' &&
+            entry.key === key &&
+            entry.schema === o.declared,
+        )
       ) {
-        ctx.own.dom3 = { node: o, rule, def: c };
+        ctx.own.dom3 = { node: o, rule, def: c, key };
         continue;
       }
       const expression = replacement ?? c.expression;

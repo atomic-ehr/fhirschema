@@ -28,6 +28,12 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   operation off; a `400` or an answer of another shape is unknown for that batch. A broken
   cache file (terminology, `createContext({ cache })`) is an error; a missing one is
   empty. The engine's type of a value is not guessed when the model throws.
+- **No invariant is named in the code** (FHIR-93, FHIR-95). `dom-3` is checked by the
+  named check `contained-referenced` because `DEFAULT_CONFIG.codeChecks` says so
+  (`{ schema: …/DomainResource, key: 'dom-3', check }`); `codeChecks: []` evaluates its
+  expression. `toStructureDefinition` no longer drops `ele-1` / `ext-1` by their keys when
+  it decides whether a variant of `value[x]` is constrained. The FSH parser and validator
+  share one default canonical, `DEFAULT_FSH_CANONICAL`; `createFshParser({ canonical })`.
 - **Nothing is let through by code** (FHIR-104). `createTerminology` needs `servers`:
   without them it throws — no value is sent to tx.fhir.org unless the caller names it
   (`DEFAULT_TERMINOLOGY_SERVER` is the address, exported). A uri / url / canonical that is

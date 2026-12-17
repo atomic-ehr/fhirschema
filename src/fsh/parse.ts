@@ -36,7 +36,11 @@ const DOC_KINDS = [
   'codeSystems',
 ] as const;
 
-export async function createFshParser(): Promise<FshParser> {
+/** The canonical of FSH definitions that name none — one place, used by the parser and the validator. */
+export const DEFAULT_FSH_CANONICAL = 'http://example.org';
+
+export async function createFshParser(options: { canonical?: string } = {}): Promise<FshParser> {
+  const canonical = options.canonical ?? DEFAULT_FSH_CANONICAL;
   let sushi: Sushi;
   let common: Sushi;
   try {
@@ -113,7 +117,7 @@ export async function createFshParser(): Promise<FshParser> {
       try {
         const raw = files.map((f) => new sushi.sushiImport.RawFSH(f.content, f.path));
         docs = importer().import(raw);
-        const tank = new sushi.sushiImport.FSHTank(docs, { canonical: 'http://example.org' });
+        const tank = new sushi.sushiImport.FSHTank(docs, { canonical });
         for (const doc of docs) {
           for (const kind of DOC_KINDS) {
             for (const entity of doc[kind].values()) common.applyInsertRules(entity, tank);

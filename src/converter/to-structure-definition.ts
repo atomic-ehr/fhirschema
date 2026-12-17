@@ -601,12 +601,7 @@ function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: 
   if (element.binding) return true;
   if (element.pattern) return true;
   if (element.fixed) return true;
-  if (element.constraint) {
-    const meaningfulConstraintKeys = Object.keys(element.constraint).filter(
-      (key) => key !== 'ele-1' && key !== 'ext-1',
-    );
-    if (meaningfulConstraintKeys.length > 0) return true;
-  }
+  if (element.constraint && Object.keys(element.constraint).length > 0) return true;
   if (element.url) return true;
   if (element.mustSupport === true) return true;
   if (element.isModifier === true) return true;

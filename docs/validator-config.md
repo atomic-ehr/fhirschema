@@ -267,6 +267,10 @@ DEFAULT_CONFIG = {
     { type: 'http://hl7.org/fhir/StructureDefinition/ElementDefinition', path: 'id',
       declared: 'id', format: 'string' },
   ],
+  codeChecks: [
+    { schema: 'http://hl7.org/fhir/StructureDefinition/DomainResource', key: 'dom-3',
+      check: 'contained-referenced' },
+  ],
 }
 ```
 
@@ -305,6 +309,11 @@ the settings, and a list is a list — a string where a list is expected (`value
   `declared` and `format` are primitive types of FHIR of the same JSON type (a string read
   as another string, a number as another number): an entry that would let a value of
   another JSON type through is refused when the settings are read.
+- `codeChecks` — invariants checked by a named check of the validator instead of their
+  expression: `dom-3` of `DomainResource` by `contained-referenced` (DESIGN.md §5.12), as
+  the Java validator does. An entry is `{ schema, key, check }`; `check` is one of the
+  checks the validator has (`contained-referenced`). Without the entry the invariant's own
+  expression is evaluated by the engine; `replace` for the same invariant wins over it.
 
 ```yaml
 # a system that lets nothing through and asks about every value
@@ -314,6 +323,7 @@ crossVersionExtensions: []
 bindingExceptions: []
 extensionContexts: []      # every extension definition read as written
 formatOverrides: []        # every element checked by the format it is declared with
+codeChecks: []             # every invariant evaluated by its own expression
 defaultPackages:
   "4.0": [hl7.fhir.r4.core#4.0.1, hl7.fhir.uv.extensions.r4#5.3.0-ballot]
 ```
@@ -789,11 +799,12 @@ What this configuration cannot express:
 
 Known gaps in what is reported:
 
-- **`dom-3` is checked in code**, not evaluated: a contained resource that nobody
+- **`dom-3` is checked by a named check**, not evaluated — the entry of
+  `DEFAULT_CONFIG.codeChecks`: a contained resource that nobody
   refers to and that does not refer to its container is `fs601`, key `dom-3`, at
   `contained.N`. `skip` and `severity` address it as the invariant of
-  `DomainResource`; `replace` with an expression of your own brings the
-  evaluation back (at the root). What counts as a reference, and where the Java
+  `DomainResource`; `codeChecks: []` or `replace` with an expression of your own brings
+  the evaluation back (at the root). What counts as a reference, and where the Java
   validator differs: DESIGN.md §5.12. `test/unit/contained-references.test.ts`.
 
 - **`ext-1` is evaluated on every extension** (one FHIRPath call each): an

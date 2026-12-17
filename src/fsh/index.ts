@@ -31,7 +31,7 @@ import {
   packagesKey,
   withDefinitions,
 } from './packages.js';
-import { createFshParser, type FshFile } from './parse.js';
+import { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile } from './parse.js';
 
 type Json = Record<string, unknown>;
 
@@ -46,10 +46,10 @@ export {
   packagesKey,
   withDefinitions,
 } from './packages.js';
-export { createFshParser, type FshFile, type FshParser } from './parse.js';
+export { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile, type FshParser } from './parse.js';
 
 export interface FshValidatorOptions {
-  /** Canonical of the definitions in the FSH. Default `http://example.org`. */
+  /** Canonical of the definitions in the FSH. Default `DEFAULT_FSH_CANONICAL` (`http://example.org`). */
   canonical?: string;
   /** Default `4.0.1`. */
   fhirVersion?: string;
@@ -129,8 +129,8 @@ export async function validateFsh(
  * FSH it is given — the loop "edit FSH → result".
  */
 export async function createFshValidator(options: FshValidatorOptions = {}): Promise<FshValidator> {
-  const parser = await createFshParser();
-  const canonical = options.canonical ?? 'http://example.org';
+  const canonical = options.canonical ?? DEFAULT_FSH_CANONICAL;
+  const parser = await createFshParser({ canonical });
   const fhirVersion = options.fhirVersion ?? '4.0.1';
   // The core and what is loaded with it: `defaultPackages` of the configuration.
   const defaults = defaultPackagesFor(fhirVersion, options.settings);
