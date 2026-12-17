@@ -17,6 +17,13 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **One search for a definition (FHIR-106).** The package manager behind `ctx.fcm` is
+  asked `resolveEntry(url, options)` once, and the definition is `read(entry)` — from the
+  layer that found it. `PackageManager` is `{ resolveEntry, read }` (fcm's
+  `CanonicalManager` has both); a hand-written one answers `read` instead of `resolve`.
+  Only `resolveEntry` says "not found": an error of `read` is an error, and an entry
+  with no resource behind it is `DefinitionError` `NOT_A_STRUCTURE_DEFINITION`.
+
 - **A failure is not read as "not found" or "fine"** (FHIR-105). A definition fcm answers
   that is not a StructureDefinition, or does not translate, is a `DefinitionError`
   (`code`, `canonical`, `package`, `cause`) — before, it was "not found" and was kept so.

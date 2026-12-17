@@ -59,8 +59,8 @@ const CASE_ONLY: PackageManager = {
   resolveEntry: async (url) => {
     throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
   },
-  resolve: async (url) => {
-    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  read: async (entry) => {
+    throw Object.assign(new Error(`${entry.id} was not given out here`), { code: 'INVALID_REFERENCE' });
   },
 };
 type Expected = string | { errorCount?: number; outcome?: Json; output?: string[] } | undefined;

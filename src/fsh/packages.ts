@@ -6,7 +6,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { coreUrl } from '../converter/core-url.js';
-import type { PackageManager, PackageRef, ResolveOptions } from '../validator/source.js';
+import type {
+  PackageEntry as ManagerEntry,
+  PackageManager,
+  PackageRef,
+  ResolveOptions,
+} from '../validator/source.js';
 
 type Json = Record<string, unknown>;
 
@@ -73,6 +78,11 @@ class NotFound extends Error {
   code = 'NOT_FOUND';
 }
 
+/** An entry this manager did not give out, as fcm says it. */
+class InvalidReference extends Error {
+  code = 'INVALID_REFERENCE';
+}
+
 /**
  * The packages as a package manager. A url is answered from the package the question is
  * asked in when that package has it, else from the first package that has it (in the
@@ -91,6 +101,7 @@ export function packageManager(packages: FshPackage[]): PackageManager & {
     }
   }
   const read = new Map<string, unknown>();
+  const byId = new Map<string, { pkg: FshPackage; entry: PackageEntry }>();
   const pick = (url: string, options?: ResolveOptions) => {
     const all = byUrl.get(url);
     if (!all) throw new NotFound(`${url} is not in the FSH dependencies`);
@@ -107,12 +118,19 @@ export function packageManager(packages: FshPackage[]): PackageManager & {
   return {
     ids: packages.map((p) => `${p.name}#${p.version}`),
     async resolveEntry(url, options) {
-      const { pkg } = pick(url, options);
-      return { package: { name: pkg.name, version: pkg.version } satisfies PackageRef };
+      const found = pick(url, options);
+      const id = `${found.pkg.name}#${found.pkg.version}/${found.entry.filename}`;
+      byId.set(id, found);
+      return {
+        id,
+        resourceType: 'StructureDefinition',
+        package: { name: found.pkg.name, version: found.pkg.version } satisfies PackageRef,
+      };
     },
-    async resolve(url, options) {
-      const { pkg, entry } = pick(url, options);
-      const file = join(pkg.root, entry.filename);
+    async read(reference) {
+      const found = byId.get(reference.id);
+      if (!found) throw new InvalidReference(`${reference.id} was not given by these packages`);
+      const file = join(found.pkg.root, found.entry.filename);
       if (!read.has(file)) read.set(file, JSON.parse(readFileSync(file, 'utf8')));
       return read.get(file);
     },
@@ -219,12 +237,15 @@ export function definitionsPackage(structureDefinitions: Json[]): PackageManager
     return sd;
   };
   return {
-    async resolveEntry(url) {
+    async resolveEntry(url): Promise<ManagerEntry> {
       pick(url);
-      return { package: OWN };
+      return { id: `fsh:${url}`, resourceType: 'StructureDefinition', package: OWN };
     },
-    async resolve(url) {
-      return pick(url);
+    async read(reference) {
+      if (!reference.id.startsWith('fsh:')) {
+        throw new InvalidReference(`${reference.id} was not given by the FSH`);
+      }
+      return pick(reference.id.slice('fsh:'.length));
     },
   };
 }
@@ -239,6 +260,7 @@ export function withDefinitions(
   return {
     resolveEntry: (url, o) =>
       urls.has(url) ? own.resolveEntry(url, o) : packages.resolveEntry(url, o),
-    resolve: (url, o) => (urls.has(url) ? own.resolve(url, o) : packages.resolve(url, o)),
+    // An entry is read by the one that gave it out.
+    read: (entry) => (entry.id.startsWith('fsh:') ? own.read(entry) : packages.read(entry)),
   };
 }

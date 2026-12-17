@@ -201,7 +201,7 @@ describe('default engine: dates are dates', () => {
     const strict = createContext({
       fcm: {
         resolveEntry: only((url, ...rest) => fcm.resolveEntry(url, ...rest)),
-        resolve: only((url, ...rest) => fcm.resolve(url, ...rest)),
+        read: (entry) => fcm.read(entry as never),
       },
     });
     const r = await validate(strict, {

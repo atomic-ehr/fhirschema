@@ -57,12 +57,16 @@ describe('FSH dependency packages', () => {
 
   test('the manager finds a StructureDefinition by url, with its package', async () => {
     const manager = packageManager(loadPackages(['example.local#current'], 'core.local', home));
-    expect(await manager.resolveEntry('http://example.local/A')).toEqual({
+    const entry = await manager.resolveEntry('http://example.local/A');
+    expect(entry).toMatchObject({
+      resourceType: 'StructureDefinition',
       package: { name: 'example.local', version: 'current' },
     });
-    expect(((await manager.resolve('http://example.local/A')) as { name: string }).name).toBe(
-      'MyThing',
-    );
+    expect(((await manager.read(entry)) as { name: string }).name).toBe('MyThing');
+    // Read by the entry it gave out: an entry it did not give is not read.
+    await expect(manager.read({ ...entry, id: 'elsewhere' })).rejects.toMatchObject({
+      code: 'INVALID_REFERENCE',
+    });
     await expect(manager.resolveEntry('http://example.local/Z')).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
@@ -80,10 +84,18 @@ describe('FSH dependency packages', () => {
     const manager = packageManager(loadPackages(['example.local#current'], 'core.local', home));
     const own = [sd('http://example.local/A', 'Mine')];
     const both = withDefinitions(own, manager);
-    expect(((await both.resolve('http://example.local/A')) as { name: string }).name).toBe('Mine');
-    expect(await definitionsPackage(own).resolveEntry('http://example.local/A')).toEqual({
+    const entry = await both.resolveEntry('http://example.local/A');
+    expect(((await both.read(entry)) as { name: string }).name).toBe('Mine');
+    expect(await definitionsPackage(own).resolveEntry('http://example.local/A')).toMatchObject({
       package: { name: 'fsh', version: '0.0.0' },
     });
+    // The FSH reads only the entries it gave out.
+    await expect(
+      definitionsPackage(own).read({
+        id: 'http://example.local/A',
+        resourceType: 'StructureDefinition',
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
   });
 
   test('an edited package or another directory gets another cache key', () => {

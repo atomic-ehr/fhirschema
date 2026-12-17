@@ -54,7 +54,12 @@ export type {
 export type { Registry, RegistryOptions, RegistryPackage } from './validator/registry.js';
 export { compareVersions, createRegistry } from './validator/registry.js';
 // What ctx.fcm must answer (fcm's CanonicalManager does): the package of an entry, the resource.
-export type { PackageManager, PackageRef, ResolveOptions } from './validator/source.js';
+export type {
+  PackageEntry,
+  PackageManager,
+  PackageRef,
+  ResolveOptions,
+} from './validator/source.js';
 export { DefinitionError } from './validator/source.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
 export type { AtomicFhirpath } from './validator/fhirpath-atomic.js';

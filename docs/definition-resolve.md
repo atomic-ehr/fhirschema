@@ -37,7 +37,8 @@ result = await resolveDeferred(ctx, result);
 
 ```yaml
 fcm:                the package manager — fcm's CanonicalManager, or anything with
-                    resolve / resolveEntry of the same shape
+                    resolveEntry (→ an entry { id, resourceType, package }) and
+                    read(entry) of the same shape
 cache:              translated schemas in files too: { dir, namespace }; in memory always
 fhirpath:           an engine of your own, or false; default — ours, over ctx.fhirschema
 terminology:        answers the terminology checks of resolveDeferred
@@ -58,7 +59,7 @@ waits for the answer:
 flowchart LR
   W[walk the resource] -->|needs a definition| F[ctx.fhirschema]
   F -->|known: memory or files| W
-  F -->|new question| M[ctx.fcm: resolveEntry + resolve]
+  F -->|new question| M[ctx.fcm: resolveEntry, then read(entry)]
   M -->|StructureDefinition| T[translate, keep]
   T --> W
   M -->|NOT_FOUND / NO_MATCH| N[not found: fs701]
@@ -75,8 +76,9 @@ A question is `(url, { version?, sourceContext? })`: the canonical without `|ver
 version when the reference names one, the package the reference is written in.
 
 ```yaml
-asks fcm:          resolveEntry (which package) and resolve (the StructureDefinition),
-                   with the version and sourceContext of the reference
+asks fcm:          resolveEntry once (which entry, in which package — with the version
+                   and sourceContext of the reference), then read(entry) — the
+                   StructureDefinition of that very entry, not a second search
 translates:        translate(sd) with package_name / package_version of the entry
 not found:         fcm's NOT_FOUND / NO_MATCH (FcmError code) — undefined, fs701
 any other error:   thrown; validate fails with it, also when it happens inside an

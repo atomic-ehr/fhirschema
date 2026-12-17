@@ -6,7 +6,7 @@
 
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import { createContext, validate } from '../../src/index.js';
-import type { PackageManager, ResolveOptions } from '../../src/validator/source.js';
+import type { PackageEntry, PackageManager, ResolveOptions } from '../../src/validator/source.js';
 import { CORE, sd } from './sd.js';
 
 const U = 'http://example.org/StructureDefinition/';
@@ -34,7 +34,7 @@ const asked = (url: string) => (url === `${CORE}Thing` ? `${U}my-thing` : url);
 const fcm: PackageManager = {
   resolveEntry: (url: string, options?: ResolveOptions) =>
     memory.resolveEntry(asked(url), options as never) as never,
-  resolve: (url: string, options?: ResolveOptions) => memory.resolve(asked(url), options as never),
+  read: (entry: PackageEntry) => memory.read(entry as never),
 };
 const result = await validate(
   createContext({ fcm }),

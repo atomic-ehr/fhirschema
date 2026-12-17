@@ -119,8 +119,17 @@ function registryFinder(
  * gives the resource).
  */
 export interface PackageManager {
-  resolveEntry(url: string, options?: ResolveOptions): Promise<{ package?: PackageRef }>;
-  resolve(url: string, options?: ResolveOptions): Promise<unknown>;
+  /** The entry of the definition: where it is, in which package. A miss is NOT_FOUND / NO_MATCH. */
+  resolveEntry(url: string, options?: ResolveOptions): Promise<PackageEntry>;
+  /** The resource of that entry — read from the layer that found it, never looked up again. */
+  read(entry: PackageEntry): Promise<unknown>;
+}
+
+/** What `resolveEntry` answers (fcm's IndexEntry has these and more). */
+export interface PackageEntry {
+  id: string;
+  resourceType: string;
+  package?: PackageRef;
 }
 
 // How fcm says "there is no such definition" — a miss, not an error: an FcmError whose
@@ -171,22 +180,24 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
   // reaches by more than one route by identity.
   const translations = new Map<string, FHIRSchema>();
   return async (url, options) => {
-    let entry: { package?: PackageRef };
+    let entry: PackageEntry;
     try {
       entry = await manager.resolveEntry(url, options);
     } catch (e) {
       if (isNotFound(e)) return undefined;
       throw e;
     }
-    let resource: StructureDefinition | undefined;
-    try {
-      resource = (await manager.resolve(url, options)) as StructureDefinition | undefined;
-    } catch (e) {
-      // fcm's resolve asks its index again: "not found" there is a miss too.
-      if (isNotFound(e)) return undefined;
-      throw e;
+    // One lookup: the resource is read from the entry that was found — a second search could
+    // answer from another layer. An entry without its resource is an error, not a miss.
+    const resource = (await manager.read(entry)) as StructureDefinition | undefined;
+    if (resource === undefined || resource === null) {
+      throw new DefinitionError(
+        'NOT_A_STRUCTURE_DEFINITION',
+        url,
+        entry.package,
+        `fhirschema: ${url}${packageText(entry.package)} has an entry but no resource`,
+      );
     }
-    if (resource === undefined || resource === null) return undefined;
     if (resource.resourceType !== 'StructureDefinition') {
       throw new DefinitionError(
         'NOT_A_STRUCTURE_DEFINITION',

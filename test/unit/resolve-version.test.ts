@@ -71,7 +71,7 @@ async function manager(
       asked.push({ url, ...(options?.version ? { version: options.version } : {}) });
       return memory.resolveEntry(url, answer(url, options) as never) as never;
     },
-    resolve: (url, options) => memory.resolve(url, answer(url, options) as never),
+    read: (entry) => memory.read(entry as never),
   };
   return { fcm, asked };
 }

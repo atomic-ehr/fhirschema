@@ -777,7 +777,7 @@ async function resolveDeferred(ctx: Context, result: ValidationResult): Promise<
 
 ```ts
 interface Context {
-  fcm: PackageManager;                          // resolve / resolveEntry, e.g. fcm's CanonicalManager
+  fcm: PackageManager;                          // resolveEntry + read(entry), e.g. fcm's CanonicalManager
   fhirschema: { resolve: DefinitionResolver };  // a StructureDefinition of fcm → a schema, cached
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
@@ -3000,8 +3000,9 @@ What `ctx.fhirschema` does with a question — `(url, { version?, sourceContext?
 package the reference is written in:
 
 ```yaml
-asks fcm:          resolveEntry (which package) and resolve (the StructureDefinition),
-                   with the version and sourceContext of the reference
+asks fcm:          resolveEntry once (which entry, in which package — with the version
+                   and sourceContext of the reference), then read(entry): the answer is
+                   read from the layer that found it; only resolveEntry says "not found"
 translates:        translate(sd) with package_name / package_version of the entry
 not found:         fcm's NOT_FOUND / NO_MATCH (FcmError code) is undefined — fs701
 any other error:   thrown; validate fails with it

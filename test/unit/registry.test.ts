@@ -48,8 +48,8 @@ const NO_PACKAGE_MANAGER: PackageManager = {
   resolveEntry: async (url) => {
     throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
   },
-  resolve: async (url) => {
-    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  read: async (entry) => {
+    throw Object.assign(new Error(`Unknown reference: ${entry.id}`), { code: 'INVALID_REFERENCE' });
   },
 };
 const over = (registry: Registry, fhirpath?: false): Context => ({

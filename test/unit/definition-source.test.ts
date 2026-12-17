@@ -298,10 +298,10 @@ describe('the wrappers', () => {
       async resolveEntry(url) {
         if (fail) throw fail;
         if (!held[url]) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
-        return { package: held[url].pkg };
+        return { id: url, resourceType: 'StructureDefinition', package: held[url].pkg };
       },
-      async resolve(url) {
-        return url === BASE ? { resourceType: 'Patient' } : held[url]?.sd;
+      async read(entry) {
+        return entry.id === BASE ? { resourceType: 'Patient' } : held[entry.id]?.sd;
       },
     });
     const schema = await fromFcm(manager())(PROFILE);
@@ -326,24 +326,41 @@ describe('the wrappers', () => {
     await expect(
       fromFcm(manager(new FcmError('NOT_INITIALIZED', 'not initialized')))(PROFILE),
     ).rejects.toThrow('not initialized');
-    // fcm's resolve asks its index again: "not found" from there is a miss too.
+    // The entry was found: an error reading it is an error, whatever its code — one lookup,
+    // so "not found" can only come from resolveEntry.
     const lost = (error: Error): PackageManager => ({
-      resolveEntry: async () => ({ package: { name: 'my.ig', version: '2.0.0' } }),
-      resolve: async () => {
+      resolveEntry: async () => ({
+        id: 'x',
+        resourceType: 'StructureDefinition',
+        package: { name: 'my.ig', version: '2.0.0' },
+      }),
+      read: async () => {
         throw error;
       },
     });
-    expect(await fromFcm(lost(new FcmError('NOT_FOUND', 'gone')))(PROFILE)).toBeUndefined();
+    await expect(fromFcm(lost(new FcmError('NOT_FOUND', 'gone')))(PROFILE)).rejects.toThrow('gone');
     await expect(
       fromFcm(lost(new FcmError('READ_FAILED', 'read failed')))(PROFILE),
     ).rejects.toThrow('read failed');
+    // An entry with no resource behind it is an error, not a miss.
+    const empty: PackageManager = {
+      resolveEntry: async () => ({ id: 'x', resourceType: 'StructureDefinition' }),
+      read: async () => undefined,
+    };
+    await expect(fromFcm(empty)(PROFILE)).rejects.toMatchObject({
+      code: 'NOT_A_STRUCTURE_DEFINITION',
+    });
   });
 
   it('fromFcm: a definition that does not translate is an error with its package and cause, and is not kept', async () => {
     let broken = true;
     const manager: PackageManager = {
-      resolveEntry: async () => ({ package: { name: 'my.ig', version: '2.0.0' } }),
-      resolve: async () =>
+      resolveEntry: async () => ({
+        id: PROFILE,
+        resourceType: 'StructureDefinition',
+        package: { name: 'my.ig', version: '2.0.0' },
+      }),
+      read: async () =>
         broken
           ? { resourceType: 'StructureDefinition', url: PROFILE, differential: { element: 7 } }
           : held[PROFILE]?.sd,
@@ -372,6 +389,7 @@ function managerOver(
   delay = 0,
 ) {
   const calls: Call[] = [];
+  const read = new Map<string, Held>();
   const find = (url: string, options?: { version?: string; sourceContext?: { package?: Pkg } }) =>
     answer(url, options?.version, options?.sourceContext?.package?.name);
   const fcm: PackageManager = {
@@ -385,11 +403,16 @@ function managerOver(
       if (delay > 0) await Bun.sleep(delay);
       const h = find(url, options);
       if (!h) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
-      return { package: h.pkg };
+      read.set(url + JSON.stringify(options ?? {}), h);
+      return {
+        id: url + JSON.stringify(options ?? {}),
+        resourceType: 'StructureDefinition',
+        package: h.pkg,
+      };
     },
-    async resolve(url, options) {
-      const h = find(url, options);
-      if (!h) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+    async read(entry) {
+      const h = read.get(entry.id);
+      if (!h) throw new FcmError('INVALID_REFERENCE', `Unknown reference: ${entry.id}`);
       return h.sd;
     },
   };
@@ -441,11 +464,11 @@ describe('an error of the package manager is the error of the validation', () =>
       async resolveEntry(url) {
         const found = find(url);
         if (!found) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
-        return { package: X };
+        return { id: url, resourceType: 'StructureDefinition', package: X };
       },
-      async resolve(url) {
-        const found = find(url);
-        if (!found) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+      async read(entry) {
+        const found = find(entry.id);
+        if (!found) throw new FcmError('INVALID_REFERENCE', `Unknown reference: ${entry.id}`);
         return found;
       },
     };
@@ -595,7 +618,7 @@ describe.skipIf(!packageAvailable(R4))('validate in one walk, on the R4 core', (
       resolveEntry: async () => {
         throw new Error('the package registry is down');
       },
-      resolve: async () => undefined,
+      read: async () => undefined,
     };
     await expect(validate(createContext({ fcm }), patient)).rejects.toThrow(
       'the package registry is down',
@@ -701,7 +724,7 @@ describe.skipIf(!packageAvailable(R4))('validate in one walk, on the R4 core', (
         if (url === PROFILE) throw new Error('at once');
         return inner.resolveEntry(url, options);
       }) as PackageManager['resolveEntry'],
-      resolve: inner.resolve,
+      read: inner.read,
     };
     await expect(validate(createContext({ fcm }), patient)).rejects.toThrow('at once');
   });
