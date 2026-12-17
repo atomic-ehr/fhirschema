@@ -131,6 +131,40 @@ describe('toStructureDefinition: `profiles` goes back to type.profile', () => {
     }
   });
 
+  it('a variant whose only content is an invariant (ele-1 too) is a row when constrained variants are written', () => {
+    // No invariant key is special to the reverse converter: ele-1 stated on a variant is
+    // content like any other.
+    const sd = definition([
+      {
+        id: 'T.value[x]',
+        path: 'T.value[x]',
+        min: 0,
+        max: '1',
+        type: [{ code: 'string' }, { code: 'integer' }],
+      },
+      {
+        id: 'T.value[x]:valueString',
+        path: 'T.value[x]',
+        sliceName: 'valueString',
+        type: [{ code: 'string' }],
+        constraint: [
+          {
+            key: 'ele-1',
+            severity: 'error',
+            human: 'All FHIR elements must have a @value or children',
+            expression: 'hasValue() or (children().count() > id.count())',
+          },
+        ],
+      },
+    ]);
+    const paths = (emitChoiceVariants: 'all' | 'constrained' | 'strict') =>
+      toStructureDefinition(translate(sd), { emitChoiceVariants }).differential?.element?.map(
+        (e) => e.id ?? e.path,
+      );
+    expect(paths('constrained')).toEqual(['T', 'T.value[x]', 'T.valueString']);
+    expect(paths('strict')).toEqual(['T', 'T.value[x]']);
+  });
+
   it('several profiles are all written back', () => {
     const profile = ['http://test/A', 'http://test/B'];
     const sd = definition([

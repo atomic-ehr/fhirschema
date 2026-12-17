@@ -293,6 +293,37 @@ describe('dom-3: the rule', () => {
     expect(brief(result.issues)).toEqual(['fs601 my-1 @contained.0']);
   });
 
+  it('every invariant given to the check is reported on its own, at its own level', async () => {
+    const named = sd(
+      { type: 'Patient', url: `${CORE}keyed-patient`, name: 'KeyedPatient', base: 'Patient' },
+      {
+        Patient: {
+          constraint: [
+            {
+              key: 'my-1',
+              expression: 'true',
+              human: 'contained is referred to',
+              severity: 'warning',
+            },
+          ],
+        } as SdRows[string],
+      },
+    );
+    const ctx = await testContext([...MODEL, named], {
+      settings: {
+        codeChecks: [
+          { schema: `${CORE}DomainResource`, key: 'dom-3', check: 'contained-referenced' },
+          { schema: `${CORE}keyed-patient`, key: 'my-1', check: 'contained-referenced' },
+        ],
+      },
+    });
+    const result = await validate(ctx, orphan, { profiles: [`${CORE}keyed-patient`] });
+    expect(
+      result.issues.map((i) => `${i.code} ${i.expected} ${i.severity} @${i.path.join('.')}`).sort(),
+    ).toEqual(['fs601 dom-3 error @contained.0', 'fs601 my-1 warning @contained.0']);
+    expect(result.valid).toBe(false);
+  });
+
   it('`fhirpath: false` switches invariants off, this one too', async () => {
     expect((await run(orphan, undefined, { fhirpath: false })).issues).toEqual([]);
   });

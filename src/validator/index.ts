@@ -425,7 +425,13 @@ type ResourceState = {
   refs: Set<string>;
   // dom-3 as written for this resource, when the rule is on: it is checked in code
   // once the resource is walked (`checkContainedAreReferenced`).
-  dom3?: { node: SchemaNode; rule: RuleAddress; def: ConstraintDef; key: string };
+  /** Invariants given to the check in code (`codeChecks`), each reported on its own. */
+  containedReferenced?: Array<{
+    node: SchemaNode;
+    rule: RuleAddress;
+    def: ConstraintDef;
+    key: string;
+  }>;
   // A value that was reported and not walked — one value where a list is expected. What
   // it refers to is not known, so `refs` is not all of them.
   partial?: true;
@@ -1098,8 +1104,9 @@ function narrativeLinkResolves(ctx: Ctx, name: string, image: boolean): boolean 
 // container's own elements or another contained resource. A resource without an `id`
 // cannot be referred to.
 function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
-  const dom3 = ctx.own.dom3;
-  if (!dom3 || ctx.own.partial || data === null || typeof data !== 'object') return;
+  const checks = ctx.own.containedReferenced;
+  if (!checks || checks.length === 0 || ctx.own.partial) return;
+  if (data === null || typeof data !== 'object') return;
   const contained = (data as { contained?: unknown }).contained;
   if (!Array.isArray(contained) || contained.length === 0) return;
   const refs: Array<Set<string>> = [];
@@ -1110,10 +1117,7 @@ function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
     if (!own) return;
     refs.push(own);
   }
-  const severity: IssueSeverity =
-    dom3.def.severity === 'warning' || dom3.def.severity === 'information'
-      ? dom3.def.severity
-      : 'error';
+  const orphans: number[] = [];
   contained.forEach((item, i) => {
     if (refs[i]?.has('#')) return;
     const id = (item as { id?: unknown }).id;
@@ -1121,16 +1125,26 @@ function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
       const ref = `#${id}`;
       if (ctx.own.refs.has(ref) || refs.some((other, j) => j !== i && other.has(ref))) return;
     }
-    addIssue(ctx, {
-      code: FS.INVARIANT_VIOLATED,
-      severity,
-      path: ['contained', i],
-      schema: dom3.node.source,
-      rule: dom3.rule,
-      expected: dom3.key,
-      message: dom3.def.human,
-    });
+    orphans.push(i);
   });
+  // Every invariant given to the check is reported on its own, at its own level.
+  for (const check of checks) {
+    const severity: IssueSeverity =
+      check.def.severity === 'warning' || check.def.severity === 'information'
+        ? check.def.severity
+        : 'error';
+    for (const i of orphans) {
+      addIssue(ctx, {
+        code: FS.INVARIANT_VIOLATED,
+        severity,
+        path: ['contained', i],
+        schema: check.node.source,
+        rule: check.rule,
+        expected: check.key,
+        message: check.def.human,
+      });
+    }
+  }
 }
 
 // Re-validate a nested object that fills a Resource-typed slot and carries its
@@ -4892,7 +4906,13 @@ async function checkConstraints(
             entry.schema === o.declared,
         )
       ) {
-        ctx.own.dom3 = { node: o, rule, def: c, key };
+        if (!ctx.own.containedReferenced) ctx.own.containedReferenced = [];
+        const checks = ctx.own.containedReferenced;
+        // The same invariant reached by more than one route is one check.
+        const id = JSON.stringify(rule);
+        if (!checks.some((check) => JSON.stringify(check.rule) === id)) {
+          checks.push({ node: o, rule, def: c, key });
+        }
         continue;
       }
       const expression = replacement ?? c.expression;
