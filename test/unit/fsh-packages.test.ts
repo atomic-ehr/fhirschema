@@ -98,6 +98,30 @@ describe('FSH dependency packages', () => {
     ).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
   });
 
+  test('an id is read back only by the package and the layer that gave it out', async () => {
+    const manager = packageManager(loadPackages(['example.local#current'], 'core.local', home));
+    const a = [sd('http://example.local/B', 'Mine')];
+    const layered = withDefinitions(a, manager);
+    // Each layer reads what it gave out.
+    const mine = await layered.resolveEntry('http://example.local/B');
+    expect(((await layered.read(mine)) as { name: string }).name).toBe('Mine');
+    const fromPackages = await layered.resolveEntry('http://example.local/A');
+    expect(((await layered.read(fromPackages)) as { name: string }).name).toBe('MyThing');
+    // An id of one FSH package is not read by another, even with the same url.
+    const other = definitionsPackage(a);
+    const given = await definitionsPackage(a).resolveEntry('http://example.local/B');
+    await expect(other.read(given)).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
+    await expect(definitionsPackage([]).read(given)).rejects.toMatchObject({
+      code: 'INVALID_REFERENCE',
+    });
+    // The layered manager does not take an id it did not wrap, nor a layer it does not have.
+    for (const id of [given.id, JSON.stringify(['elsewhere', given.id]), 'not json']) {
+      await expect(layered.read({ ...given, id })).rejects.toMatchObject({
+        code: 'INVALID_REFERENCE',
+      });
+    }
+  });
+
   test('an edited package or another directory gets another cache key', () => {
     const key = () => packagesKey(loadPackages(['example.local#current'], 'core.local', home));
     const before = key();

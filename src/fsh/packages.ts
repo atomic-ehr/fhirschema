@@ -231,36 +231,61 @@ const OWN: PackageRef = { name: 'fsh', version: '0.0.0' };
 export function definitionsPackage(structureDefinitions: Json[]): PackageManager {
   const byUrl = new Map<string, Json>();
   for (const sd of structureDefinitions) byUrl.set(String(sd.url), sd);
-  const pick = (url: string) => {
-    const sd = byUrl.get(url);
-    if (!sd) throw new NotFound(`${url} is not defined by the FSH`);
-    return sd;
-  };
+  // The ids this package gave out — and only those — are read back: an id from another
+  // package, or from another FSH package, is not ours even when it looks alike.
+  const given = new Map<string, Json>();
+  const tag = `fsh-${++definitionPackages}`;
   return {
     async resolveEntry(url): Promise<ManagerEntry> {
-      pick(url);
-      return { id: `fsh:${url}`, resourceType: 'StructureDefinition', package: OWN };
+      const sd = byUrl.get(url);
+      if (!sd) throw new NotFound(`${url} is not defined by the FSH`);
+      const id = `${tag}:${url}`;
+      given.set(id, sd);
+      return { id, resourceType: 'StructureDefinition', package: OWN };
     },
     async read(reference) {
-      if (!reference.id.startsWith('fsh:')) {
-        throw new InvalidReference(`${reference.id} was not given by the FSH`);
-      }
-      return pick(reference.id.slice('fsh:'.length));
+      const sd = given.get(reference.id);
+      if (!sd) throw new InvalidReference(`${reference.id} was not given by this FSH package`);
+      return sd;
     },
   };
 }
+let definitionPackages = 0;
 
-/** The StructureDefinitions first, then the packages. */
+/**
+ * The StructureDefinitions first, then the packages. Each entry is read by the layer that
+ * gave it out: the id is wrapped with the layer, so the two layers' ids never mix.
+ */
 export function withDefinitions(
   structureDefinitions: Json[],
   packages: PackageManager,
 ): PackageManager {
   const own = definitionsPackage(structureDefinitions);
   const urls = new Set(structureDefinitions.map((sd) => String(sd.url)));
+  const layers = { own, packages } as const;
+  type Layer = keyof typeof layers;
+  const wrap = (layer: Layer, entry: ManagerEntry): ManagerEntry => ({
+    ...entry,
+    id: JSON.stringify([layer, entry.id]),
+  });
   return {
-    resolveEntry: (url, o) =>
-      urls.has(url) ? own.resolveEntry(url, o) : packages.resolveEntry(url, o),
-    // An entry is read by the one that gave it out.
-    read: (entry) => (entry.id.startsWith('fsh:') ? own.read(entry) : packages.read(entry)),
+    resolveEntry: async (url, o) =>
+      urls.has(url)
+        ? wrap('own', await own.resolveEntry(url, o))
+        : wrap('packages', await packages.resolveEntry(url, o)),
+    // Asynchronous like every read: a wrong id is a rejected promise, not a throw.
+    read: async (entry) => {
+      let layer: unknown;
+      let id: unknown;
+      try {
+        [layer, id] = JSON.parse(entry.id) as [unknown, unknown];
+      } catch {
+        throw new InvalidReference(`${entry.id} was not given by this manager`);
+      }
+      if ((layer !== 'own' && layer !== 'packages') || typeof id !== 'string') {
+        throw new InvalidReference(`${entry.id} was not given by this manager`);
+      }
+      return layers[layer].read({ ...entry, id });
+    },
   };
 }
