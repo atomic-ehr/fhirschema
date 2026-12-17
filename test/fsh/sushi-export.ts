@@ -9,6 +9,7 @@ import {
   definitionsPackage,
   loadPackages,
   packageManager,
+  packagesKey,
   withDefinitions,
 } from '../../src/fsh/packages';
 import { type Context, createContext } from '../../src/validator/context';
@@ -137,7 +138,8 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   const manager = packageManager(packages);
   const fromPackages = createContext({
     fcm: manager,
-    ...(cacheDir ? { cache: { dir: cacheDir, namespace: 'fsh-sushi-oracle' } } : {}),
+    // The translations belong to these packages (FHIR version, dependencies, their files).
+    ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
   }).fhirschema.resolve;
   // SUSHI keeps its messages in module state: one run at a time.
   let queue: Promise<unknown> = Promise.resolve();

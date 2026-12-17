@@ -229,7 +229,14 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     try {
       const tree = buildStructure(entity);
       if (!tree) return undefined;
-      const sd = toDifferential(tree, { fhirVersion: options.fhirVersion });
+      // The parent tells which names are choices (`value` is `value[x]`) and variants.
+      const parentRef =
+        entity.parent ?? (entity.constructorName === 'Extension' ? 'Extension' : undefined);
+      const baseRoot = parentRef ? merged(parentRef) : undefined;
+      const sd = toDifferential(tree, {
+        fhirVersion: options.fhirVersion,
+        baseAt: (path) => (baseRoot ? elementAt(baseRoot, splitPath(path), merged) : undefined),
+      });
       let schema: FHIRSchema;
       try {
         schema = translate(sd as never);
@@ -1147,7 +1154,8 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       if (part.slice) part.slice = instanceSlice(state.root, parts.slice(0, i), part);
       const isLast = i === parts.length - 1;
       const element = elementAt(state.root, parts.slice(0, i + 1), filled);
-      if (!element) {
+      const owner = i ? elementAt(state.root, parts.slice(0, i), filled) : state.root;
+      if (!element || prohibited(owner, part.name, element)) {
         error(`The element or path you referenced does not exist: ${rule.path}`, rule);
         return;
       }
@@ -1453,6 +1461,19 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
 
 // What a schema says about the element at `parts`, the types followed: the element of
 // the schema merged with the element of the definition of its type.
+// The profile forbids the element (`value[x] 0..0`, `valueQuantity 0..0`) or left its
+// choice without this type: an Instance cannot set it (SUSHI: "does not exist").
+function prohibited(owner: Node | undefined, name: string, element: Node): boolean {
+  if (!owner) return false;
+  const excluded = owner.excluded ?? [];
+  if (excluded.includes(name)) return true;
+  const choiceOf = element.choiceOf;
+  if (!choiceOf) return false;
+  if (excluded.includes(choiceOf)) return true;
+  const choices = owner.elements?.[choiceOf]?.choices;
+  return Array.isArray(choices) && !choices.includes(name);
+}
+
 export function elementAt(
   root: Node,
   parts: PathPart[],

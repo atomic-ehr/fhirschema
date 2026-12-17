@@ -14,6 +14,20 @@ export interface DifferentialOptions {
   fhirVersion?: string;
   /** `id` of the StructureDefinition; the last segment of the url when absent. */
   id?: string;
+  /**
+   * The element of the parent at a path below the root (`value`, `component.code`): tells
+   * a choice (`value[x]`) and its variants apart from plain elements. Without it every
+   * element is written under its own name.
+   */
+  baseAt?: (path: string) => FHIRSchemaElement | undefined;
+}
+
+interface Writer {
+  rows: Json[];
+  root: string;
+  source: string;
+  fhirVersion: string;
+  baseAt: (path: string) => FHIRSchemaElement | undefined;
 }
 
 // Element fields copied to the row as they are.
@@ -26,14 +40,20 @@ export function toDifferential(schema: FHIRSchema, options: DifferentialOptions 
   const logical = schema.kind === 'logical';
   // A logical model's type is its url, which is no element path: its rows start with the id.
   const root = logical ? id : String(schema.type);
-  const rows: Json[] = [];
+  const w: Writer = {
+    rows: [],
+    root,
+    source: url,
+    fhirVersion,
+    baseAt: options.baseAt ?? (() => undefined),
+  };
   const rootRow: Json = { id: root, path: root };
   const head = schema as unknown as Json;
   for (const key of PLAIN) if (head[key] !== undefined) rootRow[key] = head[key];
   const constraints = constraintRows(schema.constraint, url);
   if (constraints) rootRow.constraint = constraints;
-  rows.push(rootRow);
-  writeChildren(schema as unknown as Node, root, root, rows, url, fhirVersion);
+  w.rows.push(rootRow);
+  writeChildren(schema as unknown as Node, root, root, w);
 
   const sd: Json = {
     resourceType: 'StructureDefinition',
@@ -48,55 +68,111 @@ export function toDifferential(schema: FHIRSchema, options: DifferentialOptions 
     ...(schema.base && { baseDefinition: schema.base }),
     derivation: schema.derivation,
     ...(schema.context && contextToFhir(schema, fhirVersion)),
-    differential: { element: rows },
+    differential: { element: w.rows },
   };
   if (schema.version) sd.version = schema.version;
   return sd;
 }
 
-function writeChildren(
-  node: Node,
-  id: string,
-  path: string,
-  rows: Json[],
-  source: string,
-  fhirVersion: string,
-): void {
+// The path of an element below the root, as the parent knows it: no `[x]`.
+function below(w: Writer, path: string, name: string): string {
+  const own = path === w.root ? '' : path.slice(w.root.length + 1).replace(/\[x\]/g, '');
+  return own ? `${own}.${name}` : name;
+}
+
+const TYPE_SLICING = { discriminator: [{ type: 'type', path: '$this' }], ordered: false };
+
+function writeChildren(node: Node, id: string, path: string, w: Writer): void {
   const elements = (node.elements ?? {}) as Record<string, Node>;
   const required = new Set(node.required ?? []);
   const excluded = new Set(node.excluded ?? []);
+  const cardOf = (name: string): Card => ({
+    required: required.has(name),
+    excluded: excluded.has(name),
+  });
   const written = new Set<string>();
+  // A required variant makes the choice required too, as SUSHI writes it.
+  const requiredChoices = new Set<string>();
+  for (const name of required) {
+    const choiceOf = elements[name]?.choiceOf ?? w.baseAt(below(w, path, name))?.choiceOf;
+    if (choiceOf) requiredChoices.add(choiceOf);
+  }
+  const choiceCard = (name: string): Card => ({
+    ...cardOf(name),
+    required: required.has(name) || requiredChoices.has(name),
+  });
+  // `value` of the parent is `value[x]`: the choice keeps its brackets in every row.
+  const nameOf = (name: string) => (w.baseAt(below(w, path, name))?.choices ? `${name}[x]` : name);
 
   for (const [name, child] of Object.entries(elements)) {
-    if (child.choiceOf && elements[child.choiceOf]?.choices) continue;
     written.add(name);
+    if (child.choiceOf && elements[child.choiceOf]?.choices) continue;
     if (child.choiceOf) {
-      // A variant whose declaration is inherited (`valueCodeableConcept` of a choice the
-      // parent narrowed): a type slice of the choice.
       const choice = `${child.choiceOf}[x]`;
-      writeVariant(child, name, `${id}.${choice}`, `${path}.${choice}`, rows, source, fhirVersion);
+      const inherited = w.baseAt(below(w, path, child.choiceOf))?.choices;
+      if (inherited?.length === 1) {
+        // The parent narrowed the choice to this one type: SUSHI writes the rule on
+        // `value[x]` itself.
+        const { choiceOf: _c, ...rest } = child;
+        const own = rest.profiles?.length || rest.refers?.length ? rest : withoutType(rest);
+        writeElement(own as Node, `${id}.${choice}`, `${path}.${choice}`, w, cardOf(name));
+        continue;
+      }
+      // A variant whose declaration is inherited (`valueQuantity` of `value[x]`): a type
+      // slice of the choice.
+      if (!elements[child.choiceOf]) {
+        written.add(child.choiceOf);
+        writeTypeSlicing(`${id}.${choice}`, `${path}.${choice}`, w, choiceCard(child.choiceOf));
+      }
+      writeVariant(child, name, `${id}.${choice}`, `${path}.${choice}`, w, cardOf(name));
       continue;
     }
+    const out = nameOf(name);
     if (child.choices) {
-      writeChoice(node, name, child, id, path, rows, source, fhirVersion, {
-        required: required.has(name),
-        excluded: excluded.has(name),
-      });
+      writeChoice(node, name, child, id, path, w, choiceCard(name), cardOf);
       continue;
     }
-    writeElement(child, `${id}.${name}`, `${path}.${name}`, rows, source, fhirVersion, {
-      required: required.has(name),
-      excluded: excluded.has(name),
-    });
+    writeElement(child, `${id}.${out}`, `${path}.${out}`, w, choiceCard(name));
   }
   // Cardinality of an element the FSH did not otherwise touch.
   for (const name of new Set([...required, ...excluded])) {
     if (written.has(name)) continue;
-    const row: Json = { id: `${id}.${name}`, path: `${path}.${name}` };
+    const base = w.baseAt(below(w, path, name));
+    if (base?.choiceOf) {
+      // `valueQuantity 0..0`: a type slice of the choice that allows none.
+      const choice = `${base.choiceOf}[x]`;
+      if (!written.has(base.choiceOf)) {
+        written.add(base.choiceOf);
+        writeTypeSlicing(`${id}.${choice}`, `${path}.${choice}`, w, choiceCard(base.choiceOf));
+      }
+      const row: Json = {
+        id: `${id}.${choice}:${name}`,
+        path: `${path}.${choice}`,
+        sliceName: name,
+      };
+      if (excluded.has(name)) Object.assign(row, { min: 0, max: '0' });
+      else row.min = 1;
+      if (base.type) row.type = [{ code: base.type }];
+      w.rows.push(row);
+      continue;
+    }
+    const out = nameOf(name);
+    const row: Json = { id: `${id}.${out}`, path: `${path}.${out}` };
     if (excluded.has(name)) row.max = '0';
     else row.min = 1;
-    rows.push(row);
+    w.rows.push(row);
   }
+}
+
+function writeTypeSlicing(id: string, path: string, w: Writer, card: Card): void {
+  const row: Json = { id, path, slicing: { ...TYPE_SLICING, rules: 'open' } };
+  if (card.required) row.min = 1;
+  w.rows.push(row);
+}
+
+function withoutType(node: Node): Node {
+  const { type: _t, ...rest } = node;
+  return rest as Node;
 }
 
 interface Card {
@@ -108,9 +184,7 @@ function writeElement(
   node: Node,
   id: string,
   path: string,
-  rows: Json[],
-  source: string,
-  fhirVersion: string,
+  w: Writer,
   card: Card,
   extra: Json = {},
 ): void {
@@ -118,7 +192,7 @@ function writeElement(
   const element = (node as Json).slices ? (extensionSlicesAsSlicing(node) as Node) : node;
   const row: Json = { id, path, ...extra };
   cardinality(element, row, card);
-  fields(element, row, source, fhirVersion);
+  fields(element, row, w);
   const slicing = element.slicing as Json | undefined;
   // The slicing of an extension slot by url is inherited (Extension.extension, every
   // DomainResource.extension); a row states it only when the profile set its rules.
@@ -131,8 +205,8 @@ function writeElement(
       ...(slicing.rules !== undefined && { rules: slicing.rules }),
     };
   }
-  rows.push(row);
-  writeChildren(element, id, path, rows, source, fhirVersion);
+  w.rows.push(row);
+  writeChildren(element, id, path, w);
   const slices = (slicing?.slices ?? {}) as Record<string, Json>;
   for (const [name, slice] of Object.entries(slices)) {
     const schema = { ...((slice.schema ?? {}) as Node) } as Node;
@@ -143,44 +217,45 @@ function writeElement(
     if (schema.type === 'Extension' && typeof schema.url === 'string' && isAbsolute(schema.url)) {
       const { url, type: _type, ...rest } = schema as Node & { url: string };
       sliceRow.type = [{ code: 'Extension', profile: [url] }];
-      writeElement(
-        rest as Node,
-        `${id}:${name}`,
-        path,
-        rows,
-        source,
-        fhirVersion,
-        NO_CARD,
-        sliceRow,
-      );
+      writeElement(rest as Node, `${id}:${name}`, path, w, NO_CARD, sliceRow);
       continue;
     }
-    writeElement(schema, `${id}:${name}`, path, rows, source, fhirVersion, NO_CARD, sliceRow);
+    writeElement(schema, `${id}:${name}`, path, w, NO_CARD, sliceRow);
   }
 }
 
 const NO_CARD: Card = { required: false, excluded: false };
 
 function writeChoice(
-  _owner: Node,
+  owner: Node,
   name: string,
   choice: Node,
   id: string,
   path: string,
-  rows: Json[],
-  source: string,
-  fhirVersion: string,
+  w: Writer,
   card: Card,
+  cardOf: (name: string) => Card,
 ): void {
   const choiceId = `${id}.${name}[x]`;
   const choicePath = `${path}.${name}[x]`;
   const row: Json = { id: choiceId, path: choicePath };
   cardinality(choice, row, card);
-  const owner = _owner.elements as Record<string, Node>;
-  const variants = (choice.choices ?? []).map((v) => ({ name: v, node: owner[v] }));
+  const elements = owner.elements as Record<string, Node>;
+  const variants = (choice.choices ?? []).map((v) => ({ name: v, node: elements[v] }));
   if (variants.length === 0) row.max = '0';
   else row.type = variants.flatMap((v) => (v.node ? typeRows(v.node) : []));
-  fields(choice, row, source, fhirVersion);
+  fields(choice, row, w);
+  const only = variants.length === 1 ? variants[0] : undefined;
+  if (only?.node) {
+    // One type left: what is said of the variant is said of `value[x]` (SUSHI writes
+    // `Observation.value[x].value`, no slice).
+    const { type: _t, choiceOf: _c, profiles: _p, refers: _r, ...rest } = only.node;
+    fields(rest as Node, row, w);
+    if (cardOf(only.name).required && row.min === undefined) row.min = 1;
+    w.rows.push(row);
+    writeChildren(rest as Node, choiceId, choicePath, w);
+    return;
+  }
   const slicing = choice.slicing as Json | undefined;
   if (slicing?.discriminator) {
     row.slicing = {
@@ -189,10 +264,11 @@ function writeChoice(
       rules: slicing.rules ?? 'open',
     };
   }
-  rows.push(row);
+  w.rows.push(row);
   for (const v of variants) {
-    if (!v.node || !saysMore(v.node)) continue;
-    writeVariant(v.node, v.name, choiceId, choicePath, rows, source, fhirVersion);
+    const vCard = cardOf(v.name);
+    if (!v.node || (!saysMore(v.node) && !vCard.required && !vCard.excluded)) continue;
+    writeVariant(v.node, v.name, choiceId, choicePath, w, vCard);
   }
 }
 
@@ -208,23 +284,14 @@ function writeVariant(
   name: string,
   choiceId: string,
   choicePath: string,
-  rows: Json[],
-  source: string,
-  fhirVersion: string,
+  w: Writer,
+  card: Card,
 ): void {
   const { choiceOf: _c, ...rest } = variant;
-  writeElement(
-    rest as Node,
-    `${choiceId}:${name}`,
-    choicePath,
-    rows,
-    source,
-    fhirVersion,
-    NO_CARD,
-    {
-      sliceName: name,
-    },
-  );
+  const extra: Json = { sliceName: name };
+  if (card.excluded) extra.max = '0';
+  else if (card.required) extra.min = 1;
+  writeElement(rest as Node, `${choiceId}:${name}`, choicePath, w, NO_CARD, extra);
 }
 
 function cardinality(node: Node, row: Json, card: Card): void {
@@ -238,7 +305,8 @@ function cardinality(node: Node, row: Json, card: Card): void {
   else if (node.array && row.max === undefined) row.max = '*';
 }
 
-function fields(node: Node, row: Json, source: string, fhirVersion: string): void {
+function fields(node: Node, row: Json, w: Writer): void {
+  const { source, fhirVersion } = w;
   if (node.type && !row.type) row.type = typeRows(node);
   for (const key of PLAIN) if (node[key] !== undefined) row[key] = node[key];
   for (const key of Object.keys(node)) {

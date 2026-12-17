@@ -219,17 +219,23 @@ describe.skipIf(!offline)('FSH validation', () => {
   test.each([
     [
       '* value[x] only string\n* value[x] only boolean',
-      'The type "boolean" does not match any of the allowed types: string',
+      [
+        'The type "boolean" does not match any of the allowed types: string',
+        // value[x] is left string only: the Instance cannot set valueBoolean (as SUSHI).
+        'The element or path you referenced does not exist: valueBoolean',
+      ],
     ],
     [
       '* subject only Reference(Patient)\n* subject only Reference(Device)',
-      'The type "Reference(Device)" does not match any of the allowed types: Reference (http://hl7.org/fhir/StructureDefinition/Patient)',
+      [
+        'The type "Reference(Device)" does not match any of the allowed types: Reference (http://hl7.org/fhir/StructureDefinition/Patient)',
+      ],
     ],
-  ])('%s is an error', async (rules, message) => {
+  ])('%s is an error', async (rules, messages) => {
     const r = await validator.validate(
       `Profile: P\nParent: Observation\n${rules}\n\nInstance: I\nInstanceOf: P\n* status = #final\n* code.text = "abc"\n* valueBoolean = true\n`,
     );
-    expect(r.errors.map((e) => e.message)).toEqual([message]);
+    expect(r.errors.map((e) => e.message)).toEqual(messages);
     expect(r.valid).toBe(false);
   });
 
