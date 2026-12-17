@@ -124,7 +124,8 @@ export function buildSliceMatch(
       const patternOrFixed =
         (sliceSchema.pattern as PatternInfo | undefined) ??
         (sliceSchema.fixed as PatternInfo | undefined);
-      if (patternOrFixed?.value) {
+      // `false` and `0` are values too: only an absent value says nothing.
+      if (patternOrFixed && patternOrFixed.value !== undefined && patternOrFixed.value !== null) {
         if (
           typeof patternOrFixed.value === 'object' &&
           patternOrFixed.value !== null &&

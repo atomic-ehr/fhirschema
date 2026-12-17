@@ -219,6 +219,23 @@ export function withFileCache(
   options: { dir: string; namespace: string },
 ): DefinitionResolver {
   const { dir, namespace } = options;
+  // One definition, one object: what is read from a file and what `resolve` answers are
+  // joined by the definition they are (package, url, version) — the validator joins what it
+  // reaches by more than one route by identity, so two questions for one definition must
+  // not get two copies of it.
+  const pool = new Map<string, FHIRSchema>();
+  const pooled = (schema: FHIRSchema): FHIRSchema => {
+    const id = JSON.stringify([
+      schema.package_name ?? null,
+      schema.package_version ?? null,
+      schema.url,
+      schema.version ?? null,
+    ]);
+    const known = pool.get(id);
+    if (known) return known;
+    pool.set(id, schema);
+    return schema;
+  };
   return async (url, opts) => {
     const key = definitionKey(url, opts, namespace);
     const file = `${dir}/${createHash('sha256').update(key).digest('hex')}.json`;
@@ -228,16 +245,15 @@ export function withFileCache(
         key?: string;
         schema?: FHIRSchema;
       };
-      if (saved.key === key && saved.schema) return saved.schema;
+      if (saved.key === key && saved.schema) return pooled(saved.schema);
     } catch {
       // Not there yet.
     }
     const answer = await resolve(url, opts);
-    if (answer) {
-      await mkdir(dir, { recursive: true });
-      await writeFile(file, JSON.stringify({ key, schema: answer }));
-    }
-    return answer;
+    if (!answer) return answer;
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, JSON.stringify({ key, schema: answer }));
+    return pooled(answer);
   };
 }
 

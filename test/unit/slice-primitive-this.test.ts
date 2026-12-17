@@ -79,3 +79,25 @@ describe('validate: a slice of primitives by $this', () => {
     expect(await run(['Xx', 'Mr'], 'open')).toEqual([]);
   });
 });
+
+describe('translate: false and 0 are values of a slice too (FHIR-102, review)', () => {
+  const one = (row: Record<string, unknown>, type: string) =>
+    sd(
+      { type: 'Thing', url: 'http://example.org/P', base: 'Thing' },
+      {
+        'Thing.tag': {
+          type: [{ code: type }],
+          slicing: { discriminator: [{ type: 'value', path: '$this' }], rules: 'closed' },
+        } as never,
+        'Thing.tag:only': { sliceName: 'only', min: 1, ...row } as never,
+      },
+    );
+
+  it('fixedBoolean false: the match is false', () => {
+    expect(slicesOf(one({ fixedBoolean: false }, 'boolean')).only?.match).toBe(false);
+  });
+
+  it('patternInteger 0: the match is 0', () => {
+    expect(slicesOf(one({ patternInteger: 0 }, 'integer')).only?.match).toBe(0);
+  });
+});

@@ -47,3 +47,34 @@ describe('createContext', () => {
     expect(result.issues.map((i) => i.code)).toEqual(['fs701']);
   });
 });
+
+describe('cache: one definition is one object, whether read from a file or answered', () => {
+  const THING_C = sd(
+    { type: 'Thing' },
+    {
+      Thing: {
+        constraint: [{ key: 'a', severity: 'error', human: 'bad', expression: 'false' }],
+      } as never,
+    },
+  );
+  const P = sd({ type: 'Thing', url: 'http://x/P', base: 'Thing' });
+  const run = async (dir: string) => {
+    const fcm = createMemoryManager([THING_C, P] as unknown as Record<string, unknown>[]);
+    await fcm.init();
+    const ctx = createContext({ fcm, cache: { dir, namespace: 'test' } });
+    const result = await validate(ctx, { resourceType: 'Thing' }, { profiles: ['http://x/P'] });
+    return result.issues.map((i) => `${i.code} ${(i.schemaPaths ?? []).length}`);
+  };
+
+  it('a cold cache and a warm one give the same findings', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fs-context-'));
+    try {
+      const cold = await run(dir);
+      const warm = await run(dir);
+      expect(cold).toEqual(['fs601 2']);
+      expect(warm).toEqual(cold);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
