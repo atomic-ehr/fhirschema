@@ -94,6 +94,8 @@ export interface Settled {
   found: Array<{ item: Deferred; issues: ValidationIssue[] }>;
   /** The checks no engine was given for. */
   left: Deferred[];
+  /** The checks an engine was asked and could not tell, with its reason. */
+  unanswered: Array<{ item: Deferred; reason: string }>;
 }
 
 /**
@@ -104,6 +106,7 @@ export interface Settled {
 export async function settle(items: Deferred[], engines: DeferredEngines): Promise<Settled> {
   const found: Settled['found'] = [];
   const left: Deferred[] = [];
+  const unanswered: Settled['unanswered'] = [];
   const coded: Array<DeferredBinding | DeferredCode> = [];
   const references: DeferredReference[] = [];
   for (const item of items) {
@@ -116,6 +119,12 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
     const answers = await askTerminology(engines.terminology, coded);
     for (const item of coded) {
       const answer = answers.get(codedKey(item));
+      const verdict = typeof answer === 'string' ? { verdict: answer } : answer;
+      if (verdict === undefined || verdict.verdict === 'unknown') {
+        const reason = verdict && 'reason' in verdict ? verdict.reason : undefined;
+        unanswered.push({ item, reason: reason ?? 'the terminology engine cannot tell' });
+        continue;
+      }
       found.push({
         item,
         issues: item.type === 'code' ? codeIssues(item, answer) : bindingIssues(item, answer),
@@ -125,13 +134,19 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
   if (engines.referenceResolver && references.length > 0) {
     const answers = await askReferences(engines.referenceResolver, references);
     for (const item of references) {
+      const answer = answers.get(item.reference);
+      const verdict = typeof answer === 'string' ? answer : answer?.verdict;
+      if (verdict === undefined || verdict === 'unknown') {
+        unanswered.push({ item, reason: 'the reference resolver cannot tell' });
+        continue;
+      }
       found.push({
         item,
         issues: await referenceIssues(item, answers.get(item.reference), engines.resolve),
       });
     }
   }
-  return { found, left };
+  return { found, left, unanswered };
 }
 
 const bindingKey = (item: DeferredBinding): string =>

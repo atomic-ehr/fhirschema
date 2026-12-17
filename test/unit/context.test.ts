@@ -1,11 +1,16 @@
 // createContext (DESIGN.md §5.1): one context, built once, passed first. Every definition
 // comes from ctx.fcm and is translated by ctx.fhirschema.
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
-import { type CreateContextOptions, createContext, validate } from '../../src/index.js';
+import {
+  type CreateContextOptions,
+  createContext,
+  resolveDeferred,
+  validate,
+} from '../../src/index.js';
 import { sd } from '../support/sd.js';
 
 const THING = sd(
@@ -76,5 +81,59 @@ describe('cache: one definition is one object, whether read from a file or answe
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('cache: a broken file is an error, not a miss', () => {
+  it('a cache file that is not JSON fails the validation, with the file in the message', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fs-context-'));
+    try {
+      await validate(await contextOver({ cache: { dir, namespace: 'test' } }), {
+        resourceType: 'Thing',
+      });
+      const files = readdirSync(dir);
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) writeFileSync(join(dir, file), '{ not json');
+      const again = validate(await contextOver({ cache: { dir, namespace: 'test' } }), {
+        resourceType: 'Thing',
+      });
+      await expect(again).rejects.toThrow('not JSON');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('resolveDeferred: what no engine could tell', () => {
+  const CODE = sd({ type: 'code', kind: 'primitive-type' });
+  const TAGGED = sd(
+    { type: 'Thing' },
+    {
+      'Thing.tag': {
+        min: 0,
+        max: '*',
+        type: [{ code: 'code' }],
+        binding: { strength: 'required', valueSet: 'http://example.org/vs' },
+      } as never,
+    },
+  );
+
+  it('the same check left unanswered twice is one entry of notChecked, counted, with the reason', async () => {
+    const fcm = createMemoryManager([TAGGED, CODE] as unknown as Record<string, unknown>[]);
+    await fcm.init();
+    const ctx = createContext({
+      fcm,
+      fhirpath: false,
+      terminology: { validateCode: () => ({ verdict: 'unknown', reason: 'https://tx: HTTP 500' }) },
+    });
+    const result = await resolveDeferred(
+      ctx,
+      await validate(ctx, { resourceType: 'Thing', tag: ['a', 'b'] }),
+    );
+    expect(result.issues).toEqual([]);
+    const unanswered = (result.notChecked ?? []).filter((n) => n.reason);
+    expect(unanswered).toEqual([
+      expect.objectContaining({ rule: 'binding', count: 2, reason: 'https://tx: HTTP 500' }),
+    ]);
   });
 });

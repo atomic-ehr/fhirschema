@@ -139,7 +139,7 @@ describe('readValidateCode: the answer of $validate-code', () => {
           { system: G, code: 'other' },
         ],
       }),
-    ).toBe('unknown');
+    ).toMatchObject({ verdict: 'unknown' });
   });
 
   it('false with not-in-vs among other errors — not in', () => {
@@ -176,10 +176,16 @@ describe('readValidateCode: the answer of $validate-code', () => {
     });
   });
 
-  it('not Parameters, or no result — unknown', () => {
-    expect(readValidateCode(notFound, 'male')).toBe('unknown');
-    expect(readValidateCode(parameters(), 'male')).toBe('unknown');
-    expect(readValidateCode(null, 'male')).toBe('unknown');
+  it('not Parameters, or no result — unknown, with the reason', () => {
+    expect(readValidateCode(notFound, 'male')).toMatchObject({
+      verdict: 'unknown',
+      reason: expect.stringContaining('OperationOutcome'),
+    });
+    expect(readValidateCode(parameters(), 'male')).toMatchObject({
+      verdict: 'unknown',
+      reason: expect.stringContaining('no result'),
+    });
+    expect(readValidateCode(null, 'male')).toMatchObject({ verdict: 'unknown' });
   });
 });
 
@@ -265,11 +271,18 @@ describe('createTerminology: asking a server', () => {
     expect(await ask(engine, 'foo', 'code')).toEqual({ verdict: 'not-in' });
   });
 
-  it('a value set the server does not have (404), a broken answer, no connection, a timeout — unknown', async () => {
-    for (const answer of [() => notFound, () => 'not json at all', () => new Error('offline')]) {
+  it('a value set the server does not have (404), a broken answer, no connection, a timeout — unknown, with the reason', async () => {
+    const cases: [() => unknown, RegExp][] = [
+      [() => notFound, /HTTP 404/],
+      [() => 'not json at all', /./],
+      [() => new Error('offline'), /offline/],
+    ];
+    for (const [answer, reason] of cases) {
       const s = server(answer as never);
       const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
-      expect(await ask(engine, 'male', 'code')).toBe('unknown');
+      const got = (await ask(engine, 'male', 'code')) as { verdict: string; reason?: string };
+      expect(got.verdict).toBe('unknown');
+      expect(got.reason).toMatch(reason);
     }
     const slow = (async (_url: string, init: RequestInit) =>
       new Promise((_resolve, reject) => {
@@ -279,19 +292,22 @@ describe('createTerminology: asking a server', () => {
       servers: [{ url: 'https://tx', timeoutMs: 20 }],
       fetch: slow,
     });
-    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(await ask(engine, 'male', 'code')).toMatchObject({ verdict: 'unknown' });
   });
 
-  it('an answer with an error status is not read, whatever its body', async () => {
+  it('an answer with an error status is not read, whatever its body; the status is the reason', async () => {
     const s = server(() => parameters(result(true)), 500);
     const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
-    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(await ask(engine, 'male', 'code')).toMatchObject({
+      verdict: 'unknown',
+      reason: expect.stringContaining('HTTP 500'),
+    });
   });
 
   it('a value it cannot ask about is unknown, and the server is not asked', async () => {
     const s = server(() => parameters(result(true)));
     const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
-    expect(await ask(engine, 42)).toBe('unknown');
+    expect(await ask(engine, 42)).toMatchObject({ verdict: 'unknown', reason: expect.any(String) });
     expect(s.calls).toHaveLength(0);
   });
 });
@@ -347,6 +363,18 @@ describe('createTerminology: a chain', () => {
     const s = server(() => parameters(result(true)));
     const engine = createTerminology({ servers: [broken, { url: 'https://tx' }], fetch: s.fetch });
     expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+  });
+
+  it('an engine that throws, with no one after it: unknown, and the reason says what it threw', async () => {
+    const broken = {
+      validateCode: () => {
+        throw new Error('boom');
+      },
+    };
+    const engine = createTerminology({ servers: [broken] });
+    const answer = (await ask(engine, 'male', 'code')) as { verdict: string; reason?: string };
+    expect(answer.verdict).toBe('unknown');
+    expect(answer.reason).toContain('boom');
   });
 
   it('an engine may answer with a display mismatch', async () => {
@@ -431,7 +459,7 @@ describe('createTerminology: answers kept', () => {
     let n = 0;
     const s = server(() => (n++ === 0 ? notFound : parameters(result(true))));
     const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
-    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(await ask(engine, 'male', 'code')).toMatchObject({ verdict: 'unknown' });
     expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(s.calls).toHaveLength(2);
   });
@@ -733,7 +761,7 @@ describe('createTerminology: questions in batches', () => {
         ? parameters(result(false), issues('not-in-vs'))
         : parameters(result(true));
   // The batch endpoint answers each validation; $validate-code answers one question.
-  function batchServer(opts: { batch?: 'ok' | 404 | 'short' | 'throw' } = {}) {
+  function batchServer(opts: { batch?: 'ok' | 404 | 400 | 'short' | 'throw' } = {}) {
     const calls: Array<{ url: string; size: number }> = [];
     const doFetch = (async (url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as { parameter: Validation[] };
@@ -741,6 +769,7 @@ describe('createTerminology: questions in batches', () => {
         calls.push({ url, size: body.parameter.length });
         if (opts.batch === 'throw') throw new Error('no connection');
         if (opts.batch === 404) return new Response(JSON.stringify(notFound), { status: 404 });
+        if (opts.batch === 400) return new Response(JSON.stringify(notFound), { status: 400 });
         const said = body.parameter.map((v) => ({
           name: 'validation',
           resource: answerFor(codeOf(v)),
@@ -857,14 +886,32 @@ describe('createTerminology: questions in batches', () => {
     expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(4);
   });
 
-  it('an answer that does not match the questions counts as no batch operation', async () => {
+  it('an answer that does not match the questions is no answer, with the reason; it does not turn the batch operation off', async () => {
     const s = batchServer({ batch: 'short' });
     const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
-    expect(verdicts(await engine.validateCodes?.(requests('male', 'foo')))).toEqual([
-      'in',
-      'not-in',
-    ]);
-    expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(2);
+    const answers = (await engine.validateCodes?.(requests('male', 'foo'))) as {
+      verdict: string;
+      reason?: string;
+    }[];
+    expect(verdicts(answers)).toEqual(['unknown', 'unknown']);
+    expect(answers[0]?.reason).toBeTruthy();
+    expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(0);
+    await engine.validateCodes?.(requests('a', 'b'));
+    expect(s.calls.filter((c) => c.url.endsWith('$batch-validate-code'))).toHaveLength(2);
+  });
+
+  it('a 400 is no answer for that batch, with the status; the batch operation stays on', async () => {
+    const s = batchServer({ batch: 400 });
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    const answers = (await engine.validateCodes?.(requests('male', 'foo'))) as {
+      verdict: string;
+      reason?: string;
+    }[];
+    expect(verdicts(answers)).toEqual(['unknown', 'unknown']);
+    expect(answers[0]?.reason).toContain('HTTP 400');
+    expect(s.calls.filter((c) => c.url.endsWith('/$validate-code'))).toHaveLength(0);
+    await engine.validateCodes?.(requests('a', 'b'));
+    expect(s.calls.filter((c) => c.url.endsWith('$batch-validate-code'))).toHaveLength(2);
   });
 
   it('no connection: no answer, and the batch operation is still tried next time', async () => {
@@ -1022,11 +1069,13 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     expect(await cache.get(terminologyKey(VS, 'code', 'male'))).toMatchObject({ verdict: 'in' });
   });
 
-  it('a missing or broken file is an empty cache', async () => {
+  it('a missing file is an empty cache; a broken one is an error, not an empty cache', async () => {
     const dir = await folder();
     expect(await jsonTerminologyCache(join(dir, 'none.json')).get('k')).toBeUndefined();
     await writeFile(join(dir, 'bad.json'), '{ not json');
-    expect(await jsonTerminologyCache(join(dir, 'bad.json')).get('k')).toBeUndefined();
+    await expect(jsonTerminologyCache(join(dir, 'bad.json')).get('k')).rejects.toThrow();
+    // A file that is there and cannot be read (a folder in its place) is an error too.
+    await expect(jsonTerminologyCache(dir).get('k')).rejects.toThrow('cannot be read');
   });
 
   it('a burst of answers is one write; save waits for it', async () => {

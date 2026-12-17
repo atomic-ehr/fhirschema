@@ -134,15 +134,42 @@ function isNotFound(error: unknown): boolean {
 }
 
 /**
+ * A definition was found but cannot be used: the package manager answered the url with a
+ * resource that is not a StructureDefinition, or the StructureDefinition does not translate.
+ * Not a miss — the definition is there and broken — so it is thrown, with where it is from.
+ */
+export class DefinitionError extends Error {
+  readonly code: 'NOT_A_STRUCTURE_DEFINITION' | 'TRANSLATE_FAILED';
+  readonly canonical: string;
+  readonly package: PackageRef | undefined;
+  constructor(
+    code: DefinitionError['code'],
+    canonical: string,
+    pkg: PackageRef | undefined,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = 'DefinitionError';
+    this.code = code;
+    this.canonical = canonical;
+    this.package = pkg;
+  }
+}
+
+const packageText = (pkg: PackageRef | undefined) => (pkg ? ` (${pkg.name}#${pkg.version})` : '');
+
+/**
  * A package manager: asks it, translates the StructureDefinition it answers with and says
- * which package it is from. Not found is undefined; any other error is thrown. An answer
- * that is not a StructureDefinition, or that does not translate, is no definition.
+ * which package it is from. Not found is undefined. A resource that is not a
+ * StructureDefinition, or one that does not translate, is a DefinitionError; any other error
+ * of the manager is thrown as it is. Only translations are kept — a failure is not.
  */
 export function fromFcm(manager: PackageManager): DefinitionResolver {
   // One definition, one schema: the same StructureDefinition met through two questions (by
   // url and by name, from two packages) is translated once — the validator joins what it
   // reaches by more than one route by identity.
-  const translations = new Map<string, FHIRSchema | undefined>();
+  const translations = new Map<string, FHIRSchema>();
   return async (url, options) => {
     let entry: { package?: PackageRef };
     try {
@@ -159,7 +186,15 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
       if (isNotFound(e)) return undefined;
       throw e;
     }
-    if (resource?.resourceType !== 'StructureDefinition') return undefined;
+    if (resource === undefined || resource === null) return undefined;
+    if (resource.resourceType !== 'StructureDefinition') {
+      throw new DefinitionError(
+        'NOT_A_STRUCTURE_DEFINITION',
+        url,
+        entry.package,
+        `fhirschema: ${url}${packageText(entry.package)} is a ${String(resource.resourceType)}, not a StructureDefinition`,
+      );
+    }
     const pkg = entry.package
       ? { package_name: entry.package.name, package_version: entry.package.version }
       : {};
@@ -169,12 +204,19 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
       resource.url ?? url,
       resource.version ?? null,
     ]);
-    if (translations.has(key)) return translations.get(key);
-    let schema: FHIRSchema | undefined;
+    const known = translations.get(key);
+    if (known) return known;
+    let schema: FHIRSchema;
     try {
       schema = translate({ ...resource, ...pkg } as StructureDefinition);
-    } catch {
-      schema = undefined;
+    } catch (e) {
+      throw new DefinitionError(
+        'TRANSLATE_FAILED',
+        url,
+        entry.package,
+        `fhirschema: ${url}${packageText(entry.package)} does not translate: ${(e as Error)?.message ?? String(e)}`,
+        { cause: e },
+      );
     }
     translations.set(key, schema);
     return schema;
@@ -240,14 +282,24 @@ export function withFileCache(
     const key = definitionKey(url, opts, namespace);
     const file = `${dir}/${createHash('sha256').update(key).digest('hex')}.json`;
     const { mkdir, readFile, writeFile } = await import('node:fs/promises');
+    // A file that is not there is not asked yet; one that cannot be read or is not JSON is an
+    // error — a cache that silently forgets is no cache.
+    let text: string | undefined;
     try {
-      const saved = JSON.parse(await readFile(file, 'utf8')) as {
-        key?: string;
-        schema?: FHIRSchema;
-      };
+      text = await readFile(file, 'utf8');
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code !== 'ENOENT') {
+        throw new Error(`fhirschema: the schema cache ${file} cannot be read`, { cause: e });
+      }
+    }
+    if (text !== undefined) {
+      let saved: { key?: string; schema?: FHIRSchema };
+      try {
+        saved = JSON.parse(text) as { key?: string; schema?: FHIRSchema };
+      } catch (e) {
+        throw new Error(`fhirschema: the schema cache ${file} is not JSON`, { cause: e });
+      }
       if (saved.key === key && saved.schema) return pooled(saved.schema);
-    } catch {
-      // Not there yet.
     }
     const answer = await resolve(url, opts);
     if (!answer) return answer;

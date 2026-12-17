@@ -150,6 +150,8 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
 
   async function answerAll(requests: CodeRequest[]): Promise<TerminologyResult[]> {
     const answers: TerminologyResult[] = new Array(requests.length).fill('unknown');
+    // Why a question is still without an answer, from each in the chain that was asked.
+    const reasons = new Map<string, string[]>();
     // The same question asked twice is one question.
     const open = new Map<string, number[]>();
     for (let i = 0; i < requests.length; i++) {
@@ -181,20 +183,32 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
                 type: r.type,
                 strength: r.strength,
               });
-            } catch {
-              return 'unknown' as const;
+            } catch (e) {
+              return unknown(`engine: ${messageOf(e)}`);
             }
           })
         : await askServerAll(engine, asked);
       for (let k = 0; k < keys.length; k++) {
         const raw = said[k] ?? 'unknown';
         const result = typeof raw === 'string' ? { verdict: raw } : raw;
-        if (result.verdict === 'unknown') continue;
+        if (result.verdict === 'unknown') {
+          // No answer here: why is kept, and the next in the chain is asked.
+          if (result.reason) {
+            const key = keys[k] as string;
+            reasons.set(key, [...(reasons.get(key) ?? []), result.reason]);
+          }
+          continue;
+        }
         const key = keys[k] as string;
         const kept = await keep(key, result, isEngine(engine) ? 'engine' : engine.url);
         for (const i of open.get(key) as number[]) answers[i] = withoutSource(kept);
         open.delete(key);
       }
+    }
+    for (const [key, waiting] of open) {
+      const why = reasons.get(key);
+      if (!why) continue;
+      for (const i of waiting) answers[i] = unknown(why.join('; '));
     }
     return answers;
   }
@@ -226,7 +240,7 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
   return {
     validateCode: async (valueSet, value, ctx) =>
       (await answerAll([{ valueSet, value, type: ctx.type, strength: ctx.strength }]))[0] ??
-      'unknown',
+      unknown('no answer'),
     validateCodes: answerAll,
   };
 }
@@ -315,12 +329,14 @@ async function askServer(
   doFetch: typeof fetch,
 ): Promise<TerminologyResult> {
   const body = validateCodeParameters(valueSet, type, value);
-  if (!body) return 'unknown';
+  if (!body)
+    return unknown('the value is not a code, Coding or CodeableConcept that can be asked about');
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
+  const resource = valueSet === undefined ? 'CodeSystem' : 'ValueSet';
+  const url = `${server.url.replace(/\/$/, '')}/${resource}/$validate-code`;
   try {
-    const resource = valueSet === undefined ? 'CodeSystem' : 'ValueSet';
-    const response = await doFetch(`${server.url.replace(/\/$/, '')}/${resource}/$validate-code`, {
+    const response = await doFetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/fhir+json',
@@ -331,10 +347,10 @@ async function askServer(
       signal: abort.signal,
     });
     // A value set the server does not have is an OperationOutcome with 4xx: not an answer.
-    if (!response.ok) return 'unknown';
+    if (!response.ok) return unknown(`${url}: HTTP ${response.status}`);
     return readValidateCode(await response.json(), value, valueSet === undefined);
-  } catch {
-    return 'unknown';
+  } catch (e) {
+    return unknown(`${url}: ${messageOf(e)}`);
   } finally {
     clearTimeout(timer);
   }
@@ -361,42 +377,72 @@ async function askServerBatch(
   if (sent.length === 0) return answers;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
+  const url = `${server.url.replace(/\/$/, '')}/ValueSet/$batch-validate-code`;
+  // Every question of the batch is without an answer, for one reason.
+  const allUnknown = (reason: string) => {
+    for (const i of sent) answers[i] = unknown(reason);
+    return answers;
+  };
   try {
-    const response = await doFetch(
-      `${server.url.replace(/\/$/, '')}/ValueSet/$batch-validate-code`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/fhir+json',
-          Accept: 'application/fhir+json',
-          ...(server.headers ?? {}),
-        },
-        body: JSON.stringify({ resourceType: 'Parameters', parameter }),
-        signal: abort.signal,
+    const response = await doFetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/fhir+json',
+        Accept: 'application/fhir+json',
+        ...(server.headers ?? {}),
       },
-    );
-    if (!response.ok) return NOT_SUPPORTED.has(response.status) ? 'not supported' : answers;
+      body: JSON.stringify({ resourceType: 'Parameters', parameter }),
+      signal: abort.signal,
+    });
+    // Only a server that does not have the operation is asked one question at a time; any
+    // other failure is no answer this time, with its reason.
+    if (!response.ok) {
+      return NOT_SUPPORTED.has(response.status)
+        ? 'not supported'
+        : allUnknown(`${url}: HTTP ${response.status}`);
+    }
     const out = (await response.json()) as { resourceType?: string; parameter?: Json[] } | null;
     const said =
       out?.resourceType === 'Parameters'
         ? (out.parameter ?? []).filter((p) => p.name === 'validation')
         : undefined;
-    if (!said || said.length !== sent.length) return 'not supported';
+    if (!said) return allUnknown(`${url}: the answer is not Parameters`);
+    if (said.length !== sent.length) {
+      return allUnknown(`${url}: ${said.length} answers to ${sent.length} questions`);
+    }
     sent.forEach((i, k) => {
       const r = asked[i] as CodeRequest;
       answers[i] = readValidateCode((said[k] as Json).resource, r.value, r.valueSet === undefined);
     });
     return answers;
-  } catch {
+  } catch (e) {
     // No connection, a timeout: no answer this time, the operation is not to blame.
-    return answers;
+    return allUnknown(`${url}: ${messageOf(e)}`);
   } finally {
     clearTimeout(timer);
   }
 }
 
-// The statuses of a server that does not know the operation.
-const NOT_SUPPORTED = new Set([400, 404, 405, 501]);
+// The statuses of a server that does not have the operation: not found, not allowed, not
+// implemented. A 400 is a request the server could not take — no answer, not "no operation".
+const NOT_SUPPORTED = new Set([404, 405, 501]);
+
+// The extension an OperationOutcome issue names its message by (the Java validator's ids).
+const MESSAGE_ID = 'http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id';
+
+function unknown(reason: string): TerminologyResult {
+  return { verdict: 'unknown', reason };
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+// A file that is not there is an empty cache; a file that cannot be read or is not JSON is
+// an error — a cache that silently forgets is no cache.
+function isMissingFile(e: unknown): boolean {
+  return (e as { code?: unknown } | null)?.code === 'ENOENT';
+}
 
 /** The answer of `ValueSet/$validate-code`, read the way the Java validator reads it. */
 export function readValidateCode(
@@ -406,10 +452,12 @@ export function readValidateCode(
   ofCodeSystem = false,
 ): TerminologyResult {
   const parameters = (out as { resourceType?: string; parameter?: Json[] } | null) ?? {};
-  if (parameters.resourceType !== 'Parameters') return 'unknown';
+  if (parameters.resourceType !== 'Parameters') {
+    return unknown(`the answer is ${parameters.resourceType ?? 'not a resource'}, not Parameters`);
+  }
   const param = (name: string) => parameters.parameter?.find((p) => p.name === name);
   const result = param('result')?.valueBoolean;
-  if (typeof result !== 'boolean') return 'unknown';
+  if (typeof result !== 'boolean') return unknown('the answer has no result');
   const issues = (
     (param('issues')?.resource as { issue?: Json[] } | undefined)?.issue ?? []
   ).filter((i) => i.severity === 'error' || i.severity === 'fatal');
@@ -435,7 +483,7 @@ export function readValidateCode(
       (i) =>
         typesOf(i).includes('invalid-data') &&
         ((i.extension as Json[] | undefined) ?? []).some(
-          (e) => e.valueString === 'Terminology_TX_System_ValueSet2',
+          (e) => e.url === MESSAGE_ID && e.valueString === 'Terminology_TX_System_ValueSet2',
         ),
     );
     if (asValueSet) return { verdict: 'not-in', valueSetAsSystem: system };
@@ -457,7 +505,9 @@ export function readValidateCode(
   ) {
     return 'not-in';
   }
-  return 'unknown';
+  return unknown(
+    `result false with errors that are no verdict: ${issues.flatMap(typesOf).join(', ')}`,
+  );
 }
 
 /**
@@ -477,11 +527,17 @@ export function jsonTerminologyCache(
   const load = () => {
     loaded ??= (async () => {
       const fs = await import('node:fs/promises');
+      let text: string;
       try {
-        const kept = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, CachedAnswer>;
-        return new Map(Object.entries(kept));
-      } catch {
-        return new Map<string, CachedAnswer>();
+        text = await fs.readFile(file, 'utf8');
+      } catch (e) {
+        if (isMissingFile(e)) return new Map<string, CachedAnswer>();
+        throw new Error(`fhirschema: the terminology cache ${file} cannot be read`, { cause: e });
+      }
+      try {
+        return new Map(Object.entries(JSON.parse(text) as Record<string, CachedAnswer>));
+      } catch (e) {
+        throw new Error(`fhirschema: the terminology cache ${file} is not JSON`, { cause: e });
       }
     })();
     return loaded;
@@ -541,15 +597,21 @@ export function fileTerminologyCache(dir: string): TerminologyCache {
   return {
     async get(key) {
       const fs = await import('node:fs/promises');
+      const file = await fileOf(key);
+      let text: string;
       try {
-        const kept = JSON.parse(await fs.readFile(await fileOf(key), 'utf8')) as {
-          key: string;
-          answer: CachedAnswer;
-        };
-        return kept.key === key ? kept.answer : undefined;
-      } catch {
-        return undefined;
+        text = await fs.readFile(file, 'utf8');
+      } catch (e) {
+        if (isMissingFile(e)) return undefined;
+        throw new Error(`fhirschema: the terminology cache ${file} cannot be read`, { cause: e });
       }
+      let kept: { key: string; answer: CachedAnswer };
+      try {
+        kept = JSON.parse(text) as { key: string; answer: CachedAnswer };
+      } catch (e) {
+        throw new Error(`fhirschema: the terminology cache ${file} is not JSON`, { cause: e });
+      }
+      return kept.key === key ? kept.answer : undefined;
     },
     async set(key, answer) {
       const fs = await import('node:fs/promises');

@@ -311,12 +311,12 @@ describe('the terminology engine: a question about a code system', () => {
 
   it('… but a code system the server does not know is no verdict', () => {
     const out = parameters(result(false), issues(['not-found', 'not-found'], ['invalid-code']));
-    expect(readValidateCode(out, height(), true)).toBe('unknown');
+    expect(readValidateCode(out, height(), true)).toMatchObject({ verdict: 'unknown' });
   });
 
   it('… invalid-code of a value set question is not read that way', () => {
     const out = parameters(result(false), issues(['invalid-code']));
-    expect(readValidateCode(out, height(), false)).toBe('unknown');
+    expect(readValidateCode(out, height(), false)).toMatchObject({ verdict: 'unknown' });
   });
 
   it('… a wrong display is a wrong display', () => {
@@ -480,12 +480,22 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
       verdict: 'not-in',
       valueSetAsSystem: vs,
     });
+    // The id is read from the message-id extension only, not from any extension's text.
+    const elsewhere = JSON.parse(JSON.stringify(out));
+    elsewhere.parameter[3].resource.issue[0].extension[0].url = 'http://example.org/note';
+    expect(readValidateCode(elsewhere, { system: vs, code: 'male' }, true)).not.toMatchObject({
+      valueSetAsSystem: vs,
+    });
     // Another invalid-data is not that answer.
     const other = JSON.parse(JSON.stringify(out));
     other.parameter[3].resource.issue[0].extension[0].valueString = 'Terminology_TX_Something_Else';
-    expect(readValidateCode(other, { system: vs, code: 'male' }, true)).toBe('unknown');
+    expect(readValidateCode(other, { system: vs, code: 'male' }, true)).toMatchObject({
+      verdict: 'unknown',
+    });
     // Of a value set question it is not read that way.
-    expect(readValidateCode(out, { system: vs, code: 'male' }, false)).toBe('unknown');
+    expect(readValidateCode(out, { system: vs, code: 'male' }, false)).toMatchObject({
+      verdict: 'unknown',
+    });
   });
 });
 

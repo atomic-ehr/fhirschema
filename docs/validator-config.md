@@ -459,6 +459,10 @@ the same way — `{ "rule": "constraint", "schema": "…/Reference", "key": "ref
 "count": 3 }` — so a result says which invariants were not evaluated as
 published. Absent when there were none.
 
+- An entry may carry a `reason`: a check the engines could not answer — a terminology
+  server down, an engine that threw, a reference resolver that cannot tell — is listed
+  as `{ "rule": "binding", …, "count": 1, "reason": "https://tx…: HTTP 500" }`. It is
+  not a finding and does not change `valid`; it says what is not known and why.
 - `notChecked` is absent when nothing was skipped for this resource. With the
   default configuration it is present for almost every FHIR resource, because
   `ele-1` is skipped on every element.

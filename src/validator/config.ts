@@ -516,6 +516,11 @@ export interface Replaced extends RuleAddress {
 /** A rule the configuration kept from running, with how many times. */
 export interface NotChecked extends RuleAddress {
   count: number;
+  /**
+   * Why it was not checked, when the reason is not the rule being off: an engine that
+   * could not tell (the terminology server's answer, a resolver that does not know).
+   */
+  reason?: string;
 }
 
 // ─── issue code → rule type ────────────────────────────────────────────────

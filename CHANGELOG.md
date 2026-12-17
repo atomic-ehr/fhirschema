@@ -17,6 +17,17 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **A failure is not read as "not found" or "fine"** (FHIR-105). A definition fcm answers
+  that is not a StructureDefinition, or does not translate, is a `DefinitionError`
+  (`code`, `canonical`, `package`, `cause`) — before, it was "not found" and was kept so.
+  `%extension` in a `contextInvariant` is the extension, given to the engine as a variable;
+  an expression the engine cannot evaluate there is `fs602` with the reason. The
+  terminology engine gives every `unknown` a `reason` (HTTP status, connection, engine,
+  answer shape); `resolveDeferred` lists a check no engine could answer in `notChecked`
+  with that `reason` — before, it vanished. Only `404` / `405` / `501` turn the batch
+  operation off; a `400` or an answer of another shape is unknown for that batch. A broken
+  cache file (terminology, `createContext({ cache })`) is an error; a missing one is
+  empty. The engine's type of a value is not guessed when the model throws.
 - **Nothing is let through by code** (FHIR-104). `createTerminology` needs `servers`:
   without them it throws — no value is sent to tx.fhir.org unless the caller names it
   (`DEFAULT_TERMINOLOGY_SERVER` is the address, exported). A uri / url / canonical that is

@@ -15,6 +15,7 @@ import type { FHIRSchema, StructureDefinition } from '../../src/converter/types'
 import { createContext, type PackageManager, translate, validate } from '../../src/index';
 import {
   type DefinitionResolver,
+  DefinitionError,
   definitionKey,
   firstOf,
   fromFcm,
@@ -310,7 +311,10 @@ describe('the wrappers', () => {
       '2.0.0',
     ]);
     expect(await fromFcm(manager())(CORE_PATIENT)).toBeUndefined();
-    expect(await fromFcm(manager())(BASE)).toBeUndefined();
+    // Found but not a StructureDefinition: not a miss — an error that says where it is from.
+    const notSd = await fromFcm(manager())(BASE).catch((e) => e);
+    expect(notSd).toBeInstanceOf(DefinitionError);
+    expect([notSd.code, notSd.canonical]).toEqual(['NOT_A_STRUCTURE_DEFINITION', BASE]);
     await expect(
       fromFcm(manager(new FcmError('NO_MATCH', 'No matching resource found for x')))(PROFILE),
     ).resolves.toBe(undefined);
@@ -333,6 +337,29 @@ describe('the wrappers', () => {
     await expect(
       fromFcm(lost(new FcmError('READ_FAILED', 'read failed')))(PROFILE),
     ).rejects.toThrow('read failed');
+  });
+
+  it('fromFcm: a definition that does not translate is an error with its package and cause, and is not kept', async () => {
+    let broken = true;
+    const manager: PackageManager = {
+      resolveEntry: async () => ({ package: { name: 'my.ig', version: '2.0.0' } }),
+      resolve: async () =>
+        broken
+          ? { resourceType: 'StructureDefinition', url: PROFILE, differential: { element: 7 } }
+          : held[PROFILE]?.sd,
+    };
+    const resolve = fromFcm(manager);
+    const error = await resolve(PROFILE).catch((e) => e);
+    expect(error).toBeInstanceOf(DefinitionError);
+    expect([error.code, error.canonical, error.package]).toEqual([
+      'TRANSLATE_FAILED',
+      PROFILE,
+      { name: 'my.ig', version: '2.0.0' },
+    ]);
+    expect(error.cause).toBeDefined();
+    // A failure is not remembered: once the package holds a good definition, it is answered.
+    broken = false;
+    expect((await resolve(PROFILE))?.url).toBe(PROFILE);
   });
 });
 

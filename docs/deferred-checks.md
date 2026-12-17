@@ -208,7 +208,8 @@ without the network; with `record: true` new answers are written back, sorted.
 | `{ verdict: 'not-in', valueSetAsSystem }` to a `code` check | `fs507`, error at `….system` — the system is a value set |
 | `'unresolved'` | `fs1002`, warning |
 | `'resolved'` with `profiles` that hold none of the required ones | `fs1007`, error |
-| `'in'`, `'resolved'`, `'unknown'` | none |
+| `'in'`, `'resolved'` | none |
+| `'unknown'` (with its `reason`) | none — listed in `notChecked` with the `reason` |
 
 They are added after the issues of the walk, bindings first, then references. A wrong
 display is added once per value, however many bindings asked about it.

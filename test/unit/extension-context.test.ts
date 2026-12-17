@@ -615,6 +615,7 @@ async function check(
     issues: mine.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`),
     others: result.issues.filter((i) => !mine.includes(i)).map((i) => i.code),
     list: mine,
+    messages: result.issues.map((i) => i.message ?? ''),
     notChecked: (result.notChecked ?? []).filter((n) => n.rule === 'extension'),
     outcome: toOperationOutcome(result).issue?.map((i) => `${i.severity} ${i.code}`),
     calls,
@@ -947,13 +948,15 @@ describe('validate: a fhirpath context', () => {
     expect(await check(defs, two, { fhirpath: false })).toMatchObject(notJudged);
   });
 
-  it('an expression the engine cannot evaluate is not judged', async () => {
+  it('an expression the engine cannot evaluate is not judged, and fs602 says why', async () => {
     const r = await check(defs, two, {
       fhirpath: () => {
         throw new Error('no such function');
       },
     });
     expect(r).toMatchObject(notJudged);
+    expect(r.others).toEqual(['fs602']);
+    expect(r.messages).toContain('pick was not evaluated: no such function');
   });
 
   it('an expression that selects values says a condition, not a place: not judged', async () => {
@@ -1066,22 +1069,34 @@ describe('validate: contextInvariant', () => {
     expect(r.calls).toEqual([]);
   });
 
-  it('an invariant with %extension is not judged; the others still are', async () => {
-    const r = await check(inv(['%extension.value.exists()', 'f']), data, { fhirpath: byName });
-    expect(r.issues).toEqual(['fs1104/error name.0.extension.0']);
-    expect(r.notChecked).toEqual([{ rule: 'extension', key: `${X}a`, count: 1 }]);
-    expect(r.calls.map((c) => c.expression)).toEqual(['f']);
+  it('%extension is the extension itself, given to the engine as a variable', async () => {
+    const r = await check(inv(['%extension.value.exists()']), data, {
+      fhirpath: (expression, _root, variables) => [
+        expression === '%extension.value.exists()' &&
+          (variables as { extension?: { url?: string } } | undefined)?.extension?.url === `${X}a`,
+      ],
+    });
+    expect(r.issues).toEqual([]);
+    expect(r.notChecked).toEqual([]);
+    expect(r.calls.map((c) => c.expression)).toEqual(['%extension.value.exists()']);
+    expect((r.calls[0]?.variables as { extension?: { url?: string } }).extension?.url).toBe(
+      `${X}a`,
+    );
   });
 
-  it('an invariant the engine cannot evaluate is not judged; the others still are', async () => {
+  it('an invariant the engine cannot evaluate is fs602 with the reason; the others still are', async () => {
     const r = await check(inv(['boom', 'f']), data, {
       fhirpath: (expression) => {
-        if (expression === 'boom') throw new Error('boom');
+        if (expression === 'boom') throw new Error('unknown function boom');
         return [false];
       },
     });
     expect(r.issues).toEqual(['fs1104/error name.0.extension.0']);
-    expect(r.notChecked).toEqual([{ rule: 'extension', key: `${X}a`, count: 1 }]);
+    expect(r.others).toEqual(['fs602']);
+    expect(r.notChecked).toEqual([]);
+    expect(r.messages?.find((m: string) => m.startsWith('boom'))).toBe(
+      'boom was not evaluated: unknown function boom',
+    );
   });
 });
 

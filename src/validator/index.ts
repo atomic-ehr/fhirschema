@@ -234,6 +234,8 @@ export type TerminologyResult =
       displayMismatch?: { provided: string; canonical: string };
       /** The system of a coding is the url of a value set, not of a code system. */
       valueSetAsSystem?: string;
+      /** Why the answer is `unknown`: the status of a server, the error of an engine. */
+      reason?: string;
     };
 
 export interface TerminologyEvaluator {
@@ -823,7 +825,7 @@ export async function resolveDeferred(
   results.forEach((result, i) => {
     for (const item of result.deferred ?? []) owner.set(item, i);
   });
-  const { found, left } = await settle([...owner.keys()], engines);
+  const { found, left, unanswered } = await settle([...owner.keys()], engines);
   const out = results.map((result): ValidationResult => {
     const { deferred: _deferred, ...rest } = result;
     return { ...rest, issues: [...result.issues] };
@@ -847,6 +849,24 @@ export async function resolveDeferred(
     const target = out[owner.get(item) as number] as ValidationResult;
     if (target.deferred) target.deferred.push(item);
     else target.deferred = [item];
+  }
+  // Asked, and the engine could not tell: not checked, and why — never a silent pass.
+  for (const { item, reason } of unanswered) {
+    const target = out[owner.get(item) as number] as ValidationResult;
+    const list = target.notChecked ? [...target.notChecked] : [];
+    const same = list.findIndex(
+      (n) =>
+        n.rule === item.rule.rule &&
+        n.schema === item.rule.schema &&
+        n.path === item.rule.path &&
+        n.key === item.rule.key &&
+        n.reason === reason,
+    );
+    if (same >= 0) {
+      const n = list[same] as NotChecked;
+      list[same] = { ...n, count: n.count + 1 };
+    } else list.push({ ...item.rule, count: 1, reason });
+    target.notChecked = list;
   }
   for (const result of out) result.valid = result.issues.every((i) => i.severity !== 'error');
   return Array.isArray(input) ? out : (out[0] as ValidationResult);
@@ -2156,7 +2176,7 @@ async function checkExtensionContext(
       if (!inVersionRange(version, context)) continue;
     }
     inForce.push(contextText(context));
-    const verdict = await contextAllows(ctx, context, host, hostPath, places, inShadow);
+    const verdict = await contextAllows(ctx, context, host, hostPath, places, inShadow, rule);
     if (verdict === true) {
       allowed = true;
       break;
@@ -2179,8 +2199,9 @@ async function checkExtensionContext(
 
   for (const expression of definition.contextInvariant ?? []) {
     // The engine is given the element as the focus: a primitive element has no object
-    // to give. `%extension` is not a variable every engine knows.
-    if (!ctx.fhirpath || inShadow || expression.includes('%extension')) {
+    // to give — that is not judged. `%extension` is the extension itself (FHIR: the
+    // variable of a contextInvariant), given to the engine as a variable.
+    if (!ctx.fhirpath || inShadow) {
       noteNotChecked(ctx, rule);
       continue;
     }
@@ -2193,11 +2214,13 @@ async function checkExtensionContext(
           resource: ctx.resource,
           rootResource: ctx.rootResource ?? ctx.resource,
           context: host,
+          extension,
         },
         await fhirpathNodeOf(ctx, nodes),
       );
-    } catch {
-      noteNotChecked(ctx, rule);
+    } catch (e) {
+      // The engine failed, not the data: said so, with why.
+      reportNotEvaluated(ctx, rule, path, expression, e);
       continue;
     }
     if (isFHIRPathTruthy(result)) continue;
@@ -2212,6 +2235,28 @@ async function checkExtensionContext(
   }
 }
 
+// An expression of an extension's definition the engine could not evaluate: fs602 (the
+// engine failed, not the data), once per place and expression, with the engine's reason.
+function reportNotEvaluated(
+  ctx: Ctx,
+  rule: RuleAddress,
+  path: (string | number)[],
+  expression: string,
+  error: unknown,
+): void {
+  const seen = `${path.join('.')}\u0000${expression}`;
+  if (ctx.notEvaluated.has(seen)) return;
+  ctx.notEvaluated.add(seen);
+  addIssue(ctx, {
+    code: FS.INVARIANT_NOT_EVALUATED,
+    severity: 'warning',
+    path,
+    rule,
+    expected: expression,
+    message: `${expression} was not evaluated: ${error instanceof Error ? error.message : String(error)}`,
+  });
+}
+
 // Does this context allow the element? `undefined` — it cannot be told.
 async function contextAllows(
   ctx: Ctx,
@@ -2220,6 +2265,7 @@ async function contextAllows(
   hostPath: (string | number)[],
   places: Set<string>,
   inShadow: boolean,
+  rule: RuleAddress,
 ): Promise<boolean | undefined> {
   if (context.type === 'extension') {
     // On the extension with that url, or on the value of one.
@@ -2245,7 +2291,9 @@ async function contextAllows(
         },
         typeof ctx.currentResourceType === 'string' ? { type: ctx.currentResourceType } : undefined,
       );
-    } catch {
+    } catch (e) {
+      // The engine failed, not the data: said so, with why; the context is not judged.
+      reportNotEvaluated(ctx, rule, hostPath, context.expression, e);
       return undefined;
     }
     const objects = selected.filter((v) => v !== null && typeof v === 'object');

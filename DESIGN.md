@@ -2039,9 +2039,13 @@ on `ElementDefinition.type`; `structuredefinition-normative-version` on any elem
 `capabilitystatement-expectation` and `capabilitystatement-prohibited` on any element
 before FHIR 4.6. `extensionContexts: []` reads every definition as written.
 
-**A `contextInvariant`** is evaluated with the element as the focus and `%resource` as
-the resource; each one has to be true, and the first that is not is reported. It is not
-evaluated where no context allows the element.
+**A `contextInvariant`** is evaluated with the element as the focus, `%resource` as
+the resource and `%extension` as the extension itself — a variable given to the engine,
+not text looked for in the expression; each one has to be true, and the first that is not
+is reported. It is not evaluated where no context allows the element. An expression the
+engine cannot evaluate — of a `contextInvariant` or of a `fhirpath` context — is `fs602`
+(warning) with the reason, once per place and expression; the rule is then not judged
+(below).
 
 **What cannot be judged is not an error.** The rule is then listed in `notChecked`
 (`{ rule: 'extension', key: <url> }`) and nothing is reported:
@@ -2055,8 +2059,8 @@ evaluated where no context allows the element.
   evaluate, with an expression that selects values and not elements, or for an
   extension on a primitive element (the engine returns the bare value, which cannot be
   told from another element with the same value);
-- a `contextInvariant` without an engine, on a primitive element, with `%extension` in
-  it, or one the engine cannot evaluate.
+- a `contextInvariant` without an engine, on a primitive element, or one the engine
+  cannot evaluate (then with `fs602` saying why).
 
 When one context allows the element, what could not be judged about the others does not
 matter.
@@ -2155,9 +2159,11 @@ concurrency: 8
   `validation` parameter per question (its `resource` — the `Parameters` above); the
   answer is a `validation` per question, in order, each a `Parameters` or an
   `OperationOutcome` (unknown). This is how the Java validator and the IG Publisher ask
-  tx.fhir.org. A server without the operation (`400`, `404`, `405`, `501`) or with an
-  answer of another length is asked one question at a time —
-  `POST <url>/ValueSet/$validate-code` — for the rest of the life of the engine. A
+  tx.fhir.org. A server without the operation (`404`, `405`, `501`) is asked one
+  question at a time — `POST <url>/ValueSet/$validate-code` — for the rest of the life
+  of the engine. A `400`, an answer that is not `Parameters` or one of another length is
+  no answer for that batch — every question of it is *unknown*, with the reason — and
+  does not turn the batch operation off. A
   `Bundle` of type `batch` is not used: tx.fhir.org and tx-dev.fhir.org answer it with
   `404` (checked by running, 2026-12; a 2024 chat thread says it worked then).
 - **The answer.** `result: true` — in the value set. `result: false` — not in it when
@@ -2168,8 +2174,10 @@ concurrency: 8
 - **The chain.** An element is a server or any `TerminologyEvaluator` (the value sets of
   a package, say). The first definite answer — in or not in — is the answer; no
   connection, a timeout, an error status, a reply that is not `Parameters`, an engine
-  that throws or says `unknown` pass the question on. No one can tell — the check stays
-  in `deferred`.
+  that throws or says `unknown` pass the question on. Every *unknown* carries its reason
+  (`https://tx…: HTTP 500`, `engine: …`); the reasons of the chain are joined. No one can
+  tell — the check is listed in `notChecked` with that reason (§5.1), not reported and not
+  passed silently.
 - **The cache.** A definite answer is kept by value set + type + value, with the server
   that gave it and the time it was given; every answer of a batch is kept on its own. In
   memory for the life of the engine; `fileTerminologyCache(dir)` keeps a file per
@@ -2178,7 +2186,8 @@ concurrency: 8
   memory on the first question and, with `record`, written back sorted — the recorded
   answers of the tests live in the repository this way
   (`test/cases/validator/terminology-tx.answers.json`; `TX_RECORD=1` asks the server again). An unknown answer is
-  not kept. With `ttlMs` an answer older than that is asked again and replaced; without
+  not kept. A file that is not there is an empty cache; one that cannot be read or is
+  not JSON is an error with its cause — a broken cache is not read as no cache. With `ttlMs` an answer older than that is asked again and replaced; without
   it an answer is kept for good.
 - **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is
   bound to `mimetypes`, which holds none of them. Those three are not asked about there,
@@ -2989,7 +2998,8 @@ translates:        translate(sd) with package_name / package_version of the entr
 not found:         fcm's NOT_FOUND / NO_MATCH (FcmError code) is undefined — fs701
 any other error:   thrown; validate fails with it
 an answer that
-is no definition:  not a StructureDefinition, or one that does not translate — undefined
+is no definition:  thrown — DefinitionError { code: NOT_A_STRUCTURE_DEFINITION |
+                   TRANSLATE_FAILED, canonical, package, cause }; not kept, asked again
 keeps:             answers in memory for the life of the context, by the exact question;
                    a question being asked is shared — validations at once wait for one
                    answer; misses and errors are not kept (the next validation asks again)

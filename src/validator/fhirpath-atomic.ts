@@ -72,16 +72,12 @@ export async function createAtomicFhirpath(
     const key = `${node.type} ${node.path ?? ''}`;
     let type = inputTypes.get(key);
     if (!type) {
-      type = (async (): Promise<TypeInfo | undefined> => {
-        try {
-          // The type of ONE value: an invariant is evaluated on one at a time, whatever
-          // the cardinality of the element.
-          return await modelProvider.getNodeType(node.type, node.path);
-        } catch {
-          return undefined;
-        }
-      })();
+      // The type of ONE value: an invariant is evaluated on one at a time, whatever the
+      // cardinality of the element. A type the model does not know is undefined; a failure
+      // of the model is an error of the evaluation (fs602), and is not kept.
+      type = modelProvider.getNodeType(node.type, node.path) as Promise<TypeInfo | undefined>;
       inputTypes.set(key, type);
+      type.catch(() => inputTypes.delete(key));
     }
     return type;
   };

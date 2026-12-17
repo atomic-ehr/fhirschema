@@ -1031,8 +1031,17 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
       'fs503 warning address.0.state <- binding us-core-patient address.state',
     ]);
     expect(r.asked).toHaveLength(5);
+    // The engine of this test knows four value sets: what it cannot tell is not checked,
+    // and says why — it does not pass silently.
     expect(r.notChecked).toEqual([
       { rule: 'constraint', schema: `${H}Element`, key: 'ele-1', count: 6 },
+      {
+        rule: 'binding',
+        schema: `${H}HumanName`,
+        path: 'use',
+        count: 1,
+        reason: 'the terminology engine cannot tell',
+      },
     ]);
   });
 

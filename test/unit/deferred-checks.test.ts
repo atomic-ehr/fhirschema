@@ -518,3 +518,40 @@ describe('resolveDeferred: validate now, ask later', () => {
     ]);
   });
 });
+
+describe('resolveDeferred: what an engine cannot tell is not checked, with its reason', () => {
+  it('a terminology answer "unknown" with a reason lands in notChecked, not as a pass', async () => {
+    const { settle } = await import('../../src/validator/deferred.js');
+    const item = {
+      type: 'terminology' as const,
+      path: ['code'],
+      valueSet: 'http://example.org/vs',
+      value: 'x',
+      strength: 'required',
+      rule: { rule: 'binding' as const, schema: 'http://example.org/T', path: 'code' },
+    };
+    const { found, left, unanswered } = await settle([item as never], {
+      terminology: {
+        validateCode: async () => ({ verdict: 'unknown', reason: 'https://tx: HTTP 500' }),
+      },
+    });
+    expect(found).toEqual([]);
+    expect(left).toEqual([]);
+    expect(unanswered).toEqual([{ item: item as never, reason: 'https://tx: HTTP 500' }]);
+  });
+
+  it('a reference the resolver cannot tell is not checked either', async () => {
+    const { settle } = await import('../../src/validator/deferred.js');
+    const item = {
+      type: 'reference' as const,
+      path: ['subject'],
+      reference: 'Patient/1',
+      rule: { rule: 'reference' as const, schema: 'http://example.org/T', path: 'subject' },
+    };
+    const { found, unanswered } = await settle([item as never], {
+      referenceResolver: { resolve: () => 'unknown' },
+    });
+    expect(found).toEqual([]);
+    expect(unanswered.map((u) => u.reason)).toEqual(['the reference resolver cannot tell']);
+  });
+});

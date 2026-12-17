@@ -123,12 +123,17 @@ describe('default engine: the value has a type', () => {
 });
 
 describe('default engine: a resolver that throws', () => {
-  it('the value is evaluated untyped', async () => {
+  it('the error is thrown, not evaluated untyped; the failure is not kept', async () => {
+    let down = true;
     const engine = await createAtomicFhirpath((ref) => {
-      if (ref === 'Broken') throw new Error('registry is down');
+      if (ref === 'Broken' && down) throw new Error('registry is down');
       return resolve(ref);
     });
     const context = { resource: {}, rootResource: {}, context: {} };
+    await expect(
+      engine.evaluate('nights > 1', { nights: 2 }, context, { type: 'Broken' }),
+    ).rejects.toThrow('registry is down');
+    down = false;
     expect(await engine.evaluate('nights > 1', { nights: 2 }, context, { type: 'Broken' })).toEqual(
       [true],
     );
