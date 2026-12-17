@@ -131,9 +131,12 @@ export function buildSliceMatch(
           !Array.isArray(patternOrFixed.value)
         ) {
           Object.assign(match, patternOrFixed.value);
+        } else if (discriminator.length === 1) {
+          // A slice of primitives (`code`, `string` …) by `$this`: an item is in the slice
+          // when it IS that value — the match is the value itself, as written.
+          return patternOrFixed.value as FHIRValue;
         } else {
-          // For primitive values, we'd need to handle differently based on context
-          // This is a simplified approach
+          // Next to other discriminators a primitive value has no key to sit under.
           Object.assign(match, { value: patternOrFixed.value });
         }
       }

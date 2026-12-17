@@ -735,9 +735,8 @@ describe('Converter Algorithm Tests', () => {
         ]),
       );
 
-      expect(result.elements?.category.slicing?.slices?.lab.match).toEqual({
-        value: 'laboratory',
-      });
+      // A primitive is matched by the value itself (FHIR-102): `{ value }` matched nothing.
+      expect(result.elements?.category.slicing?.slices?.lab.match).toBe('laboratory');
     });
 
     it('should use fixedX for slice match with path discriminator', () => {

@@ -2259,3 +2259,20 @@ extension: { slicing: { slices: { a: { schema: { url: http://test/a } } } } }
 Tests: `test/unit/reverse-schema-rows.test.ts`. The package baselines (roundtrip, snapshot)
 do not change.
 
+## 34. Change: a slice of primitives by `$this` (`CONVERTER_VERSION = 30`)
+
+A slicing of primitive values (`code`, `string` …) with the one discriminator `value` (or
+`pattern`) on `$this`, whose slices fix or pattern the value, gave every slice
+`match: { value: Dr }`. A primitive item is never an object, so no item matched: a closed
+slicing rejected every value (`fs901`) and a required slice was reported missing (`fs902`).
+Found while moving the validator cases onto StructureDefinitions (FHIR-98).
+
+```yaml
+# Thing.tag sliced by value $this; Thing.tag:dr fixedString Dr
+before: { slices: { dr: { match: { value: Dr } } } }
+after:  { slices: { dr: { match: Dr } } }
+```
+
+Next to another discriminator the value has no key to sit under and stays `{ value: Dr }`.
+No schema of the 47 fixture packages has such a slice: the package baselines do not change.
+Tests: `test/unit/slice-primitive-this.test.ts`.

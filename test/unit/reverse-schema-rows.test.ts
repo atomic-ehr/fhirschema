@@ -258,9 +258,8 @@ describe('a slice recognised by a value deeper than one step, or by itself', () 
     for (const match of [{ value: 'x' }, 'x']) {
       expect(rowsOf(sliced(match)).find((r) => r.sliceName === 'a')?.patternCode).toBe('x');
     }
-    expect(back(sliced({ value: 'x' })).elements.kind.slicing.slices.a.match).toEqual({
-      value: 'x',
-    });
+    // Back from the rows, the match of a primitive is the value itself (FHIR-102).
+    expect(back(sliced({ value: 'x' })).elements.kind.slicing.slices.a.match).toBe('x');
   });
 
   it('a match on url of an Attachment is not a patternUri of the Attachment', () => {
