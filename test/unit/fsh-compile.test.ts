@@ -56,6 +56,15 @@ const offline = defaultPackagesFor('4.0.1').every((p) =>
 
 const read = (sd: Json) => translate(sd as never);
 
+// Documentation SUSHI copies into rows; the compiler leaves it out.
+const DOC = new Set(['short', 'definition', 'comment', 'requirements', 'alias']);
+const rowsOf = (sd: Json) => ((sd.differential as Json | undefined)?.element ?? []) as Json[];
+const choiceRows = (sd: Json) =>
+  rowsOf(sd)
+    .filter((r) => String(r.id).includes('[x]'))
+    .map((r) => normal(Object.fromEntries(Object.entries(r).filter(([k]) => !DOC.has(k)))))
+    .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+
 describe.skipIf(!offline)('FSH compiler = SUSHI', () => {
   let validator: FshValidator;
   beforeAll(async () => {
@@ -87,6 +96,23 @@ describe.skipIf(!offline)('FSH compiler = SUSHI', () => {
           expect(normal(read(mine))).toEqual(normal(read(sd)));
         }
         expect(result.structureDefinitions.length).toBe(expected.structureDefinitions.length);
+      });
+
+      test('one differential row per element id', () => {
+        for (const sd of result.structureDefinitions) {
+          const ids = rowsOf(sd).map((r) => r.id);
+          expect(ids).toEqual([...new Set(ids)]);
+        }
+      });
+
+      // Rows of choice elements are compared with SUSHI's as rows, not only through
+      // translate: they are where a rule on the choice and a rule on a variant meet.
+      test("choice rows are SUSHI's rows", () => {
+        for (const sd of expected.structureDefinitions) {
+          const mine = result.structureDefinitions.find((s) => s.url === sd.url);
+          if (!mine) continue;
+          expect(choiceRows(mine)).toEqual(choiceRows(sd));
+        }
       });
 
       test('the same value sets and code systems', () => {

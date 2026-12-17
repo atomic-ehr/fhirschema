@@ -82,6 +82,17 @@ function below(w: Writer, path: string, name: string): string {
 
 const TYPE_SLICING = { discriminator: [{ type: 'type', path: '$this' }], ordered: false };
 
+// One row per element id: what two rules say of the same element (`value[x] 1..1` and
+// `valueQuantity MS` once the parent left one type) goes into one row, as in SUSHI.
+function push(w: Writer, row: Json): void {
+  const same = w.rows.find((r) => r.id === row.id);
+  if (!same) {
+    w.rows.push(row);
+    return;
+  }
+  for (const [k, v] of Object.entries(row)) if (same[k] === undefined) same[k] = v;
+}
+
 function writeChildren(node: Node, id: string, path: string, w: Writer): void {
   const elements = (node.elements ?? {}) as Record<string, Node>;
   const required = new Set(node.required ?? []);
@@ -139,12 +150,19 @@ function writeChildren(node: Node, id: string, path: string, w: Writer): void {
     if (written.has(name)) continue;
     const base = w.baseAt(below(w, path, name));
     if (base?.choiceOf) {
-      // `valueQuantity 0..0`: a type slice of the choice that allows none.
       const choice = `${base.choiceOf}[x]`;
-      if (!written.has(base.choiceOf)) {
-        written.add(base.choiceOf);
-        writeTypeSlicing(`${id}.${choice}`, `${path}.${choice}`, w, choiceCard(base.choiceOf));
+      if (w.baseAt(below(w, path, base.choiceOf))?.choices?.length === 1) {
+        // The parent left this one type: the cardinality is of `value[x]` itself.
+        const row: Json = { id: `${id}.${choice}`, path: `${path}.${choice}` };
+        if (excluded.has(name)) row.max = '0';
+        else row.min = 1;
+        push(w, row);
+        continue;
       }
+      // `valueQuantity 0..0`: a type slice of the choice that allows none. The slicing
+      // goes onto `value[x]` also when another rule already wrote that row.
+      written.add(base.choiceOf);
+      writeTypeSlicing(`${id}.${choice}`, `${path}.${choice}`, w, choiceCard(base.choiceOf));
       const row: Json = {
         id: `${id}.${choice}:${name}`,
         path: `${path}.${choice}`,
@@ -153,21 +171,21 @@ function writeChildren(node: Node, id: string, path: string, w: Writer): void {
       if (excluded.has(name)) Object.assign(row, { min: 0, max: '0' });
       else row.min = 1;
       if (base.type) row.type = [{ code: base.type }];
-      w.rows.push(row);
+      push(w, row);
       continue;
     }
     const out = nameOf(name);
     const row: Json = { id: `${id}.${out}`, path: `${path}.${out}` };
     if (excluded.has(name)) row.max = '0';
     else row.min = 1;
-    w.rows.push(row);
+    push(w, row);
   }
 }
 
 function writeTypeSlicing(id: string, path: string, w: Writer, card: Card): void {
   const row: Json = { id, path, slicing: { ...TYPE_SLICING, rules: 'open' } };
   if (card.required) row.min = 1;
-  w.rows.push(row);
+  push(w, row);
 }
 
 function withoutType(node: Node): Node {
@@ -205,7 +223,7 @@ function writeElement(
       ...(slicing.rules !== undefined && { rules: slicing.rules }),
     };
   }
-  w.rows.push(row);
+  push(w, row);
   writeChildren(element, id, path, w);
   const slices = (slicing?.slices ?? {}) as Record<string, Json>;
   for (const [name, slice] of Object.entries(slices)) {
@@ -252,24 +270,26 @@ function writeChoice(
     const { type: _t, choiceOf: _c, profiles: _p, refers: _r, ...rest } = only.node;
     fields(rest as Node, row, w);
     if (cardOf(only.name).required && row.min === undefined) row.min = 1;
-    w.rows.push(row);
+    push(w, row);
     writeChildren(rest as Node, choiceId, choicePath, w);
     return;
   }
+  const slices = variants.filter((v) => {
+    const vCard = cardOf(v.name);
+    return v.node && (saysMore(v.node) || vCard.required || vCard.excluded);
+  });
   const slicing = choice.slicing as Json | undefined;
-  if (slicing?.discriminator) {
+  // A variant written as a slice needs the type slicing on `value[x]`, said or not.
+  if (slicing?.discriminator || slices.length) {
     row.slicing = {
-      discriminator: slicing.discriminator,
-      ordered: slicing.ordered ?? false,
-      rules: slicing.rules ?? 'open',
+      discriminator: slicing?.discriminator ?? TYPE_SLICING.discriminator,
+      ordered: slicing?.ordered ?? false,
+      rules: slicing?.rules ?? 'open',
     };
   }
-  w.rows.push(row);
-  for (const v of variants) {
-    const vCard = cardOf(v.name);
-    if (!v.node || (!saysMore(v.node) && !vCard.required && !vCard.excluded)) continue;
-    writeVariant(v.node, v.name, choiceId, choicePath, w, vCard);
-  }
+  push(w, row);
+  for (const v of slices)
+    writeVariant(v.node as Node, v.name, choiceId, choicePath, w, cardOf(v.name));
 }
 
 // A variant says more than "this type is allowed": a binding, a value, its own elements.
@@ -288,9 +308,9 @@ function writeVariant(
   card: Card,
 ): void {
   const { choiceOf: _c, ...rest } = variant;
-  const extra: Json = { sliceName: name };
+  // A type slice row always states its min, as SUSHI writes it.
+  const extra: Json = { sliceName: name, min: card.required ? 1 : (variant.min ?? 0) };
   if (card.excluded) extra.max = '0';
-  else if (card.required) extra.min = 1;
   writeElement(rest as Node, `${choiceId}:${name}`, choicePath, w, NO_CARD, extra);
 }
 

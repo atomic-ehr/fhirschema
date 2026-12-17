@@ -42,6 +42,32 @@ Parent: CodedValue
 * valueCodeableConcept MS
 * valueCodeableConcept.text 1..1
 
+// Review of 6d4b3af: one row per id when two rules touch the narrowed choice; the type
+// slicing stays on value[x] when another rule already wrote that row; a slice row says min.
+
+Profile: QuantityOnly
+Parent: Observation
+* value[x] only Quantity
+
+Profile: QuantityOnlyRequiredMS
+Parent: QuantityOnly
+* value[x] 1..1
+* valueQuantity MS
+
+Profile: QuantityOnlyNone
+Parent: QuantityOnly
+* valueQuantity 0..0
+
+Profile: ValueMSNoQuantity
+Parent: Observation
+* value[x] MS
+* valueQuantity 0..0
+
+Profile: QuantityOrStringNoQuantity
+Parent: Observation
+* value[x] only Quantity or string
+* valueQuantity 0..0
+
 Instance: StringWhereNone
 InstanceOf: NoValue
 Usage: #example

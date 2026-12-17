@@ -1,516 +1,697 @@
 {
-  "sushiErrors": [
-    "The element or path you referenced does not exist: valueString",
-    "Element Observation.value[x] has minimum cardinality 1 but occurs 0 time(s).",
-    "Element Observation.value[x].value has minimum cardinality 1 but occurs 0 time(s).",
-    "The element or path you referenced does not exist: valueQuantity",
-    "Element Observation.value[x].text has minimum cardinality 1 but occurs 0 time(s)."
-  ],
-  "structureDefinitions": [
-    {
-      "resourceType": "StructureDefinition",
-      "id": "NoValue",
-      "url": "http://example.org/StructureDefinition/NoValue",
-      "name": "NoValue",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "max": "0"
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "ValueMS",
-      "url": "http://example.org/StructureDefinition/ValueMS",
-      "name": "ValueMS",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "mustSupport": true
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "ValueRequired",
-      "url": "http://example.org/StructureDefinition/ValueRequired",
-      "name": "ValueRequired",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "min": 1
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "QuantityRequired",
-      "url": "http://example.org/StructureDefinition/QuantityRequired",
-      "name": "QuantityRequired",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "slicing": {
-              "discriminator": [
-                {
-                  "type": "type",
-                  "path": "$this"
-                }
-              ],
-              "ordered": false,
-              "rules": "open"
-            },
-            "min": 1
-          },
-          {
-            "id": "Observation.value[x]:valueQuantity",
-            "path": "Observation.value[x]",
-            "sliceName": "valueQuantity",
-            "min": 1,
-            "max": "1",
-            "type": [
-              {
-                "code": "Quantity"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "QuantityOrStringRequired",
-      "url": "http://example.org/StructureDefinition/QuantityOrStringRequired",
-      "name": "QuantityOrStringRequired",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "slicing": {
-              "discriminator": [
-                {
-                  "type": "type",
-                  "path": "$this"
-                }
-              ],
-              "ordered": false,
-              "rules": "open"
-            },
-            "min": 1,
-            "type": [
-              {
-                "code": "Quantity"
-              },
-              {
-                "code": "string"
-              }
-            ]
-          },
-          {
-            "id": "Observation.value[x]:valueQuantity",
-            "path": "Observation.value[x]",
-            "sliceName": "valueQuantity",
-            "min": 1,
-            "max": "1",
-            "type": [
-              {
-                "code": "Quantity"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "QuantityValueRequired",
-      "url": "http://example.org/StructureDefinition/QuantityValueRequired",
-      "name": "QuantityValueRequired",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "type": [
-              {
-                "code": "Quantity"
-              }
-            ]
-          },
-          {
-            "id": "Observation.value[x].value",
-            "path": "Observation.value[x].value",
-            "min": 1
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "NoQuantity",
-      "url": "http://example.org/StructureDefinition/NoQuantity",
-      "name": "NoQuantity",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "slicing": {
-              "discriminator": [
-                {
-                  "type": "type",
-                  "path": "$this"
-                }
-              ],
-              "ordered": false,
-              "rules": "open"
-            }
-          },
-          {
-            "id": "Observation.value[x]:valueQuantity",
-            "path": "Observation.value[x]",
-            "sliceName": "valueQuantity",
-            "min": 0,
-            "max": "0",
-            "type": [
-              {
-                "code": "Quantity"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "CodedValue",
-      "url": "http://example.org/StructureDefinition/CodedValue",
-      "name": "CodedValue",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "type": [
-              {
-                "code": "CodeableConcept"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "CodedValueText",
-      "url": "http://example.org/StructureDefinition/CodedValueText",
-      "name": "CodedValueText",
-      "fhirVersion": "4.0.1",
-      "kind": "resource",
-      "abstract": false,
-      "type": "Observation",
-      "baseDefinition": "http://example.org/StructureDefinition/CodedValue",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Observation.value[x]",
-            "path": "Observation.value[x]",
-            "mustSupport": true
-          },
-          {
-            "id": "Observation.value[x].text",
-            "path": "Observation.value[x].text",
-            "min": 1
-          }
-        ]
-      }
-    },
-    {
-      "resourceType": "StructureDefinition",
-      "id": "RequiredValue",
-      "url": "http://example.org/StructureDefinition/RequiredValue",
-      "name": "RequiredValue",
-      "fhirVersion": "4.0.1",
-      "kind": "complex-type",
-      "abstract": false,
-      "context": [
+ "sushiErrors": [
+  "The element or path you referenced does not exist: valueString",
+  "Element Observation.value[x] has minimum cardinality 1 but occurs 0 time(s).",
+  "Element Observation.value[x].value has minimum cardinality 1 but occurs 0 time(s).",
+  "The element or path you referenced does not exist: valueQuantity",
+  "Element Observation.value[x].text has minimum cardinality 1 but occurs 0 time(s)."
+ ],
+ "structureDefinitions": [
+  {
+   "resourceType": "StructureDefinition",
+   "id": "NoValue",
+   "url": "http://example.org/StructureDefinition/NoValue",
+   "name": "NoValue",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "max": "0"
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "ValueMS",
+   "url": "http://example.org/StructureDefinition/ValueMS",
+   "name": "ValueMS",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "mustSupport": true
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "ValueRequired",
+   "url": "http://example.org/StructureDefinition/ValueRequired",
+   "name": "ValueRequired",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "min": 1
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityRequired",
+   "url": "http://example.org/StructureDefinition/QuantityRequired",
+   "name": "QuantityRequired",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "slicing": {
+       "discriminator": [
         {
-          "type": "element",
-          "expression": "Element"
+         "type": "type",
+         "path": "$this"
         }
-      ],
-      "type": "Extension",
-      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
-      "derivation": "constraint",
-      "differential": {
-        "element": [
-          {
-            "id": "Extension.extension",
-            "path": "Extension.extension",
-            "max": "0"
-          },
-          {
-            "id": "Extension.url",
-            "path": "Extension.url",
-            "fixedUri": "http://example.org/StructureDefinition/RequiredValue"
-          },
-          {
-            "id": "Extension.value[x]",
-            "path": "Extension.value[x]",
-            "min": 1
-          }
-        ]
+       ],
+       "ordered": false,
+       "rules": "open"
+      },
+      "min": 1
+     },
+     {
+      "id": "Observation.value[x]:valueQuantity",
+      "path": "Observation.value[x]",
+      "sliceName": "valueQuantity",
+      "min": 1,
+      "max": "1",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityOrStringRequired",
+   "url": "http://example.org/StructureDefinition/QuantityOrStringRequired",
+   "name": "QuantityOrStringRequired",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "slicing": {
+       "discriminator": [
+        {
+         "type": "type",
+         "path": "$this"
+        }
+       ],
+       "ordered": false,
+       "rules": "open"
+      },
+      "min": 1,
+      "type": [
+       {
+        "code": "Quantity"
+       },
+       {
+        "code": "string"
+       }
+      ]
+     },
+     {
+      "id": "Observation.value[x]:valueQuantity",
+      "path": "Observation.value[x]",
+      "sliceName": "valueQuantity",
+      "min": 1,
+      "max": "1",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityValueRequired",
+   "url": "http://example.org/StructureDefinition/QuantityValueRequired",
+   "name": "QuantityValueRequired",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     },
+     {
+      "id": "Observation.value[x].value",
+      "path": "Observation.value[x].value",
+      "min": 1
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "NoQuantity",
+   "url": "http://example.org/StructureDefinition/NoQuantity",
+   "name": "NoQuantity",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "slicing": {
+       "discriminator": [
+        {
+         "type": "type",
+         "path": "$this"
+        }
+       ],
+       "ordered": false,
+       "rules": "open"
       }
+     },
+     {
+      "id": "Observation.value[x]:valueQuantity",
+      "path": "Observation.value[x]",
+      "sliceName": "valueQuantity",
+      "min": 0,
+      "max": "0",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "CodedValue",
+   "url": "http://example.org/StructureDefinition/CodedValue",
+   "name": "CodedValue",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "type": [
+       {
+        "code": "CodeableConcept"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "CodedValueText",
+   "url": "http://example.org/StructureDefinition/CodedValueText",
+   "name": "CodedValueText",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://example.org/StructureDefinition/CodedValue",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "mustSupport": true
+     },
+     {
+      "id": "Observation.value[x].text",
+      "path": "Observation.value[x].text",
+      "min": 1
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityOnly",
+   "url": "http://example.org/StructureDefinition/QuantityOnly",
+   "name": "QuantityOnly",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityOnlyRequiredMS",
+   "url": "http://example.org/StructureDefinition/QuantityOnlyRequiredMS",
+   "name": "QuantityOnlyRequiredMS",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://example.org/StructureDefinition/QuantityOnly",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "min": 1,
+      "mustSupport": true
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityOnlyNone",
+   "url": "http://example.org/StructureDefinition/QuantityOnlyNone",
+   "name": "QuantityOnlyNone",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://example.org/StructureDefinition/QuantityOnly",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "max": "0"
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "ValueMSNoQuantity",
+   "url": "http://example.org/StructureDefinition/ValueMSNoQuantity",
+   "name": "ValueMSNoQuantity",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "slicing": {
+       "discriminator": [
+        {
+         "type": "type",
+         "path": "$this"
+        }
+       ],
+       "ordered": false,
+       "rules": "open"
+      },
+      "mustSupport": true
+     },
+     {
+      "id": "Observation.value[x]:valueQuantity",
+      "path": "Observation.value[x]",
+      "sliceName": "valueQuantity",
+      "min": 0,
+      "max": "0",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "QuantityOrStringNoQuantity",
+   "url": "http://example.org/StructureDefinition/QuantityOrStringNoQuantity",
+   "name": "QuantityOrStringNoQuantity",
+   "fhirVersion": "4.0.1",
+   "kind": "resource",
+   "abstract": false,
+   "type": "Observation",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Observation.value[x]",
+      "path": "Observation.value[x]",
+      "slicing": {
+       "discriminator": [
+        {
+         "type": "type",
+         "path": "$this"
+        }
+       ],
+       "ordered": false,
+       "rules": "open"
+      },
+      "type": [
+       {
+        "code": "Quantity"
+       },
+       {
+        "code": "string"
+       }
+      ]
+     },
+     {
+      "id": "Observation.value[x]:valueQuantity",
+      "path": "Observation.value[x]",
+      "sliceName": "valueQuantity",
+      "min": 0,
+      "max": "0",
+      "type": [
+       {
+        "code": "Quantity"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "resourceType": "StructureDefinition",
+   "id": "RequiredValue",
+   "url": "http://example.org/StructureDefinition/RequiredValue",
+   "name": "RequiredValue",
+   "fhirVersion": "4.0.1",
+   "kind": "complex-type",
+   "abstract": false,
+   "context": [
+    {
+     "type": "element",
+     "expression": "Element"
     }
-  ],
-  "terminology": [],
-  "instances": [
-    {
-      "name": "StringWhereNone",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "StringWhereNone",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/NoValue"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        }
-      },
-      "valid": true,
-      "issues": []
+   ],
+   "type": "Extension",
+   "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+   "derivation": "constraint",
+   "differential": {
+    "element": [
+     {
+      "id": "Extension.extension",
+      "path": "Extension.extension",
+      "max": "0"
+     },
+     {
+      "id": "Extension.url",
+      "path": "Extension.url",
+      "fixedUri": "http://example.org/StructureDefinition/RequiredValue"
+     },
+     {
+      "id": "Extension.value[x]",
+      "path": "Extension.value[x]",
+      "min": 1
+     }
+    ]
+   }
+  }
+ ],
+ "terminology": [],
+ "instances": [
+  {
+   "name": "StringWhereNone",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "StringWhereNone",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/NoValue"
+     ]
     },
-    {
-      "name": "NoneWhereNone",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "NoneWhereNone",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/NoValue"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        }
-      },
-      "valid": true,
-      "issues": []
-    },
-    {
-      "name": "MissingValue",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "MissingValue",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/ValueRequired"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        }
-      },
-      "valid": true,
-      "issues": []
-    },
-    {
-      "name": "StringWhereQuantity",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "StringWhereQuantity",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/QuantityRequired"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        },
-        "valueString": "x"
-      },
-      "valid": true,
-      "issues": []
-    },
-    {
-      "name": "GoodQuantity",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "GoodQuantity",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/QuantityOrStringRequired"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        },
-        "valueQuantity": {
-          "value": 3,
-          "code": "kg",
-          "system": "http://unitsofmeasure.org"
-        }
-      },
-      "valid": true,
-      "issues": []
-    },
-    {
-      "name": "QuantityWithoutValue",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "QuantityWithoutValue",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/QuantityValueRequired"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        },
-        "valueQuantity": {
-          "unit": "kg"
-        }
-      },
-      "valid": false,
-      "issues": ["fs301 valueQuantity.value"]
-    },
-    {
-      "name": "QuantityWhereNone",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "QuantityWhereNone",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/NoQuantity"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        }
-      },
-      "valid": true,
-      "issues": []
-    },
-    {
-      "name": "CodeWithoutText",
-      "resource": {
-        "resourceType": "Observation",
-        "id": "CodeWithoutText",
-        "meta": {
-          "profile": ["http://example.org/StructureDefinition/CodedValueText"]
-        },
-        "status": "final",
-        "code": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        },
-        "valueCodeableConcept": {
-          "coding": [
-            {
-              "code": "8302-2",
-              "system": "http://loinc.org"
-            }
-          ]
-        }
-      },
-      "valid": false,
-      "issues": ["fs301 valueCodeableConcept.text"]
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
     }
-  ]
+   },
+   "valid": true,
+   "issues": []
+  },
+  {
+   "name": "NoneWhereNone",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "NoneWhereNone",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/NoValue"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    }
+   },
+   "valid": true,
+   "issues": []
+  },
+  {
+   "name": "MissingValue",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "MissingValue",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/ValueRequired"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    }
+   },
+   "valid": true,
+   "issues": []
+  },
+  {
+   "name": "StringWhereQuantity",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "StringWhereQuantity",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/QuantityRequired"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    },
+    "valueString": "x"
+   },
+   "valid": true,
+   "issues": []
+  },
+  {
+   "name": "GoodQuantity",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "GoodQuantity",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/QuantityOrStringRequired"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    },
+    "valueQuantity": {
+     "value": 3,
+     "code": "kg",
+     "system": "http://unitsofmeasure.org"
+    }
+   },
+   "valid": true,
+   "issues": []
+  },
+  {
+   "name": "QuantityWithoutValue",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "QuantityWithoutValue",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/QuantityValueRequired"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    },
+    "valueQuantity": {
+     "unit": "kg"
+    }
+   },
+   "valid": false,
+   "issues": [
+    "fs301 valueQuantity.value"
+   ]
+  },
+  {
+   "name": "QuantityWhereNone",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "QuantityWhereNone",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/NoQuantity"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    }
+   },
+   "valid": true,
+   "issues": []
+  },
+  {
+   "name": "CodeWithoutText",
+   "resource": {
+    "resourceType": "Observation",
+    "id": "CodeWithoutText",
+    "meta": {
+     "profile": [
+      "http://example.org/StructureDefinition/CodedValueText"
+     ]
+    },
+    "status": "final",
+    "code": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    },
+    "valueCodeableConcept": {
+     "coding": [
+      {
+       "code": "8302-2",
+       "system": "http://loinc.org"
+      }
+     ]
+    }
+   },
+   "valid": false,
+   "issues": [
+    "fs301 valueCodeableConcept.text"
+   ]
+  }
+ ]
 }
