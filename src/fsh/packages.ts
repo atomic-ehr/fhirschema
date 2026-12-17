@@ -251,10 +251,12 @@ export function definitionsPackage(structureDefinitions: Json[]): PackageManager
   };
 }
 let definitionPackages = 0;
+let instances = 0;
 
 /**
  * The StructureDefinitions first, then the packages. Each entry is read by the layer that
- * gave it out: the id is wrapped with the layer, so the two layers' ids never mix.
+ * gave it out: this manager keeps every id it gave out with the layer and the entry of
+ * that layer, and reads only those — an id it did not give out is INVALID_REFERENCE.
  */
 export function withDefinitions(
   structureDefinitions: Json[],
@@ -262,30 +264,23 @@ export function withDefinitions(
 ): PackageManager {
   const own = definitionsPackage(structureDefinitions);
   const urls = new Set(structureDefinitions.map((sd) => String(sd.url)));
-  const layers = { own, packages } as const;
-  type Layer = keyof typeof layers;
-  const wrap = (layer: Layer, entry: ManagerEntry): ManagerEntry => ({
-    ...entry,
-    id: JSON.stringify([layer, entry.id]),
-  });
+  const tag = `fsh-layers-${++instances}`;
+  const given = new Map<string, { layer: PackageManager; entry: ManagerEntry }>();
+  const give = (layer: PackageManager, entry: ManagerEntry): ManagerEntry => {
+    const id = `${tag}/${given.size}`;
+    given.set(id, { layer, entry });
+    return { ...entry, id };
+  };
   return {
     resolveEntry: async (url, o) =>
       urls.has(url)
-        ? wrap('own', await own.resolveEntry(url, o))
-        : wrap('packages', await packages.resolveEntry(url, o)),
+        ? give(own, await own.resolveEntry(url, o))
+        : give(packages, await packages.resolveEntry(url, o)),
     // Asynchronous like every read: a wrong id is a rejected promise, not a throw.
     read: async (entry) => {
-      let layer: unknown;
-      let id: unknown;
-      try {
-        [layer, id] = JSON.parse(entry.id) as [unknown, unknown];
-      } catch {
-        throw new InvalidReference(`${entry.id} was not given by this manager`);
-      }
-      if ((layer !== 'own' && layer !== 'packages') || typeof id !== 'string') {
-        throw new InvalidReference(`${entry.id} was not given by this manager`);
-      }
-      return layers[layer].read({ ...entry, id });
+      const known = given.get(entry.id);
+      if (!known) throw new InvalidReference(`${entry.id} was not given by this manager`);
+      return known.layer.read(known.entry);
     },
   };
 }

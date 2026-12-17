@@ -120,6 +120,17 @@ describe('FSH dependency packages', () => {
         code: 'INVALID_REFERENCE',
       });
     }
+    // Two layered managers over the same packages: an id one of them gave out is not read
+    // by the other, however it is written.
+    const lower = definitionsPackage([sd('http://example.local/C', 'Lower')]);
+    const plain = withDefinitions([], lower);
+    const shadowing = withDefinitions([sd('http://example.local/C', 'Own')], lower);
+    const fromPlain = await plain.resolveEntry('http://example.local/C');
+    expect(((await plain.read(fromPlain)) as { name: string }).name).toBe('Lower');
+    await expect(shadowing.read(fromPlain)).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
+    await expect(plain.read({ ...fromPlain, id: `${fromPlain.id}/x` })).rejects.toMatchObject({
+      code: 'INVALID_REFERENCE',
+    });
   });
 
   test('an edited package or another directory gets another cache key', () => {
