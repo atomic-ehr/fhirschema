@@ -192,11 +192,11 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
         const raw = said[k] ?? 'unknown';
         const result = typeof raw === 'string' ? { verdict: raw } : raw;
         if (result.verdict === 'unknown') {
-          // No answer here: why is kept, and the next in the chain is asked.
-          if (result.reason) {
-            const key = keys[k] as string;
-            reasons.set(key, [...(reasons.get(key) ?? []), result.reason]);
-          }
+          // No answer here: why is kept, and the next in the chain is asked. An engine that
+          // gives no reason is named, so the reason never gets lost.
+          const key = keys[k] as string;
+          const why = result.reason ?? `${isEngine(engine) ? 'engine' : engine.url}: cannot tell`;
+          reasons.set(key, [...(reasons.get(key) ?? []), why]);
           continue;
         }
         const key = keys[k] as string;
@@ -207,8 +207,10 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
     }
     for (const [key, waiting] of open) {
       const why = reasons.get(key);
-      if (!why) continue;
-      for (const i of waiting) answers[i] = unknown(why.join('; '));
+      const reason = why
+        ? why.join('; ')
+        : 'no server in the chain is asked about this value set or code system';
+      for (const i of waiting) answers[i] = unknown(reason);
     }
     return answers;
   }
@@ -329,8 +331,7 @@ async function askServer(
   doFetch: typeof fetch,
 ): Promise<TerminologyResult> {
   const body = validateCodeParameters(valueSet, type, value);
-  if (!body)
-    return unknown('the value is not a code, Coding or CodeableConcept that can be asked about');
+  if (!body) return unknown(NOT_ASKABLE);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
   const resource = valueSet === undefined ? 'CodeSystem' : 'ValueSet';
@@ -370,7 +371,10 @@ async function askServerBatch(
   const parameter: Json[] = [];
   asked.forEach((r, i) => {
     const body = validateCodeParameters(r.valueSet, r.type, r.value);
-    if (!body) return;
+    if (!body) {
+      answers[i] = unknown(NOT_ASKABLE);
+      return;
+    }
     sent.push(i);
     parameter.push({ name: 'validation', resource: body });
   });
@@ -440,6 +444,35 @@ function messageOf(e: unknown): string {
 
 // A file that is not there is an empty cache; a file that cannot be read or is not JSON is
 // an error — a cache that silently forgets is no cache.
+const NOT_ASKABLE = 'the value is not a code, Coding or CodeableConcept that can be asked about';
+
+// A file is written whole or not at all: to a temp file beside it, then renamed — a reader
+// never sees half of it.
+async function writeWhole(file: string, text: string): Promise<void> {
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(temp, text);
+  await fs.rename(temp, file);
+}
+
+async function readAnswers(file: string): Promise<Map<string, CachedAnswer>> {
+  const fs = await import('node:fs/promises');
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch (e) {
+    if (isMissingFile(e)) return new Map<string, CachedAnswer>();
+    throw new Error(`fhirschema: the terminology cache ${file} cannot be read`, { cause: e });
+  }
+  try {
+    return new Map(Object.entries(JSON.parse(text) as Record<string, CachedAnswer>));
+  } catch (e) {
+    throw new Error(`fhirschema: the terminology cache ${file} is not JSON`, { cause: e });
+  }
+}
+
 function isMissingFile(e: unknown): boolean {
   return (e as { code?: unknown } | null)?.code === 'ENOENT';
 }
@@ -524,33 +557,21 @@ export function jsonTerminologyCache(
   let loaded: Promise<Map<string, CachedAnswer>> | undefined;
   let pending: Promise<void> | undefined;
   let dirty = false;
+  // What this cache answered itself: written over what is on disk when saved.
+  const own = new Map<string, CachedAnswer>();
   const load = () => {
-    loaded ??= (async () => {
-      const fs = await import('node:fs/promises');
-      let text: string;
-      try {
-        text = await fs.readFile(file, 'utf8');
-      } catch (e) {
-        if (isMissingFile(e)) return new Map<string, CachedAnswer>();
-        throw new Error(`fhirschema: the terminology cache ${file} cannot be read`, { cause: e });
-      }
-      try {
-        return new Map(Object.entries(JSON.parse(text) as Record<string, CachedAnswer>));
-      } catch (e) {
-        throw new Error(`fhirschema: the terminology cache ${file} is not JSON`, { cause: e });
-      }
-    })();
+    loaded ??= readAnswers(file);
     return loaded;
   };
   const write = async () => {
-    const answers = await load();
-    const fs = await import('node:fs/promises');
-    const path = await import('node:path');
+    // Another cache over the same file may have saved meanwhile: what is on disk now is
+    // kept, and this cache's own answers are written over it.
+    const answers = await readAnswers(file);
+    for (const [key, answer] of own) answers.set(key, answer);
     const sorted = Object.fromEntries(
       [...answers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     );
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, `${JSON.stringify(sorted, null, 1)}\n`);
+    await writeWhole(file, `${JSON.stringify(sorted, null, 1)}\n`);
   };
   const save = async () => {
     while (dirty || pending) {
@@ -570,6 +591,7 @@ export function jsonTerminologyCache(
     async set(key, answer) {
       (await load()).set(key, answer);
       if (!options.record) return;
+      own.set(key, answer);
       dirty = true;
       // One write for a burst of answers: the batch of a run, say.
       if (!pending) {
@@ -614,9 +636,7 @@ export function fileTerminologyCache(dir: string): TerminologyCache {
       return kept.key === key ? kept.answer : undefined;
     },
     async set(key, answer) {
-      const fs = await import('node:fs/promises');
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(await fileOf(key), `${JSON.stringify({ key, answer }, null, 2)}\n`);
+      await writeWhole(await fileOf(key), `${JSON.stringify({ key, answer }, null, 2)}\n`);
     },
   };
 }

@@ -821,11 +821,18 @@ export async function resolveDeferred(
     resolve: ctx.fhirschema.resolve,
   };
   const results = Array.isArray(input) ? input : [input];
-  const owner = new Map<Deferred, number>();
+  // One check may be in several results (the same result given twice): each owner gets
+  // what the check found.
+  const owners = new Map<Deferred, number[]>();
   results.forEach((result, i) => {
-    for (const item of result.deferred ?? []) owner.set(item, i);
+    for (const item of result.deferred ?? []) {
+      const list = owners.get(item);
+      if (!list) owners.set(item, [i]);
+      else if (!list.includes(i)) list.push(i);
+    }
   });
-  const { found, left, unanswered } = await settle([...owner.keys()], engines);
+  const ownersOf = (item: Deferred) => owners.get(item) ?? [];
+  const { found, left, unanswered } = await settle([...owners.keys()], engines);
   const out = results.map((result): ValidationResult => {
     const { deferred: _deferred, ...rest } = result;
     return { ...rest, issues: [...result.issues] };
@@ -834,42 +841,50 @@ export async function resolveDeferred(
   // wrong display, not two — as the Java validator reports it.
   const seen = out.map(() => new Set<string>());
   for (const { item, issues } of found) {
-    const at = owner.get(item) as number;
-    const target = out[at] as ValidationResult;
-    for (const issue of issues) {
-      if (issue.code === FS.INVALID_DISPLAY) {
-        const key = issue.path.join('\u0001');
-        if (seen[at]?.has(key)) continue;
-        seen[at]?.add(key);
+    for (const at of ownersOf(item)) {
+      const target = out[at] as ValidationResult;
+      for (const issue of issues) {
+        if (issue.code === FS.INVALID_DISPLAY) {
+          const key = issue.path.join('\u0001');
+          if (seen[at]?.has(key)) continue;
+          seen[at]?.add(key);
+        }
+        target.issues.push(withSchemaPaths(issue, item));
       }
-      target.issues.push(withSchemaPaths(issue, item));
     }
   }
   for (const item of left) {
-    const target = out[owner.get(item) as number] as ValidationResult;
-    if (target.deferred) target.deferred.push(item);
-    else target.deferred = [item];
+    for (const at of ownersOf(item)) {
+      const target = out[at] as ValidationResult;
+      if (target.deferred) target.deferred.push(item);
+      else target.deferred = [item];
+    }
   }
   // Asked, and the engine could not tell: not checked, and why — never a silent pass.
   for (const { item, reason } of unanswered) {
-    const target = out[owner.get(item) as number] as ValidationResult;
-    const list = target.notChecked ? [...target.notChecked] : [];
-    const same = list.findIndex(
-      (n) =>
-        n.rule === item.rule.rule &&
-        n.schema === item.rule.schema &&
-        n.path === item.rule.path &&
-        n.key === item.rule.key &&
-        n.reason === reason,
-    );
-    if (same >= 0) {
-      const n = list[same] as NotChecked;
-      list[same] = { ...n, count: n.count + 1 };
-    } else list.push({ ...item.rule, count: 1, reason });
-    target.notChecked = list;
+    for (const at of ownersOf(item)) notCheckedAt(out[at] as ValidationResult, item, reason);
   }
   for (const result of out) result.valid = result.issues.every((i) => i.severity !== 'error');
   return Array.isArray(input) ? out : (out[0] as ValidationResult);
+}
+
+// A check asked and not answered: not checked, and why — the same rule and reason once,
+// with a count.
+function notCheckedAt(target: ValidationResult, item: Deferred, reason: string): void {
+  const list = target.notChecked ? [...target.notChecked] : [];
+  const same = list.findIndex(
+    (n) =>
+      n.rule === item.rule.rule &&
+      n.schema === item.rule.schema &&
+      n.path === item.rule.path &&
+      n.key === item.rule.key &&
+      n.reason === reason,
+  );
+  if (same >= 0) {
+    const n = list[same] as NotChecked;
+    list[same] = { ...n, count: n.count + 1 };
+  } else list.push({ ...item.rule, count: 1, reason });
+  target.notChecked = list;
 }
 
 // The default engine is built once per schema resolver: its type model is that

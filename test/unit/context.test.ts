@@ -137,3 +137,48 @@ describe('resolveDeferred: what no engine could tell', () => {
     ]);
   });
 });
+
+describe('resolveDeferred: one result given twice', () => {
+  const CODED = sd(
+    { type: 'Thing' },
+    {
+      'Thing.code': {
+        min: 0,
+        max: '1',
+        type: [{ code: 'code' }],
+        binding: { strength: 'required', valueSet: 'http://example.org/vs' },
+      } as never,
+    },
+  );
+  const CODE = sd({ type: 'code', kind: 'primitive-type' });
+  const over = async (verdict: 'not-in' | 'unknown') => {
+    const fcm = createMemoryManager([CODED, CODE] as unknown as Record<string, unknown>[]);
+    await fcm.init();
+    return createContext({
+      fcm,
+      fhirpath: false,
+      terminology: {
+        validateCode: async () =>
+          verdict === 'unknown' ? { verdict, reason: 'https://tx: HTTP 500' } : verdict,
+      },
+    });
+  };
+
+  it('each copy gets what the check found', async () => {
+    const ctx = await over('not-in');
+    const r = await validate(ctx, { resourceType: 'Thing', code: 'z' });
+    expect(r.deferred?.length).toBe(1);
+    const both = await resolveDeferred(ctx, [r, r]);
+    expect(both.map((x) => x.valid)).toEqual([false, false]);
+  });
+
+  it('each copy says what was not checked, and why', async () => {
+    const ctx = await over('unknown');
+    const r = await validate(ctx, { resourceType: 'Thing', code: 'z' });
+    const both = await resolveDeferred(ctx, [r, r]);
+    expect(both.map((x) => x.notChecked?.map((n) => n.reason))).toEqual([
+      ['https://tx: HTTP 500'],
+      ['https://tx: HTTP 500'],
+    ]);
+  });
+});

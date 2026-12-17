@@ -393,7 +393,33 @@ describe('createTerminology: a chain', () => {
 
   it('nobody can tell — unknown', async () => {
     const engine = createTerminology({ servers: [{ validateCode: () => 'unknown' as const }] });
-    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    // An engine that gives no reason is named in the reason: it is never lost.
+    expect(await ask(engine, 'male', 'code')).toEqual({
+      verdict: 'unknown',
+      reason: 'engine: cannot tell',
+    });
+  });
+
+  it('a value that cannot be asked keeps its reason in a batch too', async () => {
+    const s = server((call) =>
+      parameters(
+        ...call.body.parameter.map(() => ({
+          name: 'validation',
+          resource: parameters(result(true)),
+        })),
+      ),
+    );
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch });
+    const [bad, good] = await engine.validateCodes([
+      { valueSet: VS, value: { code: 'x' }, type: 'Coding', strength: 'required' },
+      { valueSet: VS, value: 'male', type: 'code', strength: 'required' },
+    ]);
+    expect(s.calls[0]?.url).toEndWith('/ValueSet/$batch-validate-code');
+    expect(bad).toEqual({
+      verdict: 'unknown',
+      reason: 'the value is not a code, Coding or CodeableConcept that can be asked about',
+    });
+    expect(good).toEqual({ verdict: 'in' });
   });
 
   it('valueSets: a server is asked only about value sets with these prefixes', async () => {
@@ -402,7 +428,10 @@ describe('createTerminology: a chain', () => {
       servers: [{ url: 'https://local', valueSets: ['http://example.org/'] }],
       fetch: local.fetch,
     });
-    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(await ask(engine, 'male', 'code')).toEqual({
+      verdict: 'unknown',
+      reason: 'no server in the chain is asked about this value set or code system',
+    });
     expect(local.calls).toHaveLength(0);
     expect(await ask(engine, 'x', 'code', 'http://example.org/ValueSet/a')).toEqual({
       verdict: 'in',
@@ -416,8 +445,14 @@ describe('createTerminology: a chain', () => {
       servers: [{ url: 'https://snomed', systems: ['http://snomed.info/sct'] }],
       fetch: s.fetch,
     });
-    expect(await ask(engine, { system: G, code: 'male' }, 'Coding')).toBe('unknown');
-    expect(await ask(engine, 'male', 'code')).toBe('unknown');
+    expect(await ask(engine, { system: G, code: 'male' }, 'Coding')).toEqual({
+      verdict: 'unknown',
+      reason: 'no server in the chain is asked about this value set or code system',
+    });
+    expect(await ask(engine, 'male', 'code')).toEqual({
+      verdict: 'unknown',
+      reason: 'no server in the chain is asked about this value set or code system',
+    });
     expect(s.calls).toHaveLength(0);
     const cc = {
       coding: [
@@ -1067,6 +1102,21 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     await cache.save();
     expect(await readdir(dir)).toEqual([]);
     expect(await cache.get(terminologyKey(VS, 'code', 'male'))).toMatchObject({ verdict: 'in' });
+  });
+
+  it('two recording caches over one file: each keeps its answers — what the other saved is not lost', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const a = jsonTerminologyCache(file, { record: true });
+    const b = jsonTerminologyCache(file, { record: true });
+    await a.get('x');
+    await b.get('x');
+    await a.set('a', { verdict: 'in', by: 'https://tx', at: 1 } as never);
+    await a.save();
+    await b.set('b', { verdict: 'in', by: 'https://tx', at: 1 } as never);
+    await b.save();
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a', 'b']);
+    expect((await readdir(dir)).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
   it('a missing file is an empty cache; a broken one is an error, not an empty cache', async () => {

@@ -281,7 +281,7 @@ export function withFileCache(
   return async (url, opts) => {
     const key = definitionKey(url, opts, namespace);
     const file = `${dir}/${createHash('sha256').update(key).digest('hex')}.json`;
-    const { mkdir, readFile, writeFile } = await import('node:fs/promises');
+    const { mkdir, readFile, rename, writeFile } = await import('node:fs/promises');
     // A file that is not there is not asked yet; one that cannot be read or is not JSON is an
     // error — a cache that silently forgets is no cache.
     let text: string | undefined;
@@ -303,8 +303,11 @@ export function withFileCache(
     }
     const answer = await resolve(url, opts);
     if (!answer) return answer;
+    // Whole or not at all: a temp file beside it, then renamed.
     await mkdir(dir, { recursive: true });
-    await writeFile(file, JSON.stringify({ key, schema: answer }));
+    const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await writeFile(temp, JSON.stringify({ key, schema: answer }));
+    await rename(temp, file);
     return pooled(answer);
   };
 }
