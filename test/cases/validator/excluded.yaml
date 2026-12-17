@@ -6,56 +6,55 @@ suite: 'Excluded keys (fs207) — profile prohibits a field via max=0'
 
 tests:
   - desc: inline excluded — field present in data is rejected
-    schemas:
-      - elements:
-          status: { type: code }
-          note: { type: string }
-        excluded: [note]
+    definitions:
+      - type: Thing
+        rows:
+          Thing.status: { type: [{ code: code }] }
+          Thing.note: { type: [{ code: string }], max: '0' }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { status: active, note: 'should not be here' }
     issues:
       - { code: fs207, path: [note] }
 
   - desc: inline excluded — field absent is fine
-    schemas:
-      - elements:
-          status: { type: code }
-          note: { type: string }
-        excluded: [note]
+    definitions:
+      - type: Thing
+        rows:
+          Thing.status: { type: [{ code: code }] }
+          Thing.note: { type: [{ code: string }], max: '0' }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { status: active }
     valid: true
 
   - desc: nested excluded — child element prohibited
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            elements:
-              display: { type: string }
-            excluded: [display]
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject: { type: [{ code: Reference }] }
+          Thing.subject.display: { type: [{ code: string }], max: '0' }
+      - type: Reference
         kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
-          display: { type: string }
+        rows:
+          Reference.reference: { type: [{ code: string }] }
+          Reference.display: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'Patient/1', display: 'forbidden here' }
     issues:
       - { code: fs207, path: [subject, display] }
 
   - desc: excluded via overlay union — any overlay forbids → excluded
-    schemas:
-      - elements:
-          a: { type: string }
-          b: { type: string }
-        excluded: [a]
-      - elements:
-          a: { type: string }
-          b: { type: string }
-        excluded: [b]
+    definitions:
+      - type: Thing
+        rows:
+          Thing.a: { type: [{ code: string }], max: '0' }
+          Thing.b: { type: [{ code: string }] }
+      - type: Thing
+        url: http://example.org/StructureDefinition/OtherThing
+        rows:
+          Thing.a: { type: [{ code: string }] }
+          Thing.b: { type: [{ code: string }], max: '0' }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing, http://example.org/StructureDefinition/OtherThing]
     data: { a: 1, b: 2 }
     issues:
       # both overlays exclude one each — both keys end up forbidden

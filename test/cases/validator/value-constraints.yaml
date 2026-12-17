@@ -6,55 +6,69 @@ suite: 'value constraints — maxLength (fs210), minValue[x] (fs211), maxValue[x
 tests:
   # ─── maxLength ──────────────────────────────────────────────────────────
   - desc: string within maxLength → valid
-    schemas:
-      - elements:
-          name: { type: string, maxLength: 5 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.name: { type: [{ code: string }], maxLength: 5 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { name: 'abcde' }
     valid: true
 
   - desc: string exceeding maxLength → fs210
-    schemas:
-      - elements:
-          name: { type: string, maxLength: 5 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.name: { type: [{ code: string }], maxLength: 5 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { name: 'abcdef' }
     issues:
       - { code: fs210, path: [name] }
 
   - desc: maxLength does not apply to non-strings (no false positive)
-    schemas:
-      - elements:
-          count: { type: integer, maxLength: 2 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.count: { type: [{ code: integer }], maxLength: 2 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { count: 12345 }
     valid: true
 
   # ─── minValue[x] (numeric) ──────────────────────────────────────────────
   - desc: integer at the minimum → valid
-    schemas:
-      - elements:
-          count: { type: integer, minValueInteger: 1 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.count: { type: [{ code: integer }], minValueInteger: 1 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { count: 1 }
     valid: true
 
   - desc: integer below minValueInteger → fs211
-    schemas:
-      - elements:
-          count: { type: integer, minValueInteger: 1 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.count: { type: [{ code: integer }], minValueInteger: 1 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { count: 0 }
     issues:
       - { code: fs211, path: [count] }
 
   # ─── maxValue[x] (numeric) ──────────────────────────────────────────────
   - desc: decimal at the maximum → valid
-    schemas:
-      - elements:
-          score: { type: decimal, maxValueDecimal: 10 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.score: { type: [{ code: decimal }], maxValueDecimal: 10 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { score: 10 }
     valid: true
 
   - desc: decimal above maxValueDecimal → fs212
-    schemas:
-      - elements:
-          score: { type: decimal, maxValueDecimal: 10 }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.score: { type: [{ code: decimal }], maxValueDecimal: 10 }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { score: 10.5 }
     issues:
       - { code: fs212, path: [score] }

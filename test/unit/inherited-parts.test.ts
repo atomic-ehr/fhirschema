@@ -3,18 +3,13 @@ import { mergeFHIRSchema } from '../../src/converter/merge';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
 import {
   generateSnapshot,
+  resolveDeferred,
   snapshotSchema,
   toStructureDefinition,
   translate,
-  fromSchemas,
   validate,
 } from '../../src/index';
-import {
-  buildResolverMap,
-  loadPackageFixtures,
-  packageFixturesAvailable,
-  validateWith,
-} from '../test-helpers';
+import { packageAvailable, packageContext, testContext } from '../support/sd';
 
 // A profile states only what it changes and leaves the rest to its base:
 //   - a binding with a strength and no value set (the value set is the base's);
@@ -102,21 +97,24 @@ async function run(
   data: Record<string, unknown>,
   settings?: Record<string, unknown>,
 ) {
-  const schemas = registry(definitions);
   const asked: string[] = [];
-  const result = await validateWith(
-    { resolve: fromSchemas((ref) => schemas[ref]), settings },
-    [],
-    { resourceType: 'T', meta: { profile: [`http://test/${profile}`] }, ...data },
-    {
-      fhirpath: false,
-      terminology: {
-        validateCode(valueSet, _value, context) {
-          asked.push(`${valueSet} as ${context.strength}`);
-          return 'not-in';
-        },
+  const ctx = await testContext(definitions, {
+    fhirpath: false,
+    ...(settings ? { settings: settings as never } : {}),
+    terminology: {
+      validateCode(valueSet, _value, context) {
+        asked.push(`${valueSet} as ${context.strength}`);
+        return 'not-in';
       },
     },
+  });
+  const result = await resolveDeferred(
+    ctx,
+    await validate(ctx, {
+      resourceType: 'T',
+      meta: { profile: [`http://test/${profile}`] },
+      ...data,
+    }),
   );
   return {
     asked,
@@ -431,16 +429,11 @@ describe('a slice whose discriminating value is under a nested slice', () => {
   });
 });
 
-const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.us.core@8.0.0'].every(packageFixturesAvailable);
+const PACKAGES = ['hl7.fhir.r4.core', 'hl7.fhir.us.core@8.0.0'];
+const REAL = PACKAGES.every(packageAvailable);
 
 describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
   const U = 'http://hl7.org/fhir/us/core/StructureDefinition/';
-  const map = REAL
-    ? buildResolverMap([
-        ...loadPackageFixtures('hl7.fhir.us.core@8.0.0'),
-        ...loadPackageFixtures('hl7.fhir.r4.core'),
-      ])
-    : new Map<string, FHIRSchema>();
   const category = (code: string) => [
     { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/observation-category', code }] },
   ];
@@ -457,20 +450,16 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
 
   async function check(profile: string, categoryCode: string) {
     const asked: string[] = [];
-    const r = await validateWith(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
-      observation(profile, categoryCode),
-      {
-        fhirpath: false,
-        terminology: {
-          validateCode(valueSet, _value, context) {
-            asked.push(`${valueSet.slice(valueSet.lastIndexOf('/') + 1)} as ${context.strength}`);
-            return 'not-in';
-          },
+    const ctx = await packageContext(PACKAGES, [], {
+      fhirpath: false,
+      terminology: {
+        validateCode(valueSet, _value, context) {
+          asked.push(`${valueSet.slice(valueSet.lastIndexOf('/') + 1)} as ${context.strength}`);
+          return 'not-in';
         },
       },
-    );
+    });
+    const r = await resolveDeferred(ctx, await validate(ctx, observation(profile, categoryCode)));
     return {
       asked,
       slicing: r.issues.filter((i) => i.rule.rule === 'slicing').map((i) => i.code),
@@ -500,9 +489,7 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
 
   // The two known gaps above, on the published profiles they come from.
   const errors = async (data: unknown) =>
-    (
-      await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, { fhirpath: false })
-    ).issues
+    (await validate(await packageContext(PACKAGES, [], { fhirpath: false }), data)).issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);
 

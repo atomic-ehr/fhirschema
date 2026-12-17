@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { validate } from '../../src/index';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // %rootResource of an invariant is the resource that CONTAINS %resource: the same
 // resource, unless that one is in `contained`. A Bundle (or Parameters) that carries a
@@ -10,97 +10,74 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 //
 // The answers were compared with the Java validator (7.0.10) run on the same shapes.
 
-const CORE = 'http://hl7.org/fhir/StructureDefinition/';
-const rule = (expression: string) => ({ expression, human: expression, severity: 'error' });
-const def = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${CORE}${name}`, name, type: name, ...more }) as unknown as FHIRSchema;
-const resource = (name: string, more: Record<string, unknown>) =>
-  def(name, {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}DomainResource`,
-    ...more,
-  });
+type Rule = { key: string; expression: string; human: string; severity: 'error' };
+const rule = (key: string, expression: string): Rule => ({
+  key,
+  expression,
+  human: expression,
+  severity: 'error',
+});
+const t = (code: string, max = '1') => ({ min: 0, max, type: [{ code }] });
+const resource = (name: string, rows: SdRows, constraint: Rule[] = []) =>
+  sd({ type: name, base: 'DomainResource' }, { [name]: { constraint }, ...rows } as SdRows);
 
 // `#id` has to be the id of a resource contained in the root — the shape of ref-1.
 const LOCAL =
   "reference.startsWith('#').not() or (reference.substring(1) in %rootResource.contained.id)";
-const MODEL: FHIRSchema[] = [
-  def('Resource', {
-    kind: 'resource',
-    class: 'resource',
-    elements: { resourceType: { type: 'code' }, id: { type: 'string' } },
-  }),
-  def('DomainResource', {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}Resource`,
-    elements: { contained: { type: 'Resource', array: true } },
-  }),
-  def('Reference', {
-    kind: 'complex-type',
-    class: 'type',
-    elements: { reference: { type: 'string' } },
-    constraint: { 'local-1': rule(LOCAL) },
-  }),
-  def('Bundle', {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}Resource`,
-    elements: {
-      entry: {
-        array: true,
-        elements: { fullUrl: { type: 'uri' }, resource: { type: 'Resource' } },
+const MODEL: StructureDefinition[] = [
+  sd({ type: 'Resource', abstract: true }, { 'Resource.id': t('id') }),
+  sd(
+    { type: 'DomainResource', base: 'Resource', abstract: true },
+    { 'DomainResource.contained': t('Resource', '*') },
+  ),
+  sd(
+    { type: 'Reference', kind: 'complex-type' },
+    { Reference: { constraint: [rule('local-1', LOCAL)] }, 'Reference.reference': t('string') },
+  ),
+  sd(
+    { type: 'Bundle', base: 'Resource' },
+    {
+      Bundle: {
+        constraint: [
+          rule(
+            'all-1',
+            "entry.resource.where(resourceType = 'Note').all(about.resolve().exists())",
+          ),
+        ],
       },
+      'Bundle.entry': { min: 0, max: '*' },
+      'Bundle.entry.fullUrl': t('uri'),
+      'Bundle.entry.resource': t('Resource'),
     },
-    constraint: {
-      'all-1': rule("entry.resource.where(resourceType = 'Note').all(about.resolve().exists())"),
+  ),
+  sd(
+    { type: 'Parameters', base: 'Resource' },
+    {
+      'Parameters.parameter': { min: 0, max: '*' },
+      'Parameters.parameter.name': t('string'),
+      'Parameters.parameter.resource': t('Resource'),
     },
-  }),
-  def('Parameters', {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}Resource`,
-    elements: {
-      parameter: {
-        array: true,
-        elements: { name: { type: 'string' }, resource: { type: 'Resource' } },
-      },
-    },
-  }),
-  resource('Patient', {
-    elements: { doctor: { type: 'Reference' } },
-    constraint: {
-      root: rule("%rootResource.resourceType = 'Patient'"),
-      self: rule("%resource.resourceType = 'Patient'"),
-    },
-  }),
-  resource('Doctor', {
-    elements: { name: { type: 'string' } },
-    constraint: {
-      'c-root': rule("%rootResource.resourceType = 'Patient'"),
-      'c-self': rule("%resource.resourceType = 'Doctor'"),
-    },
-  }),
-  resource('Note', {
-    elements: { about: { type: 'Reference' } },
-    constraint: {
-      'about-1': rule('about.empty() or about.resolve().exists()'),
-      'about-2': rule("about.empty() or about.resolve().resourceType = 'Person'"),
-    },
-  }),
-  resource('Person', { elements: { name: { type: 'string' } } }),
+  ),
+  resource('Patient', { 'Patient.doctor': t('Reference') }, [
+    rule('root', "%rootResource.resourceType = 'Patient'"),
+    rule('self', "%resource.resourceType = 'Patient'"),
+  ]),
+  resource('Doctor', { 'Doctor.name': t('string') }, [
+    rule('c-root', "%rootResource.resourceType = 'Patient'"),
+    rule('c-self', "%resource.resourceType = 'Doctor'"),
+  ]),
+  resource('Note', { 'Note.about': t('Reference') }, [
+    rule('about-1', 'about.empty() or about.resolve().exists()'),
+    rule('about-2', "about.empty() or about.resolve().resourceType = 'Person'"),
+  ]),
+  resource('Person', { 'Person.name': t('string') }),
 ];
-const map = buildResolverMap(MODEL);
-const ctx: ValidateContext = { resolve: fromSchemas((ref) => map.get(ref)) };
-type Options = NonNullable<Parameters<typeof validate>[3]>;
+type Options = {
+  resolveReference?: NonNullable<Parameters<typeof testContext>[1]>['resolveReference'];
+};
 // The invariants that failed. (Nothing else is looked at here.)
-const errors = async (data: unknown, options?: Options) =>
-  (await validate(ctx, [], data, options)).issues
+const errors = async (data: unknown, options: Options = {}) =>
+  (await validate(await testContext(MODEL, options), data)).issues
     .filter((i) => i.severity === 'error' && i.rule?.rule === 'constraint')
     .map((i) => `${i.path.join('.') || '(root)'} ${i.rule?.key}`);
 
@@ -178,69 +155,49 @@ describe('%rootResource: the resource that contains %resource', () => {
 // profile writes UNDER the place is inside the carried resource. (Java: the same.)
 describe('an invariant written on the place of a resource', () => {
   const P = 'http://example.org/StructureDefinition/';
-  const profile = (name: string, of: string, elements: Record<string, unknown>) =>
-    ({
-      url: `${P}${name}`,
-      name,
-      type: of,
-      kind: 'resource',
-      class: 'profile',
-      derivation: 'constraint',
-      base: `${CORE}${of}`,
-      elements,
-    }) as unknown as FHIRSchema;
-  const is = (variable: string, type: string) => rule(`%${variable}.resourceType = '${type}'`);
-  const withSlots = buildResolverMap([
-    ...MODEL,
+  const profile = (name: string, of: string, rows: SdRows) =>
+    sd({ type: of, url: `${P}${name}`, base: of }, rows);
+  const is = (key: string, variable: string, type: string) =>
+    rule(key, `%${variable}.resourceType = '${type}'`);
+  const SLOTS = [
     profile('patient-slot', 'Patient', {
-      contained: {
-        constraint: {
-          'slot-context': is('context', 'Doctor'),
-          'slot-resource': is('resource', 'Patient'),
-          'slot-root': is('rootResource', 'Patient'),
+      'Patient.contained': {
+        constraint: [
+          is('slot-context', 'context', 'Doctor'),
+          is('slot-resource', 'resource', 'Patient'),
+          is('slot-root', 'rootResource', 'Patient'),
           // What it would be if the place belonged to the resource it holds.
-          'slot-resource-inner': is('resource', 'Doctor'),
-        },
-        elements: {
-          name: {
-            constraint: {
-              'under-resource': is('resource', 'Doctor'),
-              'under-root': is('rootResource', 'Patient'),
-            },
-          },
-        },
+          is('slot-resource-inner', 'resource', 'Doctor'),
+        ],
+      },
+      'Patient.contained.name': {
+        constraint: [
+          is('under-resource', 'resource', 'Doctor'),
+          is('under-root', 'rootResource', 'Patient'),
+        ],
       },
     }),
     profile('bundle-slot', 'Bundle', {
-      entry: {
-        elements: {
-          resource: {
-            constraint: {
-              'entry-context': is('context', 'Patient'),
-              'entry-resource': is('resource', 'Bundle'),
-              'entry-root': is('rootResource', 'Bundle'),
-              'entry-resource-inner': is('resource', 'Patient'),
-            },
-            elements: {
-              doctor: {
-                constraint: {
-                  'under-entry-resource': is('resource', 'Patient'),
-                  'under-entry-root': is('rootResource', 'Patient'),
-                },
-              },
-            },
-          },
-        },
+      'Bundle.entry.resource': {
+        constraint: [
+          is('entry-context', 'context', 'Patient'),
+          is('entry-resource', 'resource', 'Bundle'),
+          is('entry-root', 'rootResource', 'Bundle'),
+          is('entry-resource-inner', 'resource', 'Patient'),
+        ],
+      },
+      'Bundle.entry.resource.doctor': {
+        constraint: [
+          is('under-entry-resource', 'resource', 'Patient'),
+          is('under-entry-root', 'rootResource', 'Patient'),
+        ],
       },
     }),
-  ]);
+  ];
   const failed = async (profileName: string, data: unknown) => {
-    const applied = withSlots.get(`${P}${profileName}`) as FHIRSchema;
-    const result = await validate(
-      { resolve: fromSchemas((ref) => withSlots.get(ref)) },
-      [applied],
-      data,
-    );
+    const result = await validate(await testContext([...MODEL, ...SLOTS]), data, {
+      profiles: [`${P}${profileName}`],
+    });
     return result.issues
       .filter((i) => i.severity === 'error' && i.rule?.rule === 'constraint')
       .map((i) => `${i.path.join('.')} ${i.rule?.key}`);
@@ -371,12 +328,10 @@ describe('resolve() in an entry still finds the other entries', () => {
   });
 });
 
-const R4 = packageFixturesAvailable('hl7.fhir.r4.core');
+const R4 = packageAvailable('hl7.fhir.r4.core');
 describe.skipIf(!R4)('%rootResource on R4 core: ref-1', () => {
-  const r4 = R4 ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const real: ValidateContext = { resolve: fromSchemas((ref) => r4.get(ref)) };
   const found = async (data: unknown) =>
-    (await validate(real, [], data)).issues
+    (await validate(await packageContext(['hl7.fhir.r4.core']), data)).issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')} ${i.rule?.key ?? ''}`.trim());
   const coverage = (payor: string) => ({

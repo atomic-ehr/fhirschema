@@ -7,17 +7,18 @@ import {
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
 import { fhirXmlToJson } from '../support/fhir-xml';
 import {
-  buildResolverMap,
-  fhirTestCasesAvailable,
-  loadPackageFixtures,
-  loadProfileSchema,
-  packageFixturesAvailable,
-} from '../test-helpers';
+  CORE,
+  sd as define,
+  packageAvailable,
+  packageContext,
+  packageDefinitions,
+  testContext,
+} from '../support/sd';
+import { buildResolverMap, fhirTestCasesAvailable, loadPackageFixtures } from '../test-helpers';
 
 // An element without a type of its own — a backbone element — can be said to be built like
 // an element of another profile: `type.profile` names the profile, and the extension
@@ -29,7 +30,9 @@ import {
 
 const PE = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-profile-element';
 const U = 'http://example.org/StructureDefinition/';
-const THING = `${U}Thing`;
+// Thing is a type of its own; it stands at the core base so that `resourceType` names it.
+const THING = `${CORE}Thing`;
+const BACKBONE = `${CORE}BackboneElement`;
 const COMPOSITION = 'http://hl7.org/fhir/StructureDefinition/Composition';
 
 const named = (id: unknown, key = 'valueString') => ({ extension: [{ url: PE, [key]: id }] });
@@ -302,62 +305,36 @@ describe('profile-element: toStructureDefinition()', () => {
 // A resource `Thing` with a list of nodes; a library profile that slices the nodes by
 // `code` — codeA (code = a, `focus` required, at most one) and codeB (code = b, `title`
 // required) — and profiles that say "my node is built like that node of the library".
-const Thing = {
-  url: THING,
-  name: 'Thing',
-  type: 'Thing',
-  kind: 'resource',
-  class: 'resource',
-  elements: {
-    resourceType: { type: 'code' },
-    top: { type: 'string' },
-    node: {
-      type: 'BackboneElement',
-      array: true,
-      elements: {
-        code: { type: 'string' },
-        title: { type: 'string' },
-        focus: { type: 'string' },
-        text: { type: 'string' },
-        child: { array: true, elementReference: { schema: THING, path: 'node' } },
-      },
-    },
-    extra: { type: 'BackboneElement', array: true, elements: {} },
+const Thing = define(
+  { type: 'Thing', url: THING, derivation: 'specialization', kind: 'resource' },
+  {
+    'Thing.top': { type: [{ code: 'string' }] },
+    'Thing.node': { max: '*', type: [{ code: 'BackboneElement' }] },
+    'Thing.node.code': { type: [{ code: 'string' }] },
+    'Thing.node.title': { type: [{ code: 'string' }] },
+    'Thing.node.focus': { type: [{ code: 'string' }] },
+    'Thing.node.text': { type: [{ code: 'string' }] },
+    'Thing.node.child': { max: '*', contentReference: '#Thing.node' },
+    'Thing.extra': { max: '*', type: [{ code: 'BackboneElement' }] },
   },
-} as unknown as FHIRSchema;
-const primitive = (name: string) =>
-  ({ url: `${U}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
-const Backbone = {
-  url: `${U}BackboneElement`,
-  name: 'BackboneElement',
-  type: 'BackboneElement',
-  kind: 'complex-type',
-  elements: { modifierExtension: { type: 'string', array: true } },
-} as unknown as FHIRSchema;
-// A profile of the type that fixes a value inside it (written by hand).
-const MarkedCode = {
-  url: `${U}marked-code`,
-  name: 'MarkedCode',
-  type: 'BackboneElement',
-  kind: 'complex-type',
-  derivation: 'constraint',
-  base: `${U}BackboneElement`,
-  elements: { code: { fixed: { type: 'string', value: 'm' } } },
-} as unknown as FHIRSchema;
+);
+const Backbone = define(
+  { type: 'BackboneElement', url: BACKBONE, derivation: 'specialization', kind: 'complex-type' },
+  { 'BackboneElement.modifierExtension': { max: '*', type: [{ code: 'string' }] } },
+);
+// A profile of the type that fixes a value inside it.
+const MarkedCode = define(
+  { type: 'BackboneElement', url: `${U}marked-code`, base: BACKBONE, kind: 'complex-type' },
+  { 'BackboneElement.code': { fixedString: 'm' } },
+);
 // A profile of the type itself, not of a resource.
-const Marked = {
-  url: `${U}marked`,
-  name: 'Marked',
-  type: 'BackboneElement',
-  kind: 'complex-type',
-  derivation: 'constraint',
-  base: `${U}BackboneElement`,
-  required: ['modifierExtension'],
-  elements: {},
-} as unknown as FHIRSchema;
+const Marked = define(
+  { type: 'BackboneElement', url: `${U}marked`, base: BACKBONE, kind: 'complex-type' },
+  { 'BackboneElement.modifierExtension': { min: 1 } },
+);
 
-const sd = (name: string, rows: unknown[], base = THING) =>
-  translate({
+const sd = (name: string, rows: unknown[], base = THING): StructureDefinition =>
+  ({
     resourceType: 'StructureDefinition',
     url: `${U}${name}`,
     name,
@@ -368,7 +345,7 @@ const sd = (name: string, rows: unknown[], base = THING) =>
     baseDefinition: base,
     derivation: 'constraint',
     differential: { element: [{ id: 'Thing', path: 'Thing' }, ...rows] },
-  } as unknown as StructureDefinition);
+  }) as unknown as StructureDefinition;
 const row = (id: string, more: object = {}) => {
   const slice = id.match(/:([^.]+)$/)?.[1];
   return { id, path: id.replace(/:[^.]+/g, ''), ...(slice && { sliceName: slice }), ...more };
@@ -461,45 +438,24 @@ const schemas = [
   ]),
   sd('like-child', [row('Thing.extra', { type: like('lib', 'Thing.node.child') })]),
 ];
-const registry = new Map<string, FHIRSchema>([
-  [THING, Thing],
-  ['Thing', Thing],
-  ['BackboneElement', Backbone],
-  [`${U}BackboneElement`, Backbone],
-  [`${U}marked`, Marked],
-  [`${U}marked-code`, MarkedCode],
-  ['string', primitive('string')],
-  ['code', primitive('code')],
-  ...schemas.map((s) => [s.url as string, s] as [string, FHIRSchema]),
-]);
-
-const byHand = (name: string, profiles: string[]) => {
-  const schema = {
-    url: `${U}${name}`,
-    name,
-    type: 'Thing',
-    kind: 'resource',
-    derivation: 'constraint',
-    base: THING,
-    elements: { node: { type: 'BackboneElement', profiles } },
-  } as unknown as FHIRSchema;
-  registry.set(schema.url as string, schema);
-};
-byHand('hash-last', [{ schema: `${U}plain#` }]);
-byHand('hash-first', [{ schema: '#Thing.node' }]);
+const byHand = (name: string, profile: string) =>
+  sd(name, [row('Thing.node', { type: [{ code: 'BackboneElement', profile: [profile] }] })]);
+// The entries are canonicals with a # at either end: the definitions keep them as written.
+schemas.push(byHand('hash-last', `${U}plain#`), byHand('hash-first', '#Thing.node'));
+const DEFINITIONS = [Thing, Backbone, Marked, MarkedCode, ...schemas];
+const translated = (name: string) =>
+  translate(DEFINITIONS.find((d) => d.url === `${U}${name}`) as StructureDefinition);
 
 type Options = { strict?: boolean; settings?: ValidateSettings; drop?: string };
 async function run(profile: string, data: object, options: Options = {}) {
+  const ctx = await testContext(
+    DEFINITIONS.filter((d) => d.url !== options.drop),
+    options.settings ? { settings: options.settings } : {},
+  );
   const result = await validate(
-    {
-      resolve: fromSchemas((ref) =>
-        ref === options.drop ? undefined : registry.get(ref as string),
-      ),
-      settings: options.settings,
-    },
-    [registry.get(`${U}${profile}`) as FHIRSchema],
+    ctx,
     { resourceType: 'Thing', ...data },
-    { strict: options.strict },
+    { profiles: [`${U}${profile}`], strict: options.strict },
   );
   return {
     valid: result.valid,
@@ -521,7 +477,7 @@ const b = { code: 'b', title: 'B' };
 
 describe('profile-element: a slice built like an element of a library', () => {
   it('the converter leaves the slice without a value of its own', () => {
-    const slices = registry.get(`${U}s`)?.elements?.node?.slicing?.slices;
+    const slices = translated('s').elements?.node?.slicing?.slices;
     expect(slices?.one).toEqual({
       match: {},
       schema: {
@@ -839,10 +795,9 @@ describe('profile-element: what is not applied is said so', () => {
 // ─── the published example: example-composition and its library of sections (R5) ──
 
 const R5 = 'hl7.fhir.r5.core';
-const withR5 = packageFixturesAvailable(R5);
+const withR5 = packageAvailable(R5);
 
 describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () => {
-  const map = withR5 ? buildResolverMap(loadPackageFixtures(R5)) : new Map<string, FHIRSchema>();
   const DOCUMENT = 'http://hl7.org/fhir/StructureDefinition/example-composition';
   const LIBRARY = 'http://hl7.org/fhir/StructureDefinition/example-section-library';
   const text = { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">x</div>' };
@@ -866,8 +821,7 @@ describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () =>
   const plan = sectionOf('18776-5', 'Discharge Treatment Plan');
   const check = async (sections: unknown[]) => {
     const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref as string)) },
-      [map.get(DOCUMENT) as FHIRSchema],
+      await packageContext([R5]),
       {
         resourceType: 'Composition',
         status: 'final',
@@ -877,6 +831,7 @@ describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () =>
         author: [{ display: 'a' }],
         section: sections,
       },
+      { profiles: [DOCUMENT] },
     );
     return {
       errors: result.issues
@@ -888,7 +843,9 @@ describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () =>
   };
 
   it('the profile names the sections of the library', () => {
-    const slices = map.get(DOCUMENT)?.elements?.section?.slicing?.slices;
+    const document = packageDefinitions(R5).find((d) => d.url === DOCUMENT);
+    const slices = translate(document as unknown as StructureDefinition).elements?.section?.slicing
+      ?.slices;
     expect(Object.keys(slices ?? {})).toEqual(['procedure', 'medications', 'plan']);
     expect(slices?.procedure?.schema?.profiles).toEqual([
       { schema: LIBRARY, path: 'section:procedure' },
@@ -930,34 +887,27 @@ describe.skipIf(!withR5)('profile-element: example-composition (R5 core)', () =>
 // ─── fhir-test-cases: document-* (R4), as the Java validator has them ────────────
 
 const R4 = 'hl7.fhir.r4.core';
-const withCases = packageFixturesAvailable(R4) && fhirTestCasesAvailable();
+const withCases = packageAvailable(R4) && fhirTestCasesAvailable();
 
 describe.skipIf(!withCases)('profile-element: fhir-test-cases document-* (R4)', () => {
-  const core = withCases
-    ? buildResolverMap(loadPackageFixtures(R4))
-    : new Map<string, FHIRSchema>();
+  const DIR = join(import.meta.dir, '..', '..', '..', 'fhir-test-cases', 'validator');
+  // The XML reader asks the core schemas what an element is (a list, a primitive).
+  const core = withCases ? buildResolverMap(loadPackageFixtures(R4)) : new Map();
+  const resolve = (ref: string): FHIRSchema | undefined => core.get(ref);
+  const read = (file: string) => fhirXmlToJson(readFileSync(join(DIR, file), 'utf8'), resolve);
   const structure = withCases
-    ? (loadProfileSchema('document-structure.xml') as FHIRSchema)
+    ? (read('document-structure.xml') as unknown as StructureDefinition)
     : undefined;
   const library = withCases
-    ? (loadProfileSchema('document-section-library.xml') as FHIRSchema)
+    ? (read('document-section-library.xml') as unknown as StructureDefinition)
     : undefined;
-  const resolve = (ref: string) =>
-    structure && ref === structure.url
-      ? structure
-      : library && ref === library.url
-        ? library
-        : core.get(ref);
+  const context = withCases
+    ? packageContext([R4], [structure, library] as StructureDefinition[])
+    : undefined;
   const errors = async (file: string) => {
-    const xml = readFileSync(
-      join(import.meta.dir, '..', '..', '..', 'fhir-test-cases', 'validator', file),
-      'utf8',
-    );
-    const result = await validate(
-      { resolve: fromSchemas(resolve) },
-      [structure as FHIRSchema],
-      fhirXmlToJson(xml, resolve),
-    );
+    const result = await validate(await (context as Promise<never>), read(file) as object, {
+      profiles: [(structure as StructureDefinition).url],
+    });
     return result.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}${i.rule.key ? ` ${i.rule.key}` : ''}`);

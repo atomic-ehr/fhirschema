@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // Two places where the reference validator is the measure (run, not read):
 //  - `Bundle.entry.fullUrl` is absolute when it is `scheme:rest` — `uin:uuid:…` too;
@@ -9,15 +8,14 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 // DESIGN.md §15.
 
 const R4 = 'hl7.fhir.r4.core';
-const available = packageFixturesAvailable(R4);
-const schemas: FHIRSchema[] = available ? loadPackageFixtures(R4) : [];
-const map = buildResolverMap(schemas);
-const resolve = (ref: string) => map.get(ref);
+const available = packageAvailable(R4);
 
 const run = async (data: unknown, settings?: ValidateSettings) => {
-  const result = await validate({ resolve: fromSchemas(resolve), settings }, [], data, {
+  const ctx = await packageContext([R4], [], {
     fhirpath: false,
+    ...(settings ? { settings } : {}),
   });
+  const result = await validate(ctx, data);
   return result.issues.map((i) => `${i.code} ${i.path.join('.')}`);
 };
 

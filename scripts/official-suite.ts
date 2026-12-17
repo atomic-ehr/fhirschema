@@ -28,10 +28,7 @@ import { join, relative } from 'node:path';
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
-  type DefinitionResolver,
-  firstOf,
-  fromFcm,
-  fromSchemas,
+  type Context,
   createTerminology,
   DEFAULT_CONFIG,
   defaultPackagesFor,
@@ -40,14 +37,32 @@ import {
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
-  type ValidateContext,
   validate,
 } from '../src/index';
+// The fixtures are schemas translated beforehand (scripts/prepare-fixtures.ts): the runner
+// answers from them first, then — for a case that fetches — from fcm (FHIR-98: open).
+import {
+  type DefinitionResolver,
+  firstOf,
+  fromFcm,
+  fromSchemas,
+  type PackageManager,
+} from '../src/validator/source';
 import { fhirXmlToJson } from '../test/support/fhir-xml';
 import { localTerminology } from '../src/validator/local-terminology';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test/test-helpers';
 
 type Json = Record<string, unknown>;
+
+// The runner's definitions are the fixtures; ctx.fcm is asked of nothing here.
+const CASE_ONLY: PackageManager = {
+  resolveEntry: async (url) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+  resolve: async (url) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+};
 type Expected = string | { errorCount?: number; outcome?: Json; output?: string[] } | undefined;
 type ManifestTest = {
   name: string;
@@ -483,21 +498,30 @@ async function runOne(
       FETCH && test['fetch-canonicals'] === true
         ? firstOf(own, await managerFor(version))
         : own;
-    const ctx: ValidateContext = { resolve, settings };
-    let answer = await validate(ctx, profile ? [profile] : [], data);
-    // Bindings are answered from the value sets of the case, then — with --tx — by a
-    // terminology server. A question neither can answer stays unanswered.
     const terminology = [...ownTerminology, ...packageTerminology];
     const server = txFor(version);
-    if ((terminology.length > 0 || server) && (answer.deferred?.length ?? 0) > 0) {
-      // The case first — it knows its own value sets; then the server, if there is one.
-      const chain: TerminologyEvaluator[] = [];
-      if (terminology.length > 0) chain.push(localTerminology(terminology));
-      if (server) chain.push(server);
-      answer = await resolveDeferred(answer, {
-        terminology: chain.length === 1 ? (chain[0] as TerminologyEvaluator) : createTerminology({ servers: chain, cache: false }),
-        resolve: ctx.resolve,
-      });
+    // The case first — it knows its own value sets; then the server, if there is one.
+    const chain: TerminologyEvaluator[] = [];
+    if (terminology.length > 0) chain.push(localTerminology(terminology));
+    if (server) chain.push(server);
+    const ctx: Context = {
+      fcm: CASE_ONLY,
+      fhirschema: { resolve },
+      settings,
+      ...(chain.length > 0
+        ? {
+            terminology:
+              chain.length === 1
+                ? (chain[0] as TerminologyEvaluator)
+                : createTerminology({ servers: chain, cache: false }),
+          }
+        : {}),
+    };
+    let answer = await validate(ctx, data, profile ? { profiles: [profile.url] } : {});
+    // Bindings: the value sets of the case, then — with --tx — a terminology server. A
+    // question neither can answer stays unanswered.
+    if (chain.length > 0 && (answer.deferred?.length ?? 0) > 0) {
+      answer = await resolveDeferred(ctx, answer);
     }
     // `suppress`: findings the case tells the validator not to count. Java matches them
     // by message text; ours are matched by the key of the invariant (`eld-20`).

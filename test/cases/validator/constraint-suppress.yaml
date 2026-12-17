@@ -7,38 +7,57 @@ defaults:
 
 tests:
   - desc: a constraint marked suppress:true is not evaluated (would otherwise fail)
-    schemas:
-      - elements: { name: { type: string } }
-        constraint:
-          rule-1:
-            expression: 'name.exists()'
-            human: 'name must be present'
-            severity: 'error'
-            suppress: true
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: rule-1
+                severity: error
+                human: name must be present
+                expression: "name.exists()"
+                suppress: true
+          Thing.name: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: {}
     valid: true
 
   - desc: control — same constraint without suppress fires fs601
-    schemas:
-      - elements: { name: { type: string } }
-        constraint:
-          rule-1:
-            expression: 'name.exists()'
-            human: 'name must be present'
-            severity: 'error'
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: rule-1
+                severity: error
+                human: name must be present
+                expression: "name.exists()"
+          Thing.name: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: {}
     issues:
       - { code: fs601, path: [] }
 
   - desc: a suppression on one schema-set node silences the base node's same key
-    schemas:
-      - elements: { name: { type: string } }
-        constraint:
-          rule-1:
-            expression: 'name.exists()'
-            human: 'name must be present'
-            severity: 'error'
-      - constraint:
-          rule-1: { suppress: true }
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: rule-1
+                severity: error
+                human: name must be present
+                expression: "name.exists()"
+          Thing.name: { type: [{ code: string }] }
+      - type: Thing
+        url: http://example.org/StructureDefinition/OtherThing
+        rows:
+          Thing:
+            constraint:
+              - key: rule-1
+                severity: error
+                human: name must be present
+                suppress: true
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing, http://example.org/StructureDefinition/OtherThing]
     data: {}
     valid: true

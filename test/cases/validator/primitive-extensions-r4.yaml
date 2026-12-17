@@ -175,29 +175,23 @@ tests:
   - desc: >-
       aidbox/primitive-extensions-test (L2389): extension allows valueString|valueMarkdown, the profile slice narrows it to valueMarkdown; data has
       valueString → wrong choice type
-    schemas: []
-    registry:
-      - url: my-ext
+    definitions:
+      - type: Extension
+        url: my-ext
         name: my-ext
-        type: Extension
         kind: complex-type
-        class: extension
-        base: http://hl7.org/fhir/StructureDefinition/Extension
-        elements:
-          value:
-            choices:
-              - valueString
-              - valueMarkdown
-      - kind: resource
-        class: profile
+        base: Extension
+        rows:
+          Extension.value[x]: { type: [{ code: string }, { code: markdown }] }
+      - type: Patient
         url: my-pat
         name: my-pat
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          extension:
-            slicing:
-              slices: {my-ext: {min: 1, schema: {elements: {value: {choices: [valueMarkdown]}}}, match: {url: my-ext}}}
+        base: Patient
+        rows:
+          Patient.extension: { slicing: { discriminator: [{ type: value, path: url }], rules: open } }
+          Patient.extension:my-ext: { sliceName: my-ext, min: 1, type: [{ code: Extension, profile: [my-ext] }] }
+          Patient.extension:my-ext.url: { fixedUri: my-ext }
+          Patient.extension:my-ext.value[x]: { type: [{ code: markdown }] }
     data:
       resourceType: Patient
       meta:

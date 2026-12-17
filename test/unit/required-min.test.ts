@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { toStructureDefinition, translate } from '../../src/converter';
-import type {
-  FHIRSchema,
-  StructureDefinition,
-  StructureDefinitionElement,
-} from '../../src/converter/types';
-import { fromSchemas, validate } from '../../src/validator/index';
+import { validate } from '../../src/index';
+import { sd as def, testContext } from '../support/sd';
+import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
 
 // Any min > 0 puts the element into its parent's required[] — not only min === 1.
 // An array with min >= 2 additionally keeps `min` on the element as the array bound,
@@ -191,26 +188,17 @@ describe('roundtrip: the source min comes back unchanged', () => {
 // The reason for the rule: the validator walks the keys present in the data, so an
 // absent array is only reported through required[].
 describe('translate -> validate: an absent array with min 2 is reported', () => {
-  const base: FHIRSchema = {
-    url: 'http://hl7.org/fhir/StructureDefinition/Observation',
-    name: 'Observation',
-    type: 'Observation',
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      status: { type: 'code' },
-      note: { type: 'string', array: true },
+  const base = def(
+    { type: 'Observation' },
+    {
+      'Observation.status': { min: 0, max: '1', type: [{ code: 'code' }] },
+      'Observation.note': { min: 0, max: '*', type: [{ code: 'string' }] },
     },
-  };
-  const schema = translate(profile([{ path: 'Observation.note', min: 2 }]));
-  const ctx = {
-    resolve: fromSchemas((ref: string) =>
-      ref === base.url || ref === base.name ? base : undefined,
-    ),
-  };
+  );
+  const source = profile([{ path: 'Observation.note', min: 2 }]);
   const codes = async (data: unknown): Promise<string[]> => {
-    const result = await validate(ctx, [schema], data, { fhirpath: false });
+    const ctx = await testContext([base, source], { fhirpath: false });
+    const result = await validate(ctx, data, { profiles: [source.url] });
     return result.issues.map((issue) => `${issue.code}@${issue.path.join('.')}`);
   };
 

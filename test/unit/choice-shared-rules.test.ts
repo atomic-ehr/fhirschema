@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import {
-  toStructureDefinition,
-  translate,
-  type ValidateSettings,
-  validate,
-  fromSchemas,
-} from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { toStructureDefinition, translate, type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // A profile may constrain what is inside the value of a choice without naming the type:
 // `Observation.value[x].system`. translate() keeps such rules under the key `value[x]`;
@@ -71,24 +65,22 @@ describe('translate(): rows under `value[x]`', () => {
   });
 });
 
-const READY = packageFixturesAvailable('hl7.fhir.r4.core');
+const READY = packageAvailable('hl7.fhir.r4.core');
 describe.skipIf(!READY)('validate(): rules under `value[x]` (R4 Observation)', () => {
-  const r4 = READY ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const run = async (schema: FHIRSchema, data: Row, settings?: ValidateSettings) => {
-    const all = new Map(r4);
-    all.set(schema.url, schema);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
-      [],
-      {
-        resourceType: 'Observation',
-        status: 'final',
-        code: { text: 'x' },
-        meta: { profile: [schema.url] },
-        ...data,
-      },
-      { fhirpath: false },
-    );
+  // Here a profile is the StructureDefinition itself, read through the package manager.
+  const profile = profileSd;
+  const run = async (schema: StructureDefinition, data: Row, settings?: ValidateSettings) => {
+    const ctx = await packageContext(['hl7.fhir.r4.core'], [schema], {
+      fhirpath: false,
+      ...(settings ? { settings } : {}),
+    });
+    const result = await validate(ctx, {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'x' },
+      meta: { profile: [schema.url] },
+      ...data,
+    });
     return {
       errors: result.issues
         .filter((i) => i.severity === 'error')
@@ -165,25 +157,15 @@ describe.skipIf(!READY)('validate(): rules under `value[x]` (R4 Observation)', (
   it('the one type may be stated by another schema of the set', async () => {
     // The profile only has the rows under `value[x]`; its base narrows the choice.
     const base = profile([ONE]);
-    const leaf = translate({
-      ...profileSd([pattern]),
-      baseDefinition: base.url,
-    } as StructureDefinition);
-    const all = new Map(r4);
-    all.set(base.url, base);
-    all.set(leaf.url, leaf);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => all.get(ref)) },
-      [],
-      {
-        resourceType: 'Observation',
-        status: 'final',
-        code: { text: 'x' },
-        meta: { profile: [leaf.url] },
-        ...otherSystem,
-      },
-      { fhirpath: false },
-    );
+    const leaf = { ...profileSd([pattern]), baseDefinition: base.url } as StructureDefinition;
+    const ctx = await packageContext(['hl7.fhir.r4.core'], [base, leaf], { fhirpath: false });
+    const result = await validate(ctx, {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'x' },
+      meta: { profile: [leaf.url] },
+      ...otherSystem,
+    });
     expect(result.issues.map((i) => `${i.code} ${i.path.join('.')}`)).toEqual([
       'fs205 valueQuantity.system',
     ]);

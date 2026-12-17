@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
 // An element with `elementReference` (FHIR `contentReference`) has the CONTENT of another
 // element and its own place. The content — type, children, invariants — is the target's;
@@ -11,82 +10,67 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 
 const U = 'http://example.org/StructureDefinition/';
 const THING = `${U}Thing`;
-const rule = (expression: string) => ({ expression, human: expression, severity: 'error' });
-const to = (...path: string[]) => ({ schema: THING, path: path.join('.') });
+const rule = (key: string, expression: string) => ({
+  key,
+  expression,
+  human: expression,
+  severity: 'error' as const,
+});
+const to = (path: string) => `#Thing.${path}`;
 
-const Thing = {
-  url: THING,
-  name: 'Thing',
-  type: 'Thing',
-  kind: 'resource',
-  class: 'resource',
-  elements: {
-    resourceType: { type: 'code' },
-    // One node; its children are a LIST of the same.
-    node: {
-      type: 'BackboneElement',
-      required: ['name'],
-      constraint: { 'node-1': rule('name.empty() or name.length() < 5') },
-      elements: {
-        name: { type: 'string' },
-        child: {
-          array: true,
-          elementReference: to('node'),
-          constraint: { 'child-1': rule("name.empty() or name != 'x'") },
-        },
+// `min` on an element of an SD makes it required: `several` and `pairs` get their minimum
+// of two only in the test about minimums (`mins`), so the other tests need not carry them.
+type Min = 'several' | 'pairs';
+const thing = (mins: Min[] = []) =>
+  sd(
+    { type: 'Thing', url: THING, derivation: 'specialization' },
+    {
+      // One node; its children are a LIST of the same.
+      'Thing.node': { constraint: [rule('node-1', 'name.empty() or name.length() < 5')] },
+      'Thing.node.name': { min: 1, type: [{ code: 'string' }] },
+      'Thing.node.child': {
+        max: '*',
+        contentReference: to('node'),
+        constraint: [rule('child-1', "name.empty() or name != 'x'")],
       },
+      // A list of at most two; `first` is ONE of the same, `several` at least two.
+      'Thing.items': { max: '2' },
+      'Thing.items.code': { type: [{ code: 'code' }] },
+      'Thing.first': { contentReference: to('items') },
+      'Thing.several': {
+        min: mins.includes('several') ? 2 : 0,
+        max: '*',
+        contentReference: to('items'),
+      },
+      'Thing.many': { max: '*', contentReference: to('items') },
+      // At least two; `some` is a list of the same with no minimum of its own.
+      'Thing.pairs': { min: mins.includes('pairs') ? 2 : 0, max: '*' },
+      'Thing.pairs.code': { type: [{ code: 'code' }] },
+      'Thing.some': { max: '*', contentReference: to('pairs') },
+      // Points nowhere: no content, but what the element states itself still holds.
+      'Thing.lost': { contentReference: to('nope'), constraint: [rule('lost-1', 'false')] },
     },
-    // A list of at most two; `first` is ONE of the same, `several` at least two.
-    items: {
-      type: 'BackboneElement',
-      array: true,
-      max: 2,
-      elements: { code: { type: 'code' } },
-    },
-    first: { elementReference: to('items') },
-    several: { array: true, min: 2, elementReference: to('items') },
-    many: { array: true, elementReference: to('items') },
-    // At least two; `some` is a list of the same with no minimum of its own.
-    pairs: { type: 'BackboneElement', array: true, min: 2, elements: { code: { type: 'code' } } },
-    some: { array: true, elementReference: to('pairs') },
-    // Points nowhere: no content, but what the element states itself still holds.
-    lost: { elementReference: to('nope'), constraint: { 'lost-1': rule('false') } },
-  },
-} as unknown as FHIRSchema;
-const BackboneElement = {
-  url: `${U}BackboneElement`,
-  name: 'BackboneElement',
-  type: 'BackboneElement',
-  kind: 'complex-type',
-  class: 'type',
-  elements: {},
-} as unknown as FHIRSchema;
+  );
 
-const byRef: Record<string, FHIRSchema> = {
-  Thing,
-  [THING]: Thing,
-  BackboneElement,
-  [`${U}BackboneElement`]: BackboneElement,
-};
-const check = (data: Record<string, unknown>, settings?: ValidateSettings) =>
-  validate({ resolve: fromSchemas((ref) => byRef[ref]), settings }, [], {
-    resourceType: 'Thing',
-    ...data,
-  });
+const check = async (
+  data: Record<string, unknown>,
+  settings?: ValidateSettings,
+  fhirpath = true,
+  mins: Min[] = [],
+) =>
+  validate(
+    await testContext([thing(mins)], {
+      ...(settings ? { settings } : {}),
+      ...(fhirpath ? {} : { fhirpath: false }),
+    }),
+    { resourceType: 'Thing', ...data },
+    { profiles: [THING] },
+  );
 // Without FHIRPath: the shape alone, no invariant in the way.
 const shape = async (data: Record<string, unknown>) =>
-  (
-    await validate(
-      { resolve: fromSchemas((ref) => byRef[ref]) },
-      [],
-      { resourceType: 'Thing', ...data },
-      {
-        fhirpath: false,
-      },
-    )
-  ).issues.map((i) => `${i.code} ${i.path.join('.')}`);
-const run = async (data: Record<string, unknown>, settings?: ValidateSettings) =>
-  (await check(data, settings)).issues.map(
+  (await check(data, undefined, false)).issues.map((i) => `${i.code} ${i.path.join('.')}`);
+const run = async (data: Record<string, unknown>, settings?: ValidateSettings, mins: Min[] = []) =>
+  (await check(data, settings, true, mins)).issues.map(
     (i) => `${i.code} ${i.path.join('.')}${i.rule?.key ? ` ${i.rule.key}` : ''}`,
   );
 
@@ -118,12 +102,15 @@ describe('elementReference: how many there may be is the element’s own', () =>
     const three = [{ code: 'a' }, { code: 'b' }, { code: 'c' }];
     expect(await run({ items: three })).toEqual(['fs302 items']);
     expect(await run({ many: three })).toEqual([]);
-    expect(await run({ several: [{ code: 'a' }] })).toEqual(['fs303 several']);
-    expect(await run({ several: three })).toEqual([]);
+    expect(await run({ several: [{ code: 'a' }] }, undefined, ['several'])).toEqual([
+      'fs303 several',
+    ]);
+    expect(await run({ several: three }, undefined, ['several'])).toEqual([]);
     // The `min` of the target is not the element's either.
-    expect(await run({ pairs: [{ code: 'a' }] })).toEqual(['fs303 pairs']);
-    expect(await run({ some: [{ code: 'a' }] })).toEqual([]);
-    const few = (await check({ several: [{ code: 'a' }] })).issues[0];
+    const two = [{ code: 'a' }, { code: 'b' }];
+    expect(await run({ pairs: [{ code: 'a' }] }, undefined, ['pairs'])).toEqual(['fs303 pairs']);
+    expect(await run({ pairs: two, some: [{ code: 'a' }] }, undefined, ['pairs'])).toEqual([]);
+    const few = (await check({ several: [{ code: 'a' }] }, undefined, true, ['several'])).issues[0];
     expect(few?.rule).toEqual({ rule: 'cardinality', schema: THING, path: 'several' });
   });
 });
@@ -188,15 +175,11 @@ describe('elementReference: invariants', () => {
 
 // Java 7.0.10 was run on each resource (R4).
 const R4 = 'hl7.fhir.r4.core';
-const available = packageFixturesAvailable(R4);
-describe.skipIf(!available)('elementReference on R4 core', () => {
-  const map = buildResolverMap(available ? loadPackageFixtures(R4) : []);
+describe.skipIf(!packageAvailable(R4))('elementReference on R4 core', () => {
   const errors = async (data: unknown, fhirpath = true) => {
     const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
+      await packageContext([R4], [], fhirpath ? {} : { fhirpath: false }),
       data,
-      fhirpath ? {} : { fhirpath: false },
     );
     return result.issues
       .filter((i) => i.severity === 'error')

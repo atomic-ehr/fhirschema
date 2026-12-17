@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { toStructureDefinition, translate, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { toStructureDefinition, translate, validate } from '../../src/index';
+import { packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
 // A slice row that opens its element — `Patient.extension:race`, or `Observation.category:us-core`,
 // with no row for `Patient.extension` / `Observation.category` in the same differential —
 // states the slice. What it says (cardinality, type, url, pattern, flags) must not land on
 // the element itself, where it would hold for every item of the array.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
+const _H = 'http://hl7.org/fhir/StructureDefinition/';
 
 const profile = (elements: unknown[]): StructureDefinition =>
   ({
@@ -190,45 +190,39 @@ describe('translate: a child row that repeats the name of its slice', () => {
 
 // A small model for the validator: a resource with an extension slot and a profile that
 // slices it by two different extensions, each 0..1.
-const primitive = (name: string) =>
-  ({ url: `${H}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
+const t = (code: string, max = '1') => ({ min: 0, max, type: [{ code }] });
+const definitionOf = (name: string) =>
+  sd(
+    { type: 'Extension', url: `http://test/${name}`, base: 'Extension', extra: { context: [] } },
+    { 'Extension.url': { fixedUri: `http://test/${name}` } },
+  );
+const MODEL: StructureDefinition[] = [
+  sd(
+    { type: 'T', url: 'http://test/T', derivation: 'specialization' },
+    {
+      'T.meta': { min: 0, max: '1' },
+      'T.meta.profile': t('canonical', '*'),
+      'T.extension': t('Extension', '*'),
+    },
+  ),
+  sd(
+    { type: 'Extension', kind: 'complex-type' },
+    { 'Extension.url': t('uri'), 'Extension.value[x]': t('string') },
+  ),
+  definitionOf('race'),
+  definitionOf('ethnicity'),
+  profile([extension('race'), extension('ethnicity')]),
+];
 
 async function check(extensions: string[]) {
-  const schemas: Record<string, FHIRSchema> = {};
-  const add = (schema: FHIRSchema) => {
-    schemas[schema.url as string] = schema;
-    schemas[schema.name as string] = schema;
-  };
-  add({
-    url: 'http://test/T',
-    name: 'T',
-    type: 'T',
-    kind: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      extension: { type: 'Extension', array: true },
-      meta: { elements: { profile: { type: 'canonical', array: true } } },
-    },
-  } as unknown as FHIRSchema);
-  add({
-    url: `${H}Extension`,
-    name: 'Extension',
-    type: 'Extension',
-    kind: 'complex-type',
-    elements: { url: { type: 'uri' }, valueString: { type: 'string' } },
-  } as unknown as FHIRSchema);
-  for (const name of ['code', 'uri', 'string', 'canonical']) add(primitive(name));
-  add(translate(profile([extension('race'), extension('ethnicity')])));
-
   const result = await validate(
-    { resolve: fromSchemas((ref) => schemas[ref]) },
-    [],
+    await testContext(MODEL, { fhirpath: false }),
     {
       resourceType: 'T',
       meta: { profile: ['http://test/P'] },
       extension: extensions.map((name) => ({ url: `http://test/${name}`, valueString: 'x' })),
     },
-    { fhirpath: false },
+    { profiles: ['http://test/T'] },
   );
   return result.issues
     .filter((i) => i.severity === 'error')
@@ -249,16 +243,12 @@ describe('validate: a profile that slices the extension slot', () => {
   });
 });
 
-const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'].every(packageFixturesAvailable);
+const PACKAGES = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'];
+const REAL = PACKAGES.every(packageAvailable);
 
 describe.skipIf(!REAL)('on real schemas (US Core 5.0.1)', () => {
   const U = 'http://hl7.org/fhir/us/core/StructureDefinition/';
-  const map = REAL
-    ? buildResolverMap([
-        ...loadPackageFixtures('hl7.fhir.us.core'),
-        ...loadPackageFixtures('hl7.fhir.r4.core'),
-      ])
-    : new Map<string, FHIRSchema>();
+  const context = () => packageContext(PACKAGES, [], { fhirpath: false });
   const omb = (code: string, display: string) => [
     {
       url: 'ombCategory',
@@ -273,25 +263,23 @@ describe.skipIf(!REAL)('on real schemas (US Core 5.0.1)', () => {
   };
   const errors = async (extension: unknown[]) =>
     (
-      await validate(
-        { resolve: fromSchemas((ref) => map.get(ref)) },
-        [],
-        {
-          resourceType: 'Patient',
-          meta: { profile: [`${U}us-core-patient`] },
-          identifier: [{ system: 'http://example.org', value: '1' }],
-          name: [{ family: 'Smith', given: ['Jane'] }],
-          gender: 'female',
-          extension,
-        },
-        { fhirpath: false },
-      )
+      await validate(await context(), {
+        resourceType: 'Patient',
+        meta: { profile: [`${U}us-core-patient`] },
+        identifier: [{ system: 'http://example.org', value: '1' }],
+        name: [{ family: 'Smith', given: ['Jane'] }],
+        gender: 'female',
+        extension,
+      })
     ).issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')} ${i.rule.key ?? ''}`.trim());
 
-  it('us-core-patient: the extension slot carries nothing of its first slice', () => {
-    const slot = map.get(`${U}us-core-patient`)?.elements?.extension as Record<string, unknown>;
+  it('us-core-patient: the extension slot carries nothing of its first slice', async () => {
+    const schema = (await (
+      await context()
+    ).fhirschema.resolve(`${U}us-core-patient`)) as FHIRSchema;
+    const slot = schema.elements?.extension as unknown as Record<string, unknown>;
     // The slot holds its slices and nothing of the first slice row (`max: 1` of race).
     expect(Object.keys(slot).filter((key) => key !== 'slices' && key !== 'index')).toEqual([]);
   });

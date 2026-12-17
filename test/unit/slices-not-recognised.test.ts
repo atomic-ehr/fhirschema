@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { validate, fromSchemas } from '../../src/index';
+import type { StructureDefinition } from '../../src/converter/types';
+import { validate } from '../../src/index';
+import { type SdRows, sd, testContext } from '../support/sd';
 
 // Two things about slices the discriminator of which is not a fixed / pattern value:
 //   - a slot that holds a resource, sliced by `type`: the slice is recognised by the
@@ -11,89 +12,70 @@ import { validate, fromSchemas } from '../../src/index';
 //     `notChecked`.
 // DESIGN.md §10.1.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
 const P = 'http://test/P';
+const BOX = 'http://test/Box';
 
-const schemas = (entry: unknown): Record<string, FHIRSchema> => {
-  const list = [
-    {
-      url: 'http://test/Box',
-      name: 'Box',
-      type: 'Box',
-      kind: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        meta: { elements: { profile: { type: 'canonical', array: true } } },
-        entry: {
-          array: true,
-          elements: { resource: { type: 'Resource' }, note: { type: 'string' } },
-        },
-        ref: { array: true, elements: { reference: { type: 'string' } } },
-      },
-    },
-    {
-      url: P,
-      name: 'P',
-      type: 'Box',
-      kind: 'resource',
-      base: 'http://test/Box',
-      ...(entry as object),
-    },
-    { url: `${H}Resource`, name: 'Resource', type: 'Resource', kind: 'resource', abstract: true },
-    ...['Patient', 'Observation'].map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'resource',
-      base: `${H}Resource`,
-      derivation: 'specialization',
-      elements: { resourceType: { type: 'code' }, id: { type: 'string' } },
-    })),
-    ...['code', 'string', 'canonical'].map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'primitive-type',
-    })),
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
-};
+const box = sd(
+  { type: 'Box', url: BOX, derivation: 'specialization' },
+  {
+    'Box.meta': { min: 0, max: '1' },
+    'Box.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+    'Box.extension': { min: 0, max: '*', type: [{ code: 'Extension' }] },
+    'Box.entry': { min: 0, max: '*' },
+    'Box.entry.resource': { min: 0, max: '1', type: [{ code: 'Resource' }] },
+    'Box.entry.note': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Box.ref': { min: 0, max: '*' },
+    'Box.ref.reference': { min: 0, max: '1', type: [{ code: 'string' }] },
+  },
+);
+const core = [
+  sd(
+    { type: 'Resource', abstract: true },
+    { 'Resource.id': { min: 0, max: '1', type: [{ code: 'string' }] } },
+  ),
+  ...['Patient', 'Observation'].map((type) => sd({ type, base: 'Resource' })),
+  sd(
+    { type: 'Extension', kind: 'complex-type' },
+    { 'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] } },
+  ),
+];
 
-async function run(profile: unknown, data: Record<string, unknown>) {
-  const registry = schemas(profile);
-  const result = await validate(
-    { resolve: fromSchemas((ref) => registry[ref]) },
-    [],
-    { resourceType: 'Box', meta: { profile: [P] }, ...data },
-    { fhirpath: false },
-  );
+async function run(
+  rows: SdRows,
+  data: Record<string, unknown>,
+  more: StructureDefinition[] = [],
+  errorsOnly = false,
+) {
+  const profile = sd({ type: 'Box', url: P, base: BOX }, rows);
+  const ctx = await testContext([box, ...core, ...more, profile], { fhirpath: false });
+  const result = await validate(ctx, { resourceType: 'Box', meta: { profile: [P] }, ...data });
   return {
-    issues: result.issues.map((i) => `${i.code} ${i.path.join('.')} ${i.rule.key ?? ''}`.trim()),
+    issues: result.issues
+      .filter((i) => !errorsOnly || i.severity === 'error')
+      .map((i) => `${i.code} ${i.path.join('.')} ${i.rule.key ?? ''}`.trim()),
     notChecked: (result.notChecked ?? []).map((n) => `${n.rule} ${n.path ?? ''} ${n.key ?? ''}`),
   };
 }
 
 const resource = (resourceType: string, id = '1') => ({ resource: { resourceType, id } });
-const slice = (type: string, more: Record<string, unknown> = {}) => ({
-  match: {},
-  schema: { elements: { resource: { type } } },
-  ...more,
+// A slice of `entry` whose resource is of `type`.
+const slice = (name: string, type: string, more: SdRows[string] = {}): SdRows => ({
+  [`Box.entry:${name}`]: { path: 'Box.entry', sliceName: name, ...more },
+  [`Box.entry:${name}.resource`]: { path: 'Box.entry.resource', type: [{ code: type }] },
 });
 
 describe('a resource slot sliced by type', () => {
-  const byType = (slices: Record<string, unknown>, rules = 'open') => ({
-    elements: {
-      entry: { slicing: { discriminator: [{ type: 'type', path: 'resource' }], rules, slices } },
-    },
+  const byType = (
+    slices: SdRows,
+    rules: 'open' | 'closed' = 'open',
+    discriminator = [{ type: 'type', path: 'resource' }],
+  ): SdRows => ({
+    'Box.entry': { slicing: { discriminator, rules } } as SdRows[string],
+    ...slices,
   });
   const profile = byType({
-    patient: slice('Patient', { min: 1, max: 1 }),
-    observations: slice('Observation'),
+    ...slice('patient', 'Patient', { min: 1, max: '1' }),
+    ...slice('observations', 'Observation'),
   });
 
   it('the required slice is found by the resource type of the item', async () => {
@@ -114,15 +96,15 @@ describe('a resource slot sliced by type', () => {
   });
 
   it('closed slicing rejects a resource of a type no slice names', async () => {
-    const closed = byType({ patient: slice('Patient', { min: 1 }) }, 'closed');
+    const closed = byType(slice('patient', 'Patient', { min: 1 }), 'closed');
     const r = await run(closed, { entry: [resource('Patient'), resource('Observation')] });
     expect(r.issues).toEqual(['fs901 entry.1']);
   });
 
   it('two slices of the same type are not told apart by type: neither is checked', async () => {
     const twins = byType({
-      first: slice('Observation', { min: 1 }),
-      second: slice('Observation', { min: 1 }),
+      ...slice('first', 'Observation', { min: 1 }),
+      ...slice('second', 'Observation', { min: 1 }),
     });
     const r = await run(twins, { entry: [resource('Patient')] });
     expect(r.issues).toEqual([]);
@@ -130,20 +112,10 @@ describe('a resource slot sliced by type', () => {
   });
 
   it('with a second discriminator next to `type` the type alone decides nothing', async () => {
-    const two = {
-      elements: {
-        entry: {
-          slicing: {
-            discriminator: [
-              { type: 'type', path: 'resource' },
-              { type: 'value', path: 'resource.ofType(Observation).code' },
-            ],
-            rules: 'open',
-            slices: { patient: slice('Patient', { min: 1 }) },
-          },
-        },
-      },
-    };
+    const two = byType(slice('patient', 'Patient', { min: 1 }), 'open', [
+      { type: 'type', path: 'resource' },
+      { type: 'value', path: 'resource.ofType(Observation).code' },
+    ]);
     const r = await run(two, { entry: [resource('Observation')] });
     expect(r.issues).toEqual([]);
     expect(r.notChecked).toEqual(['slicing entry patient']);
@@ -151,16 +123,11 @@ describe('a resource slot sliced by type', () => {
 });
 
 describe('a slice the validator cannot recognise', () => {
-  const unrecognisable = (discriminator: unknown, rules = 'open') => ({
-    elements: {
-      ref: {
-        slicing: {
-          ...(discriminator ? { discriminator } : {}),
-          rules,
-          slices: { special: { match: {}, min: 1, max: 1, schema: {} } },
-        },
-      },
-    },
+  const unrecognisable = (discriminator: unknown, rules: 'open' | 'closed' = 'open'): SdRows => ({
+    'Box.ref': {
+      slicing: { ...(discriminator ? { discriminator } : {}), rules },
+    } as SdRows[string],
+    'Box.ref:special': { path: 'Box.ref', sliceName: 'special', min: 1, max: '1' },
   });
   const data = { ref: [{ reference: 'Patient/1' }] };
 
@@ -182,19 +149,16 @@ describe('a slice the validator cannot recognise', () => {
   });
 
   it('a slice with a match next to it is still checked', async () => {
-    const profile = {
-      elements: {
-        ref: {
-          slicing: {
-            discriminator: [{ type: 'value', path: 'reference' }],
-            rules: 'open',
-            slices: {
-              known: { match: { reference: 'Patient/9' }, min: 1 },
-              unknown: { match: {}, min: 1, schema: {} },
-            },
-          },
-        },
-      },
+    const profile: SdRows = {
+      'Box.ref': {
+        slicing: { discriminator: [{ type: 'value', path: 'reference' }], rules: 'open' },
+      } as SdRows[string],
+      'Box.ref:known': { path: 'Box.ref', sliceName: 'known', min: 1 },
+      'Box.ref:known.reference': {
+        path: 'Box.ref.reference',
+        fixedString: 'Patient/9',
+      } as SdRows[string],
+      'Box.ref:unknown': { path: 'Box.ref', sliceName: 'unknown', min: 1 },
     };
     const r = await run(profile, data);
     expect(r.issues).toEqual(['fs902 ref known']);
@@ -203,47 +167,30 @@ describe('a slice the validator cannot recognise', () => {
 });
 
 describe('an extension slice with no match keeps its url conventions', () => {
-  const profile = {
-    elements: {
-      extension: {
-        type: 'Extension',
-        array: true,
-        slicing: {
-          slices: {
-            byUrl: { match: {}, min: 1, schema: { url: 'http://test/a' } },
-            byName: { match: {}, max: 0, schema: {} },
-          },
-        },
-      },
+  const A = 'http://test/a';
+  const definition = sd(
+    { type: 'Extension', url: A, base: 'Extension', kind: 'complex-type' },
+    { 'Extension.url': { fixedUri: A } as SdRows[string] },
+  );
+  const profile: SdRows = {
+    'Box.extension': {
+      slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+    } as SdRows[string],
+    'Box.extension:byUrl': {
+      path: 'Box.extension',
+      sliceName: 'byUrl',
+      min: 1,
+      type: [{ code: 'Extension', profile: [A] }],
     },
+    'Box.extension:byName': { path: 'Box.extension', sliceName: 'byName', max: '0' },
   };
   const extension = (...urls: string[]) => ({ extension: urls.map((url) => ({ url })) });
 
-  it('it is recognised by the url of its schema, or by its name', async () => {
-    const registry = schemas(profile);
-    registry.Extension = {
-      url: `${H}Extension`,
-      name: 'Extension',
-      type: 'Extension',
-      kind: 'complex-type',
-      elements: { url: { type: 'string' } },
-    } as unknown as FHIRSchema;
-    (
-      registry['http://test/Box'] as unknown as { elements: Record<string, unknown> }
-    ).elements.extension = { type: 'Extension', array: true };
+  it('it is recognised by the url of its definition, or by its name', async () => {
     const check = async (data: Record<string, unknown>) =>
-      (
-        await validate(
-          { resolve: fromSchemas((ref) => registry[ref]) },
-          [],
-          { resourceType: 'Box', meta: { profile: [P] }, ...data },
-          { fhirpath: false },
-        )
-      ).issues
-        .filter((i) => i.severity === 'error')
-        .map((i) => `${i.code} ${i.path.join('.')} ${i.rule.key ?? ''}`.trim());
-    expect(await check(extension('http://test/a'))).toEqual([]);
+      (await run(profile, data, [definition], true)).issues;
+    expect(await check(extension(A))).toEqual([]);
     expect(await check(extension('http://test/z'))).toEqual(['fs902 extension byUrl']);
-    expect(await check(extension('http://test/a', 'byName'))).toEqual(['fs902 extension byName']);
+    expect(await check(extension(A, 'byName'))).toEqual(['fs902 extension byName']);
   });
 });

@@ -9,7 +9,7 @@ cases, `validator/outcomes/java/` holds what the Java validator answers for each
 - [What is compared](#what-is-compared)
 - [Where we are](#where-we-are)
 - [What is not run](#what-is-not-run)
-- [What the runner does not do yet](#what-the-runner-does-not-do-yet)
+- [What the runner does not do yet](#what-the-runner-does-and-does-not-do-yet)
 - [The other suite: `test/cases/validator`](#the-other-suite-testcasesvalidator)
 
 ## Running it

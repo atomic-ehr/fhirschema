@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import type { StructureDefinition } from '../../src/converter/types';
 import {
   toOperationOutcome,
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
+import { packageAvailable, packageContext, sd, type SdRows, testContext } from '../support/sd';
 import { ruleOfCode } from '../../src/validator/config';
 import {
   contextsAsUsed,
@@ -19,7 +19,6 @@ import {
   versionRangeText,
   withoutChoiceMark,
 } from '../../src/validator/extension-context';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
 
 // Where an extension may be used (DESIGN.md §5.18): `StructureDefinition.context`,
 // `contextInvariant` and the FHIR versions a definition or one of its contexts is for.
@@ -451,125 +450,107 @@ describe('the parts that need no walk', () => {
 // version this is (`version`).
 
 const X = 'http://t/';
-const primitive = (name: string) => ({
-  url: `${H}${name}`,
-  name,
-  type: name,
-  kind: 'primitive-type',
+const many = { min: 0, max: '*' };
+const one = { min: 0, max: '1' };
+const primitive = (name: string) => sd({ type: name, kind: 'primitive-type' });
+const slots = (path: string): SdRows => ({
+  [`${path}.extension`]: { ...many, type: [{ code: 'Extension' }] },
+  [`${path}.modifierExtension`]: { ...many, type: [{ code: 'Extension' }] },
 });
-const slots = {
-  extension: { type: 'Extension', array: true },
-  modifierExtension: { type: 'Extension', array: true },
-};
 
-function model(version: string | null, definitions: unknown[]): Record<string, FHIRSchema> {
-  const list = [
-    {
-      url: `${H}Thing`,
-      name: 'Thing',
-      type: 'Thing',
-      kind: 'resource',
-      ...(version !== null && { version }),
-      elements: {
-        resourceType: { type: 'code' },
-        id: { type: 'string' },
-        ...slots,
-        name: { type: 'Name', array: true },
-        flag: { type: 'boolean' },
-        value: { choices: ['valueString', 'valueName'] },
-        valueString: { type: 'string', choiceOf: 'value' },
-        valueName: { type: 'Name', choiceOf: 'value' },
-        part: { array: true, elements: { code: { type: 'string' }, ...slots } },
-        el: { type: 'ElementDefinition' },
-        contained: { type: 'Resource', array: true },
-      },
-    },
-    { url: `${H}Resource`, name: 'Resource', type: 'Resource', kind: 'resource', elements: {} },
+function model(version: string | null, definitions: StructureDefinition[]): StructureDefinition[] {
+  return [
+    sd({ type: 'Thing', ...(version !== null && { version }) }, {
+      'Thing.id': { ...one, type: [{ code: 'string' }] },
+      ...slots('Thing'),
+      'Thing.name': { ...many, type: [{ code: 'Name' }] },
+      'Thing.flag': { ...one, type: [{ code: 'boolean' }] },
+      'Thing.value[x]': { ...one, type: [{ code: 'string' }, { code: 'Name' }] },
+      'Thing.part': many,
+      'Thing.part.code': { ...one, type: [{ code: 'string' }] },
+      ...slots('Thing.part'),
+      'Thing.el': { ...one, type: [{ code: 'ElementDefinition' }] },
+      'Thing.contained': { ...many, type: [{ code: 'Resource' }] },
+    } as SdRows),
+    sd({ type: 'Resource' }),
     // An interface the registry does have (R5): still not something a resource "is" here.
-    {
-      url: `${H}MetadataResource`,
-      name: 'MetadataResource',
-      type: 'MetadataResource',
-      kind: 'resource',
-      elements: {},
-    },
-    {
-      url: `${H}Name`,
-      name: 'Name',
-      type: 'Name',
-      kind: 'complex-type',
-      elements: { ...slots, family: { type: 'string' }, given: { type: 'string', array: true } },
-    },
-    {
-      url: `${H}ElementDefinition`,
-      name: 'ElementDefinition',
-      type: 'ElementDefinition',
-      kind: 'complex-type',
-      elements: {
-        ...slots,
-        pattern: { choices: ['patternName'] },
-        patternName: { type: 'Name', choiceOf: 'pattern' },
-        label: { type: 'string' },
+    sd({ type: 'MetadataResource' }),
+    sd({ type: 'Name', kind: 'complex-type' }, {
+      ...slots('Name'),
+      'Name.family': { ...one, type: [{ code: 'string' }] },
+      'Name.given': { ...many, type: [{ code: 'string' }] },
+    } as SdRows),
+    sd({ type: 'ElementDefinition', kind: 'complex-type' }, {
+      ...slots('ElementDefinition'),
+      'ElementDefinition.pattern[x]': { ...one, type: [{ code: 'Name' }] },
+      'ElementDefinition.label': { ...one, type: [{ code: 'string' }] },
+    } as SdRows),
+    sd({ type: 'Extension', kind: 'complex-type' }, {
+      'Extension.extension': { ...many, type: [{ code: 'Extension' }] },
+      'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },
+      'Extension.value[x]': { ...one, type: [{ code: 'string' }, { code: 'Name' }] },
+    } as SdRows),
+    sd({ type: 'Thing', url: `${X}P`, base: `${H}Thing` }, {
+      'Thing.name': {
+        slicing: { discriminator: [{ type: 'value', path: 'family' }], rules: 'open' },
       },
-    },
-    {
-      url: `${H}Extension`,
-      name: 'Extension',
-      type: 'Extension',
-      kind: 'complex-type',
-      elements: {
-        url: { type: 'uri' },
-        extension: { type: 'Extension', array: true },
-        value: { choices: ['valueString', 'valueName'] },
-        valueString: { type: 'string', choiceOf: 'value' },
-        valueName: { type: 'Name', choiceOf: 'value' },
-      },
-    },
-    {
-      url: `${X}P`,
-      name: 'P',
-      type: 'Thing',
-      kind: 'resource',
-      derivation: 'constraint',
-      base: `${H}Thing`,
-      elements: {
-        name: {
-          slicing: {
-            discriminator: [{ type: 'value', path: 'family' }],
-            rules: 'open',
-            slices: {
-              off: {
-                match: { family: 'F' },
-                schema: { elements: { given: { type: 'string', array: true } } },
-              },
-            },
-          },
-        },
-      },
-    },
+      'Thing.name:off': { path: 'Thing.name', sliceName: 'off' },
+      'Thing.name:off.family': { path: 'Thing.name.family', fixedString: 'F' },
+      'Thing.name:off.given': { path: 'Thing.name.given', ...many },
+    } as SdRows),
     ...['code', 'string', 'boolean', 'uri'].map(primitive),
     ...definitions,
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
+  ];
 }
 
-const def = (id: string, header: Record<string, unknown>) => ({
-  url: id.startsWith('http') ? id : `${X}${id}`,
-  name: id,
-  type: 'Extension',
-  kind: 'complex-type',
-  class: 'extension',
-  derivation: 'constraint',
-  base: `${H}Extension`,
-  elements: {},
-  ...header,
-});
-const el = (expression: string, more: Record<string, unknown> = {}) => ({
+const VERSION_SPECIFIC_USE = 'http://hl7.org/fhir/StructureDefinition/version-specific-use';
+type Range = { startFhirVersion?: string; endFhirVersion?: string };
+// The FHIR versions as a StructureDefinition writes them: an extension.
+const rangeOf = ({ startFhirVersion, endFhirVersion }: Range) =>
+  startFhirVersion === undefined && endFhirVersion === undefined
+    ? []
+    : [
+        {
+          url: VERSION_SPECIFIC_USE,
+          extension: [
+            ...(startFhirVersion === undefined
+              ? []
+              : [{ url: 'startFhirVersion', valueCode: startFhirVersion }]),
+            ...(endFhirVersion === undefined
+              ? []
+              : [{ url: 'endFhirVersion', valueCode: endFhirVersion }]),
+          ],
+        },
+      ];
+
+type Header = Range & {
+  context?: (Range & { type: string; expression: string })[];
+  contextInvariant?: string[];
+};
+const def = (id: string, header: Header) => {
+  const { context, contextInvariant, startFhirVersion, endFhirVersion } = header;
+  const own = rangeOf({ startFhirVersion, endFhirVersion });
+  return sd(
+    {
+      type: 'Extension',
+      url: id.startsWith('http') ? id : `${X}${id}`,
+      kind: 'complex-type',
+      base: 'Extension',
+      extra: {
+        ...(own.length > 0 && { extension: own }),
+        ...(context && {
+          context: context.map(({ startFhirVersion: start, endFhirVersion: end, ...entry }) => {
+            const range = rangeOf({ startFhirVersion: start, endFhirVersion: end });
+            return { ...(range.length > 0 && { extension: range }), ...entry };
+          }),
+        }),
+        ...(contextInvariant && { contextInvariant }),
+      },
+    },
+    {},
+  );
+};
+const el = (expression: string, more: Range = {}) => ({
   type: 'element',
   expression,
   ...more,
@@ -594,19 +575,18 @@ interface Options {
   profile?: boolean;
 }
 
-async function check(definitions: unknown[], data: Record<string, unknown>, options: Options = {}) {
-  const schemas = model(options.version === undefined ? '4.0.1' : options.version, definitions);
+async function check(
+  definitions: StructureDefinition[],
+  data: Record<string, unknown>,
+  options: Options = {},
+) {
   const calls: Call[] = [];
   const answer = options.fhirpath;
   const resource = { resourceType: 'Thing', ...data };
-  const result = await validate(
+  const ctx = await testContext(
+    model(options.version === undefined ? '4.0.1' : options.version, definitions),
     {
-      resolve: fromSchemas((ref) => schemas[ref as string]),
       ...(options.settings ? { settings: options.settings } : {}),
-    },
-    options.profile ? [schemas[`${X}P`] as FHIRSchema] : [],
-    resource,
-    {
       fhirpath: answer
         ? {
             evaluate(expression, root, variables, node) {
@@ -617,6 +597,7 @@ async function check(definitions: unknown[], data: Record<string, unknown>, opti
         : false,
     },
   );
+  const result = await validate(ctx, resource, { profiles: options.profile ? [`${X}P`] : [] });
   const mine = result.issues.filter((i) => /^fs110[345]$/.test(i.code));
   return {
     resource,
@@ -1405,28 +1386,22 @@ const JAVA: Record<string, Record<string, string[]>> = {
   ctxverok: { ok: [...onResources, 'obs'] },
 };
 
-describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
+describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))(
   'validate: R4, the findings of the Java validator',
   () => {
-    const registry = () => {
-      const map = buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'));
-      for (const [id, more] of Object.entries(DEFINITIONS)) {
-        const schema = translate(definition(id, more));
-        map.set(schema.url, schema);
-      }
-      return map;
-    };
+    // The core package and the twenty definitions, as StructureDefinitions.
+    const registry = () =>
+      packageContext(
+        ['hl7.fhir.r4.core'],
+        Object.entries(DEFINITIONS).map(([id, more]) => definition(id, more)),
+      );
 
     for (const id of Object.keys(DEFINITIONS)) {
       it(`${id}: at the fifteen places`, async () => {
-        const map = registry();
+        const ctx = await registry();
         const found: Record<string, string[]> = {};
         for (const [place, build] of Object.entries(PLACES)) {
-          const result = await validate(
-            { resolve: fromSchemas((ref) => map.get(ref as string)) },
-            [],
-            build({ url: `${T}${id}`, valueString: 'v' }),
-          );
+          const result = await validate(ctx, build({ url: `${T}${id}`, valueString: 'v' }));
           const codes = result.issues.filter((i) => /^fs110[345]$/.test(i.code)).map((i) => i.code);
           const unjudged = (result.notChecked ?? []).some((n) => n.rule === 'extension');
           const finding = codes.length > 0 ? codes.join(' ') : unjudged ? 'not judged' : 'ok';
@@ -1442,10 +1417,10 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
     }
 
     it('the path of an issue inside a Bundle entry and a contained resource', async () => {
-      const map = registry();
+      const ctx = await registry();
       const use = { url: `${T}name`, valueString: 'v' };
       const paths = async (data: unknown) =>
-        (await validate({ resolve: fromSchemas((ref) => map.get(ref as string)) }, [], data)).issues
+        (await validate(ctx, data)).issues
           .filter((i) => i.code === 'fs1103')
           .map((i) => i.path.join('.'));
       expect(await paths(PLACES.entry?.(use))).toEqual(['entry.0.resource.extension.0']);
@@ -1453,12 +1428,8 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
     });
 
     it('what the element is, in R4 words', async () => {
-      const map = registry();
-      const result = await validate(
-        { resolve: fromSchemas((ref) => map.get(ref as string)) },
-        [],
-        PLACES.vq?.({ url: `${T}patient`, valueString: 'v' }),
-      );
+      const ctx = await registry();
+      const result = await validate(ctx, PLACES.vq?.({ url: `${T}patient`, valueString: 'v' }));
       const issue = result.issues.find((i) => i.code === 'fs1103');
       expect(issue?.expected).toEqual(['element Patient']);
       expect(issue?.got).toEqual([

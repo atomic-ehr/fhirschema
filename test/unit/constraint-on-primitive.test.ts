@@ -1,72 +1,79 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
+import { validate } from '../../src/index';
 import {
   DEFAULT_CONFIG,
   type FHIRPathEvaluator,
   type FHIRPathNode,
-  type ValidateContext,
   type ValidateSettings,
-  fromSchemas,
-  validate,
 } from '../../src/validator/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // An invariant may be written on an element of a primitive type (us-core-1 on
 // `effectiveDateTime`, eld-3 on `ElementDefinition.max`). It is evaluated on the value.
 
 const U = 'http://example.org/StructureDefinition/';
-const rule = (expression: string, severity = 'error') => ({
+const rule = (key: string, expression: string, severity = 'error') => ({
+  key,
   expression,
   human: expression,
   severity,
 });
 
-const schemas: Record<string, FHIRSchema> = {
-  Thing: {
-    url: `${U}Thing`,
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      code: { type: 'code', constraint: { 'code-1': rule("matches('^[a-z]+$')") } },
-      tags: { type: 'string', array: true, constraint: { 'tag-1': rule('$this.length() <= 3') } },
-      born: { type: 'date', constraint: { 'born-1': rule('$this.toString().length() = 10') } },
-      note: { type: 'string', constraint: { 'note-1': rule('length() <= 3', 'warning') } },
-      odd: { type: 'string', constraint: { 'odd-1': rule('noSuchFunction()') } },
-    },
-  } as unknown as FHIRSchema,
-  ThingProfile: {
-    url: `${U}ThingProfile`,
-    name: 'ThingProfile',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: `${U}Thing`,
-    elements: { code: { constraint: { 'prof-1': rule("startsWith('a')") } } },
-  } as unknown as FHIRSchema,
-};
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const resolve: (ref: string) => FHIRSchema | undefined = (ref) => schemas[ref] ?? byUrl.get(ref);
-const ctx = (settings?: ValidateSettings): ValidateContext => ({
-  resolve: fromSchemas(resolve),
-  settings,
-});
+// A type is asked for by the core url of its code: Thing lives there.
+const thing = sd({ type: 'Thing' }, {
+  'Thing.code': {
+    min: 0,
+    max: '1',
+    type: [{ code: 'code' }],
+    constraint: [rule('code-1', "matches('^[a-z]+$')")],
+  },
+  'Thing.tags': {
+    min: 0,
+    max: '*',
+    type: [{ code: 'string' }],
+    constraint: [rule('tag-1', '$this.length() <= 3')],
+  },
+  'Thing.born': {
+    min: 0,
+    max: '1',
+    type: [{ code: 'date' }],
+    constraint: [rule('born-1', '$this.toString().length() = 10')],
+  },
+  'Thing.note': {
+    min: 0,
+    max: '1',
+    type: [{ code: 'string' }],
+    constraint: [rule('note-1', 'length() <= 3', 'warning')],
+  },
+  'Thing.odd': {
+    min: 0,
+    max: '1',
+    type: [{ code: 'string' }],
+    constraint: [rule('odd-1', 'noSuchFunction()')],
+  },
+} as SdRows);
+const thingProfile = sd({ type: 'Thing', url: `${U}ThingProfile`, base: 'Thing' }, {
+  'Thing.code': { constraint: [rule('prof-1', "startsWith('a')")] },
+} as SdRows);
+const ctx = (options: { settings?: ValidateSettings; fhirpath?: FHIRPathEvaluator | false } = {}) =>
+  testContext([thing, thingProfile], options);
 
-const THING = `${U}Thing`;
+const THING = thing.url;
 const brief = (r: {
   issues: Array<{ code: string; path: (string | number)[]; expected?: unknown }>;
 }) => r.issues.map((i) => `${i.code} ${i.path.join('.')} ${String(i.expected)}`);
 
 describe('an invariant on a primitive element', () => {
   it('is evaluated on the value', async () => {
-    const bad = await validate(ctx(), [], { resourceType: 'Thing', code: 'ABC', born: '2020-01' });
+    const bad = await validate(await ctx(), {
+      resourceType: 'Thing',
+      code: 'ABC',
+      born: '2020-01',
+    });
     expect(brief(bad)).toEqual(['fs601 code code-1', 'fs601 born born-1']);
     expect(bad.valid).toBe(false);
 
-    const ok = await validate(ctx(), [], {
+    const ok = await validate(await ctx(), {
       resourceType: 'Thing',
       code: 'abc',
       born: '2020-01-01',
@@ -75,7 +82,7 @@ describe('an invariant on a primitive element', () => {
   });
 
   it('the issue is addressed like any other rule of the element', async () => {
-    const r = await validate(ctx(), [], { resourceType: 'Thing', code: 'ABC' });
+    const r = await validate(await ctx(), { resourceType: 'Thing', code: 'ABC' });
     expect(r.issues[0]).toMatchObject({
       code: 'fs601',
       severity: 'error',
@@ -87,27 +94,31 @@ describe('an invariant on a primitive element', () => {
   });
 
   it('every item of a repeating element is checked on its own', async () => {
-    const r = await validate(ctx(), [], { resourceType: 'Thing', tags: ['ab', 'abcd', 'abcde'] });
+    const r = await validate(await ctx(), { resourceType: 'Thing', tags: ['ab', 'abcd', 'abcde'] });
     expect(brief(r)).toEqual(['fs601 tags.1 tag-1', 'fs601 tags.2 tag-1']);
   });
 
   it('keeps the severity the definition states', async () => {
-    const r = await validate(ctx(), [], { resourceType: 'Thing', note: 'too long' });
+    const r = await validate(await ctx(), { resourceType: 'Thing', note: 'too long' });
     expect(r.issues.map((i) => `${i.code} ${i.severity}`)).toEqual(['fs601 warning']);
     expect(r.valid).toBe(true);
   });
 
   it('an invariant a profile adds to an element of its base runs too', async () => {
-    const r = await validate(ctx(), [schemas.ThingProfile as FHIRSchema], {
-      resourceType: 'Thing',
-      code: 'xyz',
-    });
+    const r = await validate(
+      await ctx(),
+      {
+        resourceType: 'Thing',
+        code: 'xyz',
+      },
+      { profiles: [thingProfile.url] },
+    );
     expect(brief(r)).toEqual(['fs601 code prof-1']);
     expect(r.issues[0]?.schema).toBe(`${U}ThingProfile`);
   });
 
   it('an expression the engine cannot evaluate is a warning, once per validation', async () => {
-    const r = await validate(ctx(), [], { resourceType: 'Thing', odd: 'x' });
+    const r = await validate(await ctx(), { resourceType: 'Thing', odd: 'x' });
     expect(r.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`)).toEqual([
       'fs602 warning odd',
     ]);
@@ -124,7 +135,7 @@ describe('what the engine is asked', () => {
         return [true];
       },
     };
-    const result = await validate(ctx(settings), [], data, { fhirpath: engine });
+    const result = await validate(await ctx({ settings, fhirpath: engine }), data);
     return { calls, result };
   }
 
@@ -146,7 +157,7 @@ describe('what the engine is asked', () => {
       },
     };
     const data = { resourceType: 'Thing', code: 'abc' };
-    await validate(ctx(), [], data, { fhirpath: engine });
+    await validate(await ctx({ fhirpath: engine }), data);
     expect(seen).toEqual([{ resource: data, rootResource: data, context: 'abc' }]);
   });
 
@@ -184,24 +195,19 @@ describe('what the engine is asked', () => {
   });
 
   it('nothing with `fhirpath: false`', async () => {
-    const r = await validate(
-      ctx(),
-      [],
-      { resourceType: 'Thing', code: 'ABC' },
-      { fhirpath: false },
-    );
+    const r = await validate(await ctx({ fhirpath: false }), {
+      resourceType: 'Thing',
+      code: 'ABC',
+    });
     expect(r.issues).toEqual([]);
   });
 });
 
-const REAL = packageFixturesAvailable('hl7.fhir.r4.core');
+const REAL = packageAvailable('hl7.fhir.r4.core');
 
 describe.skipIf(!REAL)('on the published R4 definitions', () => {
-  const map = REAL ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const r4 = (settings?: ValidateSettings): ValidateContext => ({
-    resolve: fromSchemas((ref) => map.get(ref)),
-    settings,
-  });
+  const r4 = (settings?: ValidateSettings) =>
+    packageContext(['hl7.fhir.r4.core'], [], settings ? { settings } : {});
   const NARRATIVE = 'http://hl7.org/fhir/StructureDefinition/Narrative';
   const keys = (r: { issues: Array<{ code: string; rule?: { key?: string } }> }, code: string) =>
     r.issues.filter((i) => i.code === code).map((i) => i.rule?.key);
@@ -221,7 +227,7 @@ describe.skipIf(!REAL)('on the published R4 definitions', () => {
       differential: { element: [{ id: 'Patient.name', path: 'Patient.name', max }] },
     });
     const violated = async (max: string) => {
-      const r = await validate(r4(), [], profile(max));
+      const r = await validate(await r4(), profile(max));
       return r.issues
         .filter((i) => i.code === 'fs601' && i.severity !== 'warning')
         .map((i) => `${i.rule?.key} ${i.path.join('.')}`);
@@ -239,7 +245,7 @@ describe.skipIf(!REAL)('on the published R4 definitions', () => {
 
   // txt-1 / txt-2 call htmlChecks(), which the default engine does not have.
   it('txt-1 and txt-2 on Narrative.div are skipped by default', async () => {
-    const r = await validate(r4(), [], patient);
+    const r = await validate(await r4(), patient);
     expect(r.issues).toEqual([]);
     expect(r.notChecked?.filter((n) => n.schema === NARRATIVE)).toEqual([
       { rule: 'constraint', schema: NARRATIVE, path: 'div', key: 'txt-1', count: 1 },
@@ -249,8 +255,7 @@ describe.skipIf(!REAL)('on the published R4 definitions', () => {
 
   it('with a skip list that leaves them out they are reported as not evaluated', async () => {
     const r = await validate(
-      r4({ skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }] }),
-      [],
+      await r4({ skip: [{ rule: 'constraint', key: ['ele-1', 'ext-1'] }] }),
       patient,
     );
     expect(keys(r, 'fs602')).toEqual(['txt-1', 'txt-2']);

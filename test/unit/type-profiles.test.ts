@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { mergeFHIRSchema } from '../../src/converter/merge';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import {
-  formatSchemaPath,
-  toStructureDefinition,
-  translate,
-  validate,
-  fromSchemas,
-} from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { formatSchemaPath, toStructureDefinition, translate, validate } from '../../src/index';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // `ElementDefinition.type.profile` — a profile of the element's type — is kept next to
 // the type name as `profiles`. The type keeps naming the FHIR type; the validator adds
@@ -181,77 +175,53 @@ describe('merge: the profiles belong to the type', () => {
 
 // A small model: Quantity, a profile of it that prohibits `comparator`, and a resource
 // whose `amount` must be such a quantity.
-const primitive = (name: string) =>
-  ({ url: `${H}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
+const primitive = (name: string) => sd({ type: name, kind: 'primitive-type' });
 
-const model = (amount: unknown): Record<string, FHIRSchema> => {
-  const list = [
+const model = (amount: SdRows[string]): StructureDefinition[] => [
+  sd({ type: 'T' }, { 'T.amount': { min: 0, max: '1', ...amount } }),
+  sd(
+    { type: 'Quantity', kind: 'complex-type' },
     {
-      url: 'http://test/T',
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: { resourceType: { type: 'code' }, amount },
+      Quantity: {
+        constraint: [{ key: 'qty-x', expression: 'qty-x', human: 'qty-x', severity: 'error' }],
+      } as never,
+      'Quantity.value': { min: 0, max: '1', type: [{ code: 'decimal' }] },
+      'Quantity.comparator': { min: 0, max: '1', type: [{ code: 'code' }] },
     },
-    {
-      url: `${H}Quantity`,
-      name: 'Quantity',
-      type: 'Quantity',
-      kind: 'complex-type',
-      elements: { value: { type: 'decimal' }, comparator: { type: 'code' } },
-      constraint: { 'qty-x': { expression: 'qty-x', human: 'qty-x', severity: 'error' } },
-    },
-    {
-      url: SQ,
-      name: 'SimpleQuantity',
-      type: 'Quantity',
-      kind: 'complex-type',
-      derivation: 'constraint',
-      base: `${H}Quantity`,
-      excluded: ['comparator'],
-      elements: {},
-    },
-    {
-      url: 'http://test/Positive',
-      name: 'Positive',
-      type: 'Quantity',
-      kind: 'complex-type',
-      derivation: 'constraint',
-      base: `${H}Quantity`,
-      required: ['value'],
-      elements: {},
-    },
-    primitive('decimal'),
-    primitive('code'),
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
-};
+  ),
+  sd(
+    { type: 'Quantity', url: SQ, name: 'SimpleQuantity', kind: 'complex-type', base: 'Quantity' },
+    { 'Quantity.comparator': { max: '0' } },
+  ),
+  sd(
+    { type: 'Quantity', url: 'http://test/Positive', kind: 'complex-type', base: 'Quantity' },
+    { 'Quantity.value': { min: 1 } },
+  ),
+  primitive('decimal'),
+  primitive('code'),
+];
 
 async function check(
-  amount: unknown,
+  amount: SdRows[string],
   data: unknown,
   options: { strict?: boolean; drop?: string } = {},
 ) {
-  const schemas = model(amount);
   const evaluated: string[] = [];
-  const result = await validate(
-    { resolve: fromSchemas((ref) => (ref === options.drop ? undefined : schemas[ref])) },
-    [],
-    { resourceType: 'T', amount: data },
+  const ctx = await testContext(
+    model(amount).filter((d) => d.url !== options.drop),
     {
-      strict: options.strict,
       fhirpath: {
-        evaluate(expression) {
+        evaluate(expression: string) {
           evaluated.push(expression);
           return [true];
         },
-      },
+      } as never,
     },
+  );
+  const result = await validate(
+    ctx,
+    { resourceType: 'T', amount: data },
+    { ...(options.strict ? { strict: true } : {}) },
   );
   return {
     valid: result.valid,
@@ -264,10 +234,10 @@ async function check(
 }
 
 describe('validate: a profile of the type', () => {
-  const withProfile = { type: 'Quantity', profiles: [{ schema: SQ }] };
+  const withProfile = { type: [{ code: 'Quantity', profile: [SQ] }] };
 
   it('without `profiles` the rules of the profile do not apply', async () => {
-    const r = await check({ type: 'Quantity' }, { value: 1, comparator: '<' });
+    const r = await check({ type: [{ code: 'Quantity' }] }, { value: 1, comparator: '<' });
     expect(r.issues).toEqual([]);
   });
 
@@ -303,11 +273,14 @@ describe('validate: a profile of the type', () => {
 
   // The whole behaviour: test/unit/type-profile-choice.test.ts.
   it('several profiles mean "at least one of": the ones the value conforms to apply', async () => {
-    const profiles = [{ schema: SQ }, { schema: 'http://test/Positive' }];
-    const fits = await check({ type: 'Quantity', profiles }, { value: 1, comparator: '<' });
+    const profile = [SQ, 'http://test/Positive'];
+    const fits = await check(
+      { type: [{ code: 'Quantity', profile }] },
+      { value: 1, comparator: '<' },
+    );
     expect(fits.issues).toEqual([]);
     expect(fits.notChecked).toEqual([]);
-    const none = await check({ type: 'Quantity', profiles }, { comparator: '<' });
+    const none = await check({ type: [{ code: 'Quantity', profile }] }, { comparator: '<' });
     expect(none.issues).toEqual([
       'fs704/error amount',
       'fs207/error amount.comparator',
@@ -317,52 +290,35 @@ describe('validate: a profile of the type', () => {
 });
 
 describe('validate: a profile of a primitive type', () => {
-  const schemas: Record<string, FHIRSchema> = {};
-  for (const schema of [
-    {
-      url: 'http://test/T',
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        short: { type: 'string', profiles: [{ schema: 'http://test/ShortString' }] },
-        plain: { type: 'string', profiles: [{ schema: `${H}string` }] },
+  const definitions = [
+    sd(
+      { type: 'T' },
+      {
+        'T.short': {
+          min: 0,
+          max: '1',
+          type: [{ code: 'string', profile: ['http://test/ShortString'] }],
+        },
+        'T.plain': { min: 0, max: '1', type: [{ code: 'string', profile: [`${H}string`] }] },
       },
-    },
-    {
-      url: 'http://test/ShortString',
-      name: 'ShortString',
-      type: 'string',
-      kind: 'primitive-type',
-      derivation: 'constraint',
-      base: `${H}string`,
-    },
+    ),
+    sd({ type: 'string', url: 'http://test/ShortString', kind: 'primitive-type', base: 'string' }),
     primitive('string'),
     primitive('code'),
-  ] as unknown as FHIRSchema[]) {
-    schemas[schema.url as string] = schema;
-    schemas[schema.name as string] = schema;
-  }
+  ];
 
   it('is not applied, and the result says so; the type itself as a profile is nothing to apply', async () => {
-    const r = await validate(
-      { resolve: fromSchemas((ref) => schemas[ref]) },
-      [],
-      { resourceType: 'T', short: 'a long string', plain: 'x' },
-      { fhirpath: false },
-    );
+    const ctx = await testContext(definitions, { fhirpath: false });
+    const r = await validate(ctx, { resourceType: 'T', short: 'a long string', plain: 'x' });
     expect(r.issues).toEqual([]);
     expect(r.notChecked).toEqual([{ rule: 'profile', key: 'http://test/ShortString', count: 1 }]);
   });
 });
 
-const REAL = packageFixturesAvailable('hl7.fhir.r4.core');
+const REAL = packageAvailable('hl7.fhir.r4.core');
 
 describe.skipIf(!REAL)('on real schemas (R4 core)', () => {
-  const map = REAL
-    ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'))
-    : new Map<string, FHIRSchema>();
+  const context = () => packageContext(['hl7.fhir.r4.core']);
   const observation = (low: unknown) => ({
     resourceType: 'Observation',
     status: 'final',
@@ -370,17 +326,16 @@ describe.skipIf(!REAL)('on real schemas (R4 core)', () => {
     referenceRange: [{ low }],
   });
 
-  it('Observation.referenceRange.low carries the SimpleQuantity profile', () => {
-    const low = map.get(`${H}Observation`)?.elements?.referenceRange?.elements?.low;
+  it('Observation.referenceRange.low carries the SimpleQuantity profile', async () => {
+    const observationSchema = (await (await context()).fhirschema.resolve(`${H}Observation`)) as
+      | FHIRSchema
+      | undefined;
+    const low = observationSchema?.elements?.referenceRange?.elements?.low;
     expect(low).toMatchObject({ type: 'Quantity', profiles: [{ schema: SQ }] });
   });
 
   it('a comparator there is reported, with the invariant of the profile', async () => {
-    const r = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
-      observation({ value: 1, comparator: '<' }),
-    );
+    const r = await validate(await context(), observation({ value: 1, comparator: '<' }));
     const errors = r.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')} ${i.rule.key ?? ''}`.trim());
@@ -391,11 +346,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core)', () => {
   });
 
   it('a quantity without a comparator is not', async () => {
-    const r = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
-      observation({ value: 1, unit: 'mg' }),
-    );
+    const r = await validate(await context(), observation({ value: 1, unit: 'mg' }));
     expect(r.issues.filter((i) => i.severity === 'error')).toEqual([]);
   });
 });

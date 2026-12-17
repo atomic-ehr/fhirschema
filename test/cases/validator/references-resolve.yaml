@@ -13,70 +13,58 @@ defaults:
 
 tests:
   - desc: resolved reference is valid
-    schemas:
-      - elements:
-          subject: { type: Reference }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject: { type: [{ code: Reference }] }
+      - type: Reference
         kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+        rows:
+          Reference.reference: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { subject: { reference: 'Patient/1' } }
     valid: true
 
   - desc: unresolved reference → fs1002 warning
-    schemas:
-      - elements:
-          subject: { type: Reference }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject: { type: [{ code: Reference }] }
+      - type: Reference
         kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+        rows:
+          Reference.reference: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { subject: { reference: 'Patient/999' } }
     issues:
       - { code: fs1002, path: [subject, reference], severity: warning }
 
   - desc: 'urn:/# references not resolved (out of scope)'
-    schemas:
-      - elements:
-          subject: { type: Reference }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject: { type: [{ code: Reference }] }
+      - type: Reference
         kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+        rows:
+          Reference.reference: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { subject: { reference: '#pat-1' } }
     valid: true
 
   - desc: 'fs1001 + fs1002 fire independently'
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject: { type: [{ code: Reference, targetProfile: [http://hl7.org/fhir/StructureDefinition/Patient] }] }
+      - type: Reference
         kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
-      - url: http://hl7.org/fhir/StructureDefinition/Patient
+        rows:
+          Reference.reference: { type: [{ code: string }] }
+      - type: Patient
+        url: http://hl7.org/fhir/StructureDefinition/Patient
         name: Patient
-        type: Patient
-        kind: resource
-        class: resource
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { subject: { reference: 'Organization/missing' } }
     issues:
       # type Organization is disallowed (refers=Patient)

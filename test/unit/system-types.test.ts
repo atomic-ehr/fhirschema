@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type {
-  FHIRSchema,
-  StructureDefinition,
-  StructureDefinitionElement,
-} from '../../src/converter/types';
-import { toStructureDefinition, translate, validate, fromSchemas } from '../../src/index';
+import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
+import { toStructureDefinition, translate, validate } from '../../src/index';
+import { type SdRows, sd, testContext } from '../support/sd';
 
 // FHIRPath system types (`http://hl7.org/fhirpath/System.String`): a bare value, with no
 // `id` and no `extension` of its own. The schema keeps the system type as the type and
@@ -163,29 +160,24 @@ describe('system types: the value of a primitive type', () => {
 
 // ─── validator ────────────────────────────────────────────────────────────────
 
-const schemas = (elements: Record<string, unknown>): Record<string, FHIRSchema> => {
-  const thing = {
-    url: 'http://test/Thing',
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    elements: { resourceType: { type: 'code' }, plain: { type: 'string' }, ...elements },
-  } as unknown as FHIRSchema;
-  return { Thing: thing, [thing.url]: thing };
-};
+// Thing with `plain: string` and the elements of the test, each given by its type list.
+type Types = Record<string, unknown[]>;
 
 async function run(
-  elements: Record<string, unknown>,
+  elements: Types,
   data: Record<string, unknown>,
   settings?: Record<string, unknown>,
 ) {
-  const registry = schemas(elements);
-  const result = await validate(
-    { resolve: fromSchemas((ref) => registry[ref]), settings: settings as never },
-    [],
-    { resourceType: 'Thing', ...data },
-    { fhirpath: false },
-  );
+  const rows: SdRows = { 'Thing.plain': { min: 0, max: '1', type: [{ code: 'string' }] } };
+  for (const [name, type] of Object.entries(elements)) {
+    rows[`Thing.${name}`] = { min: 0, max: '1', type } as SdRows[string];
+  }
+  const thing = sd({ type: 'Thing', url: 'http://test/Thing', derivation: 'specialization' }, rows);
+  const ctx = await testContext([thing], {
+    fhirpath: false,
+    ...(settings ? { settings: settings as never } : {}),
+  });
+  const result = await validate(ctx, { resourceType: 'Thing', ...data }, { profiles: [thing.url] });
   return {
     issues: result.issues.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`),
     notChecked: (result.notChecked ?? [])
@@ -196,47 +188,47 @@ async function run(
 
 describe('validator: a value of a system type is checked as its FHIR type', () => {
   it('the stated FHIR type decides the format', async () => {
-    const asId = { a: { type: 'System.String', fhirType: 'id' } };
+    const asId = { a: systemType('String', 'id') };
     expect((await run(asId, { a: 'ok-1' })).issues).toEqual([]);
     expect((await run(asId, { a: 'bad id!' })).issues).toEqual(['fs110/error a']);
-    const asUri = { a: { type: 'System.String', fhirType: 'uri' } };
+    const asUri = { a: systemType('String', 'uri') };
     expect((await run(asUri, { a: 'http://x' })).issues).toEqual([]);
     // The validator's own check of a `uri` is "not empty" — the same as for `type: 'uri'`.
     expect((await run(asUri, { a: '' })).issues).toEqual(['fs120/error a']);
-    expect((await run({ a: { type: 'uri' } }, { a: '' })).issues).toEqual(['fs120/error a']);
+    expect((await run({ a: [{ code: 'uri' }] }, { a: '' })).issues).toEqual(['fs120/error a']);
   });
 
   it('with none stated it is the obvious one: System.String is a string', async () => {
-    const plain = { a: { type: 'System.String' } };
+    const plain = { a: systemType('String', 'string') };
     expect((await run(plain, { a: 'any text, with spaces' })).issues).toEqual([]);
     expect((await run(plain, { a: 5 })).issues).toEqual(['fs101/error a']);
-    expect((await run({ a: { type: 'System.String', fhirType: null } }, { a: 5 })).issues).toEqual([
+    expect((await run({ a: [{ code: `${SYSTEM}System.String` }] }, { a: 5 })).issues).toEqual([
       'fs101/error a',
     ]);
   });
 
   it('the other system types', async () => {
-    expect((await run({ a: { type: 'System.Boolean' } }, { a: 'true' })).issues).toEqual([
+    expect((await run({ a: systemType('Boolean', 'boolean') }, { a: 'true' })).issues).toEqual([
       'fs103/error a',
     ]);
-    expect((await run({ a: { type: 'System.Integer' } }, { a: 1.5 })).issues).toEqual([
+    expect((await run({ a: systemType('Integer', 'integer') }, { a: 1.5 })).issues).toEqual([
       'fs112/error a',
     ]);
-    expect((await run({ a: { type: 'System.Date' } }, { a: '2024-13-01' })).issues).toEqual([
+    expect((await run({ a: systemType('Date', 'date') }, { a: '2024-13-01' })).issues).toEqual([
       'fs107/error a',
     ]);
-    expect((await run({ a: { type: 'System.Date' } }, { a: '2024-12-01' })).issues).toEqual([]);
+    expect((await run({ a: systemType('Date', 'date') }, { a: '2024-12-01' })).issues).toEqual([]);
   });
 
   it('an object where the value is expected', async () => {
-    expect((await run({ a: { type: 'System.String' } }, { a: { b: 1 } })).issues).toEqual([
+    expect((await run({ a: systemType('String', 'string') }, { a: { b: 1 } })).issues).toEqual([
       'fs204/error a',
     ]);
   });
 });
 
 describe('validator: `_field` on a value of a system type (fs403)', () => {
-  const elements = { a: { type: 'System.String', fhirType: 'id' } };
+  const elements = { a: systemType('String', 'id') };
   const data = { a: 'x', _a: { id: 'e1' } };
 
   it('is not checked by default, and the result says so', async () => {

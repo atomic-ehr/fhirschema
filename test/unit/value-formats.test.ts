@@ -1,28 +1,21 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // Formats of values the validator used to let through: base64 that is not whole groups of
 // four, whitespace in a uri, and the id of a resource in R4 (DESIGN.md §15).
 
-const schema = (type: string) =>
-  ({
-    url: 'http://example.org/StructureDefinition/Thing',
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    elements: { resourceType: { type: 'code' }, v: { type } },
-  }) as unknown as FHIRSchema;
+const one = { min: 0, max: '1' };
+const t = (code: string) => [{ code }];
+const thing = (type: string) =>
+  sd({ type: 'Thing' }, { 'Thing.v': { ...one, type: t(type) } } as SdRows);
 
-const check = async (type: string, v: unknown, settings?: ValidateContext['settings']) => {
-  const s = schema(type);
-  const ctx: ValidateContext = {
-    resolve: fromSchemas((ref) => (ref === 'Thing' || ref === s.url ? s : undefined)),
+const check = async (type: string, v: unknown, settings?: ValidateSettings) => {
+  const ctx = await testContext([thing(type)], {
+    fhirpath: false,
     ...(settings ? { settings } : {}),
-  };
-  const r = await validate(ctx, [], { resourceType: 'Thing', v }, { fhirpath: false });
+  });
+  const r = await validate(ctx, { resourceType: 'Thing', v });
   return r.issues.map((i) => `${i.code} ${i.path.join('.')} ${String(i.expected)}`);
 };
 
@@ -119,44 +112,24 @@ const R5 = 'hl7.fhir.r5.core';
 // `Patient.name:official`), never an id by format — whatever the type says. R4B alone
 // types `Element.id` as an id. The Java validator skips the format there too.
 describe('the id of an ElementDefinition is not held to the format of an id', () => {
-  const U = 'http://hl7.org/fhir/StructureDefinition/';
-  const type = (name: string, more: Record<string, unknown>) =>
-    ({
-      url: `${U}${name}`,
-      name,
-      type: name,
-      kind: 'complex-type',
-      class: 'type',
-      ...more,
-    }) as never;
-  const model: Record<string, FHIRSchema> = {
-    Element: type('Element', { elements: { id: { type: 'id' } } }),
-    BackboneElement: type('BackboneElement', { base: `${U}Element`, elements: {} }),
-    ElementDefinition: type('ElementDefinition', {
-      base: `${U}BackboneElement`,
-      elements: { path: { type: 'string' } },
-    }),
-    HumanName: type('HumanName', { base: `${U}Element`, elements: { family: { type: 'string' } } }),
-    Definition: type('Definition', {
-      kind: 'resource',
-      class: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        element: { type: 'ElementDefinition', array: true },
-        name: { type: 'HumanName' },
-      },
-    }),
-  };
-  const byUrl = new Map(Object.values(model).map((s) => [s.url, s]));
+  // Types are asked for by the core url of their code: the model lives there.
+  const type = (name: string, base: string | undefined, rows: SdRows = {}) =>
+    sd({ type: name, kind: 'complex-type', ...(base ? { base } : {}) }, rows);
+  const model = [
+    type('Element', undefined, { 'Element.id': { ...one, type: t('id') } } as SdRows),
+    type('BackboneElement', 'Element'),
+    type('ElementDefinition', 'BackboneElement', {
+      'ElementDefinition.path': { ...one, type: t('string') },
+    } as SdRows),
+    type('HumanName', 'Element', { 'HumanName.family': { ...one, type: t('string') } } as SdRows),
+    sd({ type: 'Definition' }, {
+      'Definition.element': { min: 0, max: '*', type: t('ElementDefinition') },
+      'Definition.name': { ...one, type: t('HumanName') },
+    } as SdRows),
+  ];
+  const context = testContext(model, { fhirpath: false });
   const run = async (data: unknown) => {
-    const r = await validate(
-      { resolve: fromSchemas((ref) => model[ref] ?? byUrl.get(ref)) },
-      [],
-      data,
-      {
-        fhirpath: false,
-      },
-    );
+    const r = await validate(await context, data);
     return r.issues.map((i) => `${i.code} ${i.path.join('.')}`);
   };
 
@@ -186,14 +159,9 @@ describe('the id of an ElementDefinition is not held to the format of an id', ()
 });
 
 const R4B = 'hl7.fhir.r4b.core@4.3.0';
-describe.skipIf(!packageFixturesAvailable(R4B))('ids on the real R4B core (4.3.0)', () => {
-  const map = packageFixturesAvailable(R4B)
-    ? buildResolverMap(loadPackageFixtures(R4B))
-    : new Map<string, FHIRSchema>();
+describe.skipIf(!packageAvailable(R4B))('ids on the real R4B core (4.3.0)', () => {
   const run = async (data: unknown) => {
-    const r = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, {
-      fhirpath: false,
-    });
+    const r = await validate(await packageContext([R4B], [], { fhirpath: false }), data);
     return r.issues.map((i) => `${i.code} ${i.path.join('.')}`);
   };
 
@@ -225,16 +193,15 @@ describe.skipIf(!packageFixturesAvailable(R4B))('ids on the real R4B core (4.3.0
   });
 });
 
-describe.skipIf(!packageFixturesAvailable(R4) || !packageFixturesAvailable(R5))(
+describe.skipIf(!packageAvailable(R4) || !packageAvailable(R5))(
   'the id of a resource (real R4 and R5 core)',
   () => {
-    const run = async (pkg: string, data: unknown, settings?: ValidateContext['settings']) => {
-      const map = buildResolverMap(loadPackageFixtures(pkg));
-      const ctx: ValidateContext = {
-        resolve: fromSchemas((ref) => map.get(ref)),
+    const run = async (pkg: string, data: unknown, settings?: ValidateSettings) => {
+      const ctx = await packageContext([pkg], [], {
+        fhirpath: false,
         ...(settings ? { settings } : {}),
-      };
-      const r = await validate(ctx, [], data, { fhirpath: false });
+      });
+      const r = await validate(ctx, data);
       return r.issues.map((i) => `${i.code} ${i.path.join('.')}`);
     };
     const long = 'x'.repeat(65);

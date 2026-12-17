@@ -1,51 +1,40 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import {
-  type FHIRPathEvaluator,
-  type ValidateContext,
-  validate,
-  fromSchemas,
-} from '../../src/validator/index';
-import { validateWith } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { type CreateContextOptions, resolveDeferred, validate } from '../../src/index';
+import type { FHIRPathEvaluator } from '../../src/validator/index';
+import { sd, testContext } from '../support/sd';
 
 // A tiny self-contained model: no package fixtures needed.
-const schemas: Record<string, FHIRSchema> = {
-  Thing: {
-    url: 'http://example.org/StructureDefinition/Thing',
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      low: { type: 'integer' },
-      high: { type: 'integer' },
-      code: { type: 'code', binding: { strength: 'required', valueSet: 'urn:vs:letters' } },
-      owner: {
-        type: 'Reference',
-        refers: [{ profile: 'http://example.org/StructureDefinition/Thing' }],
-      },
-      part: { type: 'Thing', array: true },
+// A resource type is asked by the core url of its name: Thing is defined there.
+const THING = 'http://hl7.org/fhir/StructureDefinition/Thing';
+type Constraint = { key: string; expression: string; human: string; severity: 'error' };
+const thing = (constraint: Constraint[]): StructureDefinition =>
+  sd({ type: 'Thing' }, {
+    Thing: { path: 'Thing', constraint } as never,
+    'Thing.low': { max: '1', type: [{ code: 'integer' }] },
+    'Thing.high': { max: '1', type: [{ code: 'integer' }] },
+    'Thing.code': {
+      max: '1',
+      type: [{ code: 'code' }],
+      binding: { strength: 'required', valueSet: 'urn:vs:letters' },
     },
-    constraint: {
-      'thing-1': {
-        expression: 'low <= high',
-        human: 'low must not exceed high',
-        severity: 'error',
-      },
-    },
-  } as FHIRSchema,
-  Reference: {
-    url: 'http://hl7.org/fhir/StructureDefinition/Reference',
-    name: 'Reference',
-    type: 'Reference',
-    kind: 'complex-type',
-    class: 'type',
-    elements: { reference: { type: 'string' } },
-  } as FHIRSchema,
+    'Thing.owner': { max: '1', type: [{ code: 'Reference', targetProfile: [THING] }] },
+    'Thing.part': { max: '*', type: [{ code: 'Thing' }] },
+  } as never);
+const reference = sd(
+  { type: 'Reference', kind: 'complex-type' },
+  { 'Reference.reference': { max: '1', type: [{ code: 'string' }] } },
+);
+const THING_1: Constraint = {
+  key: 'thing-1',
+  expression: 'low <= high',
+  human: 'low must not exceed high',
+  severity: 'error',
 };
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const ctx: ValidateContext = { resolve: fromSchemas((ref) => schemas[ref] ?? byUrl.get(ref)) };
+const context = (
+  constraint: Constraint[] = [THING_1],
+  options: Omit<CreateContextOptions, 'fcm'> = {},
+) => testContext([thing(constraint), reference], options);
 
 const codes = (r: { issues: Array<{ code: string; severity?: string; expected?: unknown }> }) =>
   r.issues.map((i) =>
@@ -54,7 +43,8 @@ const codes = (r: { issues: Array<{ code: string; severity?: string; expected?: 
 
 describe('validate() is async', () => {
   it('returns a Promise', async () => {
-    const p = validate(ctx, [], { resourceType: 'Thing', low: 1, high: 2 });
+    const ctx = await context();
+    const p = validate(ctx, { resourceType: 'Thing', low: 1, high: 2 });
     expect(p).toBeInstanceOf(Promise);
     expect((await p).valid).toBe(true);
   });
@@ -62,33 +52,23 @@ describe('validate() is async', () => {
 
 describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
   it('evaluates invariants without any options', async () => {
-    expect(codes(await validate(ctx, [], { resourceType: 'Thing', low: 1, high: 2 }))).toEqual([]);
-    expect(codes(await validate(ctx, [], { resourceType: 'Thing', low: 3, high: 2 }))).toEqual([
+    const ctx = await context();
+    expect(codes(await validate(ctx, { resourceType: 'Thing', low: 1, high: 2 }))).toEqual([]);
+    expect(codes(await validate(ctx, { resourceType: 'Thing', low: 3, high: 2 }))).toEqual([
       'error fs601 thing-1',
     ]);
   });
 
-  it('answers type tests from the schema resolver', async () => {
-    const typed: ValidateContext = {
-      resolve: fromSchemas((ref) =>
-        ref === 'Thing' || ref === schemas.Thing?.url
-          ? ({
-              ...schemas.Thing,
-              constraint: {
-                'thing-2': {
-                  expression: 'part.all($this is Thing)',
-                  human: 'parts are Things',
-                  severity: 'error',
-                },
-              },
-            } as FHIRSchema)
-          : (schemas[ref] ?? byUrl.get(ref)),
-      ),
-    };
-    const r = await validate(typed, [], {
-      resourceType: 'Thing',
-      part: [{ resourceType: 'Thing' }],
-    });
+  it('answers type tests from the definitions of the package manager', async () => {
+    const typed = await context([
+      {
+        key: 'thing-2',
+        expression: 'part.all($this is Thing)',
+        human: 'parts are Things',
+        severity: 'error',
+      },
+    ]);
+    const r = await validate(typed, { resourceType: 'Thing', part: [{ resourceType: 'Thing' }] });
     expect(codes(r)).toEqual([]);
   });
 
@@ -97,52 +77,26 @@ describe('default FHIRPath engine (@atomic-ehr/fhirpath)', () => {
   // engine before 0.2.0 answered empty here — a violation on correct data. This test
   // fails on such an engine.
   it('one non-Boolean operand of `or` / `and` is true (the engine from 0.2.0 on)', async () => {
-    const withInvariant = (expression: string): ValidateContext => ({
-      resolve: fromSchemas((ref) =>
-        ref === 'Thing' || ref === schemas.Thing?.url
-          ? ({
-              ...schemas.Thing,
-              constraint: { 'thing-3': { expression, human: 'has one', severity: 'error' } },
-            } as FHIRSchema)
-          : (schemas[ref] ?? byUrl.get(ref)),
-      ),
-    });
+    const withInvariant = (expression: string) =>
+      context([{ key: 'thing-3', expression, human: 'has one', severity: 'error' }]);
     const owner = { reference: 'Thing/1' };
-    const one = withInvariant('owner or part');
-    expect(codes(await validate(one, [], { resourceType: 'Thing', owner }))).toEqual([]);
-    expect(codes(await validate(one, [], { resourceType: 'Thing' }))).toEqual([
-      'error fs601 thing-3',
-    ]);
-    const both = withInvariant('owner and code');
-    expect(codes(await validate(both, [], { resourceType: 'Thing', owner, code: 'a' }))).toEqual(
-      [],
-    );
+    const one = await withInvariant('owner or part');
+    expect(codes(await validate(one, { resourceType: 'Thing', owner }))).toEqual([]);
+    expect(codes(await validate(one, { resourceType: 'Thing' }))).toEqual(['error fs601 thing-3']);
+    const both = await withInvariant('owner and code');
+    expect(codes(await validate(both, { resourceType: 'Thing', owner, code: 'a' }))).toEqual([]);
   });
 
   it('fhirpath: false turns invariants off', async () => {
-    const r = await validate(
-      ctx,
-      [],
-      { resourceType: 'Thing', low: 3, high: 2 },
-      { fhirpath: false },
-    );
-    expect(codes(r)).toEqual([]);
+    const ctx = await context([THING_1], { fhirpath: false });
+    expect(codes(await validate(ctx, { resourceType: 'Thing', low: 3, high: 2 }))).toEqual([]);
   });
 
   it('an invariant the engine cannot evaluate is fs602 (warning), reported once, and the resource stays valid', async () => {
-    const broken: ValidateContext = {
-      resolve: fromSchemas((ref) =>
-        ref === 'Thing' || ref === schemas.Thing?.url
-          ? ({
-              ...schemas.Thing,
-              constraint: {
-                'thing-3': { expression: 'low.noSuchFunction()', human: 'x', severity: 'error' },
-              },
-            } as FHIRSchema)
-          : (schemas[ref] ?? byUrl.get(ref)),
-      ),
-    };
-    const r = await validate(broken, [], {
+    const broken = await context([
+      { key: 'thing-3', expression: 'low.noSuchFunction()', human: 'x', severity: 'error' },
+    ]);
+    const r = await validate(broken, {
       resourceType: 'Thing',
       low: 1,
       part: [
@@ -167,33 +121,34 @@ describe('pluggable collaborators may be sync or async', () => {
         return [false];
       },
     };
-    expect(codes(await validate(ctx, [], failing, { fhirpath: engine }))).toEqual([
-      'error fs601 thing-1',
-    ]);
+    const ctx = await context([THING_1], { fhirpath: engine });
+    expect(codes(await validate(ctx, failing))).toEqual(['error fs601 thing-1']);
     expect(seen).toEqual(['low <= high']);
   });
 
   it('custom FHIRPath engine — async', async () => {
     const engine: FHIRPathEvaluator = { evaluate: async () => [true] };
-    expect(codes(await validate(ctx, [], failing, { fhirpath: engine }))).toEqual([]);
+    const ctx = await context([THING_1], { fhirpath: engine });
+    expect(codes(await validate(ctx, failing))).toEqual([]);
   });
 
   it('terminology — async verdict', async () => {
-    const r = await validateWith(
-      ctx,
-      [],
-      { resourceType: 'Thing', code: 'z' },
-      { fhirpath: false, terminology: { validateCode: async () => 'not-in' } },
-    );
+    const ctx = await context([THING_1], {
+      fhirpath: false,
+      terminology: { validateCode: async () => 'not-in' },
+    });
+    const r = await resolveDeferred(ctx, await validate(ctx, { resourceType: 'Thing', code: 'z' }));
     expect(codes(r)).toEqual(['error fs501 urn:vs:letters']);
   });
 
   it('reference resolver — async verdict', async () => {
-    const r = await validateWith(
+    const ctx = await context([THING_1], {
+      fhirpath: false,
+      referenceResolver: { resolve: async () => 'unresolved' },
+    });
+    const r = await resolveDeferred(
       ctx,
-      [],
-      { resourceType: 'Thing', owner: { reference: 'Thing/404' } },
-      { fhirpath: false, referenceResolver: { resolve: async () => 'unresolved' } },
+      await validate(ctx, { resourceType: 'Thing', owner: { reference: 'Thing/404' } }),
     );
     expect(codes(r)).toEqual(['warning fs1002']);
   });
@@ -207,12 +162,12 @@ describe('pluggable collaborators may be sync or async', () => {
         return [false];
       },
     };
-    const r = await validate(
-      ctx,
-      [],
-      { resourceType: 'Thing', low: 9, part: [{ low: 1 }, { low: 2 }] },
-      { fhirpath: slowFirst },
-    );
+    const ctx = await context([THING_1], { fhirpath: slowFirst });
+    const r = await validate(ctx, {
+      resourceType: 'Thing',
+      low: 9,
+      part: [{ low: 1 }, { low: 2 }],
+    });
     // Walk order (a node's own invariants, then its children) — not completion order:
     // part.0 answers 20 ms later than part.1 and still comes first.
     expect(r.issues.map((i) => i.path.join('.'))).toEqual(['', 'part.0', 'part.1']);

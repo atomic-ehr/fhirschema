@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { toStructureDefinition, translate } from '../../src/converter';
-import type {
-  FHIRSchema,
-  StructureDefinition,
-  StructureDefinitionElement,
-} from '../../src/converter/types';
-import { fromSchemas, validate } from '../../src/validator/index';
+import { validate } from '../../src/index';
+import { sd as def, testContext } from '../support/sd';
+import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
 
 // A profile may narrow an inherited array to one item (`Coverage.payor ..1`). The row
 // looks like a scalar in isolation, so translate() used to keep nothing and the validator
@@ -122,26 +119,21 @@ describe('roundtrip: a profile row gets back the cardinality it stated, nothing 
 });
 
 describe('translate -> validate: an array narrowed to one item', () => {
-  const base: FHIRSchema = {
-    url: 'http://example.org/StructureDefinition/Coverage',
-    name: 'Coverage',
-    type: 'Coverage',
-    kind: 'resource',
-    class: 'resource',
-    elements: { resourceType: { type: 'code' }, payor: { type: 'string', array: true } },
-  };
-  const profile = translate(sd('constraint', [{ path: 'Coverage.payor', max: '1' }]));
-  const ctx = {
-    resolve: fromSchemas((ref: string) =>
-      ref === base.url || ref === base.name ? base : undefined,
-    ),
-  };
+  const base = def(
+    {
+      type: 'Coverage',
+      url: 'http://example.org/StructureDefinition/Coverage',
+      derivation: 'specialization',
+    },
+    { 'Coverage.payor': { min: 0, max: '*', type: [{ code: 'string' }] } },
+  );
+  const profile = sd('constraint', [{ path: 'Coverage.payor', max: '1' }]);
   const codes = async (payor: string[]): Promise<string[]> => {
+    const ctx = await testContext([base, profile], { fhirpath: false });
     const result = await validate(
       ctx,
-      [profile],
       { resourceType: 'Coverage', payor },
-      { fhirpath: false },
+      { profiles: [profile.url] },
     );
     return result.issues.map((issue) => `${issue.code}@${issue.path.join('.')}`);
   };

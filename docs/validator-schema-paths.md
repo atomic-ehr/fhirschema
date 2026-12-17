@@ -82,8 +82,7 @@ us-core-patient (meta.profile) → base Patient → name → type HumanName → 
 
 | `via` | The schema came from |
 |---|---|
-| `argument` | the `schemas` argument of `validate()` |
-| `additionalProfiles` | `additionalProfiles` of a schema in that argument |
+| `argument` | a profile in `profiles` of `validate(ctx, resource, { profiles })` |
 | `resourceType` | the resource's `resourceType` (also for a Bundle entry or a contained resource) |
 | `meta.profile` | a profile the resource claims in `meta.profile` |
 | `extension` | an extension definition looked up by the extension's `url` |

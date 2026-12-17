@@ -36,6 +36,14 @@ export type ValidatorCase = {
   /** Options forwarded as the 4th arg to validate(). */
   options?: Record<string, unknown>;
   /**
+   * StructureDefinitions the case's package manager holds besides the suite's packages:
+   * a full StructureDefinition, or `{ type, url?, base?, …, rows }` — the form of
+   * `sd()` in test/support/sd.ts (a row is keyed by the element id).
+   */
+  definitions?: Record<string, unknown>[];
+  /** Profiles the resource is validated against (`validate(ctx, data, { profiles })`). */
+  profiles?: string[];
+  /**
    * Schemas to register in the test ctx. Resolution keys: each schema's `url`,
    * `name`, and `type` are all registered. Caller can override per-case via
    * `defaults.registry` from the file.
@@ -86,6 +94,8 @@ export type ValidatorSuite = {
   defaults?: {
     /** Schemas auto-registered in the resolver context for every test. */
     registry?: Record<string, unknown>[];
+    /** StructureDefinitions for every test (the form of a case's `definitions`). */
+    definitions?: Record<string, unknown>[];
     /** Shortcut: auto-load hl7.fhir.r4.core into ctx. */
     useR4?: boolean;
     /** Generic: load any number of prepared packages by id. */
@@ -161,38 +171,6 @@ import type { FHIRSchema, StructureDefinition } from '../src/converter/types.js'
 import { translate } from '../src/converter/index.js';
 import { fhirXmlToJson } from './support/fhir-xml';
 import { isFresh } from '../scripts/fixture-cache.js';
-import {
-  type DeferredEngines,
-  type InputSchema,
-  resolveDeferred,
-  type ValidateContext,
-  type ValidateOptions,
-  type ValidationResult,
-  validate,
-} from '../src/validator/index.js';
-
-/**
- * `validate`, then `resolveDeferred` with the engines given: what a caller with a
- * terminology service and a store of resources does. `validate` itself asks no engine.
- */
-export type ValidateWithOptions = ValidateOptions &
-  Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
-
-export async function validateWith(
-  ctx: ValidateContext,
-  schemas: InputSchema[],
-  data: unknown,
-  options: ValidateWithOptions = {},
-): Promise<ValidationResult> {
-  const { terminology, referenceResolver, ...rest } = options;
-  const result = await validate(ctx, schemas, data, rest);
-  if (!terminology && !referenceResolver) return result;
-  return resolveDeferred(result, {
-    terminology,
-    referenceResolver,
-    resolve: ctx.resolve,
-  });
-}
 
 const FIXTURES_ROOT = join(import.meta.dir, 'fixtures');
 
@@ -294,6 +272,24 @@ function coreResolverFor(xml: string): (ref: string) => FHIRSchema | undefined {
     _coreResolvers.set(pkg, resolve);
   }
   return resolve;
+}
+
+/**
+ * A StructureDefinition file of fhir-test-cases as written (XML read into JSON). A value
+ * set, a code system or an implementation guide in a case's list is not one: `undefined`.
+ */
+export function loadProfileDefinition(relPath: string): StructureDefinition | undefined {
+  const full = join(FHIR_TEST_CASES_ROOT, relPath);
+  let raw: string;
+  try {
+    raw = readFileSync(full, 'utf8');
+  } catch {
+    throw new Error(`profile file not found: ${full}`);
+  }
+  const sd: StructureDefinition = relPath.endsWith('.xml')
+    ? (fhirXmlToJson(raw, coreResolverFor(raw)) as unknown as StructureDefinition)
+    : (JSON.parse(raw) as StructureDefinition);
+  return sd.resourceType === 'StructureDefinition' ? sd : undefined;
 }
 
 /**

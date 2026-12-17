@@ -1,159 +1,108 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { validateWith } from '../test-helpers';
+import { resolveDeferred, validate, type ValidateSettings } from '../../src/index';
+import type { StructureDefinition } from '../../src/converter/types';
+import { CORE, sd, testContext, type SdRows } from '../support/sd';
 
 // The targets of a reference (`refers`) in the validator: every list is a rule of its
 // own, and a target allows the resource type its schema describes. DESIGN.md §5.10.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
+const H = CORE;
 const UC = 'http://hl7.org/fhir/us/core/StructureDefinition/';
-const THING = 'http://test/Thing';
+const THING = `${CORE}Thing`;
 const PROFILE = 'http://test/ThingProfile';
 const CHILD = 'http://test/ThingChild';
 
-const targets = (...canonicals: string[]) => canonicals.map((profile) => ({ profile }));
-const resource = (type: string, more: Partial<FHIRSchema> = {}): FHIRSchema =>
-  ({
-    url: `${H}${type}`,
-    name: type,
-    type,
-    kind: 'resource',
-    class: 'resource',
-    ...more,
-  }) as FHIRSchema;
+const ref = (...targetProfile: string[]) => ({
+  type: [{ code: 'Reference', ...(targetProfile.length ? { targetProfile } : {}) }],
+});
 
-const schemas: FHIRSchema[] = [
-  ...['Patient', 'Group', 'Device', 'Location', 'Medication', 'Resource'].map((t) => resource(t)),
-  resource('us-core-patient', {
-    url: `${UC}us-core-patient`,
-    type: 'Patient',
-    class: 'profile',
-    derivation: 'constraint',
-    base: `${H}Patient`,
-  }),
+const definitions: StructureDefinition[] = [
+  ...['Patient', 'Group', 'Device', 'Location', 'Medication'].map((type) =>
+    sd({ type, base: 'Resource' }),
+  ),
+  sd({ type: 'Resource', abstract: true }),
+  sd({ type: 'Patient', url: `${UC}us-core-patient`, version: '7.0.0', base: 'Patient' }),
   // A profile on Resource: as a target it allows any resource.
-  resource('any-resource', {
-    url: 'http://test/any-resource',
-    type: 'Resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: `${H}Resource`,
-  }),
-  {
-    url: `${H}Reference`,
-    name: 'Reference',
-    type: 'Reference',
-    kind: 'complex-type',
-    class: 'type',
-    elements: { reference: { type: 'string' } },
-  } as FHIRSchema,
-  {
-    url: THING,
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      meta: { elements: { profile: { type: 'canonical', array: true } } },
-      // the base allows four types
-      subject: {
-        type: 'Reference',
-        refers: targets(`${H}Patient`, `${H}Group`, `${H}Device`, `${H}Location`),
-      },
-      // the base allows any resource
-      about: { type: 'Reference', refers: targets(`${H}Resource`) },
-      // a target that is a profile
-      owner: { type: 'Reference', refers: targets(`${UC}us-core-patient`) },
-      // a target that names a version of the profile
-      pinned: { type: 'Reference', refers: targets(`${UC}us-core-patient|7.0.0`) },
-      // a profile on Resource
-      loose: { type: 'Reference', refers: targets('http://test/any-resource') },
-      // one target is not in the registry
-      partial: { type: 'Reference', refers: targets(`${H}Group`, 'http://test/not-loaded') },
-      // … and it comes first in the list
-      partialFirst: { type: 'Reference', refers: targets('http://test/not-loaded', `${H}Group`) },
-      // resources inside the resource (as in a Bundle entry)
-      inner: { type: 'Resource', array: true },
-      many: {
-        type: 'Reference',
-        array: true,
-        refers: targets(`${H}Group`, 'http://test/not-loaded'),
-      },
-      // no target is in the registry
-      unknown: {
-        type: 'Reference',
-        refers: targets('http://test/not-loaded', 'http://test/missing'),
-      },
-      free: { type: 'Reference' },
-      parts: {
-        type: 'Reference',
-        array: true,
-        refers: targets(`${H}Patient`, `${H}Group`, `${H}Device`),
-        slicing: {
-          slices: {
-            dev: {
-              match: { type: 'dev' },
-              schema: { refers: targets(`${H}Device`) },
-            },
-          },
-        },
-      },
+  sd({ type: 'Resource', url: 'http://test/any-resource', base: 'Resource' }),
+  sd({ type: 'Reference', kind: 'complex-type' }, {
+    'Reference.reference': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Reference.type': { min: 0, max: '1', type: [{ code: 'uri' }] },
+  } as SdRows),
+  sd({ type: 'Thing', base: 'Resource' }, {
+    'Thing.meta': { min: 0, max: '1' },
+    'Thing.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+    // the base allows four types
+    'Thing.subject': {
+      min: 0,
+      max: '1',
+      ...ref(`${H}Patient`, `${H}Group`, `${H}Device`, `${H}Location`),
     },
-  } as unknown as FHIRSchema,
-  {
-    url: PROFILE,
-    name: 'ThingProfile',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: THING,
-    elements: {
-      subject: { type: 'Reference', refers: targets(`${UC}us-core-patient`, `${H}Device`) },
-      about: { type: 'Reference', refers: targets(`${UC}us-core-patient`) },
+    // the base allows any resource
+    'Thing.about': { min: 0, max: '1', ...ref(`${H}Resource`) },
+    // a target that is a profile
+    'Thing.owner': { min: 0, max: '1', ...ref(`${UC}us-core-patient`) },
+    // a target that names a version of the profile
+    'Thing.pinned': { min: 0, max: '1', ...ref(`${UC}us-core-patient|7.0.0`) },
+    // a profile on Resource
+    'Thing.loose': { min: 0, max: '1', ...ref('http://test/any-resource') },
+    // one target is not in the registry
+    'Thing.partial': { min: 0, max: '1', ...ref(`${H}Group`, 'http://test/not-loaded') },
+    // … and it comes first in the list
+    'Thing.partialFirst': { min: 0, max: '1', ...ref('http://test/not-loaded', `${H}Group`) },
+    // resources inside the resource (as in a Bundle entry)
+    'Thing.inner': { min: 0, max: '*', type: [{ code: 'Resource' }] },
+    'Thing.many': { min: 0, max: '*', ...ref(`${H}Group`, 'http://test/not-loaded') },
+    // no target is in the registry
+    'Thing.unknown': { min: 0, max: '1', ...ref('http://test/not-loaded', 'http://test/missing') },
+    'Thing.free': { min: 0, max: '1', ...ref() },
+    'Thing.parts': {
+      min: 0,
+      max: '*',
+      ...ref(`${H}Patient`, `${H}Group`, `${H}Device`),
+      slicing: { discriminator: [{ type: 'value', path: 'type' }], rules: 'open' },
     },
-  } as unknown as FHIRSchema,
-  {
-    url: CHILD,
-    name: 'ThingChild',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: PROFILE,
-    elements: { subject: { type: 'Reference', refers: targets(`${H}Device`) } },
-  } as unknown as FHIRSchema,
+    'Thing.parts:dev': {
+      path: 'Thing.parts',
+      sliceName: 'dev',
+      min: 0,
+      max: '*',
+      ...ref(`${H}Device`),
+    },
+    'Thing.parts:dev.type': { path: 'Thing.parts.type', fixedUri: 'dev' },
+  } as SdRows),
+  sd({ type: 'Thing', url: PROFILE, base: THING }, {
+    'Thing.subject': ref(`${UC}us-core-patient`, `${H}Device`),
+    'Thing.about': ref(`${UC}us-core-patient`),
+  } as SdRows),
+  sd({ type: 'Thing', url: CHILD, base: PROFILE }, {
+    'Thing.subject': ref(`${H}Device`),
+  } as SdRows),
 ];
-const byKey = new Map<string, FHIRSchema>();
-for (const s of schemas) {
-  byKey.set(s.url as string, s);
-  if (s.derivation !== 'constraint') byKey.set(s.name as string, s);
-}
-const resolve = (ref: string) => byKey.get(ref);
+const context = (opts: Parameters<typeof testContext>[1] = {}) => testContext(definitions, opts);
 
 type Opts = { profile?: string; settings?: ValidateSettings; resolver?: 'unresolved' };
 async function check(field: string, reference: string | object, opts: Opts = {}) {
   const asked: string[] = [];
-  const result = await validateWith(
-    { resolve: fromSchemas(resolve), settings: opts.settings },
-    [],
-    {
-      resourceType: 'Thing',
-      ...(opts.profile ? { meta: { profile: [opts.profile] } } : {}),
-      [field]: typeof reference === 'string' ? { reference } : reference,
-    },
-    opts.resolver
+  const ctx = await context({
+    settings: opts.settings,
+    ...(opts.resolver
       ? {
           referenceResolver: {
-            resolve(ref) {
+            resolve(ref: string) {
               asked.push(ref);
-              return 'unresolved';
+              return 'unresolved' as const;
             },
           },
         }
-      : undefined,
+      : {}),
+  });
+  const result = await resolveDeferred(
+    ctx,
+    await validate(ctx, {
+      resourceType: 'Thing',
+      ...(opts.profile ? { meta: { profile: [opts.profile] } } : {}),
+      [field]: typeof reference === 'string' ? { reference } : reference,
+    }),
   );
   return {
     /** "<code> <severity> <data path> <- <schema of the rule> | expected" */
@@ -262,7 +211,7 @@ describe('every list of targets is a rule of its own', () => {
     });
     const run = async (item: object) =>
       (
-        await validate({ resolve: fromSchemas(resolve) }, [], {
+        await validate(await context(), {
           resourceType: 'Thing',
           parts: [item],
         })
@@ -316,7 +265,7 @@ describe('fs1006: the schema of a target is not found', () => {
   });
 
   it('it is said with the type the data has (`got`)', async () => {
-    const result = await validate({ resolve: fromSchemas(resolve) }, [], {
+    const result = await validate(await context(), {
       resourceType: 'Thing',
       partial: { reference: 'Patient/1' },
     });
@@ -341,7 +290,7 @@ describe('fs1006: the schema of a target is not found', () => {
     const settings = {
       severity: [{ rule: 'reference-target' as const, level: 'warning' as const }],
     };
-    const result = await validate({ resolve: fromSchemas(resolve), settings }, [], {
+    const result = await validate(await context({ settings }), {
       resourceType: 'Thing',
       partial: { reference: 'Patient/1' },
     });
@@ -360,7 +309,7 @@ describe('fs1006: the schema of a target is not found', () => {
 
   it('is reported once per target and validation, at the first reference it left unjudged', async () => {
     const run = async (data: Record<string, unknown>, settings?: ValidateSettings) => {
-      const result = await validate({ resolve: fromSchemas(resolve), settings }, [], {
+      const result = await validate(await context({ settings }), {
         resourceType: 'Thing',
         ...data,
       });

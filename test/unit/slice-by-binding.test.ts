@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { validate, fromSchemas } from '../../src/index';
+import { validate } from '../../src/index';
+import { type SdRows, sd, testContext } from '../support/sd';
 
 // A slicing with two discriminators, where a slice states a fixed value for one of them
 // and only a required binding for the other. Whether an item is in the slice depends on
@@ -9,61 +9,33 @@ import { validate, fromSchemas } from '../../src/index';
 // (fhir-test-cases `patient-au-5`: an identifier with the Medicare system but a type
 // coding of another code system got the rules of the Medicare slice.) DESIGN.md §10.1.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
 const P = 'http://test/P';
+const MEDICARE = 'http://test/medicare';
+const ID = 'Thing.identifier';
+const SLICE = 'Thing.identifier:medicare';
 
-const registry = (identifier: unknown): Record<string, FHIRSchema> => {
-  const list = [
-    {
-      url: 'http://test/Thing',
-      name: 'Thing',
-      type: 'Thing',
-      kind: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        meta: { elements: { profile: { type: 'canonical', array: true } } },
-        identifier: {
-          array: true,
-          elements: {
-            system: { type: 'uri' },
-            value: { type: 'string' },
-            kind: { elements: { code: { type: 'code' }, text: { type: 'string' } } },
-          },
-        },
-      },
-    },
-    {
-      url: P,
-      name: 'P',
-      type: 'Thing',
-      kind: 'resource',
-      base: 'http://test/Thing',
-      derivation: 'constraint',
-      elements: { identifier },
-    },
-    ...['code', 'string', 'canonical', 'uri'].map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'primitive-type',
-    })),
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
-};
+const thing = sd(
+  { type: 'Thing', url: 'http://test/Thing', derivation: 'specialization' },
+  {
+    'Thing.meta': { min: 0, max: '1' },
+    'Thing.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+    'Thing.identifier': { min: 0, max: '*' },
+    'Thing.identifier.system': { min: 0, max: '1', type: [{ code: 'uri' }] },
+    'Thing.identifier.value': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Thing.identifier.kind': { min: 0, max: '1' },
+    'Thing.identifier.kind.code': { min: 0, max: '1', type: [{ code: 'code' }] },
+    'Thing.identifier.kind.text': { min: 0, max: '1', type: [{ code: 'string' }] },
+  },
+);
 
-async function run(identifier: unknown, items: unknown[]) {
-  const schemas = registry(identifier);
-  const result = await validate(
-    { resolve: fromSchemas((ref) => schemas[ref]) },
-    [],
-    { resourceType: 'Thing', meta: { profile: [P] }, identifier: items },
-    { fhirpath: false },
-  );
+async function run(rows: SdRows, items: unknown[]) {
+  const profile = sd({ type: 'Thing', url: P, base: 'http://test/Thing' }, rows);
+  const ctx = await testContext([thing, profile], { fhirpath: false });
+  const result = await validate(ctx, {
+    resourceType: 'Thing',
+    meta: { profile: [P] },
+    identifier: items,
+  });
   return {
     issues: result.issues.map((i) => `${i.code} ${i.path.join('.')}`),
     notChecked: (result.notChecked ?? [])
@@ -72,32 +44,24 @@ async function run(identifier: unknown, items: unknown[]) {
   };
 }
 
-const MEDICARE = 'http://test/medicare';
-const bound = { binding: { strength: 'required', valueSet: 'http://test/ValueSet/kinds' } };
+const bound = {
+  binding: { strength: 'required', valueSet: 'http://test/ValueSet/kinds' },
+} as const;
+// The identifier sliced by `discriminator`; the slice fixes the system, demands a value,
+// fixes kind.text and puts `kind` on the kind element (a binding, a fixed code …).
 const sliced = (
   discriminator: Array<{ type: string; path: string }>,
-  kind: Record<string, unknown>,
-  more: Record<string, unknown> = {},
-) => ({
-  slicing: {
-    discriminator,
-    rules: 'open',
-    slices: {
-      medicare: {
-        match: { system: MEDICARE },
-        min: 1,
-        max: 1,
-        schema: {
-          elements: {
-            system: { fixed: { type: 'uri', value: MEDICARE } },
-            kind: { ...kind, elements: { text: { fixed: { type: 'string', value: 'Medicare' } } } },
-          },
-          required: ['value'],
-        },
-        ...more,
-      },
-    },
-  },
+  kind: SdRows[string],
+  rules: 'open' | 'closed' = 'open',
+  more: SdRows = {},
+): SdRows => ({
+  [ID]: { slicing: { discriminator, rules } } as SdRows[string],
+  [SLICE]: { path: ID, sliceName: 'medicare', min: 1, max: '1' },
+  [`${SLICE}.system`]: { path: `${ID}.system`, fixedUri: MEDICARE } as SdRows[string],
+  [`${SLICE}.value`]: { path: `${ID}.value`, min: 1 },
+  [`${SLICE}.kind`]: { path: `${ID}.kind`, ...kind },
+  [`${SLICE}.kind.text`]: { path: `${ID}.kind.text`, fixedString: 'Medicare' } as SdRows[string],
+  ...more,
 });
 const BOTH = [
   { type: 'value', path: 'system' },
@@ -118,28 +82,26 @@ describe('a slice told apart by a required binding', () => {
   });
 
   it('closed slicing does not reject an item that may belong to it', async () => {
-    const closed = sliced(BOTH, bound);
-    (closed.slicing as { rules: string }).rules = 'closed';
-    const r = await run(closed, [{ system: 'http://test/other', value: '1' }]);
+    const r = await run(sliced(BOTH, bound, 'closed'), [
+      { system: 'http://test/other', value: '1' },
+    ]);
     expect(r.issues).toEqual([]);
   });
 
   it('the discriminator at `$this`: the slice itself carries the binding', async () => {
-    const profile = {
-      slicing: {
-        discriminator: [
-          { type: 'value', path: 'system' },
-          { type: 'pattern', path: '$this' },
-        ],
-        rules: 'open',
-        slices: {
-          medicare: {
-            match: { system: MEDICARE },
-            min: 1,
-            schema: { ...bound, elements: { system: { fixed: { type: 'uri', value: MEDICARE } } } },
-          },
+    // The slice carries the binding; its system is fixed, nothing else is demanded.
+    const profile: SdRows = {
+      [ID]: {
+        slicing: {
+          discriminator: [
+            { type: 'value', path: 'system' },
+            { type: 'pattern', path: '$this' },
+          ],
+          rules: 'open',
         },
-      },
+      } as SdRows[string],
+      [SLICE]: { path: ID, sliceName: 'medicare', min: 1, ...bound } as SdRows[string],
+      [`${SLICE}.system`]: { path: `${ID}.system`, fixedUri: MEDICARE } as SdRows[string],
     };
     const r = await run(profile, [{ system: 'http://test/other' }]);
     expect(r).toEqual({ issues: [], notChecked: ['identifier medicare'] });
@@ -167,12 +129,14 @@ describe('a slice whose discriminators all have a value is recognised as before'
   });
 
   it('a fixed value next to the binding is what tells the slice apart', async () => {
-    const withValue = sliced(BOTH, {
-      ...bound,
-      fixed: { type: 'BackboneElement', value: { code: 'mc' } },
+    // The kind of the slice is bound and fixed to `{ code: mc }`.
+    const withValue = sliced(BOTH, bound, 'open', {
+      [`${SLICE}.kind`]: {
+        path: `${ID}.kind`,
+        ...bound,
+        fixedBackboneElement: { code: 'mc' },
+      } as SdRows[string],
     });
-    const slice = (withValue.slicing.slices as Record<string, { match: unknown }>).medicare;
-    if (slice) slice.match = { system: MEDICARE, kind: { code: 'mc' } };
     expect((await run(withValue, [item])).issues).toEqual(['fs902 identifier']);
   });
 });

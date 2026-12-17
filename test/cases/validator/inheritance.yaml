@@ -1,61 +1,43 @@
-suite: Inheritance & SchemaSet (base, additionalProfiles, fs701)
+suite: Inheritance & SchemaSet (base, additional profiles, fs701)
 
-# These exercise the snapshot-less inheritance model: the input schema may
-# point to `base` (single canonical) or `additionalProfiles` (list); the
-# validator resolves them at runtime via ctx.resolve.
+# The validator resolves the base chain and validates all requested profiles together.
 
 tests:
   # ─── base chain ───────────────────────────────────────────────────────
   - desc: child schema sees parent's elements via base
-    schemas:
-      - url: https://example/USPatient
-        name: USPatient
-        type: Patient
-        kind: resource
-        class: profile
-        base: https://example/Patient
-        elements: { ssn: { type: string } }
-    registry:
-      - url: https://example/Patient
-        name: Patient
-        type: Patient
-        kind: resource
-        class: resource
-        elements:
-          id: { type: id }
-          active: { type: boolean }
+    definitions:
+      - type: Patient
+        rows:
+          Patient.id: { type: [{ code: id }] }
+          Patient.active: { type: [{ code: boolean }] }
+      - type: USPatient
+        base: Patient
+        rows:
+          USPatient.ssn: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/USPatient]
     data: { id: pat-1, active: true, ssn: '123-45-6789' }
     valid: true
 
   - desc: parent's required is inherited
-    schemas:
-      - url: https://example/USPatient
-        name: USPatient
-        type: Patient
-        kind: resource
-        class: profile
-        base: https://example/Patient
-    registry:
-      - url: https://example/Patient
-        name: Patient
-        type: Patient
-        kind: resource
-        class: resource
-        elements: { id: { type: id } }
-        required: [id]
+    definitions:
+      - type: Patient
+        rows:
+          Patient.id: { min: 1, type: [{ code: id }] }
+      - type: Patient
+        url: https://example/USPatient
+        base: Patient
+    profiles: [https://example/USPatient]
     data: {}
     issues:
       - { code: fs301, path: [id] }
 
   # ─── unresolved (fs701) ───────────────────────────────────────────────
   - desc: unresolved base raises fs701
-    schemas:
-      - url: https://example/Orphan
-        name: Orphan
-        type: Orphan
-        kind: resource
-        class: profile
+    definitions:
+      - type: Orphan
+        url: https://example/Orphan
         base: https://example/NotThere
+    profiles: [https://example/Orphan]
     data: { id: x }
     issues:
       - { code: fs701, path: [] }
@@ -63,76 +45,60 @@ tests:
       - { code: fs201, path: [id] }
 
   - desc: unresolved type ref raises fs701
-    schemas:
-      - elements: { name: { type: HumanName } }
-    # No registry entry for HumanName.
+    definitions:
+      - type: Thing
+        rows:
+          Thing.name: { type: [{ code: HumanName }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
+    # No definition for HumanName.
     data: { name: { family: Doe } }
     issues:
       - { code: fs701, path: [name] }
       # And family becomes unknown because HumanName overlay wasn't loaded.
       - { code: fs201, path: [name, family] }
 
-  # ─── additionalProfiles ───────────────────────────────────────────────
+  # ─── additional profiles ───────────────────────────────────────────────
   - desc: additionalProfiles overlay merges
-    schemas:
-      - url: https://example/PatientWithSsn
-        name: Patient
-        type: Patient
-        kind: resource
-        class: resource
-        elements: { id: { type: id } }
-        additionalProfiles: [https://example/SsnOverlay]
-    registry:
-      - url: https://example/SsnOverlay
-        name: SsnOverlay
-        type: Patient
-        kind: resource
-        class: profile
-        elements: { ssn: { type: string } }
+    definitions:
+      - type: Patient
+        url: https://example/SsnOverlay
+        rows:
+          Patient.ssn: { type: [{ code: string }] }
+      - type: Patient
+        url: https://example/PatientWithSsn
+        rows:
+          Patient.id: { type: [{ code: id }] }
+    profiles: [https://example/PatientWithSsn, https://example/SsnOverlay]
     data: { id: pat-1, ssn: '123-45-6789' }
     valid: true
 
   # ─── cooperative validation ───────────────────────────────────────────
   - desc: required from any overlay must be satisfied (union semantics)
-    schemas:
-      - url: https://example/A
-        name: A
-        type: Patient
-        kind: resource
-        class: profile
-        elements: { id: { type: id } }
-        required: [id]
-        additionalProfiles: [https://example/B]
-    registry:
-      - url: https://example/B
-        name: B
-        type: Patient
-        kind: resource
-        class: profile
-        elements: { active: { type: boolean } }
-        required: [active]
+    definitions:
+      - type: Patient
+        url: https://example/B
+        rows:
+          Patient.active: { min: 1, type: [{ code: boolean }] }
+      - type: Patient
+        url: https://example/A
+        rows:
+          Patient.id: { min: 1, type: [{ code: id }] }
+    profiles: [https://example/A, https://example/B]
     data: { id: pat-1 }
     issues:
       - { code: fs301, path: [active] }
 
   - desc: tightest min from any overlay wins
-    schemas:
-      - url: https://example/A
-        name: A
-        type: Patient
-        kind: resource
-        class: profile
-        elements:
-          tags: { type: string, array: true, min: 1 }
-        additionalProfiles: [https://example/B]
-    registry:
-      - url: https://example/B
-        name: B
-        type: Patient
-        kind: resource
-        class: profile
-        elements:
-          tags: { type: string, array: true, min: 3 }
+    definitions:
+      - type: Patient
+        url: https://example/B
+        rows:
+          Patient.tags: { min: 3, max: '*', type: [{ code: string }] }
+      - type: Patient
+        url: https://example/A
+        rows:
+          Patient.tags: { min: 1, max: '*', type: [{ code: string }] }
+    profiles: [https://example/A, https://example/B]
     data: { tags: [one] }
     issues:
       # only one tag — fails the tighter min=3

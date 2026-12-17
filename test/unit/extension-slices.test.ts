@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
 import { mergeFHIRSchema } from '../../src/converter/merge';
-import { toStructureDefinition, translate, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { toStructureDefinition, translate, validate, type ValidateSettings } from '../../src/index';
+import { packageAvailable, packageContext, testContext } from '../support/sd';
 
 // The slices of `extension` in the form of their own (DESIGN.md §3.8): what the validator
 // says about a slice that names no extension (fs1106, off by default) and about a nested
@@ -11,8 +11,8 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 const H = 'http://hl7.org/fhir/StructureDefinition/';
 const EXT = 'http://example.org/StructureDefinition/pair';
 
-const sd = (url: string, type: string, base: string, element: unknown[], more = {}) =>
-  translate({
+const structure = (url: string, type: string, base: string, element: unknown[], more = {}) =>
+  ({
     resourceType: 'StructureDefinition',
     url,
     name: url.split('/').pop(),
@@ -24,11 +24,13 @@ const sd = (url: string, type: string, base: string, element: unknown[], more = 
     derivation: 'constraint',
     differential: { element },
     ...more,
-  } as unknown as StructureDefinition);
+  }) as unknown as StructureDefinition;
+const sd = (url: string, type: string, base: string, element: unknown[], more = {}) =>
+  translate(structure(url, type, base, element, more));
 
 // A complex extension with two parts, `a` and `b`; `rules` of its slicing as given.
 const pair = (rules: 'open' | 'closed') =>
-  sd(EXT, 'Extension', `${H}Extension`, [
+  structure(EXT, 'Extension', `${H}Extension`, [
     { id: 'Extension', path: 'Extension' },
     {
       id: 'Extension.extension',
@@ -61,7 +63,7 @@ const pair = (rules: 'open' | 'closed') =>
 // in the chain says which extension it is.
 const NAMELESS = 'http://example.org/StructureDefinition/nameless';
 const nameless = () =>
-  sd(NAMELESS, 'Patient', `${H}Patient`, [
+  structure(NAMELESS, 'Patient', `${H}Patient`, [
     { id: 'Patient', path: 'Patient' },
     {
       id: 'Patient.extension',
@@ -72,22 +74,16 @@ const nameless = () =>
   ]);
 
 const R4 = 'hl7.fhir.r4.core';
-const available = packageFixturesAvailable(R4);
-const core = available ? loadPackageFixtures(R4) : [];
+const available = packageAvailable(R4);
 
 const run = async (
-  extra: FHIRSchema[],
+  extra: StructureDefinition[],
   data: unknown,
-  schemas: string[] = [],
+  profiles: string[] = [],
   settings: Record<string, unknown> = {},
 ) => {
-  const map = buildResolverMap([...core, ...extra]);
-  const resolve = (ref: string) => map.get(ref);
-  const result = await validate(
-    { resolve: fromSchemas(resolve), settings },
-    schemas.map((url) => resolve(url) as FHIRSchema),
-    data,
-  );
+  const ctx = await packageContext([R4], extra, { settings: settings as ValidateSettings });
+  const result = await validate(ctx, data, { profiles });
   // dom-6 (a resource should have a narrative) is a warning on every bare resource here.
   result.issues = result.issues.filter((i) => i.expected !== 'dom-6');
   return {
@@ -221,7 +217,7 @@ describe.skipIf(!available)('fs1106: a slice of extension that names no extensio
 
   it('a slice whose url a profile below names is not fs1106', async () => {
     const BASE = 'http://example.org/StructureDefinition/named';
-    const named = sd(BASE, 'Patient', `${H}Patient`, [
+    const named = structure(BASE, 'Patient', `${H}Patient`, [
       { id: 'Patient', path: 'Patient' },
       {
         id: 'Patient.extension',
@@ -236,7 +232,7 @@ describe.skipIf(!available)('fs1106: a slice of extension that names no extensio
         type: [{ code: 'Extension', profile: [`${H}patient-birthPlace`] }],
       },
     ]);
-    const over = sd(NAMELESS, 'Patient', BASE, [
+    const over = structure(NAMELESS, 'Patient', BASE, [
       { id: 'Patient', path: 'Patient' },
       {
         id: 'Patient.extension:mystery',
@@ -313,7 +309,7 @@ describe.skipIf(!available)('extension slices: matching', () => {
   // A part whose slice name is not its url: `first` is the part with url `a`.
   const RENAMED = 'http://example.org/StructureDefinition/renamed';
   const renamed = () =>
-    sd(RENAMED, 'Extension', `${H}Extension`, [
+    structure(RENAMED, 'Extension', `${H}Extension`, [
       { id: 'Extension', path: 'Extension' },
       {
         id: 'Extension.extension',
@@ -346,7 +342,7 @@ describe.skipIf(!available)('extension slices: matching', () => {
 
   it('inside a part of a complex extension a relative url is not judged: fs1107 is only under a definition', async () => {
     const DEEP = 'http://example.org/StructureDefinition/deep';
-    const deep = sd(DEEP, 'Extension', `${H}Extension`, [
+    const deep = structure(DEEP, 'Extension', `${H}Extension`, [
       { id: 'Extension', path: 'Extension' },
       {
         id: 'Extension.extension',
@@ -394,7 +390,7 @@ describe.skipIf(!available)('extension slices: matching', () => {
 describe.skipIf(!available)('fs1106 is reported once per slice in a validation', () => {
   const NAMES = 'http://example.org/StructureDefinition/names';
   const names = () =>
-    sd(NAMES, 'Patient', `${H}Patient`, [
+    structure(NAMES, 'Patient', `${H}Patient`, [
       { id: 'Patient', path: 'Patient' },
       {
         id: 'Patient.name.extension',
@@ -677,9 +673,9 @@ describe('extension slices: found in review', () => {
     }
   });
 
-  it('an address of settings with no path finds a rule inside a slice of extension', () => {
+  it('an address of settings with no path finds a rule inside a slice of extension', async () => {
     const K = 'http://example.org/StructureDefinition/keyed';
-    const keyed = sd(K, 'Extension', `${H}Extension`, [
+    const keyed = structure(K, 'Extension', `${H}Extension`, [
       { id: 'Extension', path: 'Extension' },
       {
         id: 'Extension.extension:a',
@@ -691,26 +687,17 @@ describe('extension slices: found in review', () => {
       { id: 'Extension.extension:a.url', path: 'Extension.extension.url', fixedUri: 'a' },
       { id: 'Extension.url', path: 'Extension.url', fixedUri: K },
     ]);
-    const resolve = (ref: string) => (ref === K ? keyed : undefined);
-    expect(() =>
-      validate(
-        {
-          resolve: fromSchemas(resolve),
-          settings: { skip: [{ rule: 'constraint', schema: K, key: 'k-1' }] },
-        },
-        [],
-        {
-          resourceType: 'Basic',
-        },
-      ),
-    ).not.toThrow();
+    const ctx = await testContext([keyed], {
+      settings: { skip: [{ rule: 'constraint', schema: K, key: 'k-1' }] },
+    });
+    await validate(ctx, { resourceType: 'Basic' });
   });
 });
 
 describe.skipIf(!available)('extension slices: found in review, on the R4 core', () => {
   it('a url with a version in the data is the slice of that url', async () => {
     const V = 'http://example.org/StructureDefinition/versioned';
-    const profile = sd(V, 'Patient', `${H}Patient`, [
+    const profile = structure(V, 'Patient', `${H}Patient`, [
       { id: 'Patient', path: 'Patient' },
       {
         id: 'Patient.extension:p',
@@ -732,7 +719,7 @@ describe.skipIf(!available)('extension slices: found in review, on the R4 core',
   it('a slice whose url row fixes an absolute url without a profile is matched by that url', async () => {
     const ABS = 'http://example.org/ext/abs';
     const ROW = 'http://example.org/StructureDefinition/by-row';
-    const profile = sd(ROW, 'Patient', `${H}Patient`, [
+    const profile = structure(ROW, 'Patient', `${H}Patient`, [
       { id: 'Patient', path: 'Patient' },
       { id: 'Patient.extension:x', path: 'Patient.extension', sliceName: 'x', min: 1, max: '1' },
       { id: 'Patient.extension:x.url', path: 'Patient.extension.url', fixedUri: ABS },
@@ -747,7 +734,7 @@ describe.skipIf(!available)('extension slices: found in review, on the R4 core',
 
   it('fs1106 is reported also when the array is not in the data', async () => {
     const MISSING = 'http://example.org/StructureDefinition/missing';
-    const profile = sd(MISSING, 'Patient', `${H}Patient`, [
+    const profile = structure(MISSING, 'Patient', `${H}Patient`, [
       { id: 'Patient', path: 'Patient' },
       {
         id: 'Patient.extension:mystery',
@@ -801,7 +788,7 @@ describe.skipIf(!available)('a url row with patternUri, on the R4 core', () => {
   it('the validator matches the slice by patternUri', async () => {
     const ABS = 'http://example.org/ext/by-pattern';
     const ROW = 'http://example.org/StructureDefinition/by-pattern';
-    const profile = sd(ROW, 'Patient', `${H}Patient`, [
+    const profile = structure(ROW, 'Patient', `${H}Patient`, [
       { id: 'Patient', path: 'Patient' },
       { id: 'Patient.extension:x', path: 'Patient.extension', sliceName: 'x', min: 1, max: '1' },
       { id: 'Patient.extension:x.url', path: 'Patient.extension.url', patternUri: ABS },

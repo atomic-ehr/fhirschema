@@ -10,18 +10,14 @@ defaults:
 
 tests:
   - desc: 'inline profile: address.slicing.slices.homeaddress = {max: 0}; non-matching address item → valid'
-    schemas:
-      - url: http://example.com/test/slice-no-match
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
-            slicing:
-              slices:
-                homeaddress:
-                  max: 0
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slice-no-match
+        base: Patient
+        rows:
+          Patient.address: { type: [{ code: Address }], max: '*', slicing: { discriminator: [{ type: value, path: use }], rules: open } }
+          Patient.address:homeaddress: { sliceName: homeaddress, max: '0' }
+    profiles: [http://example.com/test/slice-no-match]
     data:
       resourceType: Patient
       address:
@@ -30,20 +26,16 @@ tests:
     valid: true
 
   - desc: 'same profile but with max:0 + another well-formed slice present'
-    schemas:
-      - url: http://example.com/test/slice-no-match-2
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
-            slicing:
-              slices:
-                unset:
-                  max: 0
-                home:
-                  match: { use: home }
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slice-no-match-2
+        base: Patient
+        rows:
+          Patient.address: { type: [{ code: Address }], max: '*', slicing: { discriminator: [{ type: value, path: use }], rules: open } }
+          Patient.address:unset: { sliceName: unset, max: '0' }
+          Patient.address:home: { sliceName: home }
+          Patient.address:home.use: { fixedCode: home }
+    profiles: [http://example.com/test/slice-no-match-2]
     data:
       resourceType: Patient
       address:

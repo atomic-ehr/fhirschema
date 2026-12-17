@@ -80,16 +80,13 @@ tests:
   - desc: >-
       rh/slicing_test::test_versioned_profile_url_resolves_unversioned_registered_profile: profile URL with a |version suffix resolves to the registered
       unversioned profile and its rules apply (rh: profile requires status; here it requires subject, because R4 Observation already requires status)
-    schemas: []
-    registry:
-      - url: http://example.org/fhir/StructureDefinition/versioned-observation
+    definitions:
+      - type: Observation
+        url: http://example.org/fhir/StructureDefinition/versioned-observation
         name: VersionedObservation
-        type: Observation
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Observation
-        required:
-          - subject
+        base: Observation
+        rows:
+          Observation.subject: { min: 1 }
     data:
       resourceType: Observation
       meta:

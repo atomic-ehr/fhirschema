@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { translate, validate, type ValidateSettings } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // What a profile says about the `id` and the extensions of a PRIMITIVE element —
 // `Patient.birthDate.extension:style` with max 1, `Patient.birthDate.extension` with
@@ -18,8 +18,8 @@ const row = (id: string, more: Row = {}): Row => ({
   path: `Patient.${id.replace(/:[^.]+/g, '')}`,
   ...more,
 });
-const profile = (rows: Row[]): FHIRSchema =>
-  translate({
+const definition = (rows: Row[]): StructureDefinition =>
+  ({
     resourceType: 'StructureDefinition',
     url: P,
     name: 'P',
@@ -30,7 +30,8 @@ const profile = (rows: Row[]): FHIRSchema =>
     baseDefinition: 'http://hl7.org/fhir/StructureDefinition/Patient',
     derivation: 'constraint',
     differential: { element: [{ id: 'Patient', path: 'Patient' }, ...rows] },
-  } as unknown as StructureDefinition);
+  }) as unknown as StructureDefinition;
+const profile = (rows: Row[]) => translate(definition(rows));
 
 // `<element>.extension` sliced by url, with one slice `style`.
 const styleSlice = (element: string, rules: string, more: Row = {}): Row[] => [
@@ -46,20 +47,19 @@ const styleSlice = (element: string, rules: string, more: Row = {}): Row[] => [
 const style = (value = 'color: red') => ({ url: STYLE, valueString: value });
 const birthTime = { url: BIRTH_TIME, valueDateTime: '2020-01-01T10:00:00Z' };
 
-describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
+describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))(
   'rules for the id and extensions of a primitive element',
   () => {
-    const core = packageFixturesAvailable('hl7.fhir.r4.core')
-      ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'))
-      : new Map<string, FHIRSchema>();
     const check = async (rows: Row[], data: Row, settings?: ValidateSettings) => {
-      const schema = profile(rows);
-      const result = await validate(
-        { resolve: fromSchemas((ref) => (ref === P ? schema : core.get(ref))), settings },
-        [],
-        { resourceType: 'Patient', meta: { profile: [P] }, ...data },
-        { fhirpath: false },
-      );
+      const ctx = await packageContext(['hl7.fhir.r4.core'], [definition(rows)], {
+        settings,
+        fhirpath: false,
+      });
+      const result = await validate(ctx, {
+        resourceType: 'Patient',
+        meta: { profile: [P] },
+        ...data,
+      });
       return result;
     };
     const codes = async (rows: Row[], data: Row, settings?: ValidateSettings) =>
@@ -269,23 +269,24 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
       // A profile and the profile it is based on both require the extension.
       const B = 'http://example.org/StructureDefinition/base-profile';
       const baseProfile = {
-        ...profile([row('birthDate.extension', { min: 1 })]),
+        ...definition([row('birthDate.extension', { min: 1 })]),
         url: B,
         name: 'B',
       };
-      const derived = { ...profile([row('birthDate.extension', { min: 1 })]), base: B };
+      const derived = {
+        ...definition([row('birthDate.extension', { min: 1 })]),
+        baseDefinition: B,
+      };
       const run = async (skip: ValidateSettings['skip']) => {
-        const result = await validate(
-          {
-            resolve: fromSchemas((ref) =>
-              ref === P ? derived : ref === B ? baseProfile : core.get(ref),
-            ),
-            settings: { skip },
-          },
-          [],
-          { resourceType: 'Patient', meta: { profile: [P] }, birthDate: '2020-01-01' },
-          { fhirpath: false },
-        );
+        const ctx = await packageContext(['hl7.fhir.r4.core'], [baseProfile, derived], {
+          settings: { skip },
+          fhirpath: false,
+        });
+        const result = await validate(ctx, {
+          resourceType: 'Patient',
+          meta: { profile: [P] },
+          birthDate: '2020-01-01',
+        });
         return result.issues.map((i) => `${i.code} ${i.path.join('.')} ${i.rule?.schema}`);
       };
       const at = (schema: string) => ({
@@ -314,20 +315,18 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
 // primitive element: `Questionnaire.item.required.value.extension:requiredExpression`
 // (SDC). JSON has no such place, and the HL7 Java validator applies no such rule. It is
 // not applied here either; the result lists it as not checked. DESIGN.md §7.
-describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
+describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))(
   'rules written under `value` of a primitive element',
   () => {
-    const core = packageFixturesAvailable('hl7.fhir.r4.core')
-      ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'))
-      : new Map<string, FHIRSchema>();
     const run = async (rows: Row[], data: Row) => {
-      const schema = profile(rows);
-      const result = await validate(
-        { resolve: fromSchemas((ref) => (ref === P ? schema : core.get(ref))) },
-        [],
-        { resourceType: 'Patient', meta: { profile: [P] }, ...data },
-        { fhirpath: false },
-      );
+      const ctx = await packageContext(['hl7.fhir.r4.core'], [definition(rows)], {
+        fhirpath: false,
+      });
+      const result = await validate(ctx, {
+        resourceType: 'Patient',
+        meta: { profile: [P] },
+        ...data,
+      });
       return {
         issues: result.issues.map((i) => `${i.code} ${i.path.join('.')}`),
         notChecked: (result.notChecked ?? [])
@@ -414,30 +413,23 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))(
 );
 
 const SDC = ['hl7.fhir.r4.core', 'hl7.fhir.uv.sdc@4.0.0-ballot'];
-describe.skipIf(!SDC.every(packageFixturesAvailable))(
+describe.skipIf(!SDC.every(packageAvailable))(
   'SDC: Questionnaire.item.required.value.extension:requiredExpression',
   () => {
     const BEHAVE = 'http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-behave';
     const CQF = 'http://hl7.org/fhir/StructureDefinition/cqf-expression';
-    const map = SDC.every(packageFixturesAvailable)
-      ? buildResolverMap(SDC.flatMap((name) => loadPackageFixtures(name)))
-      : new Map<string, FHIRSchema>();
     const expression = (text: string) => ({
       url: CQF,
       valueExpression: { language: 'text/fhirpath', expression: text },
     });
     const run = async (item: Row) => {
-      const result = await validate(
-        { resolve: fromSchemas((ref) => map.get(ref)) },
-        [],
-        {
-          resourceType: 'Questionnaire',
-          meta: { profile: [BEHAVE] },
-          status: 'draft',
-          item: [{ linkId: 'a', type: 'string', ...item }],
-        },
-        { fhirpath: false },
-      );
+      const ctx = await packageContext(SDC, [], { fhirpath: false });
+      const result = await validate(ctx, {
+        resourceType: 'Questionnaire',
+        meta: { profile: [BEHAVE] },
+        status: 'draft',
+        item: [{ linkId: 'a', type: 'string', ...item }],
+      });
       return {
         issues: result.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`),
         notChecked: (result.notChecked ?? [])

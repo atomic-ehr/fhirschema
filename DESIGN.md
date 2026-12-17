@@ -53,7 +53,8 @@ Three reasons, all from the design conversations:
 2. **Snapshot-less validation.** A FHIRSchema is intentionally a fragment of
    information; cross-schema knowledge (base type elements, profile chains,
    slice discriminators that live on parents) is resolved **at validation
-   time** through `ctx.resolve` (§11.2), awaited where the walk needs it. That keeps the
+   time** through the package manager of the context (`ctx.fcm`, translated by
+   `ctx.fhirschema`, §11.2), awaited where the walk needs it. That keeps the
    translator pure and lets the runtime decide caching, lazy fetch, JIT
    compilation, etc.
 3. **Portability.** Other-language implementations can reuse the test suite
@@ -749,41 +750,56 @@ Implementation: [src/validator/index.ts](src/validator/index.ts).
 
 ### 5.1 Contract
 
+Every public function takes one context first — what is long-lived and shared — and then
+only the data of the call:
+
 ```ts
+const ctx = createContext({
+  fcm,                         // the package manager: every definition comes from it (§11.2)
+  cache?,                      // translated schemas in files too: { dir, namespace }
+  fhirpath?,                   // an engine of your own, or false; default — ours, over ctx.fhirschema
+  terminology?,                // answers the terminology checks of resolveDeferred
+  referenceResolver?,          // answers the reference checks of resolveDeferred
+  resolveReference?,           // what resolve() in an invariant finds beyond the resource
+  settings?,                   // switches, §5.7
+});
+
 async function validate(
-  ctx: ValidateContext,
-  schemas: InputSchema[],
-  data: unknown,
-  options?: ValidateOptions,
+  ctx: Context,
+  resource: unknown,
+  options?: { profiles?: string[]; now?: Date; strict?: boolean },
 ): Promise<ValidationResult>
+
+async function resolveDeferred(ctx: Context, result: ValidationResult): Promise<ValidationResult>
 ```
 
-`validate` is async end to end: the walk awaits the FHIRPath engine, the
-terminology check and the reference resolver, so each of them may do I/O.
-Issues are emitted in walk order (a node, then its children), not in the
-order the awaited calls happen to complete.
-
-`ValidateContext`:
+`Context`:
 
 ```ts
-interface ValidateContext {
-  resolve(ref: string): FHIRSchema | undefined
-  settings?: ValidateSettings     // switches, see §5.7
+interface Context {
+  fcm: PackageManager;                          // resolve / resolveEntry, e.g. fcm's CanonicalManager
+  fhirschema: { resolve: DefinitionResolver };  // a StructureDefinition of fcm → a schema, cached
+  fhirpath?: FHIRPathEvaluator | false;
+  terminology?: TerminologyEvaluator;
+  referenceResolver?: ReferenceResolver;
+  resolveReference?: ResolveReference;
+  settings: ValidateSettings;
 }
 ```
 
-`InputSchema` is `FHIRSchema & { additionalProfiles?: string[] }`. A caller
-provides one or more schemas; each may declare `base` (single canonical
-parent) and/or `additionalProfiles` (extra schemas merged in, modelling the
-FHIR `additionalProfile` extension).
+There is no second way in: the validator reads no schema it is handed, only what `ctx.fcm`
+answers, translated by `ctx.fhirschema` (§11.2). Tests do the same — their
+StructureDefinitions live in a package manager in memory (fcm `createMemoryManager`). The
+context does not change while a validation runs; what belongs to one call (its findings,
+the questions it asked) lives in that call, so validations on one context may run at once.
 
-`ValidateOptions`:
+`validate` is async end to end: the walk awaits definitions, the FHIRPath engine, the
+terminology check and the reference resolver, so each of them may do I/O. Issues are
+emitted in walk order (a node, then its children), not in the order the awaited calls
+happen to complete.
 
-```ts
-interface ValidateOptions {
-  strict?: boolean   // default false
-}
-```
+`options.profiles` are canonical urls (`url` or `url|version`) the resource is validated
+against, on top of what it declares in `meta.profile`.
 
 - `strict: false` (default) — unresolved `data.resourceType` or
   `data.meta.profile[]` entries fall back silently to whatever is in the
@@ -798,10 +814,10 @@ interface ValidateOptions {
   modes.
 
 **A canonical may pin a version** (`url|version`): in `meta.profile`, in `base`,
-in `profiles` of an element, in `additionalProfiles`. Every lookup of a schema
-goes through one rule, whatever `ctx.resolve` is keyed by:
+in `profiles` of an element, in `profiles` of `validate`. Every lookup of a schema
+goes through one rule, whatever the package manager is keyed by:
 
-1. `ctx.resolve` is asked for the reference as written. A registry that keeps
+1. `ctx.fhirschema` is asked for the reference as written. A registry that keeps
    several versions answers exactly.
 2. Otherwise it is asked for the url.
 3. The schema is taken when its `version` is the one pinned, or when it states
@@ -813,7 +829,7 @@ goes through one rule, whatever `ctx.resolve` is keyed by:
 
 | where the version is pinned | result |
 |---|---|
-| `meta.profile`, `additionalProfiles`, `base`, `profiles` of an element | `fs701` error; `got` names the loaded version (`expected: '…/p\|1.0.0'`, `got: '…/p\|2.0.0'`) |
+| `meta.profile`, `profiles` of `validate`, `base`, `profiles` of an element | `fs701` error; `got` names the loaded version (`expected: '…/p\|1.0.0'`, `got: '…/p\|2.0.0'`) |
 | a reference target (`refers`, §5.10) | the target is not found: `fs1006` when the list cannot be judged without it |
 | the converter: `baseDefinition` in `generateSnapshot`, `base` in `resolveFHIRSchemaChain` / `snapshotSchema` | throws, naming the version the resolver has |
 
@@ -845,11 +861,11 @@ latest of everything loaded (`fallback: false` turns that last step off for a
 reference of a package). A registry that ignores `from` answers as before. The
 converter passes `from` too (`snapshotSchema`, `generateSnapshot`).
 docs/canonical-versions.md.
-- `fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
+- `ctx.fhirpath?: FHIRPathEvaluator | false` — the FHIRPath engine for
   `constraint.expression` evaluation.
   - **omitted** — the default engine, `@atomic-ehr/fhirpath`
     ([src/validator/fhirpath-atomic.ts](src/validator/fhirpath-atomic.ts)).
-    Its type model is the schemas the walk uses (what `ctx.resolve` answered) — so
+    Its type model is the schemas the walk uses (what `ctx.fhirschema` answered) — so
     `is(Composition)`, `ofType(canonical)` and `children()` need no package
     download. One engine is built per lookup and reused across calls;
     the package is imported lazily.
@@ -891,7 +907,7 @@ docs/canonical-versions.md.
 
   `resolve()` finds a contained resource (`#id`), the container (`#`) and an
   entry of a Bundle around the resource (§5.13). For any other reference
-  the engine asks the host: `validate(…, { resolveReference })`, a function
+  the engine asks the host: `createContext({ resolveReference })`, a function
   from `{ reference?, identifier?, item, resource, rootResource }` to the target
   resource (or a Promise of it); `undefined`, `null` or an exception mean "not
   found". Without it such a `resolve()` answers nothing, and an invariant that
@@ -941,10 +957,10 @@ docs/canonical-versions.md.
   is checked in code and not evaluated: §5.12.)
 - No terminology engine and no reference resolver: `validate` asks neither.
   Bindings and references to other resources are returned in `result.deferred`
-  and answered by `resolveDeferred(result, engines)` (§12). The options
-  `terminology` and `referenceResolver` are refused — `validate()` throws —
-  so that a caller who still passes them does not get bindings silently
-  unchecked. The engines (`DeferredEngines`):
+  and answered by `resolveDeferred(ctx, result)` (§12) with the engines of the
+  context. Options `terminology` and `referenceResolver` of `validate()` are
+  refused — it throws — so that a caller who still passes them does not get
+  bindings silently unchecked. The engines (`createContext`):
   - `terminology: TerminologyEvaluator` — returns `'in' | 'not-in' | 'unknown'`.
     fs50x per binding strength (required→fs501 error; extensible→fs503 warning;
     preferred→fs502 information; example→never).
@@ -953,13 +969,12 @@ docs/canonical-versions.md.
     claims. fs1002 (warning) on `unresolved`; fs1007 when the profiles required
     of the target (§5.10) are not among the claimed ones. A fragment (`#x`), a
     `urn:` and a reference to an entry of the same Bundle are never deferred.
-  - `resolve?: DefinitionResolver` — where definitions come from, to follow `base`: a
-    target that claims a profile derived from a required one has it. The same function
-    validate was given (`ctx.resolve`, §11.2): one resolve for every lookup.
+  - the definitions to follow `base` come from the same `ctx.fhirschema` (§11.2): a
+    target that claims a profile derived from a required one has it.
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
-- `resolveReference?: ResolveReference` — the resource a reference points to,
+- `ctx.resolveReference?: ResolveReference` — the resource a reference points to,
   for `resolve()` in invariants (default engine only). Unlike
   `referenceResolver`, which says whether a target exists (fs1002), this one
   returns the target.
@@ -994,7 +1009,7 @@ set describes it. Required, min/max etc. are unions/intersections across
 overlays (§5.4). This is core: we never validate against a single schema,
 always against a set.
 
-This is what makes inheritance, profiles, and `additionalProfiles` cooperate
+This is what makes inheritance, `meta.profile` and the profiles given to `validate` cooperate
 without requiring snapshot construction.
 
 A definition is in the set **once**. `Patient` is reached twice for a resource
@@ -1177,10 +1192,8 @@ design: an empty resource validates against a 200-element profile in O(1).
 ```
 issues = []
 overlays = []
-for s in schemas:
-  walkBaseChain(s, ctx, overlays)
-  for ap in s.additionalProfiles ?? []:
-    walkBaseChain(ctx.resolve(ap), ctx, overlays)
+for p in options.profiles ?? []:
+  walkBaseChain(ctx.fhirschema.resolve(p), ctx, overlays)
 
 if overlays empty: return { valid: true, issues: [] }
 
@@ -1189,7 +1202,7 @@ walkObject(data, overlays, [])
 return { valid: issues.every(i => i.severity != 'error'), issues }
 ```
 
-`walkBaseChain` recursively follows `schema.base` via `ctx.resolve`, pushing
+`walkBaseChain` recursively follows `schema.base` via `ctx.fhirschema`, pushing
 each ancestor's body into the overlay list. Unresolved bases emit `fs701`.
 
 ### 5.7 Configuration: `settings.skip`, `settings.severity`, `settings.replace`
@@ -1286,7 +1299,7 @@ fs501 name.0.use   rule: binding, HumanName, use
   us-core-patient (meta.profile) → base Patient → name → type HumanName → use
 ```
 
-Steps: `root` (with `via`: argument, additionalProfiles, resourceType,
+Steps: `root` (with `via`: argument — a profile in `profiles` of `validate` —, resourceType,
 meta.profile, extension, built-in), `base`, `element`, `type`, `typeProfile`,
 `slice`, `elementReference`, `elementReferenceProfile`.
 
@@ -1375,7 +1388,7 @@ Medication/1  fs1001 twice — the rule of the base and the rule of the profile
 
 **A target allows the resource type of its schema.** A target is a canonical: of
 a resource definition (`…/Patient`) or of a profile (`…/us-core-patient`). The
-validator resolves it with `ctx.resolve` and takes `type` of the schema — both
+validator resolves it with `ctx.fhirschema` and takes `type` of the schema — both
 allow `Patient`. A canonical with a version (`…/us-core-practitioner|7.0.0`) is
 looked up like any other (§5.1): when that version is not loaded the target is
 not found, and another loaded version does not answer for it. A target of type `Resource` or
@@ -2878,12 +2891,12 @@ profile adds `@default` to capture the residue.
 
 ## 11. Inheritance and the SchemaSet
 
-A FHIRSchema has at most one `base` (canonical of its parent) and optionally
-`additionalProfiles` (set of canonicals merged in for validation purposes).
-The validator at the start:
+A FHIRSchema has at most one `base` (canonical of its parent). The validator at
+the start:
 
-1. For each input schema, walks `base` recursively, accumulating overlays.
-2. For each `additionalProfiles[i]`, resolves and walks similarly.
+1. For each profile in `profiles` of `validate(ctx, resource, { profiles })`, resolves
+   it through `ctx.fhirschema` and walks `base` recursively, accumulating overlays.
+2. Adds the type of the resource and its `meta.profile` the same way (§11.2).
 3. All overlays form the root SchemaSet.
 
 At each descent into `elements[<key>]`, the SchemaSet for the child is the
@@ -2906,8 +2919,8 @@ We do **not** materialise a merged effective schema. Two reasons:
 
 - **Memory.** A profile chain × N concrete resources blows up if each
   resource type carries its own snapshot.
-- **Lazy resolution.** Some references (`additionalProfiles`, type
-  references) are most cheaply resolved on the first relevant data node.
+- **Lazy resolution.** Some references (type references, extension
+  definitions) are most cheaply resolved on the first relevant data node.
 
 A future implementation may JIT-compile a merged form per (schema-set, data
 shape) pair — that's an optimisation, not part of the design contract.
@@ -2922,110 +2935,74 @@ call it.
 Two data-driven hooks at `validate()` entry:
 
 1. **`data.resourceType`** — if the value is a string, the validator calls
-   `ctx.resolve(resourceType)` and pushes the result (with its `base` chain)
+   `ctx.fhirschema.resolve(resourceType)` and pushes the result (with its `base` chain)
    onto the SchemaSet. This lets callers validate `{resourceType: 'Patient', ...}`
    without explicitly passing the Patient FHIRSchema.
 2. **`data.meta.profile[]`** — each canonical is resolved and added the same
    way. Unresolvable canonicals emit `fs701` at path `[meta, profile]`.
 
-If neither resolves and no schemas were passed in `schemas[]`, the validator
+If neither resolves and no profiles were given in `profiles`, the validator
 returns `{ valid: true, issues: [] }` silently — matching the
 `without-strict-mode` behavior of the reference validators (aidbox
 `unknown-schemas-test`). The `options.strict: true` flag (see §5.1) flips
 both unresolved-`resourceType` and unresolved-`meta.profile` into hard
 `fs701` errors.
 
-#### Where definitions come from: one function, `resolve`
+#### Where definitions come from: `ctx.fcm`, translated by `ctx.fhirschema`
 
 A walk-through with examples: [docs/definition-resolve.md](docs/definition-resolve.md).
 
 Every definition the validator looks up — the type of the resource, `meta.profile`, `base`,
-the profile of a type, an extension, a contained resource — is asked of **one function**,
-`ctx.resolve`. What stands behind it — a package manager, schemas in memory, a cache, several
-of them in order — is the caller's choice, built from wrappers that all have the same shape.
-There is no second input: no registry, no cache field, no mode without `resolve`.
+the profile of a type, an extension, a contained resource — comes from **one package
+manager**, `ctx.fcm`, as a StructureDefinition, and is translated by `ctx.fhirschema`. There
+is no second input: no schemas handed to `validate`, no registry, no mode without `fcm`.
+Tests are no exception: their StructureDefinitions are put in a package manager in memory.
 
 ```ts
-type DefinitionResolver = (
-  url: string,                                   // canonical, without |version
-  options?: {
-    version?: string;                            // when the reference names one
-    sourceContext?: { package?: { name: string; version: string } }; // where it is written
-  },
-) => Promise<FHIRSchema | undefined>;            // with package_name / package_version
-```
-
-An answer is a translated schema; a miss is `undefined`; a throw is an error and is not
-hidden — validate fails with it.
-
-```ts
-import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
-import { fromFcm, validate, withFileCache, withMemoryCache } from '@atomic-ehr/fhirschema';
+import { createCanonicalManager, createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createContext, validate } from '@atomic-ehr/fhirschema';
 
 const fcm = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
   workingDir: '.fhir',
+  resources: [myProfile],      // StructureDefinitions of your own, found before the packages
   // off unless written: on a miss, find the package in the catalog and install it
   resolveMissing: { catalog: 'https://packages2.fhir.org/packages', fhirVersion: '4.0.1' },
 });
 await fcm.init();
 
-const resolve = withMemoryCache(
-  withFileCache(fromFcm(fcm), { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' }),
-);
-const ctx = { resolve, settings }; // reuse it for many validations
-const result = await validate(ctx, [], resource);
+const ctx = createContext({ fcm, cache: { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' } });
+const result = await validate(ctx, resource, { profiles: [myProfile.url] });
+
+// a test: the same path, the package manager in memory
+const ctx = createContext({ fcm: await createMemoryManager([patientSd, myProfileSd]).init() });
 ```
 
-The wrappers:
+What `ctx.fhirschema` does with a question — `(url, { version?, sourceContext? })`, the
+package the reference is written in:
 
 ```yaml
-fromFcm(manager):        the package manager — resolveEntry says the package, resolve gives
-                         the StructureDefinition, translated here; fcm's "not found" (from
-                         resolveEntry or from resolve, which asks its index again) is
-                         undefined, any other error is thrown
-fromSchemas(input):      schemas in memory — a list, a Map, a registry of packages, a lookup;
-                         a core url is also found by the name of its type; a version asked
-                         for is `url|version`, else the schema under `url` when it states
-                         that version — never another; a registry answers in the package of
-                         sourceContext and names the package it holds the answer in, even
-                         when the schema says only part of it (a copy — the registry's
-                         schema is not changed), so the answer's base is asked there
-withMemoryCache(r):      answers in memory by the exact question; a question being asked is
-                         shared — validations running at once wait for one answer
-withFileCache(r, { dir, namespace }):
-                         one file per question; namespace names the packages behind r and
-                         their revision (the same question without a version means different
-                         things over R4 and R5)
-firstOf(a, b, …):        each in turn, the next only when the one before has no answer
-key of a question:       [namespace, url, version, package, package version, CONVERTER_VERSION]
-                         — a schema of another converter version is never read
-misses and errors:       never kept by any wrapper — the next question asks again
+asks fcm:          resolveEntry (which package) and resolve (the StructureDefinition),
+                   with the version and sourceContext of the reference
+translates:        translate(sd) with package_name / package_version of the entry
+not found:         fcm's NOT_FOUND / NO_MATCH (FcmError code) is undefined — fs701
+any other error:   thrown; validate fails with it
+an answer that
+is no definition:  not a StructureDefinition, or one that does not translate — undefined
+keeps:             answers in memory for the life of the context, by the exact question;
+                   a question being asked is shared — validations at once wait for one
+                   answer; misses and errors are not kept (the next validation asks again)
+in files too:      createContext({ cache: { dir, namespace } }) — one file per question;
+                   namespace names the packages behind fcm and their revision
+key of a question: [namespace, url, version, package, package version, CONVERTER_VERSION]
+                   — a schema of another converter version is never read
 ```
 
-`sourceContext` is the package the reference is written in: a package manager answers in the
-version that package depends on. fhirschema keeps no index of packages and goes to no
-network; the package manager does both, when its configuration says so (fcm:
-`resolveMissing`, off by default — §14 rule 17).
-
-**One way, one walk.** Every lookup of the walk — the type of a resource, a profile in
-`meta.profile`, a base, the profile of a type, the definition of an extension, the target of
-a reference — awaits `resolve` where it is needed, and the walk goes on with the answer.
-The walk is async; there is one walk, and no second, synchronous path: schemas in memory
-(`fromSchemas`) are asked the same way as fcm.
-
-**What a validation keeps — and nothing more.** Within one call each question is asked once:
-the walk keeps one promise per question — the url, the version, the package the reference
-is written in — so a reference met many times is one call of `resolve`. An answer is kept
-under its exact question: `P|2` does not answer `P`; `P` is asked, and `resolve` chooses. A
-question answered `undefined` is `fs701` and is not asked again in that call. Nothing
-outlives the call: what should — answers, never misses — lives in the wrappers
-(`withMemoryCache`, `withFileCache`), and the next validation asks a miss again (the package
-manager may have it by then). Validations running at once share nothing inside validate; a
-shared `withMemoryCache` makes them wait for one answer.
+Inside one validation an answer is kept under the exact question — the reference as written
+and the package it is written in: `P|2` does not answer `P`, `P` is asked, and fcm chooses.
 
 The questions go one after another, in the order of the walk, so the findings come in the
-same order whatever the timing. A throw of `resolve` is thrown by validate — the first one, also when the FHIRPath engine
+same order whatever the timing. A throw of fcm (other than not found) is thrown by validate — the first one, also when the FHIRPath engine
 asked the question inside an invariant and would have reported it as `fs602`. There is no batch
 method on `resolve`: a package manager answers from its local index, and a source with a real
 batch request (a remote server) can add one when it exists.
@@ -3046,8 +3023,7 @@ walk: Patient, meta.profile us-core-patient|6.1.0
 ```
 
 Measured on the 583 published US Core / mCODE examples, each validated with its own
-call over `fromSchemas` of the loaded packages: 3.2 s; the findings are the same as with the
-earlier source-and-cache form.
+call over the loaded packages: 2.1 s in one walk (3.2 s with rounds).
 
 Versions and dependencies are kept as the answers show them: what `resolve` answered for
 a reference of a package without a version is that package's dependency, so the same
@@ -3064,14 +3040,14 @@ names `us-quality-core-patient|0.5.0` (package `fhir.onc.us-quality-core` 0.5.0,
 
 A nested object that carries its own `resourceType` (Bundle.entry.resource,
 Patient.contained[], Parameters.parameter.resource, ...) is re-validated
-**as if it were the root**: a fresh `validate(ctx, [], item)` is invoked
+**as if it were the root**: a fresh `validate(ctx, item)` is invoked
 recursively from `walkObject`, and the resulting issues are path-prefixed
 with the outer path. The outer schema's overlays do **not** apply to the
 inner resource — a contained DiagnosticReport is validated against
 DiagnosticReport, not against Patient.contained's element-def.
 
 Idempotent across nesting depth (contained inside contained, Bundle in
-Bundle). Fall-through: if `ctx.resolve(resourceType)` returns nothing, the
+Bundle). Fall-through: if `ctx.fhirschema.resolve(resourceType)` returns nothing, the
 outer walk continues normally — unknown resource types don't trigger a
 sub-walk (matches aidbox's non-strict default).
 
@@ -3097,7 +3073,7 @@ src/validator/deferred.ts):
 | Call | Result |
 |---|---|
 | `validate(…)` | `result.deferred` lists every check; `issues` holds what the schemas alone tell. It takes no engine: `options.terminology` / `options.referenceResolver` throw |
-| `resolveDeferred(result \| results[], engines)` | the findings of the kinds an engine was given for, for one result or many — a new result, the input untouched, `valid` counted again; the other kind stays in `deferred` |
+| `resolveDeferred(ctx, result \| results[])` | the findings of the kinds an engine was given for, for one result or many — a new result, the input untouched, `valid` counted again; the other kind stays in `deferred` |
 
 One way only, so that one resource and a batch of a thousand go the same road,
 and nothing in the walk waits for a network. The price: a trial validation made
@@ -3368,7 +3344,7 @@ implementation.
    schemas. Inheritance, type resolution, snapshot are validator-time
    concerns.
 2. **Validator is snapshot-less.** Inheritance and type resolution happen
-   at validation time via `ctx.resolve(canonical)`. A JIT compiler may
+   at validation time via `ctx.fhirschema.resolve(canonical)`. A JIT compiler may
    produce a merged form for hot paths; the merged form is not part of the
    data contract.
 3. **Iterate over data, not schema.** An empty resource validates in O(1)

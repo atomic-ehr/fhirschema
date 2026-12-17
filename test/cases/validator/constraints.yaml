@@ -14,63 +14,84 @@ defaults:
 
 tests:
   - desc: simple constraint — name.exists() passes when name is present
-    schemas:
-      - elements:
-          name: { type: string }
-        constraint:
-          rule-1:
-            expression: 'name.exists()'
-            human: 'name must be present'
-            severity: 'error'
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: rule-1
+                severity: error
+                human: 'name must be present'
+                expression: 'name.exists()'
+          Thing.name: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { name: hello }
     valid: true
 
   - desc: simple constraint — name.exists() fails when name missing
-    schemas:
-      - elements:
-          name: { type: string }
-        constraint:
-          rule-1:
-            expression: 'name.exists()'
-            human: 'name must be present'
-            severity: 'error'
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: rule-1
+                severity: error
+                human: 'name must be present'
+                expression: 'name.exists()'
+          Thing.name: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: {}
     issues:
       - { code: fs601, path: [] }
 
   - desc: numeric constraint — value > 0
-    schemas:
-      - elements:
-          value: { type: integer }
-        constraint:
-          positive:
-            expression: 'value > 0'
-            human: 'value must be positive'
-            severity: 'error'
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: positive
+                severity: error
+                human: 'value must be positive'
+                expression: 'value > 0'
+          Thing.value: { type: [{ code: integer }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { value: 5 }
     valid: true
 
   - desc: numeric constraint — value > 0 fails on 0
-    schemas:
-      - elements:
-          value: { type: integer }
-        constraint:
-          positive:
-            expression: 'value > 0'
-            human: 'value must be positive'
-            severity: 'error'
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: positive
+                severity: error
+                human: 'value must be positive'
+                expression: 'value > 0'
+          Thing.value: { type: [{ code: integer }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { value: 0 }
     issues:
       - { code: fs601, path: [] }
 
   - desc: multiple constraints — both must pass
-    schemas:
-      - elements:
-          a: { type: integer }
-          b: { type: integer }
-        constraint:
-          c1: { expression: 'a > 0', human: 'a > 0', severity: 'error' }
-          c2: { expression: 'b > 0', human: 'b > 0', severity: 'error' }
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: c1
+                severity: error
+                human: 'a > 0'
+                expression: 'a > 0'
+              - key: c2
+                severity: error
+                human: 'b > 0'
+                expression: 'b > 0'
+          Thing.a: { type: [{ code: integer }] }
+          Thing.b: { type: [{ code: integer }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { a: 5, b: -1 }
     issues:
       - { code: fs601, path: [] }
@@ -78,26 +99,49 @@ tests:
   - desc: 'warning severity — fs601 at warning level (asserted explicitly)'
     # By default the runner asserts only on error-severity issues. Marking
     # the expected entry with `severity: warning` opts into seeing warnings.
-    schemas:
-      - elements:
-          x: { type: integer }
-        constraint:
-          c1:
-            expression: 'x.exists()'
-            human: 'x should be set'
-            severity: 'warning'
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: c1
+                severity: warning
+                human: 'x should be set'
+                expression: 'x.exists()'
+          Thing.x: { type: [{ code: integer }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: {}
     issues:
       - { code: fs601, path: [], severity: warning }
 
   - desc: constraint via overlay union — any overlay's constraints apply
-    schemas:
-      - elements: { a: { type: integer } }
-        constraint:
-          c1: { expression: 'a > 0', human: 'a > 0', severity: 'error' }
-      - elements: { a: { type: integer } }
-        constraint:
-          c2: { expression: 'a < 100', human: 'a < 100', severity: 'error' }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.a: { type: [{ code: integer }] }
+      - type: Thing
+        url: http://example.org/StructureDefinition/c1
+        base: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: c1
+                severity: error
+                human: 'a > 0'
+                expression: 'a > 0'
+      - type: Thing
+        url: http://example.org/StructureDefinition/c2
+        base: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: c2
+                severity: error
+                human: 'a < 100'
+                expression: 'a < 100'
+    profiles:
+      - http://example.org/StructureDefinition/c1
+      - http://example.org/StructureDefinition/c2
     data: { a: 150 }
     issues:
       - { code: fs601, path: [] }
@@ -107,7 +151,6 @@ tests:
   # reference to an organization". Element-level constraint, lives in our
   # R4 fixture under Patient.contact.constraint.pat-1.
   - desc: 'aidbox/constraints-test: Patient.contact pat-1 violated → fs601'
-    schemas: []
     data:
       resourceType: Patient
       contact: [{ gender: unknown }]
@@ -115,7 +158,6 @@ tests:
       - { code: fs601, path: [contact, 0] }
 
   - desc: 'aidbox/constraints-test: Patient.contact pat-1 satisfied (has name)'
-    schemas: []
     data:
       resourceType: Patient
       contact: [{ gender: unknown, name: { family: Doe } }]
@@ -138,7 +180,6 @@ tests:
     # an `id`, so neither can be referred to. The Java validator reports the
     # two dom-3 as well (and "Resource requires an id" twice; it does not
     # report dom-2).
-    schemas: []
     data:
       resourceType: Patient
       contained:
@@ -151,7 +192,6 @@ tests:
       - { code: fs601, path: [contained, 0], expected: dom-3 }
 
   - desc: 'aidbox/constraints-test: contained Practitioner with no incoming reference → dom-3'
-    schemas: []
     data:
       resourceType: Patient
       contained:
@@ -164,22 +204,23 @@ tests:
   # at root scope, which matches aidbox intent (just `[]` vs `[Organization]`
   # path notation).
   - desc: 'aidbox/constraints-test: empty Organization → org-1'
-    schemas: []
     data: { resourceType: Organization }
     issues:
       - { code: fs601, path: [], expected: org-1 }
 
   # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
   - desc: 'rh/fhirpath_host::boolean_primitive_invariant_reports_false: expression that evaluates to the boolean value false → fs601'
-    schemas:
-      - elements:
-          active:
-            type: boolean
-        constraint:
-          a-1:
-            expression: active
-            human: The patient must be active
-            severity: error
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: a-1
+                severity: error
+                human: 'The patient must be active'
+                expression: 'active'
+          Thing.active: { type: [{ code: boolean }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       active: false
     issues:
@@ -187,20 +228,21 @@ tests:
         path: []
         expected: a-1
   - desc: 'rh/fhirpath_host::boolean_primitive_invariant_reports_false: (second iteration) boolean value true → satisfied'
-    schemas:
-      - elements:
-          active:
-            type: boolean
-        constraint:
-          a-1:
-            expression: active
-            human: The patient must be active
-            severity: error
+    definitions:
+      - type: Thing
+        rows:
+          Thing:
+            constraint:
+              - key: a-1
+                severity: error
+                human: 'The patient must be active'
+                expression: 'active'
+          Thing.active: { type: [{ code: boolean }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       active: true
     valid: true
   - desc: 'rh/invariant_scoping_test::test_resource_level_invariant: duplicate Questionnaire linkId → que-2 at the resource'
-    schemas: []
     data:
       resourceType: Questionnaire
       status: draft
@@ -218,7 +260,6 @@ tests:
   - desc: >-
       rh/invariant_scoping_test::test_multiple_extension_instances: three extensions, the middle one has neither value[x] nor nested extensions →
       exactly one ext-1, at extension[1]
-    schemas: []
     data:
       resourceType: Patient
       id: test-patient
@@ -238,7 +279,6 @@ tests:
   - desc: >-
       rh/invariant_validation_comprehensive_test::test_error_severity_invariant: contained resource with meta.versionId → dom-4 (plus dom-3: it is not
       referenced, and org-1 on the contained Organization)
-    schemas: []
     data:
       resourceType: Patient
       id: test-errors
@@ -264,7 +304,6 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::questionnaire_answer_valueset_satisfies_contained_dom3: contained ValueSet referenced through a canonical
       (answerValueSet "#options") → no dom-3
-    schemas: []
     data:
       resourceType: Questionnaire
       status: draft
@@ -280,7 +319,6 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::period_invariant_accepts_ordered_same_precision_start_end: Period with start < end at the same precision → per-1
       satisfied
-    schemas: []
     data:
       resourceType: Encounter
       status: unknown
@@ -294,7 +332,6 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::questionnaire_multiple_enable_when_requires_enable_behavior: item with two enableWhen and no enableBehavior →
       que-12 at item[2]
-    schemas: []
     data:
       resourceType: Questionnaire
       status: draft
@@ -315,7 +352,6 @@ tests:
           - 2
         expected: que-12
   - desc: 'rh/conformance_quick_wins_test::questionnaire_multiple_enable_when_accepts_enable_behavior: two enableWhen with enableBehavior → valid'
-    schemas: []
     data:
       resourceType: Questionnaire
       status: draft
@@ -334,7 +370,6 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::expression_datatype_requires_language_and_expression_or_reference: Expression with only a description → language
       required + exp-1, both under Measure.group.population.criteria
-    schemas: []
     data:
       resourceType: Measure
       url: http://example.org/Measure/example
@@ -362,7 +397,6 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::document_bundle_duplicate_fullurl_is_reported: document Bundle with the same fullUrl on two different resources →
       bdl-7 (plus what else is wrong with this document: no Composition first, no identifier, no timestamp)
-    schemas: []
     data:
       resourceType: Bundle
       type: document
@@ -401,7 +435,6 @@ tests:
 
   # ─── aidbox (fhir-clj core_test.clj) ports, 2026-12 — registry: test/cases/imports/AIDBOX.md ───
   - desc: 'aidbox/constraints-test/constraint on bundled resource (L119): message Bundle, MedicationRequest with timing.repeat.period = 0 → valid'
-    schemas: []
     data:
       resourceType: Bundle
       type: message
@@ -425,7 +458,6 @@ tests:
   - desc: >-
       aidbox/constraints-test/constraint on bundled resource (L119): period = -1 → exactly one error: tim-5 on the Timing.repeat inside the bundled
       resource
-    schemas: []
     data:
       resourceType: Bundle
       type: message
@@ -459,20 +491,19 @@ tests:
   - desc: >-
       aidbox/constraints-test/constraint on bundled resource (L119): profile adds an invariant on Patient.contact.extension
       (`value.ofType(boolean).exists()`); bundled Patient satisfies it → valid
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Patient
         url: btest
-        name: btest
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        required:
-          - birthDate
-        elements:
-          contact:
-            elements:
-              extension: {constraint: {e1: {severity: error, expression: value.ofType(boolean).exists()}}}
+        base: Patient
+        rows:
+          Patient.birthDate: { min: 1 }
+          Patient.contact: {}
+          Patient.contact.extension:
+            constraint:
+              - key: e1
+                severity: error
+                human: 'Extension must have a boolean value'
+                expression: 'value.ofType(boolean).exists()'
     data:
       resourceType: Bundle
       type: message
@@ -494,7 +525,6 @@ tests:
   - desc: >-
       aidbox/dom-3-contained-references-perfomance (L3723): reduced from the 179-Observation fixture: one contained Observation is referenced from
       result, the other only from its sibling (hasMember) → dom-3 satisfied, valid
-    schemas: []
     data:
       resourceType: DiagnosticReport
       status: final
@@ -519,21 +549,23 @@ tests:
   - desc: >-
       aidbox/constraint-on-primitive-element (L3341): invariant on a primitive element inside a slice (telecom:phone.value startsWith('+')); value
       '+888' → valid
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Patient
         url: test-profile
-        name: test-profile
-        type: Patient
-        derivation: constraint
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          telecom:
+        base: Patient
+        rows:
+          Patient.telecom:
             slicing:
+              discriminator: [{ path: system, type: value }]
               rules: open
-              discriminator: [{path: system, type: value}]
-              slices: {phone: {match: {system: phone}, schema: {elements: {value: {constraint: {phone-1: {human: Phone number should start with +, severity: error, expression: startsWith('+')}}}, system: {fixed: {type: code, value: phone}}}}}}
+          Patient.telecom:phone: { sliceName: phone }
+          Patient.telecom:phone.system: { fixedCode: phone }
+          Patient.telecom:phone.value:
+            constraint:
+              - key: phone-1
+                severity: error
+                human: 'Phone number should start with +'
+                expression: 'startsWith(''+'')'
     data:
       resourceType: Patient
       meta:
@@ -544,21 +576,23 @@ tests:
           value: '+888'
     valid: true
   - desc: 'aidbox/constraint-on-primitive-element (L3341): same profile, value ''888'' → the invariant fails'
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Patient
         url: test-profile
-        name: test-profile
-        type: Patient
-        derivation: constraint
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          telecom:
+        base: Patient
+        rows:
+          Patient.telecom:
             slicing:
+              discriminator: [{ path: system, type: value }]
               rules: open
-              discriminator: [{path: system, type: value}]
-              slices: {phone: {match: {system: phone}, schema: {elements: {value: {constraint: {phone-1: {human: Phone number should start with +, severity: error, expression: startsWith('+')}}}, system: {fixed: {type: code, value: phone}}}}}}
+          Patient.telecom:phone: { sliceName: phone }
+          Patient.telecom:phone.system: { fixedCode: phone }
+          Patient.telecom:phone.value:
+            constraint:
+              - key: phone-1
+                severity: error
+                human: 'Phone number should start with +'
+                expression: 'startsWith(''+'')'
     data:
       resourceType: Patient
       meta:

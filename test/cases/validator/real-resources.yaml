@@ -175,18 +175,13 @@ tests:
       - { code: fs203, path: [name, 0, given] }
 
   - desc: 'aidbox/cardinality-test: profile narrows address min=2 — within bounds'
-    schemas: []
-    registry:
-      - url: https://example/cardinality-profile
+    definitions:
+      - type: Patient
+        url: https://example/cardinality-profile
         name: cardinality-profile
-        type: Patient
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            min: 2
-            max: 3
+        base: Patient
+        rows:
+          Patient.address: { min: 2, max: '3' }
     data:
       resourceType: Patient
       meta: { profile: ['https://example/cardinality-profile'] }
@@ -194,18 +189,13 @@ tests:
     valid: true
 
   - desc: 'aidbox/cardinality-test: profile address min=2, actual=1 → fs303'
-    schemas: []
-    registry:
-      - url: https://example/cardinality-profile
+    definitions:
+      - type: Patient
+        url: https://example/cardinality-profile
         name: cardinality-profile
-        type: Patient
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            min: 2
-            max: 3
+        base: Patient
+        rows:
+          Patient.address: { min: 2, max: '3' }
     data:
       resourceType: Patient
       meta: { profile: ['https://example/cardinality-profile'] }
@@ -474,18 +464,13 @@ tests:
       - { code: fs103, path: [active] }
 
   - desc: 'aidbox/cardinality-test: profile address max=3, actual=4 → fs302'
-    schemas: []
-    registry:
-      - url: https://example/cardinality-profile
+    definitions:
+      - type: Patient
+        url: https://example/cardinality-profile
         name: cardinality-profile
-        type: Patient
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            min: 2
-            max: 3
+        base: Patient
+        rows:
+          Patient.address: { min: 2, max: '3' }
     data:
       resourceType: Patient
       meta: { profile: ['https://example/cardinality-profile'] }
@@ -519,18 +504,13 @@ tests:
       aidbox/required-choice-element-narrowed-by-profile (L3677): profile makes Claim.item.location[x] required without restating its types;
       locationCodeableConcept satisfies it — no error about location (the fs301 listed are the base Claim elements the sample omits; the Aidbox test
       filters them out)
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Claim
         url: http://hl7.org/fhir/us/davinci-pas/StructureDefinition/profile-claim
         name: profile-claim
-        type: Claim
-        base: http://hl7.org/fhir/StructureDefinition/Claim
-        elements:
-          item:
-            required:
-              - location
+        base: Claim
+        rows:
+          Claim.item.location[x]: { min: 1 }
     data:
       resourceType: Claim
       meta:

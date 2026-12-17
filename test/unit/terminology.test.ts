@@ -1,3 +1,4 @@
+import { packageAvailable, packageContext } from '../support/sd';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,8 +12,9 @@ import {
   readValidateCode,
   type TerminologyCache,
   terminologyKey,
+  type ValidateSettings,
+  validate,
   validateCodeParameters,
-  fromSchemas,
 } from '../../src/index';
 
 // The terminology engine that asks servers (`ValueSet/$validate-code`), like the Java
@@ -611,20 +613,13 @@ describe('validateCodes: a batch', () => {
 // which holds none of the three. The Java validator does not ask about them there
 // (isFormatShortcut); a mime type in the same list, and the same word elsewhere, are asked.
 describe('CapabilityStatement.format: xml | json | ttl are not asked about', async () => {
-  const { validate } = await import('../../src/index');
-  const { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } = await import(
-    '../test-helpers'
-  );
   const pkg = 'hl7.fhir.r4.core';
-  const available = packageFixturesAvailable(pkg);
-  const map = buildResolverMap(available ? loadPackageFixtures(pkg) : []);
+  const available = packageAvailable(pkg);
   const MIME = 'http://hl7.org/fhir/ValueSet/mimetypes';
+  const run = async (resource: unknown, settings?: ValidateSettings) =>
+    validate(await packageContext([pkg], [], settings ? { settings } : {}), resource);
   const asked = async (resource: unknown) => {
-    const result = await validate(
-      { resolve: fromSchemas((ref: string) => map.get(ref)) },
-      [],
-      resource,
-    );
+    const result = await run(resource);
     return (result.deferred ?? [])
       .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
       .map((d) => `${d.path.join('.')} ${String((d as { value?: unknown }).value)}`);
@@ -651,11 +646,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
       fhirVersion: '4.0.1',
       format: ['xml', 'json'],
     };
-    const result = await validate(
-      { resolve: fromSchemas((ref: string) => map.get(ref)), settings: { bindingExceptions: [] } },
-      [],
-      cs,
-    );
+    const result = await run(cs, { bindingExceptions: [] });
     const paths = (result.deferred ?? [])
       .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
       .map((d) => d.path.join('.'));
@@ -698,11 +689,7 @@ describe('CapabilityStatement.format: xml | json | ttl are not asked about', asy
           beforeFhirVersion: '4',
         },
       ];
-      const result = await validate(
-        { resolve: fromSchemas((ref: string) => map.get(ref)), settings: { bindingExceptions } },
-        [],
-        cs,
-      );
+      const result = await run(cs, { bindingExceptions });
       const paths = (result.deferred ?? [])
         .filter((d) => d.type === 'terminology' && d.valueSet.split('|')[0] === MIME)
         .map((d) => d.path.join('.'));

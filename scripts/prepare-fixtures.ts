@@ -196,10 +196,17 @@ async function ensurePackageJson(pkg: Pkg, out: string): Promise<void> {
   }
 }
 
+// The package's StructureDefinitions as they are written, one per line: tests give them to
+// a package manager in memory (fcm `createMemoryManager`), the way the validator gets them
+// in use (FHIR-98). The schemas next to them are the cache of translate() for the tests
+// that read schemas themselves.
+const SD_FILE = 'sd.ndjson';
+
 function translatePackage(srcDir: string, outDir: string): { written: number; skipped: number } {
   mkdirSync(outDir, { recursive: true });
   let written = 0;
   let skipped = 0;
+  const definitions: string[] = [];
 
   for (const f of readdirSync(srcDir)) {
     if (!f.endsWith('.json')) continue;
@@ -212,6 +219,7 @@ function translatePackage(srcDir: string, outDir: string): { written: number; sk
       continue;
     }
     if (sd.resourceType !== 'StructureDefinition') continue;
+    definitions.push(JSON.stringify(sd));
     if (sd.kind === 'primitive-type') {
       skipped++;
       continue; // primitives are hardcoded in the validator
@@ -228,6 +236,7 @@ function translatePackage(srcDir: string, outDir: string): { written: number; sk
     }
   }
 
+  writeFileSync(join(outDir, SD_FILE), `${definitions.join('\n')}\n`);
   return { written, skipped };
 }
 
@@ -256,7 +265,7 @@ async function main(): Promise<void> {
     const out = join(FIXTURES_ROOT, dirName);
     const found = readVersion(out);
 
-    if (!force && found === CONVERTER_VERSION) {
+    if (!force && found === CONVERTER_VERSION && existsSync(join(out, SD_FILE))) {
       await ensurePackageJson(pkg, out);
       fresh++;
       continue;
@@ -268,7 +277,9 @@ async function main(): Promise<void> {
         ? existsSync(out)
           ? 'no recorded version'
           : 'missing'
-        : `built with converter v${found}`;
+        : found !== CONVERTER_VERSION
+          ? `built with converter v${found}`
+          : `no ${SD_FILE}`;
 
     const tmp = join(TMP, dirName);
     rmSync(tmp, { recursive: true, force: true });

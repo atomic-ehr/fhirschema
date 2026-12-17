@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { toOperationOutcome, type ValidateSettings, validate, fromSchemas } from '../../src/index';
+import { toOperationOutcome, validate, type ValidateSettings } from '../../src/index';
 import {
   base64Bytes,
   base64Size,
@@ -8,7 +7,7 @@ import {
   sha1,
   toBase64,
 } from '../../src/validator/attachment';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
 // `Attachment.size` is the number of bytes of the content and `Attachment.hash` its
 // SHA-1. With `data` at hand both are compared with it: fs215 / fs216, rule
@@ -72,55 +71,43 @@ describe('sha1', () => {
 // A small model: a resource with one attachment, whose `size` is a number (up to R4B)
 // or a string (R5 on).
 const H = 'http://hl7.org/fhir/StructureDefinition/';
-const primitive = (name: string) =>
-  ({ url: `${H}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
+const T = 'http://test/T';
 
-const model = (sizeType: string): Record<string, FHIRSchema> => {
-  const list = [
-    {
-      url: 'http://test/T',
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        content: { type: 'Attachment' },
-        more: { type: 'Attachment', array: true },
-        note: { type: 'Note' },
+const model = (sizeType: string) => {
+  const parts = (head: string) => ({
+    [`${head}.data`]: { type: [{ code: 'base64Binary' }] },
+    [`${head}.size`]: { type: [{ code: sizeType }] },
+    [`${head}.hash`]: { type: [{ code: 'base64Binary' }] },
+  });
+  return [
+    sd(
+      { type: 'T', url: T, derivation: 'specialization' },
+      {
+        'T.content': { type: [{ code: 'Attachment' }] },
+        'T.more': { max: '*', type: [{ code: 'Attachment' }] },
+        'T.note': { type: [{ code: 'Note' }] },
       },
-    },
-    {
-      url: `${H}Attachment`,
-      name: 'Attachment',
-      type: 'Attachment',
-      kind: 'complex-type',
-      elements: {
-        contentType: { type: 'code' },
-        data: { type: 'base64Binary' },
-        url: { type: 'url' },
-        size: { type: sizeType },
-        hash: { type: 'base64Binary' },
+    ),
+    sd(
+      {
+        type: 'Attachment',
+        url: `${H}Attachment`,
+        kind: 'complex-type',
+        derivation: 'specialization',
       },
-    },
-    {
-      url: `${H}Note`,
-      name: 'Note',
-      type: 'Note',
-      kind: 'complex-type',
-      elements: {
-        data: { type: 'base64Binary' },
-        size: { type: sizeType },
-        hash: { type: 'base64Binary' },
+      {
+        'Attachment.contentType': { type: [{ code: 'code' }] },
+        'Attachment.data': { type: [{ code: 'base64Binary' }] },
+        'Attachment.url': { type: [{ code: 'url' }] },
+        'Attachment.size': { type: [{ code: sizeType }] },
+        'Attachment.hash': { type: [{ code: 'base64Binary' }] },
       },
-    },
-    ...['code', 'base64Binary', 'url', 'unsignedInt', 'integer64'].map(primitive),
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
+    ),
+    sd(
+      { type: 'Note', url: `${H}Note`, kind: 'complex-type', derivation: 'specialization' },
+      parts('Note'),
+    ),
+  ];
 };
 
 const RAW = "help i'm a bug"; // 14 bytes
@@ -130,13 +117,8 @@ const OTHER = '0JQeaNqPOBUf+Gph/Fn3xc+fyqI=';
 
 const runner =
   (sizeType: string) => async (resource: Record<string, unknown>, settings?: ValidateSettings) => {
-    const schemas = model(sizeType);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => schemas[ref as string]), settings },
-      [],
-      { resourceType: 'T', ...resource },
-      { fhirpath: false },
-    );
+    const ctx = await testContext(model(sizeType), { fhirpath: false, settings });
+    const result = await validate(ctx, { resourceType: 'T', ...resource }, { profiles: [T] });
     return {
       valid: result.valid,
       result,
@@ -364,11 +346,10 @@ for (const [version, pkg, size] of [
   ['R4', 'hl7.fhir.r4.core', (n: number) => n],
   ['R5', 'hl7.fhir.r5.core', (n: number) => String(n)],
 ] as const) {
-  const available = packageFixturesAvailable(pkg);
-  const map = buildResolverMap(available ? (loadPackageFixtures(pkg) as FHIRSchema[]) : []);
+  const available = packageAvailable(pkg);
   // Errors only: a resource without a narrative gets the warning dom-6.
   const issues = async (resource: unknown) =>
-    (await validate({ resolve: fromSchemas((ref) => map.get(ref as string)) }, [], resource)).issues
+    (await validate(await packageContext([pkg], []), resource)).issues
       .filter((i) => (i.severity ?? 'error') === 'error')
       .map((i) => `${i.code}/error ${i.path.join('.')}`);
   const parameters = (valueAttachment: unknown) => ({

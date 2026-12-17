@@ -1,165 +1,140 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FHIRSchema } from '../../src/converter/types';
+import type { StructureDefinition } from '../../src/converter/types';
 import {
   type FHIRPathEvaluator,
   formatSchemaPath,
-  type InputSchema,
+  resolveDeferred,
   type ValidateSettings,
-  fromSchemas,
-} from '../../src/validator/index';
-import {
-  buildResolverMap,
-  loadPackageFixtures,
-  packageFixturesAvailable,
-  validateWith,
-} from '../test-helpers';
+  validate,
+} from '../../src/index';
+import { CORE, packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
-// A tiny self-contained model. Every invariant's expression is its own key and
-// the engine records what it evaluates, so a test can count how many times a
-// rule ran. See docs/validator-schema-paths.md.
+// A tiny self-contained model, as StructureDefinitions in a package manager in memory.
+// Every invariant's expression is its own key and the engine records what it evaluates,
+// so a test can count how many times a rule ran. See docs/validator-schema-paths.md.
 
 const U = 'http://example.org/StructureDefinition/';
-const THING = `${U}Thing`;
+// A type is asked for by the core url of its name (`resourceType`, the code of a type).
+const THING = `${CORE}Thing`;
+const LABEL = `${CORE}Label`;
 const PROFILE = `${U}ThingProfile`;
 
 const inv = (...keys: string[]) =>
-  Object.fromEntries(keys.map((key) => [key, { expression: key, human: key, severity: 'error' }]));
+  keys.map((key) => ({ key, expression: key, human: key, severity: 'error' as const }));
 
-const profileOfThing = (name: string, more: Record<string, unknown> = {}) =>
-  ({
-    url: `${U}${name}`,
-    name,
-    type: 'Thing',
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: THING,
-    ...more,
-  }) as unknown as FHIRSchema;
+const profileOfThing = (name: string, base = THING, rows: Parameters<typeof sd>[1] = {}) =>
+  sd({ type: 'Thing', url: `${U}${name}`, name, base }, rows);
 
-const schemas: Record<string, FHIRSchema> = {
-  Resource: {
-    url: `${U}Resource`,
-    name: 'Resource',
-    type: 'Resource',
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      id: { type: 'id' },
-      meta: { elements: { profile: { type: 'canonical', array: true } } },
+const definitions: Record<string, StructureDefinition> = {
+  Resource: sd(
+    { type: 'Resource' },
+    {
+      Resource: { constraint: inv('res-1') },
+      'Resource.id': { min: 0, max: '1', type: [{ code: 'id' }] },
+      'Resource.meta': { min: 0, max: '1' },
+      'Resource.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
     },
-    constraint: inv('res-1'),
-  } as FHIRSchema,
-  Thing: {
-    url: THING,
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    base: 'Resource',
-    required: ['code'],
-    elements: {
-      code: { type: 'code', binding: { strength: 'required', valueSet: 'urn:vs:letters' } },
-      low: { type: 'integer' },
-      title: { type: 'Label' },
-      names: { type: 'Label', array: true },
-      contact: { elements: { address: { elements: { state: { type: 'code' } } } } },
-      tags: {
-        type: 'Label',
-        array: true,
-        slicing: {
-          slices: {
-            main: {
-              match: { kind: 'main' },
-              schema: { elements: { text: { pattern: { type: 'string', value: 'M' } } } },
-            },
-          },
-        },
+  ),
+  Thing: sd(
+    { type: 'Thing', base: 'Resource' },
+    {
+      Thing: { constraint: inv('thing-1') },
+      'Thing.code': {
+        min: 1,
+        max: '1',
+        type: [{ code: 'code' }],
+        binding: { strength: 'required', valueSet: 'urn:vs:letters' },
       },
+      'Thing.low': { min: 0, max: '1', type: [{ code: 'integer' }] },
+      'Thing.title': { min: 0, max: '1', type: [{ code: 'Label' }] },
+      'Thing.names': { min: 0, max: '*', type: [{ code: 'Label' }] },
+      'Thing.contact': { min: 0, max: '1' },
+      'Thing.contact.address': { min: 0, max: '1' },
+      'Thing.contact.address.state': { min: 0, max: '1', type: [{ code: 'code' }] },
+      'Thing.tags': {
+        min: 0,
+        max: '*',
+        type: [{ code: 'Label' }],
+        slicing: { discriminator: [{ type: 'value', path: 'kind' }], rules: 'open' },
+      },
+      'Thing.tags:main': { sliceName: 'main', min: 0, max: '*' },
+      'Thing.tags:main.kind': { patternCode: 'main' },
+      'Thing.tags:main.text': { patternString: 'M' },
       // Recursive: `part.part` is defined as `part`.
-      part: {
-        array: true,
-        elements: {
-          size: { type: 'integer' },
-          part: { array: true, elementReference: { schema: THING, path: 'part' } },
-        },
-      },
-      extension: { type: 'Extension', array: true },
+      'Thing.part': { min: 0, max: '*' },
+      'Thing.part.size': { min: 0, max: '1', type: [{ code: 'integer' }] },
+      'Thing.part.part': { min: 0, max: '*', contentReference: '#Thing.part' },
+      'Thing.extension': { min: 0, max: '*', type: [{ code: 'Extension' }] },
     },
-    constraint: inv('thing-1'),
-  } as unknown as FHIRSchema,
-  ThingProfile: profileOfThing('ThingProfile', {
-    required: ['code', 'low'],
-    elements: {
-      // Alike, but another rule: the same binding restated by the profile.
-      code: { binding: { strength: 'required', valueSet: 'urn:vs:letters' } },
-    },
-    constraint: inv('prof-1'),
+  ),
+  ThingProfile: profileOfThing('ThingProfile', THING, {
+    Thing: { constraint: inv('prof-1') },
+    // Alike, but another rule: the same binding restated by the profile.
+    'Thing.code': { min: 1, binding: { strength: 'required', valueSet: 'urn:vs:letters' } },
+    'Thing.low': { min: 1 },
   }),
   // A second profile of the first one: Thing is then reached by three routes.
-  Narrower: {
-    ...profileOfThing('Narrower'),
-    base: PROFILE,
-  } as FHIRSchema,
-  Label: {
-    url: `${U}Label`,
-    name: 'Label',
-    type: 'Label',
-    kind: 'complex-type',
-    class: 'type',
-    elements: {
-      text: { type: 'string' },
-      kind: { type: 'code', binding: { strength: 'required', valueSet: 'urn:vs:kinds' } },
+  Narrower: profileOfThing('Narrower', PROFILE),
+  Label: sd(
+    { type: 'Label', kind: 'complex-type' },
+    {
+      Label: { constraint: inv('lbl-1') },
+      'Label.text': { min: 0, max: '1', type: [{ code: 'string' }] },
+      'Label.kind': {
+        min: 0,
+        max: '1',
+        type: [{ code: 'code' }],
+        binding: { strength: 'required', valueSet: 'urn:vs:kinds' },
+      },
     },
-    constraint: inv('lbl-1'),
-  } as FHIRSchema,
-  Extension: {
-    url: `${U}Extension`,
-    name: 'Extension',
-    type: 'Extension',
-    kind: 'complex-type',
-    class: 'type',
-    elements: { url: { type: 'uri' }, valueString: { type: 'string' } },
-  } as FHIRSchema,
-  Flag: {
-    url: 'http://example.org/ext/flag',
-    name: 'Flag',
-    type: 'Extension',
-    kind: 'complex-type',
-    class: 'extension',
-    base: 'Extension',
-    elements: { valueString: { type: 'string', maxLength: 3 } },
-  } as unknown as FHIRSchema,
-  Bundle: {
-    url: `${U}Bundle`,
-    name: 'Bundle',
-    type: 'Bundle',
-    kind: 'resource',
-    class: 'resource',
-    base: 'Resource',
-    elements: {
-      type: { type: 'code' },
-      entry: { array: true, elements: { resource: { type: 'Resource' } } },
+  ),
+  Extension: sd(
+    { type: 'Extension', kind: 'complex-type' },
+    {
+      'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },
+      'Extension.value[x]': { min: 0, max: '1', type: [{ code: 'string' }] },
     },
-  } as FHIRSchema,
+  ),
+  Flag: sd(
+    {
+      type: 'Extension',
+      url: 'http://example.org/ext/flag',
+      name: 'Flag',
+      kind: 'complex-type',
+      base: 'Extension',
+    },
+    {
+      'Extension.url': { fixedUri: 'http://example.org/ext/flag' },
+      'Extension.value[x]': { type: [{ code: 'string' }], maxLength: 3 },
+    },
+  ),
+  Bundle: sd(
+    { type: 'Bundle', base: 'Resource' },
+    {
+      'Bundle.type': { min: 0, max: '1', type: [{ code: 'code' }] },
+      'Bundle.entry': { min: 0, max: '*' },
+      'Bundle.entry.resource': { min: 0, max: '1', type: [{ code: 'Resource' }] },
+    },
+  ),
 };
 // Ten more profiles of Thing, to exceed the limit on listed paths.
-for (let i = 0; i < 10; i++) schemas[`P${i}`] = profileOfThing(`P${i}`);
-
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const resolve = (ref: string) => schemas[ref] ?? byUrl.get(ref);
+for (let i = 0; i < 10; i++) definitions[`P${i}`] = profileOfThing(`P${i}`);
 
 const VALUE_SETS: Record<string, string[]> = {
   'urn:vs:letters': ['a', 'b'],
   'urn:vs:kinds': ['main', 'side'],
 };
 
-type Run = { failing?: string[]; settings?: ValidateSettings; input?: InputSchema[] };
+type Run = {
+  failing?: string[];
+  settings?: ValidateSettings;
+  profiles?: string[];
+  extra?: StructureDefinition[];
+};
 
-async function run(data: unknown, { failing = [], settings, input = [] }: Run = {}) {
+async function run(data: unknown, { failing = [], settings, profiles, extra = [] }: Run = {}) {
   const ran: string[] = [];
   const asked: string[] = [];
   const fhirpath: FHIRPathEvaluator = {
@@ -168,8 +143,9 @@ async function run(data: unknown, { failing = [], settings, input = [] }: Run = 
       return [!failing.includes(expression)];
     },
   };
-  const r = await validateWith({ resolve: fromSchemas(resolve), settings }, input, data, {
+  const ctx = await testContext([...Object.values(definitions), ...extra], {
     fhirpath,
+    ...(settings ? { settings } : {}),
     terminology: {
       validateCode(valueSet, value) {
         asked.push(valueSet);
@@ -177,6 +153,7 @@ async function run(data: unknown, { failing = [], settings, input = [] }: Run = 
       },
     },
   });
+  const r = await resolveDeferred(ctx, await validate(ctx, data, profiles ? { profiles } : {}));
   return {
     /** "<code> <data path>", then one line per schema path. */
     issues: r.issues.map((i) => [
@@ -234,7 +211,7 @@ describe('steps of a schema path', () => {
     expect(r.raw.issues[0]?.schemaPaths?.[0]).toEqual([
       { step: 'root', schema: THING, via: 'resourceType' },
       { step: 'element', name: 'title' },
-      { step: 'type', schema: `${U}Label` },
+      { step: 'type', schema: LABEL },
       { step: 'element', name: 'kind' },
     ]);
   });
@@ -264,7 +241,7 @@ describe('steps of a schema path', () => {
     expect(r.issues).toEqual([['fs601 title', 'Thing (resourceType) → title → type Label']]);
     expect(r.raw.issues[0]?.rule).toEqual({
       rule: 'constraint',
-      schema: `${U}Label`,
+      schema: LABEL,
       key: 'lbl-1',
     });
   });
@@ -278,15 +255,9 @@ describe('root: why the schema is in the set', () => {
     expect(r.issues).toEqual([['fs301 low', 'ThingProfile (meta.profile)']]);
   });
 
-  it('the `schemas` argument', async () => {
-    const r = await run(thing(), { input: [schemas.ThingProfile as InputSchema] });
+  it('a profile named by validate(ctx, data, { profiles }) is an argument', async () => {
+    const r = await run(thing(), { profiles: [PROFILE] });
     expect(r.issues).toEqual([['fs301 low', 'ThingProfile (argument)']]);
-  });
-
-  it('additionalProfiles of a schema in that argument', async () => {
-    const input = [{ ...(schemas.Thing as FHIRSchema), additionalProfiles: [PROFILE] }];
-    const r = await run(thing(), { input });
-    expect(r.issues).toEqual([['fs301 low', 'ThingProfile (additionalProfiles)']]);
   });
 
   it('an extension definition looked up by url starts its own path', async () => {
@@ -414,13 +385,20 @@ describe('which paths an issue gets', () => {
   });
 
   it('a type that does not resolve: the path of the element that names it', async () => {
-    const broken = {
-      ...(schemas.Thing as FHIRSchema),
-      url: `${U}Broken`,
-      name: 'Broken',
-      elements: { ghost: { type: 'NoSuchType' } },
-    } as unknown as InputSchema;
-    const r = await run({ resourceType: 'Thing', code: 'a', ghost: {} }, { input: [broken] });
+    const broken = sd(
+      {
+        type: 'Thing',
+        url: `${U}Broken`,
+        name: 'Broken',
+        base: 'Resource',
+        derivation: 'specialization',
+      },
+      { 'Thing.ghost': { min: 0, max: '1', type: [{ code: 'NoSuchType' }] } },
+    );
+    const r = await run(
+      { resourceType: 'Thing', code: 'a', ghost: {} },
+      { profiles: [`${U}Broken`], extra: [broken] },
+    );
     expect(r.issues[0]).toEqual(['fs701 ghost', 'Broken (argument) → ghost']);
     expect(r.raw.issues[0]?.rule).toEqual({ rule: 'profile', key: 'NoSuchType' });
   });
@@ -477,22 +455,16 @@ describe('formatSchemaPath', () => {
 
 // ─── real schemas: R4 core + US Core ───────────────────────────────────────
 
-const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'].every(packageFixturesAvailable);
+const REAL_PACKAGES = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'];
+const REAL = REAL_PACKAGES.every(packageAvailable);
 
 describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
   const USB = 'http://hl7.org/fhir/us/core/StructureDefinition/';
-  const map = REAL
-    ? buildResolverMap([
-        ...loadPackageFixtures('hl7.fhir.us.core'),
-        ...loadPackageFixtures('hl7.fhir.r4.core'),
-      ])
-    : new Map<string, FHIRSchema>();
-  const real = (ref: string) => map.get(ref);
 
   async function check(data: unknown, fhirpath: false | undefined = false) {
     const asked: string[] = [];
-    const r = await validateWith({ resolve: fromSchemas(real) }, [], data, {
-      fhirpath,
+    const ctx = await packageContext(REAL_PACKAGES, [], {
+      ...(fhirpath === false ? { fhirpath: false as const } : {}),
       terminology: {
         validateCode(valueSet) {
           asked.push(valueSet);
@@ -500,6 +472,7 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
         },
       },
     });
+    const r = await resolveDeferred(ctx, await validate(ctx, data));
     return {
       asked,
       issues: r.issues.map((i) => [
@@ -541,20 +514,19 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
     const example = JSON.parse(
       (/```jsonc\n([\s\S]*?)```/.exec(doc) as RegExpExecArray)[1] as string,
     );
-    const r = await validateWith(
-      { resolve: fromSchemas(real) },
-      [],
-      {
+    const ctx = await packageContext(REAL_PACKAGES, [], {
+      fhirpath: false,
+      terminology: { validateCode: (vs) => (vs.includes('name-use') ? 'not-in' : 'in') },
+    });
+    const r = await resolveDeferred(
+      ctx,
+      await validate(ctx, {
         resourceType: 'Patient',
         meta: { profile: [`${USB}us-core-patient`] },
         identifier: [{ system: 'urn:x', value: '1' }],
         name: [{ family: 'A', use: 'official' }],
         gender: 'male',
-      },
-      {
-        fhirpath: false,
-        terminology: { validateCode: (vs) => (vs.includes('name-use') ? 'not-in' : 'in') },
-      },
+      }),
     );
     expect(r.issues).toHaveLength(1);
     const { code, path, rule, schemaPaths } = r.issues[0] as (typeof r.issues)[number];

@@ -43,6 +43,7 @@ import {
   withoutChoiceMark,
 } from './extension-context.js';
 import type { AtomicFhirpath } from './fhirpath-atomic.js';
+import type { Context } from './context.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
   checkPrimitive,
@@ -106,17 +107,8 @@ export type { DefinitionResolver, PackageManager, ResolveOptions } from './sourc
 
 export type SchemaRef = string;
 
-// System context (immutable across validations): schema resolution + settings.
-// This is what the caller builds once and reuses for many validate() calls.
-export interface ValidateContext {
-  /**
-   * Where every definition comes from (DESIGN.md §11.2): one function. A package manager
-   * (`fromFcm`), schemas in memory (`fromSchemas`), caches (`withMemoryCache`,
-   * `withFileCache`) and an order (`firstOf`) are wrappers around it, chosen by the caller.
-   */
-  resolve: DefinitionResolver;
-  settings?: ValidateSettings;
-}
+export type { Context, CreateContextOptions } from './context.js';
+export { createContext } from './context.js';
 
 // `skip` and `severity` (which rules run, and how loud they are) come from
 // ValidatorConfig — see config.ts and docs/validator-config.md.
@@ -157,6 +149,12 @@ export interface ValidateSettings extends ValidatorConfig {
 
 export interface ValidateOptions {
   /**
+   * Profiles the resource is checked against besides what it says itself (`resourceType`,
+   * `meta.profile`): canonical urls, `url|version` allowed. Each is asked of `ctx.fcm`; one
+   * that is not found is fs701.
+   */
+  profiles?: string[];
+  /**
    * If true, unresolved `data.resourceType` and `data.meta.profile[]`
    * entries emit `fs701` profile-not-found. Default `false` — matches
    * reference validators' permissive default; unknown profiles silently
@@ -164,29 +162,11 @@ export interface ValidateOptions {
    */
   strict?: boolean;
   /**
-   * FHIRPath engine for `constraint.expression` evaluation (fs601).
-   *
-   * - omitted — the default engine, `@atomic-ehr/fhirpath`, with its type model
-   *   served from `ValidateContext.resolve` (see fhirpath-atomic.ts);
-   * - an evaluator — your own engine (HL7 fhirpath.js, a custom adapter, …);
-   * - `false` — invariants are not evaluated at all.
-   */
-  fhirpath?: FHIRPathEvaluator | false;
-  /**
    * The moment the validation is made at; the default is the clock. A limit a profile
    * counts from now (`minValueDuration: 100 a` on a date — "not more than 100 years
    * ago") is counted from it. Give it to get the same result on another day.
    */
   now?: Date;
-  /**
-   * The resource a reference points to, for `resolve()` in invariants
-   * (`agent.who.resolve().ofType(Practitioner)`). The default FHIRPath engine finds a
-   * contained resource and an entry of the same Bundle by itself, and asks this function
-   * for anything else; without it such a `resolve()` answers nothing, and an invariant
-   * that depends on the target is decided without it. An engine of your own
-   * (`fhirpath`) resolves references its own way.
-   */
-  resolveReference?: ResolveReference;
 }
 
 /** What `resolve()` could not find by itself. */
@@ -352,9 +332,6 @@ export interface ValidationResult {
    */
   deferred?: Deferred[];
 }
-
-// Input schema may carry `base` (canonical) or `additionalProfiles` to combine.
-export type InputSchema = FHIRSchema & { additionalProfiles?: string[] };
 
 // Per-validation context threaded through every walk/check function (the
 // "validateContext" / session of the three-context model). The `resolve` /
@@ -659,19 +636,18 @@ function addNode(set: SchemaNode[], node: SchemaNode): SchemaNode {
 // ─── entry point ───────────────────────────────────────────────────────────
 
 export async function validate(
-  ctx: ValidateContext,
-  schemas: InputSchema[],
+  ctx: Context,
   data: unknown,
   options?: ValidateOptions,
 ): Promise<ValidationResult> {
   refuseRemovedOptions(options);
-  return validateOnce(ctx, schemas, data, options);
+  return validateOnce(ctx, data, options);
 }
 
-// The resolve of one validation: every definition is asked of `ctx.resolve` where the walk
+// The resolve of one validation: every definition is asked of `ctx.fhirschema` where the walk
 // needs it, and the answer is kept for the rest of the call under the exact question — the
 // reference as written, in the package it is written in (DESIGN.md §11.2). A question in
-// flight is shared. Nothing outlives the call: a cache around `ctx.resolve` does that.
+// flight is shared. Nothing outlives the call: the cache of `ctx.fhirschema` does that.
 function callResolve(user: DefinitionResolver): SchemaLookup {
   const answers = new Map<string, Promise<FHIRSchema | undefined>>();
   return (ref, from) => {
@@ -705,8 +681,7 @@ function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
 }
 
 async function validateOnce(
-  ctx: ValidateContext,
-  schemas: InputSchema[],
+  ctx: Context,
   data: unknown,
   options: ValidateOptions | undefined,
 ): Promise<ValidationResult> {
@@ -714,7 +689,7 @@ async function validateOnce(
   // and `severity` are checked here, through `resolve`; the addresses of `replace` when the
   // schema they name is answered (a replacement for US Core 3.1.0 does not make the
   // package manager install US Core 3.1.0).
-  const asked = callResolve(ctx.resolve);
+  const asked = callResolve(ctx.fhirschema.resolve);
   const config = await compileConfig(ctx.settings, (ref) => asked(ref));
   // The first error of `resolve` (or of a wrong `replace` entry met on an answer) is the
   // error of the validation — also when it is raised inside the FHIRPath engine, which
@@ -761,15 +736,10 @@ async function validateOnce(
   };
   if (!Number.isFinite(session.now))
     throw new Error('fhirschema validator: options.now is not a date');
-  session.fhirpath = await fhirpathFor(resolve, options, session.bundlesOf);
+  session.fhirpath = await fhirpathFor(resolve, ctx, session.bundlesOf);
 
   try {
-    // The schemas given as arguments are used as they are, not answered by `resolve`: the
-    // `replace` entries that name them are checked here.
-    for (const s of schemas) {
-      if (s !== null && typeof s === 'object') await checkReplacementsFor(config, s);
-    }
-    await runValidation(session, schemas, data);
+    await runValidation(session, options?.profiles ?? [], data);
   } catch (error) {
     throw failure ? failure.error : error;
   }
@@ -795,12 +765,19 @@ async function validateOnce(
 // returned in `result.deferred` and answered by `resolveDeferred`. The options that used
 // to take the engines are refused, not ignored — ignored, the bindings of a caller who
 // still passes them would silently stop being checked.
-const REMOVED_OPTIONS = ['terminology', 'referenceResolver'] as const;
+// The engines live in the context now: an option that used to carry one is refused, not
+// ignored — ignored, a caller who still passes it would silently lose the check.
+const MOVED_TO_CONTEXT = [
+  'terminology',
+  'referenceResolver',
+  'fhirpath',
+  'resolveReference',
+] as const;
 function refuseRemovedOptions(options: ValidateOptions | undefined): void {
-  for (const name of REMOVED_OPTIONS) {
+  for (const name of MOVED_TO_CONTEXT) {
     if (options && (options as Record<string, unknown>)[name] !== undefined) {
       throw new Error(
-        `fhirschema validator: options.${name} was removed — validate() only collects the checks; answer them with resolveDeferred(result, { ${name} })`,
+        `fhirschema validator: options.${name} was removed — give it to createContext({ ${name} })`,
       );
     }
   }
@@ -816,7 +793,7 @@ function withSchemaPaths(issue: ValidationIssue, item: Deferred): ValidationIssu
 
 /**
  * Answers the deferred checks of a result — or of many results at once — with the
- * engines given, and returns the result(s) with the findings added: `issues` grows,
+ * engines of the context (`ctx.terminology`, `ctx.referenceResolver`), and returns the result(s) with the findings added: `issues` grows,
  * `deferred` keeps only the checks no engine was given for, `valid` is counted again.
  * The input is not changed.
  *
@@ -825,17 +802,22 @@ function withSchemaPaths(issue: ValidationIssue, item: Deferred): ValidationIssu
  * a thousand resources first, then ask the terminology server and the database once.
  */
 export async function resolveDeferred(
+  ctx: Context,
   result: ValidationResult,
-  engines: DeferredEngines,
 ): Promise<ValidationResult>;
 export async function resolveDeferred(
+  ctx: Context,
   results: ValidationResult[],
-  engines: DeferredEngines,
 ): Promise<ValidationResult[]>;
 export async function resolveDeferred(
+  ctx: Context,
   input: ValidationResult | ValidationResult[],
-  engines: DeferredEngines,
 ): Promise<ValidationResult | ValidationResult[]> {
+  const engines: DeferredEngines = {
+    ...(ctx.terminology ? { terminology: ctx.terminology } : {}),
+    ...(ctx.referenceResolver ? { referenceResolver: ctx.referenceResolver } : {}),
+    resolve: ctx.fhirschema.resolve,
+  };
   const results = Array.isArray(input) ? input : [input];
   const owner = new Map<Deferred, number>();
   results.forEach((result, i) => {
@@ -876,11 +858,11 @@ const defaultEngines = new WeakMap<SchemaLookup, Promise<AtomicFhirpath>>();
 
 async function fhirpathFor(
   resolve: SchemaLookup,
-  options: ValidateOptions | undefined,
+  ctx: Context,
   bundlesOf: WeakMap<object, object[]>,
 ): Promise<FHIRPathEvaluator | undefined> {
-  if (options?.fhirpath === false) return undefined;
-  if (options?.fhirpath) return options.fhirpath;
+  if (ctx.fhirpath === false) return undefined;
+  if (ctx.fhirpath) return ctx.fhirpath;
   let engine = defaultEngines.get(resolve);
   if (!engine) {
     engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(resolve));
@@ -888,7 +870,7 @@ async function fhirpathFor(
   }
   // The source of referenced resources differs from one validation to the next: it is
   // given to the shared engine, not built into it.
-  return (await engine).withReferences(resolveWithin(bundlesOf, options?.resolveReference));
+  return (await engine).withReferences(resolveWithin(bundlesOf, ctx.resolveReference));
 }
 
 // What `resolve()` of an invariant finds beyond the resource itself. The engine looks in
@@ -945,8 +927,8 @@ function entryForResolve(bundle: object, reference: string): object | undefined 
 
 // Collect the SchemaSet and walk, into the given session. Reused for inner
 // resources (Bundle.entry, contained) with a child session.
-async function runValidation(ctx: Ctx, schemas: InputSchema[], data: unknown): Promise<void> {
-  const schemaSet = await collectSchemaSet(ctx, schemas, data);
+async function runValidation(ctx: Ctx, profiles: string[], data: unknown): Promise<void> {
+  const schemaSet = await collectSchemaSet(ctx, profiles, data);
   if (schemaSet.length > 0) {
     await walkResource(ctx, schemaSet, data);
   }
@@ -1275,26 +1257,20 @@ async function notFound(
 // ─── schema-set collection ────────────────────────────────────────────────────
 
 // Build the SchemaSet for a validation in one place: the explicit input schemas
-// (+ their `additionalProfiles`), then data-driven discovery from the resource
+// (the profiles of the options), then data-driven discovery from the resource
 // itself (`data.resourceType` → base schema, `data.meta.profile[]` → profiles).
 // Each entry brings its full inheritance chain.
 async function collectSchemaSet(
   ctx: Ctx,
-  schemas: InputSchema[],
+  profiles: string[],
   data: unknown,
 ): Promise<SchemaNode[]> {
   const schemaSet: SchemaNode[] = [];
   const strict = ctx.opts.strict === true;
 
-  for (const s of schemas) {
-    await addSchemas(ctx, s, s.url, schemaSet, 'argument');
-    for (const ap of s.additionalProfiles ?? []) {
-      await addResolvedProfile(ctx, ap, schemaSet, 'additionalProfiles', {
-        reportMissing: true,
-        path: [],
-        schema: s.url,
-      });
-    }
+  // The profiles the caller names: asked like any other definition; one not found is fs701.
+  for (const ref of profiles) {
+    await addResolvedProfile(ctx, ref, schemaSet, 'argument', { reportMissing: true, path: [] });
   }
 
   for (const declared of findDeclaredProfiles(data)) {

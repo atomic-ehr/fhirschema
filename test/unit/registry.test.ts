@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import { type Context, type Registry, validate } from '../../src/index';
+import { fromSchemas, type PackageManager } from '../../src/validator/source';
 import {
   compareVersions,
   createRegistry,
   generateSnapshot,
   type RegistryPackage,
   snapshotSchema,
-  fromSchemas,
-  validate,
 } from '../../src/index';
 import {
   loadPackageFixtures,
@@ -40,6 +40,23 @@ const pkg = (
   const [name, version] = id.split('#') as [string, string];
   return { name, version, schemas, ...(dependencies ? { dependencies } : {}) };
 };
+
+// This file tests the registry itself — how it picks a version by the dependencies of a
+// package — so the validator is given the registry's answers, as FSH gives them
+// (src/fsh/index.ts). No package manager stands behind it.
+const NO_PACKAGE_MANAGER: PackageManager = {
+  resolveEntry: async (url) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+  resolve: async (url) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+};
+const over = (registry: Registry, fhirpath?: false): Context => ({
+  fcm: NO_PACKAGE_MANAGER,
+  fhirschema: { resolve: fromSchemas(registry) },
+  ...(fhirpath === false ? { fhirpath: false } : {}),
+});
 
 describe('compareVersions', () => {
   const sorted = (versions: Array<string | undefined>) => [...versions].sort(compareVersions);
@@ -315,9 +332,7 @@ describe('createRegistry: package names and a closed set of packages', () => {
         fallback: false,
       });
       const data = { resourceType: 'Thing', meta: { profile: [`${U}Asks`] } };
-      const result = await validate({ resolve: fromSchemas(registry) }, [], data, {
-        fhirpath: false,
-      });
+      const result = await validate(over(registry, false), data);
       expect(result.issues.map((i) => `${i.code} ${i.expected}`)).toEqual([`fs701 ${U}Base`]);
     });
   });
@@ -455,9 +470,7 @@ describe('validate() with a registry of packages', () => {
   ];
   const codes = async (options: Parameters<typeof createRegistry>[0], data: unknown) => {
     const registry = createRegistry(options);
-    const result = await validate({ resolve: fromSchemas(registry) }, [], data, {
-      fhirpath: false,
-    });
+    const result = await validate(over(registry, false), data);
     return result.issues.map((i) => `${i.code} ${i.path.join('.')}`);
   };
   const leaf = { resourceType: 'Thing', meta: { profile: [`${U}Leaf`] } };
@@ -512,12 +525,10 @@ describe('validate() with a registry of packages', () => {
     const pinned = profile('Pinned', 'Thing', { base: `${U}Base|3.0.0` });
     const all = [...packages('1.0.0'), pkg('pinned#1.0.0', [pinned], { base: '2.0.0' })];
     const registry = createRegistry({ packages: all, root: ['pinned#1.0.0'] });
-    const result = await validate(
-      { resolve: fromSchemas(registry) },
-      [],
-      { resourceType: 'Thing', meta: { profile: [`${U}Pinned`] } },
-      { fhirpath: false },
-    );
+    const result = await validate(over(registry, false), {
+      resourceType: 'Thing',
+      meta: { profile: [`${U}Pinned`] },
+    });
     expect(result.issues.map((i) => `${i.code} ${i.expected} got ${i.got}`)).toEqual([
       `fs701 ${U}Base|3.0.0 got ${U}Base|2.0.0`,
     ]);
@@ -558,7 +569,7 @@ describe.skipIf(!REAL.every(packageFixturesAvailable))(
       name: [{ family: 'Shaw' }],
     });
     const required = async (data: unknown) => {
-      const r = await validate({ resolve: fromSchemas(registry()) }, [], data, { fhirpath: false });
+      const r = await validate(over(registry(), false), data);
       return r.issues.filter((i) => i.code === 'fs301').map((i) => i.path.join('.'));
     };
 
@@ -627,7 +638,7 @@ describe.skipIf(!WITH_PACKAGE_JSON.every(registryPackageAvailable))(
       };
       const per1 = async (root: string[] | undefined) => {
         const r = createRegistry({ packages: packages(), ...(root ? { root } : {}) });
-        const result = await validate({ resolve: fromSchemas(r) }, [], data);
+        const result = await validate(over(r), data);
         return result.issues.filter((i) => i.rule?.key === 'per-1').map((i) => i.code);
       };
       expect(await per1(['hl7.fhir.us.core#3.1.0'])).toEqual(['fs601']);

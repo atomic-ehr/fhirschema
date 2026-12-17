@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import type {
+  FHIRSchema,
+  StructureDefinition,
+  StructureDefinitionElement,
+} from '../../src/converter/types';
 import {
   toOperationOutcome,
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // What a definition may ask of a primitive element that has no value (DESIGN.md §7):
 // `mustHaveValue` — extensions are not enough (fs404); `valueAlternatives` — one of the
@@ -233,61 +236,47 @@ describe('toStructureDefinition: mustHaveValue and valueAlternatives', () => {
   });
 });
 
-// A small model: a resource with primitive elements, and an optional profile of it.
-const primitive = (name: string) =>
-  ({ url: `${H}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
+// A small model: a resource with primitive elements, and an optional profile of it. The
+// definitions are R5: mustHaveValue and valueAlternatives are fields of the row there.
 const T = 'http://test/T';
 const P = 'http://test/P';
 const ext = (url: string, valueCode = 'unknown') => ({ extension: [{ url, valueCode }] });
+type El = Partial<StructureDefinitionElement> & {
+  mustHaveValue?: boolean;
+  valueAlternatives?: string[];
+};
+// An element of T: its type and what it demands; `max: '*'` for a list.
+const el = (code: string, more: El = {}): El => ({ min: 0, max: '1', type: [{ code }], ...more });
 
 async function check(
-  elements: Row,
+  elements: Record<string, El>,
   data: Row,
-  options: { settings?: ValidateSettings; profile?: Row } = {},
+  options: { settings?: ValidateSettings; profile?: Record<string, El> } = {},
 ) {
-  const list = [
-    {
-      url: T,
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: { resourceType: { type: 'code' }, ...elements },
-    },
+  const rows = (of: Record<string, El>) =>
+    Object.fromEntries(Object.entries(of).map(([name, row]) => [`T.${name}`, row])) as SdRows;
+  const R5 = '5.0.0';
+  const definitions = [
+    sd({ type: 'T', url: T, derivation: 'specialization', fhirVersion: R5 }, rows(elements)),
     ...(options.profile
-      ? [
-          {
-            url: P,
-            name: 'P',
-            type: 'T',
-            kind: 'resource',
-            derivation: 'constraint',
-            base: T,
-            elements: options.profile,
-          },
-        ]
+      ? [sd({ type: 'T', url: P, base: T, fhirVersion: R5 }, rows(options.profile))]
       : []),
-    {
-      url: `${H}Extension`,
-      name: 'Extension',
-      type: 'Extension',
-      kind: 'complex-type',
-      elements: { url: { type: 'uri' }, valueCode: { type: 'code' } },
-    },
-    ...['code', 'string', 'boolean', 'uri'].map(primitive),
-  ] as unknown as FHIRSchema[];
-  const schemas: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    schemas[schema.url as string] = schema;
-    schemas[schema.name as string] = schema;
-  }
+    sd(
+      { type: 'Extension', kind: 'complex-type', fhirVersion: R5 },
+      {
+        'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },
+        'Extension.value[x]': { min: 0, max: '1', type: [{ code: 'code' }] },
+      },
+    ),
+  ];
+  const ctx = await testContext(definitions, {
+    fhirpath: false,
+    ...(options.settings ? { settings: options.settings } : {}),
+  });
   const result = await validate(
-    {
-      resolve: fromSchemas((ref) => schemas[ref as string]),
-      ...(options.settings ? { settings: options.settings } : {}),
-    },
-    options.profile ? [schemas[P] as FHIRSchema] : [],
+    ctx,
     { resourceType: 'T', ...data },
-    { fhirpath: false },
+    { profiles: [options.profile ? P : T] },
   );
   const mine = result.issues.filter((i) => i.code === 'fs404' || i.code === 'fs405');
   return {
@@ -301,7 +290,7 @@ async function check(
 }
 
 describe('validate: mustHaveValue', () => {
-  const flag = { flag: { type: 'boolean', mustHaveValue: true } };
+  const flag = { flag: el('boolean', { mustHaveValue: true }) };
 
   it('an element with extensions only is fs404', async () => {
     const r = await check(flag, { _flag: ext(DAR) });
@@ -329,26 +318,26 @@ describe('validate: mustHaveValue', () => {
   });
 
   it('`false` and no statement ask for nothing', async () => {
-    const off = { flag: { type: 'boolean', mustHaveValue: false } };
+    const off = { flag: el('boolean', { mustHaveValue: false }) };
     expect((await check(off, { _flag: ext(DAR) })).issues).toEqual([]);
-    expect((await check({ flag: { type: 'boolean' } }, { _flag: ext(DAR) })).issues).toEqual([]);
+    expect((await check({ flag: el('boolean') }, { _flag: ext(DAR) })).issues).toEqual([]);
   });
 
   it('every item of a list is judged by itself, at its own path', async () => {
-    const given = { given: { type: 'string', array: true, mustHaveValue: true } };
+    const given = { given: el('string', { max: '*', mustHaveValue: true }) };
     const r = await check(given, { given: ['A', null, 'C'], _given: [null, ext(DAR), null] });
     expect(r.issues).toEqual(['fs404/error given.1']);
   });
 
   it('a list written with extensions only', async () => {
-    const given = { given: { type: 'string', array: true, mustHaveValue: true } };
+    const given = { given: el('string', { max: '*', mustHaveValue: true }) };
     const r = await check(given, { _given: [ext(DAR), ext(DAR)] });
     expect(r.issues).toEqual(['fs404/error given.0', 'fs404/error given.1']);
   });
 
   it('stated by a profile: the issue is addressed to the profile', async () => {
     const r = await check(
-      { flag: { type: 'boolean' } },
+      { flag: el('boolean') },
       { _flag: ext(DAR) },
       { profile: { flag: { mustHaveValue: true } } },
     );
@@ -416,8 +405,8 @@ describe('validate: mustHaveValue', () => {
 });
 
 describe('validate: valueAlternatives', () => {
-  const flag = { flag: { type: 'boolean', valueAlternatives: [DAR] } };
-  const either = { flag: { type: 'boolean', valueAlternatives: [DAR, NULL_FLAVOR] } };
+  const flag = { flag: el('boolean', { valueAlternatives: [DAR] }) };
+  const either = { flag: el('boolean', { valueAlternatives: [DAR, NULL_FLAVOR] }) };
 
   it('no value and the listed extension: fine', async () => {
     expect((await check(flag, { _flag: ext(DAR) })).issues).toEqual([]);
@@ -462,12 +451,12 @@ describe('validate: valueAlternatives', () => {
   });
 
   it('an empty list asks for nothing', async () => {
-    const none = { flag: { type: 'boolean', valueAlternatives: [] } };
+    const none = { flag: el('boolean', { valueAlternatives: [] }) };
     expect((await check(none, { _flag: ext(NULL_FLAVOR, 'MSK') })).issues).toEqual([]);
   });
 
   it('items of a list, each at its path', async () => {
-    const given = { given: { type: 'string', array: true, valueAlternatives: [DAR] } };
+    const given = { given: el('string', { max: '*', valueAlternatives: [DAR] }) };
     const r = await check(given, {
       given: ['A', null, null],
       _given: [null, ext(DAR), ext(NULL_FLAVOR, 'MSK')],
@@ -493,7 +482,7 @@ describe('validate: valueAlternatives', () => {
   });
 
   it('with mustHaveValue: both are reported — an alternative does not replace the value', async () => {
-    const both = { flag: { type: 'boolean', mustHaveValue: true, valueAlternatives: [DAR] } };
+    const both = { flag: el('boolean', { mustHaveValue: true, valueAlternatives: [DAR] }) };
     expect((await check(both, { _flag: ext(DAR) })).issues).toEqual(['fs404/error flag']);
     expect((await check(both, { _flag: ext(NULL_FLAVOR, 'MSK') })).issues).toEqual([
       'fs404/error flag',
@@ -526,19 +515,17 @@ describe('validate: valueAlternatives', () => {
   });
 });
 
-const READY = packageFixturesAvailable('hl7.fhir.r4.core');
+const READY = packageAvailable('hl7.fhir.r4.core');
 describe.skipIf(!READY)(
   'validate: profiles of Patient (R4) — as the Java validator was run',
   () => {
-    const r4 = READY ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-    const run = async (schema: FHIRSchema, data: Row) => {
-      const all = new Map(r4);
-      all.set(schema.url, schema);
-      const result = await validate({ resolve: fromSchemas((ref) => all.get(ref)) }, [schema], {
-        resourceType: 'Patient',
-        id: 'x',
-        ...data,
-      });
+    const run = async (profile: StructureDefinition, data: Row) => {
+      const ctx = await packageContext(['hl7.fhir.r4.core'], [profile]);
+      const result = await validate(
+        ctx,
+        { resourceType: 'Patient', id: 'x', ...data },
+        { profiles: [profile.url] },
+      );
       return result.issues
         .filter((i) => i.severity !== 'warning')
         .map((i) => `${i.code} ${i.path.join('.')}`);
@@ -549,7 +536,7 @@ describe.skipIf(!READY)(
     const nullFlavor = { _active: ext(NULL_FLAVOR, 'MSK') };
 
     it('mustHaveValue on Patient.active', async () => {
-      const p = profile([{ path: 'active', ...must() }], R4);
+      const p = profileSd([{ path: 'active', ...must() }], R4);
       expect(await run(p, value)).toEqual([]);
       expect(await run(p, { active: true, ...dar })).toEqual([]);
       expect(await run(p, {})).toEqual([]);
@@ -558,25 +545,25 @@ describe.skipIf(!READY)(
     });
 
     it('mustHaveValue = false asks for nothing', async () => {
-      const p = profile([{ path: 'active', ...must(false) }], R4);
+      const p = profileSd([{ path: 'active', ...must(false) }], R4);
       expect(await run(p, dar)).toEqual([]);
     });
 
     it('valueAlternatives on Patient.active', async () => {
-      const p = profile([{ path: 'active', ...alternatives(DAR) }], R4);
+      const p = profileSd([{ path: 'active', ...alternatives(DAR) }], R4);
       expect(await run(p, value)).toEqual([]);
       expect(await run(p, dar)).toEqual([]);
       expect(await run(p, nullFlavor)).toEqual(['fs405 active']);
     });
 
     it('two alternatives: either is enough', async () => {
-      const p = profile([{ path: 'active', ...alternatives(DAR, NULL_FLAVOR) }], R4);
+      const p = profileSd([{ path: 'active', ...alternatives(DAR, NULL_FLAVOR) }], R4);
       expect(await run(p, dar)).toEqual([]);
       expect(await run(p, nullFlavor)).toEqual([]);
     });
 
     it('both on one row', async () => {
-      const p = profile(
+      const p = profileSd(
         [{ path: 'active', extension: [...must().extension, ...alternatives(DAR).extension] }],
         R4,
       );
@@ -585,8 +572,8 @@ describe.skipIf(!READY)(
     });
 
     it('on an element inside a datatype, in a list: Patient.name.given', async () => {
-      const mustGiven = profile([{ path: 'name.given', ...must() }], R4);
-      const altGiven = profile([{ path: 'name.given', ...alternatives(DAR) }], R4);
+      const mustGiven = profileSd([{ path: 'name.given', ...must() }], R4);
+      const altGiven = profileSd([{ path: 'name.given', ...alternatives(DAR) }], R4);
       const some = { name: [{ given: ['A', null], _given: [null, ext(DAR)] }] };
       const other = { name: [{ given: ['A', null], _given: [null, ext(NULL_FLAVOR, 'MSK')] }] };
       expect(await run(mustGiven, { name: [{ given: ['A', 'B'] }] })).toEqual([]);
@@ -599,20 +586,20 @@ describe.skipIf(!READY)(
     });
 
     it('on a date: Patient.birthDate', async () => {
-      const p = profile([{ path: 'birthDate', ...must() }], R4);
+      const p = profileSd([{ path: 'birthDate', ...must() }], R4);
       expect(await run(p, { birthDate: '2000-01-01' })).toEqual([]);
       expect(await run(p, { _birthDate: ext(DAR) })).toEqual(['fs404 birthDate']);
     });
 
     it('an R5 profile states the same with fields', async () => {
-      const p = profile([{ path: 'active', mustHaveValue: true }], '5.0.0');
+      const p = profileSd([{ path: 'active', mustHaveValue: true }], '5.0.0');
       expect(await run(p, dar)).toEqual(['fs404 active']);
-      const q = profile([{ path: 'active', valueAlternatives: [DAR] }], '5.0.0');
+      const q = profileSd([{ path: 'active', valueAlternatives: [DAR] }], '5.0.0');
       expect(await run(q, nullFlavor)).toEqual(['fs405 active']);
     });
 
     it('an R5 profile that uses the extension asks for nothing', async () => {
-      const p = profile([{ path: 'active', ...must() }], '5.0.0');
+      const p = profileSd([{ path: 'active', ...must() }], '5.0.0');
       expect(await run(p, dar)).toEqual([]);
     });
   },

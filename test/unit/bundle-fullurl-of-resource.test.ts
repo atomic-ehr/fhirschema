@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { toOperationOutcome, type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { type Context, toOperationOutcome, type ValidateSettings, validate } from '../../src/index';
+import {
+  sd as def,
+  packageAvailable,
+  packageContext,
+  type SdRows,
+  testContext,
+} from '../support/sd';
 
 // `Bundle.entry.fullUrl` that reads as the address of a resource on a REST server —
 // `http(s)://…/<resource type>/<id>` — has to end with the type and id of the resource
@@ -10,66 +16,50 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 // fullUrl … looks like a RESTful server URL, so it must end with the correct type and
 // id" / "… but the resource has no id"). DESIGN.md §5.14.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
-const def = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${H}${name}`, name, type: name, ...more }) as unknown as FHIRSchema;
-const primitive = (name: string) => def(name, { kind: 'primitive-type' });
-const resource = (name: string, more: Record<string, unknown> = {}) =>
-  def(name, { kind: 'resource', derivation: 'specialization', base: `${H}Resource`, ...more });
+const _H = 'http://hl7.org/fhir/StructureDefinition/';
+const primitive = (type: string) => def({ type, kind: 'primitive-type', base: 'Element' });
+const resource = (type: string, rows: SdRows = {}) =>
+  def({ type, kind: 'resource', base: 'Resource', derivation: 'specialization' }, rows);
+const string = (code: string) => ({ min: 0, max: '1', type: [{ code }] });
+// A group of children written inline: no type of its own, as the hand-written model had.
+const group = { min: 0, max: '*' };
 
-// A registry written by hand: the rule reads nothing but the names of resource types.
-const model = (resourceHasBase: boolean): Record<string, FHIRSchema> => {
-  const list = [
-    def('Resource', {
+// Definitions written by hand: the rule reads nothing but the names of resource types.
+const model = (resourceHasBase: boolean): StructureDefinition[] => [
+  def(
+    {
+      type: 'Resource',
       kind: 'resource',
       abstract: true,
-      ...(resourceHasBase ? { base: `${H}Base`, derivation: 'specialization' } : {}),
-      elements: { resourceType: { type: 'code' }, id: { type: 'id' } },
-    }),
-    resource('Patient', { elements: { active: { type: 'boolean' } } }),
-    resource('Organization'),
-    resource('Person'),
-    resource('RelatedPerson'),
-    resource('Bundle', {
-      elements: {
-        type: { type: 'code' },
-        entry: {
-          array: true,
-          elements: { fullUrl: { type: 'uri' }, resource: { type: 'Resource' } },
-        },
-      },
-    }),
-    resource('Parameters', {
-      elements: {
-        parameter: {
-          array: true,
-          elements: { name: { type: 'string' }, resource: { type: 'Resource' } },
-        },
-      },
-    }),
-    def('HumanName', { kind: 'complex-type', base: `${H}Element` }),
-    // A profile: it has a name, yet no server has `/slimpatient/<id>`.
-    {
-      url: 'http://test/slimpatient',
-      name: 'slimpatient',
-      type: 'Patient',
-      kind: 'resource',
-      derivation: 'constraint',
-      base: `${H}Patient`,
-    } as unknown as FHIRSchema,
-    primitive('code'),
-    primitive('id'),
-    primitive('uri'),
-    primitive('string'),
-    primitive('boolean'),
-  ];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
-};
+      derivation: 'specialization',
+      ...(resourceHasBase ? { base: 'Base' } : {}),
+    },
+    { 'Resource.id': string('id') },
+  ),
+  resource('Patient', { 'Patient.active': string('boolean') }),
+  resource('Organization'),
+  resource('Person'),
+  resource('RelatedPerson'),
+  resource('Bundle', {
+    'Bundle.type': string('code'),
+    'Bundle.entry': group,
+    'Bundle.entry.fullUrl': string('uri'),
+    'Bundle.entry.resource': string('Resource'),
+  }),
+  resource('Parameters', {
+    'Parameters.parameter': group,
+    'Parameters.parameter.name': string('string'),
+    'Parameters.parameter.resource': string('Resource'),
+  }),
+  def({ type: 'HumanName', kind: 'complex-type', base: 'Element' }),
+  // A profile: it has a name, yet no server has `/slimpatient/<id>`.
+  def({ type: 'Patient', url: 'http://test/slimpatient', name: 'slimpatient', base: 'Patient' }),
+  primitive('code'),
+  primitive('id'),
+  primitive('uri'),
+  primitive('string'),
+  primitive('boolean'),
+];
 
 type Res = Record<string, unknown>;
 const patient = (id?: unknown, more: Res = {}): Res => ({
@@ -84,11 +74,9 @@ const bundle = (...entries: Array<[string, unknown] | Res>): Res => ({
 });
 
 const runner =
-  (resolve: (ref: string) => FHIRSchema | undefined) =>
+  (context: (settings?: ValidateSettings) => Promise<Context>) =>
   async (data: unknown, settings?: ValidateSettings) => {
-    const result = await validate({ resolve: fromSchemas(resolve), settings }, [], data, {
-      fhirpath: false,
-    });
+    const result = await validate(await context(settings), data);
     return {
       result,
       issues: result.issues
@@ -98,8 +86,12 @@ const runner =
     };
   };
 
+const withSettings = (settings?: ValidateSettings) => ({
+  fhirpath: false as const,
+  ...(settings ? { settings } : {}),
+});
 const r4like = model(false);
-const run = runner((ref) => r4like[ref]);
+const run = runner((settings) => testContext(r4like, withSettings(settings)));
 const found = async (fullUrl: string, res: unknown) => (await run(bundle([fullUrl, res]))).issues;
 const AT = 'error entry.0.fullUrl';
 
@@ -276,7 +268,7 @@ describe('`Resource` as a name', () => {
 
   it('is one where it has (R5)', async () => {
     const r5like = model(true);
-    const r = await runner((ref) => r5like[ref])(
+    const r = await runner((settings) => testContext(r5like, withSettings(settings)))(
       bundle(['http://acme.com/Resource/pat1', patient('pat2')]),
     );
     expect(r.issues).toEqual([`${AT} Patient/pat2`]);
@@ -336,9 +328,8 @@ for (const [version, pkg] of [
   ['R4', 'hl7.fhir.r4.core'],
   ['R5', 'hl7.fhir.r5.core'],
 ] as const) {
-  const available = packageFixturesAvailable(pkg);
-  const map = buildResolverMap(available ? (loadPackageFixtures(pkg) as FHIRSchema[]) : []);
-  const core = runner((ref) => map.get(ref));
+  const available = packageAvailable(pkg);
+  const core = runner((settings) => packageContext([pkg], [], withSettings(settings)));
   const at = async (fullUrl: string, res: unknown) => (await core(bundle([fullUrl, res]))).issues;
 
   describe.skipIf(!available)(`on the core definitions of ${version}`, () => {

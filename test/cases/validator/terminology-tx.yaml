@@ -10,49 +10,69 @@ suite: 'terminology bindings via tx.health-samurai.io (recorded answers)'
 defaults:
   useR4: true
   useTxServer: true
-  registry:
+  definitions:
     # Toy resource: a single Coding field with required binding to
     # administrative-gender. Picked because (a) the VS is in every TX
     # server's R4 baseline, (b) the bound type is Coding (real check),
     # (c) it has only 4 valid codes so we can exercise positive + negative.
-    - url: http://example.com/test/tx/CodingResource
-      type: CodingResource
-      name: CodingResource
-      kind: resource
-      derivation: specialization
-      base: http://hl7.org/fhir/StructureDefinition/Resource
-      elements:
-        gender:
-          type: Coding
+    - type: CodingResource
+      base: Resource
+      rows:
+        CodingResource.gender:
+          type: [{ code: Coding }]
           binding:
             strength: required
             valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
 
-    - url: http://example.com/test/tx/CCResource
-      type: CCResource
-      name: CCResource
-      kind: resource
-      derivation: specialization
-      base: http://hl7.org/fhir/StructureDefinition/Resource
-      elements:
-        gender:
-          type: CodeableConcept
+    - type: CCResource
+      base: Resource
+      rows:
+        CCResource.gender:
+          type: [{ code: CodeableConcept }]
           binding:
             strength: required
+            valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+
+    - type: CodeResource
+      base: Resource
+      rows:
+        CodeResource.gender:
+          type: [{ code: code }]
+          binding:
+            strength: required
+            valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+
+    - type: ExtensibleResource
+      base: Resource
+      rows:
+        ExtensibleResource.gender:
+          type: [{ code: code }]
+          binding:
+            strength: extensible
+            valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+
+    - type: PreferredResource
+      base: Resource
+      rows:
+        PreferredResource.gender:
+          type: [{ code: code }]
+          binding:
+            strength: preferred
+            valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+
+    - type: ExampleResource
+      base: Resource
+      rows:
+        ExampleResource.gender:
+          type: [{ code: code }]
+          binding:
+            strength: example
             valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
 
 tests:
   # ─── Coding ──────────────────────────────────────────────────────────
   - desc: 'Coding with valid code → in → no fs501'
-    schemas:
-      - url: http://example.com/test/tx/CodingResource
-        type: CodingResource
-        elements:
-          gender:
-            type: Coding
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodingResource]
     data:
       gender:
         system: http://hl7.org/fhir/administrative-gender
@@ -60,15 +80,7 @@ tests:
     valid: true
 
   - desc: 'Coding with invalid code → not-in → fs501'
-    schemas:
-      - url: http://example.com/test/tx/CodingResource
-        type: CodingResource
-        elements:
-          gender:
-            type: Coding
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodingResource]
     data:
       gender:
         system: http://hl7.org/fhir/administrative-gender
@@ -77,15 +89,7 @@ tests:
       - { code: fs501, path: [gender] }
 
   - desc: 'Coding with no system → unknown → silent (no error)'
-    schemas:
-      - url: http://example.com/test/tx/CodingResource
-        type: CodingResource
-        elements:
-          gender:
-            type: Coding
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodingResource]
     data:
       gender:
         code: male
@@ -93,15 +97,7 @@ tests:
 
   # ─── CodeableConcept ─────────────────────────────────────────────────
   - desc: 'CC with one valid coding → in'
-    schemas:
-      - url: http://example.com/test/tx/CCResource
-        type: CCResource
-        elements:
-          gender:
-            type: CodeableConcept
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CCResource]
     data:
       gender:
         coding:
@@ -110,15 +106,7 @@ tests:
     valid: true
 
   - desc: 'CC where one of two codings is valid → in (any-wins)'
-    schemas:
-      - url: http://example.com/test/tx/CCResource
-        type: CCResource
-        elements:
-          gender:
-            type: CodeableConcept
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CCResource]
     data:
       gender:
         coding:
@@ -129,15 +117,7 @@ tests:
     valid: true
 
   - desc: 'CC where all codings are invalid → not-in → fs501'
-    schemas:
-      - url: http://example.com/test/tx/CCResource
-        type: CCResource
-        elements:
-          gender:
-            type: CodeableConcept
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CCResource]
     data:
       gender:
         coding:
@@ -150,29 +130,13 @@ tests:
 
   # ─── bare-code (inferSystem) ─────────────────────────────────────────
   - desc: 'plain-string code on single-system VS — server infers → in'
-    schemas:
-      - url: http://example.com/test/tx/CodeResource
-        type: CodeResource
-        elements:
-          gender:
-            type: code
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodeResource]
     data:
       gender: male
     valid: true
 
   - desc: 'plain-string code not in VS — inferSystem → fs501'
-    schemas:
-      - url: http://example.com/test/tx/CodeResource
-        type: CodeResource
-        elements:
-          gender:
-            type: code
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodeResource]
     data:
       gender: xxx
     issues:
@@ -180,15 +144,7 @@ tests:
 
   # ─── severity-by-strength ────────────────────────────────────────────
   - desc: 'extensible strength + invalid code → fs503 warning (not error)'
-    schemas:
-      - url: http://example.com/test/tx/ExtensibleResource
-        type: ExtensibleResource
-        elements:
-          gender:
-            type: code
-            binding:
-              strength: extensible
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/ExtensibleResource]
     data:
       gender: xxx
     issues:
@@ -196,15 +152,7 @@ tests:
     valid: true   # warning != error, so result.valid stays true
 
   - desc: 'preferred strength + invalid code → fs502 information (not error)'
-    schemas:
-      - url: http://example.com/test/tx/PreferredResource
-        type: PreferredResource
-        elements:
-          gender:
-            type: code
-            binding:
-              strength: preferred
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/PreferredResource]
     data:
       gender: xxx
     issues:
@@ -212,30 +160,14 @@ tests:
     valid: true
 
   - desc: 'example strength — never validated (skipped silently)'
-    schemas:
-      - url: http://example.com/test/tx/ExampleResource
-        type: ExampleResource
-        elements:
-          gender:
-            type: code
-            binding:
-              strength: example
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/ExampleResource]
     data:
       gender: xxx-not-in-vs
     valid: true
 
   # ─── display verification (fs504) ─────────────────────────────────────
   - desc: 'Coding with matching display → no fs504'
-    schemas:
-      - url: http://example.com/test/tx/CodingResource
-        type: CodingResource
-        elements:
-          gender:
-            type: Coding
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodingResource]
     data:
       gender:
         system: http://hl7.org/fhir/administrative-gender
@@ -244,15 +176,7 @@ tests:
     valid: true
 
   - desc: 'Coding with wrong display → fs504'
-    schemas:
-      - url: http://example.com/test/tx/CodingResource
-        type: CodingResource
-        elements:
-          gender:
-            type: Coding
-            binding:
-              strength: required
-              valueSet: http://hl7.org/fhir/ValueSet/administrative-gender
+    profiles: [http://hl7.org/fhir/StructureDefinition/CodingResource]
     data:
       gender:
         system: http://hl7.org/fhir/administrative-gender

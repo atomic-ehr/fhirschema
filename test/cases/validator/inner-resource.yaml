@@ -9,26 +9,20 @@ suite: Inner-resource resolution (Bundle.entry / contained / Parameters.paramete
 tests:
   # ─── (b) gate on element-type-is-a-Resource, not the bare key ─────────────
   - desc: a non-resource complex type with a field named `resourceType` is NOT an inner resource
-    schemas:
-      - elements:
-          config: { type: Config }
-    registry:
-      - url: Config
-        name: Config
-        type: Config
+    definitions:
+      - type: Thing
+        rows:
+          Thing.config: { type: [{ code: Config }] }
+      - type: Config
         kind: complex-type
-        class: complex-type
-        elements:
-          resourceType: { type: code }
-          value: { type: string }
-      - url: Patient
-        name: Patient
-        type: Patient
-        kind: resource
-        class: resource
-        elements:
-          id: { type: id }
-          active: { type: boolean }
+        rows:
+          Config.resourceType: { type: [{ code: code }] }
+          Config.value: { type: [{ code: string }] }
+      - type: Patient
+        rows:
+          Patient.id: { type: [{ code: id }] }
+          Patient.active: { type: [{ code: boolean }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     # `Patient` IS resolvable — the old `obj.resourceType is string` gate would have
     # mis-validated this Config as a Patient (value → unknown element). The
     # element-type gate (Config is a complex-type, not a resource) prevents that.
@@ -37,25 +31,18 @@ tests:
 
   # ─── inner resource IS validated against its own schema ───────────────────
   - desc: a Resource-typed slot with a resourceType is validated as that resource
-    schemas:
-      - elements:
-          entry: { type: Resource }
-    registry:
-      - url: Resource
-        name: Resource
-        type: Resource
-        kind: resource
-        class: resource
-        elements:
-          id: { type: id }
-      - url: Patient
-        name: Patient
-        type: Patient
-        kind: resource
-        class: resource
+    definitions:
+      - type: Thing
+        rows:
+          Thing.entry: { type: [{ code: Resource }] }
+      - type: Resource
+        rows:
+          Resource.id: { type: [{ code: id }] }
+      - type: Patient
         base: Resource
-        elements:
-          active: { type: boolean }
+        rows:
+          Patient.active: { type: [{ code: boolean }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { entry: { resourceType: Patient, surprise: 1 } }
     issues:
       - { code: fs201, path: [entry, surprise] }

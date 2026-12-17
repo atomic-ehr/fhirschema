@@ -2,48 +2,37 @@ suite: 'slice with discriminator type = type (aidbox slicing-validation, L1293)'
 # Da Vinci Alerts notifications-bundle slices Bundle.entry by the type of
 # `resource`: the `messageheader` slice (1..1) holds a MessageHeader that must
 # conform to notifications-messageheader. Aidbox loads hl7.fhir.us.davinci-alerts
-# 1.0.0; here the two profiles are inlined, reduced to what the three cases use.
-# The slice is written the way our IR can express it: `match` on
-# resource.resourceType, the target profile as the `type` of `resource`.
-# (Translating the published StructureDefinition gives `match: {}` — a `type`
-# discriminator is not turned into a match pattern — see AIDBOX.md.)
+# 1.0.0; here the two profiles are reduced to what the cases use. The last
+# case names only MessageHeader, without constraining it to the profile.
 defaults:
   useR4: true
 
 tests:
   - desc: 'aidbox/slicing-validation/slice with discriminator:type type (L1293): valid messageheader slice'
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: MessageHeader
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader
         name: notifications-messageheader
-        type: MessageHeader
-        base: http://hl7.org/fhir/StructureDefinition/MessageHeader
-        required:
-          - eventCoding
-          - focus
-          - id
-      - kind: resource
-        class: profile
+        base: MessageHeader
+        rows:
+          MessageHeader.id: { min: 1 }
+          MessageHeader.event[x]: { min: 1, type: [{ code: Coding }] }
+          MessageHeader.focus: { min: 1 }
+      - type: Bundle
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-bundle
         name: notifications-bundle
-        type: Bundle
-        base: http://hl7.org/fhir/StructureDefinition/Bundle
-        required:
-          - id
-          - timestamp
-        elements:
-          type:
-            fixed:
-              type: code
-              value: message
-          entry:
-            array: true
-            min: 2
-            slicing:
-              rules: open
-              slices: {messageheader: {match: {resource: {resourceType: MessageHeader}}, min: 1, max: 1, schema: {required: [resource], elements: {resource: {type: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader}}}}}
+        base: Bundle
+        rows:
+          Bundle.id: { min: 1 }
+          Bundle.timestamp: { min: 1 }
+          Bundle.type: { fixedCode: message }
+          Bundle.entry: { min: 2, max: '*', slicing: { discriminator: [{ type: type, path: resource }], rules: open } }
+          Bundle.entry:messageheader: { sliceName: messageheader, min: 1, max: '1' }
+          Bundle.entry:messageheader.resource:
+            min: 1
+            type:
+              - code: MessageHeader
+                profile: [http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader]
     data:
       resourceType: Bundle
       meta:
@@ -68,38 +57,30 @@ tests:
   - desc: >-
       aidbox/slicing-validation/slice with discriminator:type type (L1293): no MessageHeader entry → slice cardinality (messageheader 1..1, found 0) and
       "a message must start with a MessageHeader" (Aidbox: bdl-12; ours: fs1202). The Aidbox matcher is open-ended; fs303 is the profile's entry min=2
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: MessageHeader
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader
         name: notifications-messageheader
-        type: MessageHeader
-        base: http://hl7.org/fhir/StructureDefinition/MessageHeader
-        required:
-          - eventCoding
-          - focus
-          - id
-      - kind: resource
-        class: profile
+        base: MessageHeader
+        rows:
+          MessageHeader.id: { min: 1 }
+          MessageHeader.event[x]: { min: 1, type: [{ code: Coding }] }
+          MessageHeader.focus: { min: 1 }
+      - type: Bundle
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-bundle
         name: notifications-bundle
-        type: Bundle
-        base: http://hl7.org/fhir/StructureDefinition/Bundle
-        required:
-          - id
-          - timestamp
-        elements:
-          type:
-            fixed:
-              type: code
-              value: message
-          entry:
-            array: true
-            min: 2
-            slicing:
-              rules: open
-              slices: {messageheader: {match: {resource: {resourceType: MessageHeader}}, min: 1, max: 1, schema: {required: [resource], elements: {resource: {type: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader}}}}}
+        base: Bundle
+        rows:
+          Bundle.id: { min: 1 }
+          Bundle.timestamp: { min: 1 }
+          Bundle.type: { fixedCode: message }
+          Bundle.entry: { min: 2, max: '*', slicing: { discriminator: [{ type: type, path: resource }], rules: open } }
+          Bundle.entry:messageheader: { sliceName: messageheader, min: 1, max: '1' }
+          Bundle.entry:messageheader.resource:
+            min: 1
+            type:
+              - code: MessageHeader
+                profile: [http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader]
     data:
       resourceType: Bundle
       meta:
@@ -126,38 +107,30 @@ tests:
   - desc: >-
       aidbox/slicing-validation/slice with discriminator:type type (L1293): MessageHeader present but not conforming to the slice profile → its required
       focus and id are reported inside the entry
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: MessageHeader
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader
         name: notifications-messageheader
-        type: MessageHeader
-        base: http://hl7.org/fhir/StructureDefinition/MessageHeader
-        required:
-          - eventCoding
-          - focus
-          - id
-      - kind: resource
-        class: profile
+        base: MessageHeader
+        rows:
+          MessageHeader.id: { min: 1 }
+          MessageHeader.event[x]: { min: 1, type: [{ code: Coding }] }
+          MessageHeader.focus: { min: 1 }
+      - type: Bundle
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-bundle
         name: notifications-bundle
-        type: Bundle
-        base: http://hl7.org/fhir/StructureDefinition/Bundle
-        required:
-          - id
-          - timestamp
-        elements:
-          type:
-            fixed:
-              type: code
-              value: message
-          entry:
-            array: true
-            min: 2
-            slicing:
-              rules: open
-              slices: {messageheader: {match: {resource: {resourceType: MessageHeader}}, min: 1, max: 1, schema: {required: [resource], elements: {resource: {type: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader}}}}}
+        base: Bundle
+        rows:
+          Bundle.id: { min: 1 }
+          Bundle.timestamp: { min: 1 }
+          Bundle.type: { fixedCode: message }
+          Bundle.entry: { min: 2, max: '*', slicing: { discriminator: [{ type: type, path: resource }], rules: open } }
+          Bundle.entry:messageheader: { sliceName: messageheader, min: 1, max: '1' }
+          Bundle.entry:messageheader.resource:
+            min: 1
+            type:
+              - code: MessageHeader
+                profile: [http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader]
     data:
       resourceType: Bundle
       meta:
@@ -191,39 +164,29 @@ tests:
   - desc: >-
       aidbox/slicing-validation/slice with discriminator:type type (L1293): valid messageheader slice, with the bundle profile written exactly as our
       translator emits it from the published StructureDefinition (`match: {}`, resource typed MessageHeader) → valid
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: MessageHeader
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-messageheader
         name: notifications-messageheader
-        type: MessageHeader
-        base: http://hl7.org/fhir/StructureDefinition/MessageHeader
-        required:
-          - eventCoding
-          - focus
-          - id
-      - kind: resource
-        class: profile
+        base: MessageHeader
+        rows:
+          MessageHeader.id: { min: 1 }
+          MessageHeader.event[x]: { min: 1, type: [{ code: Coding }] }
+          MessageHeader.focus: { min: 1 }
+      - type: Bundle
         url: http://hl7.org/fhir/us/davinci-alerts/StructureDefinition/notifications-bundle
         name: notifications-bundle
-        type: Bundle
-        base: http://hl7.org/fhir/StructureDefinition/Bundle
-        required:
-          - id
-          - timestamp
-        elements:
-          type:
-            fixed:
-              type: code
-              value: message
-          entry:
-            array: true
-            min: 2
-            slicing:
-              discriminator: [{type: type, path: resource}]
-              rules: open
-              slices: {messageheader: {match: {}, min: 1, max: 1, schema: {required: [resource], elements: {resource: {type: MessageHeader}}}}}
+        base: Bundle
+        rows:
+          Bundle.id: { min: 1 }
+          Bundle.timestamp: { min: 1 }
+          Bundle.type: { fixedCode: message }
+          Bundle.entry: { min: 2, max: '*', slicing: { discriminator: [{ type: type, path: resource }], rules: open } }
+          Bundle.entry:messageheader: { sliceName: messageheader, min: 1, max: '1' }
+          Bundle.entry:messageheader.resource:
+            min: 1
+            type:
+              - code: MessageHeader
     data:
       resourceType: Bundle
       meta:

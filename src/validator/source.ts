@@ -123,8 +123,15 @@ export interface PackageManager {
   resolve(url: string, options?: ResolveOptions): Promise<unknown>;
 }
 
-// How fcm says "there is no such definition" — a miss, not an error.
-const FCM_NOT_FOUND = /^(Cannot resolve canonical URL|No matching resource found)/;
+// How fcm says "there is no such definition" — a miss, not an error: an FcmError whose
+// `code` is NOT_FOUND (no such url) or NO_MATCH (not under that version / package). Read by
+// its code, never by its message.
+const NOT_FOUND_CODES = new Set(['NOT_FOUND', 'NO_MATCH']);
+function isNotFound(error: unknown): boolean {
+  const code =
+    error !== null && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && NOT_FOUND_CODES.has(code);
+}
 
 /**
  * A package manager: asks it, translates the StructureDefinition it answers with and says
@@ -132,12 +139,16 @@ const FCM_NOT_FOUND = /^(Cannot resolve canonical URL|No matching resource found
  * that is not a StructureDefinition, or that does not translate, is no definition.
  */
 export function fromFcm(manager: PackageManager): DefinitionResolver {
+  // One definition, one schema: the same StructureDefinition met through two questions (by
+  // url and by name, from two packages) is translated once — the validator joins what it
+  // reaches by more than one route by identity.
+  const translations = new Map<string, FHIRSchema | undefined>();
   return async (url, options) => {
     let entry: { package?: PackageRef };
     try {
       entry = await manager.resolveEntry(url, options);
     } catch (e) {
-      if (e instanceof Error && FCM_NOT_FOUND.test(e.message)) return undefined;
+      if (isNotFound(e)) return undefined;
       throw e;
     }
     let resource: StructureDefinition | undefined;
@@ -145,18 +156,28 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
       resource = (await manager.resolve(url, options)) as StructureDefinition | undefined;
     } catch (e) {
       // fcm's resolve asks its index again: "not found" there is a miss too.
-      if (e instanceof Error && FCM_NOT_FOUND.test(e.message)) return undefined;
+      if (isNotFound(e)) return undefined;
       throw e;
     }
     if (resource?.resourceType !== 'StructureDefinition') return undefined;
     const pkg = entry.package
       ? { package_name: entry.package.name, package_version: entry.package.version }
       : {};
+    const key = JSON.stringify([
+      entry.package?.name ?? null,
+      entry.package?.version ?? null,
+      resource.url ?? url,
+      resource.version ?? null,
+    ]);
+    if (translations.has(key)) return translations.get(key);
+    let schema: FHIRSchema | undefined;
     try {
-      return translate({ ...resource, ...pkg } as StructureDefinition);
+      schema = translate({ ...resource, ...pkg } as StructureDefinition);
     } catch {
-      return undefined;
+      schema = undefined;
     }
+    translations.set(key, schema);
+    return schema;
   };
 }
 

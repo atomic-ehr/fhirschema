@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import {
-  toStructureDefinition,
-  translate,
-  type ValidateSettings,
-  validate,
-  fromSchemas,
-} from '../../src/index';
+import { toStructureDefinition, translate, validate, type ValidateSettings } from '../../src/index';
 import { checkLimit, limitKey } from '../../src/validator/limits';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
 // minValue[x] / maxValue[x] for every type that can be ordered: numbers, integer64, date,
 // dateTime, instant, time, Quantity. A limit that cannot be compared with the value is not
@@ -298,17 +292,22 @@ const profileSd = (type: string, rows: Row[]): StructureDefinition =>
   }) as unknown as StructureDefinition;
 const profile = (type: string, rows: Row[]): FHIRSchema => translate(profileSd(type, rows));
 
-const READY = packageFixturesAvailable('hl7.fhir.r4.core');
+const READY = packageAvailable('hl7.fhir.r4.core');
 describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
-  const r4 = READY ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const run = async (schema: FHIRSchema, data: Row, settings?: ValidateSettings, now?: Date) => {
-    const all = new Map(r4);
-    all.set(schema.url, schema);
+  const run = async (
+    schema: StructureDefinition,
+    data: Row,
+    settings?: ValidateSettings,
+    now?: Date,
+  ) => {
+    const ctx = await packageContext(['hl7.fhir.r4.core'], [schema], {
+      fhirpath: false,
+      ...(settings ? { settings } : {}),
+    });
     const result = await validate(
-      { resolve: fromSchemas((ref) => all.get(ref)), ...(settings ? { settings } : {}) },
-      [],
+      ctx,
       { resourceType: schema.type, meta: { profile: [schema.url] }, ...data },
-      { fhirpath: false, ...(now ? { now } : {}) },
+      { ...(now ? { now } : {}) },
     );
     return {
       issues: result.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`),
@@ -319,7 +318,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   const observation = (more: Row) => ({ status: 'final', code: { text: 'x' }, ...more });
 
   it('date', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDate: '2025-01-01' }]);
+    const schema = profileSd('Patient', [{ path: 'birthDate', minValueDate: '2025-01-01' }]);
     const broken = await run(schema, { birthDate: '2024-01-01' });
     expect(broken.issues).toEqual(['fs211 error birthDate']);
     expect(broken.first).toMatchObject({
@@ -332,7 +331,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('a date that cannot be placed against the limit: no issue, listed in notChecked', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDate: '2025-06-15' }]);
+    const schema = profileSd('Patient', [{ path: 'birthDate', minValueDate: '2025-06-15' }]);
     const result = await run(schema, { birthDate: '2025' });
     expect(result.issues).toEqual([]);
     expect(result.notChecked).toEqual([
@@ -343,7 +342,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('dateTime and instant', async () => {
-    const schema = profile('Observation', [
+    const schema = profileSd('Observation', [
       { path: 'effectiveDateTime', maxValueDateTime: '2021-01-01T00:00:00Z' },
       { path: 'issued', minValueInstant: '2021-01-01T00:00:00+02:00' },
     ]);
@@ -372,7 +371,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('time, in an array of parameters', async () => {
-    const schema = profile('Parameters', [
+    const schema = profileSd('Parameters', [
       {
         path: 'parameter.value[x]',
         type: [{ code: 'time' }],
@@ -393,7 +392,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('Quantity: the same unit, and a UCUM unit converted', async () => {
-    const schema = profile('Observation', [
+    const schema = profileSd('Observation', [
       {
         path: 'valueQuantity',
         minValueQuantity: q(0, 'kg'),
@@ -412,7 +411,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('Quantity in a unit that cannot be converted: no issue, both limits in notChecked', async () => {
-    const schema = profile('Observation', [
+    const schema = profileSd('Observation', [
       { path: 'valueQuantity', minValueQuantity: q(0, 'kg'), maxValueQuantity: q(10, 'kg') },
     ]);
     const result = await run(schema, observation({ valueQuantity: q(5, '[in_i]') }));
@@ -423,7 +422,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('a limit counted from now: counted from `options.now`, else from the clock', async () => {
-    const schema = profile('Patient', [
+    const schema = profileSd('Patient', [
       { path: 'birthDate', minValueDuration: q(100, 'a'), maxValueDuration: q(10, 'a') },
     ]);
     const now = new Date('2026-01-15T12:00:00Z');
@@ -450,7 +449,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('a limit that cannot be counted from now: no issue, listed in notChecked', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDuration: q(1.5, 'a') }]);
+    const schema = profileSd('Patient', [{ path: 'birthDate', minValueDuration: q(1.5, 'a') }]);
     const result = await run(schema, { birthDate: '1850-01-01' });
     expect(result.issues).toEqual([]);
     expect(result.notChecked).toEqual([
@@ -459,14 +458,14 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('`options.now` that is not a date throws', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDuration: q(100, 'a') }]);
+    const schema = profileSd('Patient', [{ path: 'birthDate', minValueDuration: q(100, 'a') }]);
     await expect(run(schema, {}, undefined, new Date('nonsense'))).rejects.toThrow(
       'fhirschema validator: options.now is not a date',
     );
   });
 
   it('`skip` and `severity` address the limit as before', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDate: '2025-01-01' }]);
+    const schema = profileSd('Patient', [{ path: 'birthDate', minValueDate: '2025-01-01' }]);
     const address = { rule: 'value-limit' as const, schema: schema.url, path: 'birthDate' };
     const data = { birthDate: '2024-01-01' };
     expect((await run(schema, data, { skip: [address] })).issues).toEqual([]);
@@ -476,7 +475,7 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
   });
 
   it('a value of the wrong JSON type gets its type error and no limit error', async () => {
-    const schema = profile('Patient', [{ path: 'birthDate', minValueDate: '2025-01-01' }]);
+    const schema = profileSd('Patient', [{ path: 'birthDate', minValueDate: '2025-01-01' }]);
     const result = await run(schema, { birthDate: 2024 });
     expect(result.issues.map((line) => line.split(' ')[0])).not.toContain('fs211');
     expect(result.issues.length).toBeGreaterThan(0);
@@ -485,34 +484,23 @@ describe.skipIf(!READY)('validate(): minValue[x] / maxValue[x] (R4)', () => {
 
 describe('validate(): integer64 (a schema of its own)', () => {
   it('compares the strings as whole numbers', async () => {
-    const schema = {
-      url: 'http://example.org/StructureDefinition/Counter',
-      name: 'Counter',
-      type: 'Counter',
-      kind: 'resource',
-      class: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        count: {
-          type: 'integer64',
+    const counter = sd(
+      { type: 'Counter' },
+      {
+        'Counter.count': {
+          min: 0,
+          max: '1',
+          type: [{ code: 'integer64' }],
           minValueInteger64: '10',
           maxValueInteger64: '9007199254740993',
-        },
+        } as never,
       },
-    } as unknown as FHIRSchema;
+    );
+    const ctx = await testContext([counter], { fhirpath: false });
     const run = async (count: string) =>
-      (
-        await validate(
-          {
-            resolve: fromSchemas((ref) =>
-              ref === 'Counter' || ref === schema.url ? schema : undefined,
-            ),
-          },
-          [],
-          { resourceType: 'Counter', count },
-          { fhirpath: false },
-        )
-      ).issues.map((i) => `${i.code} ${i.path.join('.')}`);
+      (await validate(ctx, { resourceType: 'Counter', count })).issues.map(
+        (i) => `${i.code} ${i.path.join('.')}`,
+      );
     expect(await run('9')).toEqual(['fs211 count']);
     expect(await run('10')).toEqual([]);
     expect(await run('9007199254740994')).toEqual(['fs212 count']);

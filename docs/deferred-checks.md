@@ -25,7 +25,7 @@ Tests: [`test/unit/deferred-checks.test.ts`](../test/unit/deferred-checks.test.t
 **1. Validate — get the issues and the list of what is left to ask.**
 
 ```ts
-const result = await validate(ctx, [], patient);
+const result = await validate(ctx, patient);
 result.issues;    // everything the schemas alone can tell
 result.deferred;  // what is left to ask: bindings and references
 ```
@@ -33,17 +33,18 @@ result.deferred;  // what is left to ask: bindings and references
 **2. Answer the list — now or later, for one result or a whole batch.**
 
 ```ts
-const done = await resolveDeferred(result, { terminology, referenceResolver });
+// ctx = createContext({ fcm, terminology, referenceResolver })
+const done = await resolveDeferred(ctx, result);
 done.issues;      // …with fs501–fs507, fs1002, fs1007
 done.deferred;    // absent
 
-const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
-const all = await resolveDeferred(results, { terminology, referenceResolver });
+const results = await Promise.all(resources.map((r) => validate(ctx, r)));
+const all = await resolveDeferred(ctx, results);
 ```
 
-There is no other way: `validate(…, { terminology })` and
+The engines live in the context: `validate(…, { terminology })` and
 `validate(…, { referenceResolver })` throw, so that a caller who still passes
-them does not get a result with the bindings silently unchecked.
+them there does not get a result with the bindings silently unchecked.
 
 `resolveDeferred` takes one result or a list and returns new ones: `issues`
 grows, `deferred` keeps only the checks no engine was given for, `valid` is
@@ -136,7 +137,8 @@ const referenceResolver = {
     });
   },
 };
-await resolveDeferred(results, { referenceResolver, resolve });
+const ctx = createContext({ fcm, referenceResolver });
+await resolveDeferred(ctx, results);
 ```
 
 | The target claims | Result |
@@ -180,7 +182,7 @@ const terminology = createTerminology({
   cache: fileTerminologyCache('.cache/tx'),           // optional
   ttlMs: 24 * 60 * 60 * 1000,                         // optional: ask again after a day
 });
-const done = await resolveDeferred(results, { terminology });
+const done = await resolveDeferred(createContext({ fcm, terminology }), results);
 ```
 
 An element of `servers` may also be an engine of your own (`{ validateCode }`).

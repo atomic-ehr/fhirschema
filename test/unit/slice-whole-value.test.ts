@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { buildSliceMatch } from '../../src/converter/slice-match';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate, fromSchemas } from '../../src/index';
+import { translate, validate } from '../../src/index';
+import { sd, testContext } from '../support/sd';
 
 // A slice may state its value as a whole, on itself — `fixedContactPoint: { use: 'home' }`
 // — while the discriminator points inside that value (`value: use`). What the value holds
 // at the discriminator path is what the slice is recognised by. DESIGN.md §10.1.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
 const P = 'http://test/P';
 
 describe('buildSliceMatch: the value a slice states as a whole', () => {
@@ -141,16 +141,13 @@ describe('buildSliceMatch: the value a slice states as a whole', () => {
 
 // A small model: a resource with a list of contact points, and a profile that slices it
 // by `use` and states each slice as a whole value.
-const primitive = (name: string) =>
-  ({ url: `${H}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
-
 type Slice = { name: string; min?: number; max?: string } & Record<string, unknown>;
 
 const profile = (
   slices: Slice[],
   options: { rules?: string; discriminator?: string[] } = {},
-): FHIRSchema =>
-  translate({
+): StructureDefinition =>
+  ({
     resourceType: 'StructureDefinition',
     url: P,
     name: 'P',
@@ -183,44 +180,28 @@ const profile = (
         })),
       ],
     },
-  } as unknown as StructureDefinition);
+  }) as unknown as StructureDefinition;
 
-async function check(p: FHIRSchema, telecom: unknown[] | undefined) {
-  const list = [
-    p,
-    {
-      url: 'http://test/T',
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        telecom: { type: 'ContactPoint', array: true },
-      },
-    },
-    {
-      url: `${H}ContactPoint`,
-      name: 'ContactPoint',
-      type: 'ContactPoint',
-      kind: 'complex-type',
-      elements: {
-        system: { type: 'code' },
-        value: { type: 'string' },
-        use: { type: 'code' },
-      },
-    },
-    primitive('code'),
-    primitive('string'),
-  ] as unknown as FHIRSchema[];
-  const schemas: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    schemas[schema.url as string] = schema;
-    schemas[schema.name as string] = schema;
-  }
-  const result = await validate({ resolve: fromSchemas((ref) => schemas[ref as string]) }, [p], {
-    resourceType: 'T',
-    ...(telecom && { telecom }),
-  });
+const T = sd(
+  { type: 'T', url: 'http://test/T', derivation: 'specialization' },
+  { 'T.telecom': { min: 0, max: '*', type: [{ code: 'ContactPoint' }] } },
+);
+const contactPoint = sd(
+  { type: 'ContactPoint', kind: 'complex-type' },
+  {
+    'ContactPoint.system': { min: 0, max: '1', type: [{ code: 'code' }] },
+    'ContactPoint.value': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'ContactPoint.use': { min: 0, max: '1', type: [{ code: 'code' }] },
+  },
+);
+
+async function check(p: StructureDefinition, telecom: unknown[] | undefined) {
+  const ctx = await testContext([p, T, contactPoint]);
+  const result = await validate(
+    ctx,
+    { resourceType: 'T', ...(telecom && { telecom }) },
+    { profiles: [P] },
+  );
   return {
     issues: result.issues.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`),
     rules: result.issues.map((i) => i.rule),
@@ -241,8 +222,12 @@ const patternHome = (rest: Partial<Slice> = {}): Slice => ({
 });
 
 describe('translate: a slice stated as a whole value', () => {
-  const matchOf = (p: FHIRSchema, name: string) =>
-    (p.elements?.telecom?.slicing?.slices?.[name] as { match?: unknown } | undefined)?.match;
+  const matchOf = (p: StructureDefinition, name: string) =>
+    (
+      (translate(p) as FHIRSchema).elements?.telecom?.slicing?.slices?.[name] as
+        | { match?: unknown }
+        | undefined
+    )?.match;
 
   it('fixed: the match is read from the value', () => {
     expect(matchOf(profile([fixedHome()]), 'home')).toEqual(HOME);

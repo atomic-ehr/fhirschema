@@ -1,82 +1,64 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateContext, validate, fromSchemas } from '../../src/index';
+import type { StructureDefinition } from '../../src/converter/types';
+import { resolveDeferred, type ValidateSettings, validate } from '../../src/index';
 import {
-  buildResolverMap,
-  loadPackageFixtures,
-  packageFixturesAvailable,
-  validateWith,
-} from '../test-helpers';
+  CORE,
+  packageAvailable,
+  packageContext,
+  type SdRows,
+  sd,
+  testContext,
+} from '../support/sd';
 
 // An element of a primitive type is a pair: the value in `field`, its id and extensions
 // in `_field`. A repeating element is two arrays, and element i is `field[i]` +
 // `_field[i]`. The walk sees the pair as one element. DESIGN.md §7.
 
 const U = 'http://example.org/StructureDefinition/';
-const schema = (name: string, more: Record<string, unknown> = {}) =>
-  ({
-    url: `${U}${name}`,
-    name,
-    type: name,
-    kind: 'resource',
-    class: 'resource',
-    ...more,
-  }) as unknown as FHIRSchema;
-
 const VS = 'http://example.org/ValueSet/colors';
-const Thing = schema('Thing', {
-  elements: {
-    resourceType: { type: 'code' },
-    label: { type: 'string' },
-    tags: { type: 'string', array: true },
-    born: { type: 'date' },
-    colors: { type: 'code', array: true, binding: { strength: 'required', valueSet: VS } },
-    part: { type: 'Part' },
-    parts: { type: 'Part', array: true },
+const Thing = sd(
+  { type: 'Thing', url: `${U}Thing`, derivation: 'specialization' },
+  {
+    'Thing.label': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Thing.tags': { min: 0, max: '*', type: [{ code: 'string' }] },
+    'Thing.born': { min: 0, max: '1', type: [{ code: 'date' }] },
+    'Thing.colors': {
+      min: 0,
+      max: '*',
+      type: [{ code: 'code' }],
+      binding: { strength: 'required', valueSet: VS },
+    },
+    'Thing.part': { min: 0, max: '1', type: [{ code: 'Part' }] },
+    'Thing.parts': { min: 0, max: '*', type: [{ code: 'Part' }] },
   },
-});
-const Part = schema('Part', {
-  kind: 'complex-type',
-  class: 'type',
-  elements: { a: { type: 'string' } },
-});
-const profile = (elements: Record<string, unknown>, more: Record<string, unknown> = {}) =>
-  schema('P', {
-    type: 'Thing',
-    class: 'profile',
-    derivation: 'constraint',
-    base: `${U}Thing`,
-    elements,
-    ...more,
-  });
+);
+const Part = sd(
+  { type: 'Part', url: `${CORE}Part`, kind: 'complex-type' },
+  { 'Part.a': { min: 0, max: '1', type: [{ code: 'string' }] } },
+);
+const profile = (rows: SdRows) =>
+  sd({ type: 'Thing', url: `${U}P`, base: `${U}Thing`, derivation: 'constraint' }, rows);
+const context = (profiles: StructureDefinition[] = [], options: Record<string, unknown> = {}) =>
+  testContext([Thing, Part, ...profiles], { fhirpath: false, ...options });
 
-function resolver(...schemas: FHIRSchema[]): (ref: string) => FHIRSchema | undefined {
-  const map = new Map<string, FHIRSchema>();
-  for (const s of schemas) {
-    map.set(s.url, s);
-    if (s.derivation !== 'constraint') map.set(s.name, s);
-  }
-  return (ref) => map.get(ref);
-}
 const ext = { id: 'x' };
 const run = async (
   data: Record<string, unknown>,
-  profiles: FHIRSchema[] = [],
-  settings?: ValidateContext['settings'],
+  profiles: StructureDefinition[] = [],
+  settings?: ValidateSettings,
   terminology?: { validateCode: (valueSet: string, value: unknown) => 'in' | 'not-in' },
 ) => {
-  const ctx: ValidateContext = {
-    resolve: fromSchemas(resolver(Thing, Part, ...profiles)),
-    settings,
-  };
-  const result = await validateWith(
+  const ctx = await context(profiles, {
+    ...(settings ? { settings } : {}),
+    ...(terminology ? { terminology } : {}),
+  });
+  const result = await resolveDeferred(
     ctx,
-    profiles,
-    { resourceType: 'Thing', ...data },
-    {
-      fhirpath: false,
-      ...(terminology ? { terminology } : {}),
-    },
+    await validate(
+      ctx,
+      { resourceType: 'Thing', ...data },
+      { profiles: [Thing.url, ...profiles.map((p) => p.url)] },
+    ),
   );
   return result.issues.map((i) => `${i.code} ${i.path.join('.')}`);
 };
@@ -131,7 +113,7 @@ describe('a repeating primitive: element i is `field[i]` + `_field[i]`', () => {
 });
 
 describe('the number of elements is the number of pairs', () => {
-  const two = profile({ tags: { min: 2, max: 2, array: true } }, { required: ['tags'] });
+  const two = profile({ 'Thing.tags': { min: 2, max: '2' } });
 
   it('min and max count positions, whichever array is longer', async () => {
     expect(await run({ tags: ['a'], _tags: [null, ext] }, [two])).toEqual([]);
@@ -174,9 +156,9 @@ describe('the value half that is not there is not checked', () => {
   describe('a required binding and a cross-version extension', () => {
     const X = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-';
     const levels = async (extension: unknown[]) => {
-      const ctx: ValidateContext = { resolve: fromSchemas(resolver(Thing, Part)) };
+      const ctx = await context();
       const data = { resourceType: 'Thing', _colors: [{ extension }] };
-      const result = await validate(ctx, [], data, { fhirpath: false });
+      const result = await validate(ctx, data, { profiles: [Thing.url] });
       return result.issues
         .filter((i) => i.code === 'fs501')
         .map((i) => `${i.severity ?? 'error'} ${i.path.join('.')} ${String(i.got)}`);
@@ -223,21 +205,20 @@ describe('the value half that is not there is not checked', () => {
     });
 
     it('`severity` in the settings still decides the level', async () => {
-      const ctx: ValidateContext = {
-        resolve: fromSchemas(resolver(Thing, Part)),
+      const ctx = await context([], {
         settings: { severity: [{ rule: 'binding', level: 'information' }] },
-      };
+      });
       const data = {
         resourceType: 'Thing',
         _colors: [{ extension: [{ url: `${X}Thing.colors`, valueCode: 'red' }] }],
       };
-      const result = await validate(ctx, [], data, { fhirpath: false });
+      const result = await validate(ctx, data, { profiles: [Thing.url] });
       expect(result.issues.map((i) => `${i.code} ${i.severity}`)).toEqual(['fs501 information']);
     });
   });
 
   it('a pattern on the element is not applied to a missing value', async () => {
-    const fixed = profile({ label: { pattern: { string: 'x' } } });
+    const fixed = profile({ 'Thing.label': { patternString: 'x' } });
     expect(await run({ _label: ext }, [fixed])).toEqual([]);
     expect(await run({ label: 'y', _label: ext }, [fixed])).toEqual(['fs205 label']);
   });
@@ -281,14 +262,10 @@ describe('the rules can be switched off', () => {
   });
 });
 
-describe.skipIf(!packageFixturesAvailable('hl7.fhir.r4.core'))('on R4', () => {
-  // (bun runs the body of a skipped describe too: no fixtures, nothing to load)
-  const map = buildResolverMap(
-    packageFixturesAvailable('hl7.fhir.r4.core') ? loadPackageFixtures('hl7.fhir.r4.core') : [],
-  );
-  const resolve: (ref: string) => FHIRSchema | undefined = (ref) => map.get(ref);
+describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))('on R4', () => {
   const issues = async (data: unknown) => {
-    const result = await validate({ resolve: fromSchemas(resolve) }, [], data, { fhirpath: false });
+    const ctx = await packageContext(['hl7.fhir.r4.core'], [], { fhirpath: false });
+    const result = await validate(ctx, data);
     return result.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);

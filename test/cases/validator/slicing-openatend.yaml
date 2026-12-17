@@ -5,69 +5,54 @@ suite: 'openAtEnd slicing — unmatched items must trail matched ones'
 
 tests:
   - desc: 'openAtEnd: all matched then unmatched → valid'
-    schemas:
-      - elements:
-          tags:
-            type: code
-            array: true
-            slicing:
-              rules: openAtEnd
-              slices:
-                A: { match: a }
-                B: { match: b }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.tags: { type: [{ code: code }], max: '*', slicing: { discriminator: [{ type: value, path: $this }], rules: openAtEnd } }
+          Thing.tags:A: { sliceName: A, fixedCode: a }
+          Thing.tags:B: { sliceName: B, fixedCode: b }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { tags: [a, b, x, y] }
     valid: true
 
   - desc: 'openAtEnd: matched, unmatched, matched → fs904 on trailing match'
-    schemas:
-      - elements:
-          tags:
-            type: code
-            array: true
-            slicing:
-              rules: openAtEnd
-              slices:
-                A: { match: a }
-                B: { match: b }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.tags: { type: [{ code: code }], max: '*', slicing: { discriminator: [{ type: value, path: $this }], rules: openAtEnd } }
+          Thing.tags:A: { sliceName: A, fixedCode: a }
+          Thing.tags:B: { sliceName: B, fixedCode: b }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { tags: [a, x, b] }
     issues:
       - { code: fs904, path: [tags, 2] }
 
   - desc: 'openAtEnd: only matched → valid'
-    schemas:
-      - elements:
-          tags:
-            type: code
-            array: true
-            slicing:
-              rules: openAtEnd
-              slices:
-                A: { match: a }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.tags: { type: [{ code: code }], max: '*', slicing: { discriminator: [{ type: value, path: $this }], rules: openAtEnd } }
+          Thing.tags:A: { sliceName: A, fixedCode: a }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { tags: [a, a] }
     valid: true
 
   - desc: 'openAtEnd: only unmatched → valid'
-    schemas:
-      - elements:
-          tags:
-            type: code
-            array: true
-            slicing:
-              rules: openAtEnd
-              slices:
-                A: { match: a }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.tags: { type: [{ code: code }], max: '*', slicing: { discriminator: [{ type: value, path: $this }], rules: openAtEnd } }
+          Thing.tags:A: { sliceName: A, fixedCode: a }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { tags: [x, y] }
     valid: true
 
   - desc: 'open (default): unmatched-matched is fine, no fs904'
-    schemas:
-      - elements:
-          tags:
-            type: code
-            array: true
-            slicing:
-              rules: open
-              slices:
-                A: { match: a }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.tags: { type: [{ code: code }], max: '*', slicing: { discriminator: [{ type: value, path: $this }], rules: open } }
+          Thing.tags:A: { sliceName: A, fixedCode: a }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data: { tags: [x, a] }
     valid: true

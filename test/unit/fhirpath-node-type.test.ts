@@ -1,13 +1,8 @@
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import {
-  type FHIRPathEvaluator,
-  type FHIRPathNode,
-  type ValidateContext,
-  fromSchemas,
-  validate,
-} from '../../src/validator/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { createContext, validate } from '../../src/index';
+import type { FHIRPathEvaluator, FHIRPathNode } from '../../src/validator/index';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // The validator tells the FHIRPath engine what the value of an invariant is: without
 // that a date is a string to the engine. A tiny self-contained model first, the
@@ -19,92 +14,68 @@ const BOUNDS =
   'start.hasValue().not() or end.hasValue().not() or (start.lowBoundary() <= end.highBoundary())';
 const rule = (expression: string) => ({ expression, human: expression, severity: 'error' });
 
-const schemas: Record<string, FHIRSchema> = {
-  BackboneElement: {
-    url: `${U}BackboneElement`,
-    name: 'BackboneElement',
-    type: 'BackboneElement',
-    kind: 'complex-type',
-    class: 'type',
-    elements: {},
-  } as unknown as FHIRSchema,
-  Period: {
-    url: `${U}Period`,
-    name: 'Period',
-    type: 'Period',
-    kind: 'complex-type',
-    class: 'type',
-    elements: { start: { type: 'dateTime' }, end: { type: 'dateTime' } },
-    constraint: { order: rule(ORDER), bounds: rule(BOUNDS) },
-  } as unknown as FHIRSchema,
-  Thing: {
-    url: `${U}Thing`,
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      period: { type: 'Period' },
-      notes: { type: 'string', array: true },
-      // A nested element without a type name of its own, repeating.
-      stays: {
-        type: 'BackboneElement',
-        array: true,
-        elements: {
-          start: { type: 'dateTime' },
-          end: { type: 'dateTime' },
-          kind: { type: 'code' },
-          rooms: {
-            type: 'BackboneElement',
-            array: true,
-            elements: { from: { type: 'dateTime' }, to: { type: 'dateTime' } },
-            constraint: { 'room-1': rule('from <= to') },
-          },
-          // Typed by reference to another place, like Questionnaire.item.item.
-          inner: { elementReference: { schema: `${U}Thing`, path: 'stays' }, array: true },
-        },
-        constraint: {
-          'stay-1': rule('start <= end'),
-          'stay-2': rule('inner.empty() and (start <= end)'),
-          // `$this` as an operand: refused by the engine when the input is typed as a list.
-          'stay-3': rule('(start <= end) and $this'),
-        },
-        slicing: {
-          slices: {
-            night: {
-              match: { kind: 'night' },
-              schema: {
-                constraint: { 'night-1': rule('kind.exists()') },
-                // An element only the slice describes.
-                elements: {
-                  shift: {
-                    type: 'BackboneElement',
-                    elements: { from: { type: 'dateTime' } },
-                    constraint: { 'shift-1': rule('from.exists()') },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    },
-    constraint: { 'thing-1': rule('notes or period') },
-  } as unknown as FHIRSchema,
-  ThingProfile: {
-    url: `${U}ThingProfile`,
-    name: 'ThingProfile',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: `${U}Thing`,
-    elements: { stays: { constraint: { 'prof-1': rule('true') } } },
-  } as unknown as FHIRSchema,
-};
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const ctx: ValidateContext = { resolve: fromSchemas((ref) => schemas[ref] ?? byUrl.get(ref)) };
+const c = (key: string, expression: string) => ({ key, ...rule(expression) });
+const one = { min: 0, max: '1' };
+const many = { min: 0, max: '*' };
+const t = (code: string) => [{ code }];
+
+// Types are asked for by the core url of their code.
+const backbone = sd({ type: 'BackboneElement', kind: 'complex-type' });
+const period = sd({ type: 'Period', kind: 'complex-type' }, {
+  Period: { constraint: [c('order', ORDER), c('bounds', BOUNDS)] },
+  'Period.start': { ...one, type: t('dateTime') },
+  'Period.end': { ...one, type: t('dateTime') },
+} as SdRows);
+const thing = sd({ type: 'Thing' }, {
+  Thing: { constraint: [c('thing-1', 'notes or period')] },
+  'Thing.period': { ...one, type: t('Period') },
+  'Thing.notes': { ...many, type: t('string') },
+  // A nested element without a type name of its own, repeating.
+  'Thing.stays': {
+    ...many,
+    type: t('BackboneElement'),
+    constraint: [
+      c('stay-1', 'start <= end'),
+      c('stay-2', 'inner.empty() and (start <= end)'),
+      // `$this` as an operand: refused by the engine when the input is typed as a list.
+      c('stay-3', '(start <= end) and $this'),
+    ],
+    slicing: { discriminator: [{ type: 'value', path: 'kind' }], rules: 'open' },
+  },
+  'Thing.stays.start': { ...one, type: t('dateTime') },
+  'Thing.stays.end': { ...one, type: t('dateTime') },
+  'Thing.stays.kind': { ...one, type: t('code') },
+  'Thing.stays.rooms': {
+    ...many,
+    type: t('BackboneElement'),
+    constraint: [c('room-1', 'from <= to')],
+  },
+  'Thing.stays.rooms.from': { ...one, type: t('dateTime') },
+  'Thing.stays.rooms.to': { ...one, type: t('dateTime') },
+  // Typed by reference to another place, like Questionnaire.item.item.
+  'Thing.stays.inner': { ...many, contentReference: '#Thing.stays' },
+  'Thing.stays:night': {
+    path: 'Thing.stays',
+    sliceName: 'night',
+    ...many,
+    constraint: [c('night-1', 'kind.exists()')],
+  },
+  'Thing.stays:night.kind': { path: 'Thing.stays.kind', fixedCode: 'night' },
+  // An element only the slice describes.
+  'Thing.stays:night.shift': {
+    path: 'Thing.stays.shift',
+    ...one,
+    type: t('BackboneElement'),
+    constraint: [c('shift-1', 'from.exists()')],
+  },
+  'Thing.stays:night.shift.from': { path: 'Thing.stays.shift.from', ...one, type: t('dateTime') },
+} as SdRows);
+const thingProfile = sd({ type: 'Thing', url: `${U}ThingProfile`, base: 'Thing' }, {
+  'Thing.stays': { constraint: [c('prof-1', 'true')] },
+} as SdRows);
+const definitions = [backbone, period, thing, thingProfile];
+const ctx = (fhirpath?: FHIRPathEvaluator) =>
+  testContext(definitions, fhirpath ? { fhirpath } : {});
 
 const failed = (r: {
   issues: Array<{ code: string; path: (string | number)[]; expected?: unknown }>;
@@ -116,7 +87,7 @@ const LATER = '2020-01-01T23:00:00+00:00';
 const EARLIER = '2020-01-02T00:00:00+05:00';
 
 describe('the engine is told what the value is', () => {
-  async function nodes(data: unknown, input: FHIRSchema[] = []) {
+  async function nodes(data: unknown, profiles: string[] = []) {
     const seen: Record<string, FHIRPathNode | undefined> = {};
     const engine: FHIRPathEvaluator = {
       evaluate(expression, _root, _context, node) {
@@ -124,7 +95,7 @@ describe('the engine is told what the value is', () => {
         return [true];
       },
     };
-    await validate(ctx, input, data, { fhirpath: engine });
+    await validate(await ctx(engine), data, profiles.length > 0 ? { profiles } : {});
     return seen;
   }
 
@@ -145,7 +116,7 @@ describe('the engine is told what the value is', () => {
 
   it('a profile describes the type it constrains, a slice the element it slices', async () => {
     const seen = await nodes({ resourceType: 'Thing', stays: [{ kind: 'night' }] }, [
-      schemas.ThingProfile as FHIRSchema,
+      thingProfile.url,
     ]);
     // `prof-1` is written in the profile, `night-1` inside the slice `stays:night`.
     expect(seen.true).toEqual({ type: 'Thing', path: 'stays' });
@@ -165,18 +136,18 @@ describe('default engine: dates are dates', () => {
   const thing = (period: unknown) => ({ resourceType: 'Thing', period });
 
   it('compares instants, not text', async () => {
-    expect(failed(await validate(ctx, [], thing({ start: LATER, end: EARLIER })))).toEqual([
+    expect(failed(await validate(await ctx(), thing({ start: LATER, end: EARLIER })))).toEqual([
       'fs601 period order',
       'fs601 period bounds',
     ]);
-    expect(failed(await validate(ctx, [], thing({ start: EARLIER, end: LATER })))).toEqual([]);
+    expect(failed(await validate(await ctx(), thing({ start: EARLIER, end: LATER })))).toEqual([]);
   });
 
   it('lowBoundary() / highBoundary() answer for a date read from JSON', async () => {
     const ok = thing({ start: '2020-01-01', end: '2021-01-01' });
-    expect(failed(await validate(ctx, [], ok))).toEqual([]);
+    expect(failed(await validate(await ctx(), ok))).toEqual([]);
     expect(
-      failed(await validate(ctx, [], thing({ start: '2022-01-01', end: '2021-01-01' }))),
+      failed(await validate(await ctx(), thing({ start: '2022-01-01', end: '2021-01-01' }))),
     ).toEqual(['fs601 period order', 'fs601 period bounds']);
   });
 
@@ -184,13 +155,13 @@ describe('default engine: dates are dates', () => {
   // empty — and an empty invariant is a violation. `bounds` (the R5 text) is written
   // to survive that; `order` (the R4 text) is not.
   it('`<=` on dates of different precision is empty, the boundaries are not', async () => {
-    expect(failed(await validate(ctx, [], thing({ start: '2020', end: '2020-05' })))).toEqual([
+    expect(failed(await validate(await ctx(), thing({ start: '2020', end: '2020-05' })))).toEqual([
       'fs601 period order',
     ]);
   });
 
   it('a repeating nested element is typed too, one value at a time', async () => {
-    const r = await validate(ctx, [], {
+    const r = await validate(await ctx(), {
       resourceType: 'Thing',
       notes: ['a'],
       stays: [
@@ -209,9 +180,9 @@ describe('default engine: dates are dates', () => {
   // `notes` may repeat, and one value that is not a Boolean is true: the engine takes
   // `notes or period` for the typed value as it is written.
   it('an operand that may repeat is evaluated with the type', async () => {
-    const r = await validate(ctx, [], { resourceType: 'Thing', notes: ['a'] });
+    const r = await validate(await ctx(), { resourceType: 'Thing', notes: ['a'] });
     expect(failed(r)).toEqual([]);
-    expect(failed(await validate(ctx, [], { resourceType: 'Thing' }))).toEqual([
+    expect(failed(await validate(await ctx(), { resourceType: 'Thing' }))).toEqual([
       'fs601 (root) thing-1',
     ]);
   });
@@ -219,13 +190,21 @@ describe('default engine: dates are dates', () => {
   // The engine asks the resolver for the type of an element that has none
   // (`elementReference`) with `undefined`. A resolver need not put up with that.
   it('a resolver that takes only strings keeps the type', async () => {
-    const strict: ValidateContext = {
-      resolve: fromSchemas((ref) => {
-        if (typeof ref !== 'string') throw new Error('resolve: a string, please');
-        return schemas[ref] ?? byUrl.get(ref);
-      }),
-    };
-    const r = await validate(strict, [], {
+    const fcm = createMemoryManager(definitions as unknown as Record<string, unknown>[]);
+    await fcm.init();
+    const only =
+      <T>(f: (url: string, ...rest: never[]) => T) =>
+      (url: unknown, ...rest: never[]) => {
+        if (typeof url !== 'string') throw new Error('resolve: a string, please');
+        return f(url, ...rest);
+      };
+    const strict = createContext({
+      fcm: {
+        resolveEntry: only((url, ...rest) => fcm.resolveEntry(url, ...rest)),
+        resolve: only((url, ...rest) => fcm.resolve(url, ...rest)),
+      },
+    });
+    const r = await validate(strict, {
       resourceType: 'Thing',
       notes: ['a'],
       stays: [{ start: LATER, end: EARLIER }],
@@ -238,17 +217,17 @@ describe('default engine: dates are dates', () => {
   });
 });
 
-const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.r5.core'].every(packageFixturesAvailable);
+const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.r5.core'].every(packageAvailable);
 
 describe.skipIf(!REAL)('on the published definitions (per-1)', () => {
-  const load = (pkg: string): ValidateContext => {
-    const map = REAL ? buildResolverMap(loadPackageFixtures(pkg)) : new Map<string, FHIRSchema>();
-    return { resolve: fromSchemas((ref) => map.get(ref)) };
-  };
-  const r4 = load('hl7.fhir.r4.core');
-  const r5 = load('hl7.fhir.r5.core');
-  const errors = async (c: ValidateContext, data: unknown) =>
-    failed({ issues: (await validate(c, [], data)).issues.filter((i) => i.severity === 'error') });
+  const r4 = 'hl7.fhir.r4.core';
+  const r5 = 'hl7.fhir.r5.core';
+  const errors = async (pkg: string, data: unknown) =>
+    failed({
+      issues: (await validate(await packageContext([pkg]), data)).issues.filter(
+        (i) => i.severity === 'error',
+      ),
+    });
   const named = (period: unknown) => ({ resourceType: 'Patient', name: [{ family: 'A', period }] });
   const encounter = (period: unknown) => ({
     resourceType: 'Encounter',

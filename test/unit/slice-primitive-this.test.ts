@@ -3,26 +3,24 @@
 import { describe, expect, it } from 'bun:test';
 import { translate } from '../../src/converter/index.js';
 import type { StructureDefinition } from '../../src/converter/types.js';
+import { validate } from '../../src/index.js';
+import { sd, testContext } from '../support/sd.js';
 
-const profile = (discriminator: { type: string; path: string }[]) =>
-  ({
-    resourceType: 'StructureDefinition',
-    url: 'http://example.org/P',
-    name: 'P',
-    type: 'Thing',
-    kind: 'resource',
-    abstract: false,
-    derivation: 'constraint',
-    baseDefinition: 'http://hl7.org/fhir/StructureDefinition/Thing',
-    differential: {
-      element: [
-        { id: 'Thing', path: 'Thing' },
-        { id: 'Thing.tag', path: 'Thing.tag', slicing: { discriminator, rules: 'closed' } },
-        { id: 'Thing.tag:dr', path: 'Thing.tag', sliceName: 'dr', fixedString: 'Dr' },
-        { id: 'Thing.tag:mr', path: 'Thing.tag', sliceName: 'mr', patternString: 'Mr', min: 1 },
-      ],
+const THING = sd(
+  { type: 'Thing' },
+  { 'Thing.tag': { min: 0, max: '*', type: [{ code: 'string' }] } },
+);
+const STRING = sd({ type: 'string', kind: 'primitive-type' });
+
+const profile = (discriminator: { type: string; path: string }[], rules = 'closed') =>
+  sd(
+    { type: 'Thing', url: 'http://example.org/P', base: 'Thing' },
+    {
+      'Thing.tag': { slicing: { discriminator, rules } as never },
+      'Thing.tag:dr': { sliceName: 'dr', fixedString: 'Dr' } as never,
+      'Thing.tag:mr': { sliceName: 'mr', patternString: 'Mr', min: 1 } as never,
     },
-  }) as unknown as StructureDefinition;
+  );
 
 const slicesOf = (definition: StructureDefinition) =>
   (
@@ -46,5 +44,38 @@ describe('translate: a slice of primitives by $this', () => {
       ]),
     );
     expect(slices.dr?.match).toEqual({ value: 'Dr' });
+  });
+});
+
+describe('validate: a slice of primitives by $this', () => {
+  const run = async (tag: string[], rules = 'closed') => {
+    const ctx = await testContext(
+      [THING, STRING, profile([{ type: 'value', path: '$this' }], rules)],
+      {
+        fhirpath: false,
+      },
+    );
+    const result = await validate(
+      ctx,
+      { resourceType: 'Thing', tag },
+      { profiles: ['http://example.org/P'] },
+    );
+    return result.issues.map((i) => `${i.code} ${i.path.join('.')}`);
+  };
+
+  it('every item in a slice: valid', async () => {
+    expect(await run(['Dr', 'Mr'])).toEqual([]);
+  });
+
+  it('a required slice missing: fs902', async () => {
+    expect(await run(['Dr'])).toEqual(['fs902 tag']);
+  });
+
+  it('an item in no slice of a closed slicing: fs901', async () => {
+    expect(await run(['Xx', 'Mr'])).toEqual(['fs901 tag.0']);
+  });
+
+  it('an item in no slice of an open slicing: valid', async () => {
+    expect(await run(['Xx', 'Mr'], 'open')).toEqual([]);
   });
 });

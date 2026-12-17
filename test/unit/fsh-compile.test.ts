@@ -3,12 +3,13 @@
 // CodeSystems, Instances and the verdict of each Instance); it is written by
 // `bun test/fsh/make-expected.ts`. The compiler must give the same schemas, the same
 // resources and the same verdicts.
+import { resolveDeferred, validate, fromSchemas } from '../support/legacy-validate';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compileFsh } from '../../src/fsh/compile';
 import { createFshParser, type FshParser } from '../../src/fsh/parse';
-import { resolveDeferred, validate, fromSchemas } from '../../src/validator/index';
+
 import { localTerminology } from '../../src/validator/local-terminology';
 import { createRegistry } from '../../src/validator/registry';
 import { loadRegistryPackage, registryPackageAvailable } from '../test-helpers';

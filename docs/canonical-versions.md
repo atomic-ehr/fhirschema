@@ -108,14 +108,15 @@ The address of the rule stays the reference as written, so
 
 ## A registry of packages: `createRegistry`
 
-In production definitions come from the package manager (`fromFcm(fcm)`, DESIGN.md §11.2): it
-keeps the packages and answers a reference with `sourceContext` — the package it is written
-in — in the version that package depends on. `createRegistry` does the same in memory, for
-tests and for a fixed set of packages; `fromSchemas(registry)` makes it a `resolve` that
-answers in the package a reference is written in (`sourceContext`), as fcm does.
+The validator gets every definition from the package manager fcm (`createContext({ fcm })`,
+DESIGN.md §11.2); it asks with `sourceContext` — the package the reference is written in.
+fcm 0.0.33 prefers the entry of that package itself, otherwise the first entry it has for
+the url: it does not follow the dependencies of the package. `createRegistry` does: it is
+the registry of schemas the converter uses (`snapshotSchema`, `generateSnapshot`) and FSH
+validation uses, and it picks the version a package depends on.
 
 ```ts
-import { createRegistry, fromSchemas, validate } from '@atomic-ehr/fhirschema';
+import { createRegistry } from '@atomic-ehr/fhirschema';
 
 const registry = createRegistry({
   packages: [
@@ -132,7 +133,7 @@ const registry = createRegistry({
   root: ['hl7.fhir.us.mcode#4.0.0'],
 });
 
-const result = await validate({ resolve: fromSchemas(registry) }, [], resource);
+registry.resolve('http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient');
 ```
 
 | Field | Meaning |
@@ -183,7 +184,7 @@ and `package_version` fields.
 | `base` | a schema | that schema |
 | `type` of an element, `profiles`, `refers`, `elementReference`, `elementReference.profile` | a schema | that schema |
 | `resourceType`, `meta.profile` | data | none: `root`, else the latest |
-| `schemas[]`, `additionalProfiles` of `validate()` | the call | none |
+| `profiles` of `validate(ctx, resource, { profiles })` | the call | none |
 | an extension url | data | none; looked up as written |
 | `binding.valueSet` | a schema | not resolved by the validator: goes to the terminology engine, with the version of the manifest when it names one |
 | a type the FHIRPath engine asks for | an expression | none: `root`, else the latest |
@@ -215,8 +216,9 @@ A schema with no version is before any version. `status` is not looked at.
 
 ## A registry of your own
 
-`fromSchemas((ref) => schema)` makes any lookup a `resolve`. A lookup by url that
-ignores `from` keeps working, and gets rules 1 and 2 from the validator. It does not get
+Any implementation of the package-manager interface fcm has (`resolveEntry`, `resolve`)
+can stand in the context: `createContext({ fcm: myManager })`. A manager that ignores
+`sourceContext` keeps working, and gets rules 1 and 2 from the validator. It does not get
 rules 3 and 4: it answers with whatever it holds for the url.
 
 ## Measured

@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'bun:test';
+import { fromSchemas, validate as legacyValidate } from '../support/legacy-validate';
+import { sd, testContext } from '../support/sd';
 import type {
   FHIRSchema,
   StructureDefinition,
   StructureDefinitionElement,
 } from '../../src/converter/types';
-import {
-  generateSnapshot,
-  toStructureDefinition,
-  translate,
-  validate,
-  fromSchemas,
-} from '../../src/index';
+import { generateSnapshot, toStructureDefinition, translate, validate } from '../../src/index';
 
 // What a type entry (ElementDefinition.type) says beyond its code: the targets of a
 // reference and the `type-must-support` marks — on a target and on a type of a
@@ -445,60 +441,43 @@ describe('snapshot: the marks are part of the type entry', () => {
 });
 
 describe('validator: a target is allowed whatever its mark', () => {
-  const schemas: Record<string, FHIRSchema> = {
-    Thing: {
-      url: 'http://test/Thing',
-      name: 'Thing',
-      type: 'Thing',
-      kind: 'resource',
-      class: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        owner: {
-          type: 'Reference',
-          refers: [
-            { profile: `${H}Patient`, mustSupport: true },
-            { profile: `${H}Group`, mustSupport: false },
-            { profile: `${H}Device` },
-          ],
-        },
-        value: { choices: ['valueString', 'valueBoolean'] },
-        valueString: { type: 'string', choiceOf: 'value', typeMustSupport: true },
-        valueBoolean: { type: 'boolean', choiceOf: 'value', typeMustSupport: false },
-      },
-    } as FHIRSchema,
-    Reference: {
-      url: `${H}Reference`,
-      name: 'Reference',
-      type: 'Reference',
-      kind: 'complex-type',
-      class: 'type',
-      elements: { reference: { type: 'string' } },
-    } as FHIRSchema,
-  };
-  // The definitions of the targets: the validator reads the resource type from them.
-  for (const type of ['Patient', 'Group', 'Device']) {
-    schemas[type] = {
-      url: `${H}${type}`,
-      name: type,
-      type,
-      kind: 'resource',
-      class: 'resource',
-    } as FHIRSchema;
-  }
-  const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-  const context = { resolve: (ref: string) => schemas[ref] ?? byUrl.get(ref) };
-  const issues = async (data: Record<string, unknown>, set = schemas) => {
+  const thing = sd({ type: 'Thing', url: 'http://test/Thing', derivation: 'specialization' }, {
+    'Thing.owner': {
+      min: 0,
+      max: '1',
+      type: [reference(['Patient', 'Group', 'Device'], [true, false, null])],
+    },
+    'Thing.value[x]': {
+      min: 0,
+      max: '1',
+      type: [
+        { ...mark(true), code: 'string' },
+        { ...mark(false), code: 'boolean' },
+      ],
+    },
+  } as never);
+  const definitions = [
+    thing,
+    sd(
+      { type: 'Reference', kind: 'complex-type' },
+      { 'Reference.reference': { min: 0, max: '1', type: [{ code: 'string' }] } },
+    ),
+    // The definitions of the targets: the validator reads the resource type from them.
+    ...['Patient', 'Group', 'Device'].map((type) => sd({ type })),
+  ];
+  const issues = async (data: Record<string, unknown>) => {
+    const ctx = await testContext(definitions);
     const result = await validate(
-      { resolve: fromSchemas((ref: string) => set[ref] ?? byUrl.get(ref)) },
-      ['Thing'],
+      ctx,
       { resourceType: 'Thing', ...data },
+      { profiles: [thing.url] },
     );
     return result.issues.map((i) => `${i.code} ${i.path.join('.')}`);
   };
 
   it('fs1001 looks at the profile of the target, not at its mark', async () => {
-    expect(context.resolve('Thing')).toBeDefined();
+    const ctx = await testContext(definitions);
+    expect(await ctx.fhirschema.resolve(thing.url)).toBeDefined();
     expect(await issues({ owner: { reference: 'Patient/1' } })).toEqual([]);
     expect(await issues({ owner: { reference: 'Group/1' } })).toEqual([]);
     expect(await issues({ owner: { reference: 'Device/1' } })).toEqual([]);
@@ -511,20 +490,40 @@ describe('validator: a target is allowed whatever its mark', () => {
     expect(await issues({ valueBoolean: true })).toEqual([]);
     expect(await issues({ valueString: 'a' })).toEqual([]);
   });
+});
+
+// A schema of an older version, written by hand: a StructureDefinition cannot say it, so
+// this one test still gives the schema directly (test/support/legacy-validate.ts).
+describe('validator: refers of an older schema', () => {
+  const schemas: Record<string, FHIRSchema> = {
+    Thing: {
+      url: 'http://test/Thing',
+      name: 'Thing',
+      type: 'Thing',
+      kind: 'resource',
+      class: 'resource',
+      elements: {
+        resourceType: { type: 'code' },
+        owner: { type: 'Reference', refers: [`${H}Patient`] },
+      },
+    } as unknown as FHIRSchema,
+    Reference: {
+      url: `${H}Reference`,
+      name: 'Reference',
+      type: 'Reference',
+      kind: 'complex-type',
+      class: 'type',
+      elements: { reference: { type: 'string' } },
+    } as FHIRSchema,
+  };
+  const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
 
   it('refers written as strings (a schema of an older version) is an error, not a silent pass', async () => {
-    const old = {
-      ...schemas,
-      Thing: {
-        ...schemas.Thing,
-        elements: {
-          ...schemas.Thing?.elements,
-          owner: { type: 'Reference', refers: [`${H}Patient`] },
-        },
-      } as unknown as FHIRSchema,
-    };
-    await expect(issues({ owner: { reference: 'Location/1' } }, old)).rejects.toThrow(
-      /regenerate the schema/,
+    const check = legacyValidate(
+      { resolve: fromSchemas((ref: string) => schemas[ref] ?? byUrl.get(ref)) },
+      ['Thing'],
+      { resourceType: 'Thing', owner: { reference: 'Location/1' } },
     );
+    await expect(check).rejects.toThrow(/regenerate the schema/);
   });
 });

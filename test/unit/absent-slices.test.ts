@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // A slice that needs at least one item (`Observation.category:lab`, min 1) is short of it
 // when the array is not in the data at all — not only when the array is there without
@@ -12,8 +12,8 @@ const Q = 'http://example.org/StructureDefinition/q';
 const STYLE = 'http://hl7.org/fhir/StructureDefinition/rendering-style';
 
 type Row = Record<string, unknown>;
-const profile = (type: string, rows: Row[], more: Row = {}): FHIRSchema =>
-  translate({
+const profile = (type: string, rows: Row[], more: Row = {}): StructureDefinition =>
+  ({
     resourceType: 'StructureDefinition',
     url: P,
     name: 'P',
@@ -25,7 +25,7 @@ const profile = (type: string, rows: Row[], more: Row = {}): FHIRSchema =>
     derivation: 'constraint',
     differential: { element: [{ id: type, path: type }, ...rows] },
     ...more,
-  } as unknown as StructureDefinition);
+  }) as unknown as StructureDefinition;
 const row = (id: string, more: Row = {}): Row => ({
   id,
   path: id.replace(/:[^.]+/g, ''),
@@ -49,17 +49,17 @@ const observation = (more: Row = {}) => ({
 const patient = (more: Row = {}) => ({ resourceType: 'Patient', meta: { profile: [P] }, ...more });
 
 const R4 = 'hl7.fhir.r4.core';
-describe.skipIf(!packageFixturesAvailable(R4))('a required slice of an absent array', () => {
-  // (bun runs the body of a skipped describe too: no fixtures, nothing to load)
-  const core = packageFixturesAvailable(R4) ? loadPackageFixtures(R4) : [];
-  const run = async (schemas: FHIRSchema[], data: unknown, settings?: ValidateSettings) => {
-    const map = buildResolverMap([...core, ...schemas]);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-      [],
-      data,
-      { fhirpath: false },
-    );
+describe.skipIf(!packageAvailable(R4))('a required slice of an absent array', () => {
+  const run = async (
+    definitions: StructureDefinition[],
+    data: unknown,
+    settings?: ValidateSettings,
+  ) => {
+    const ctx = await packageContext([R4], definitions, {
+      fhirpath: false,
+      ...(settings ? { settings } : {}),
+    });
+    const result = await validate(ctx, data);
     return {
       result,
       issues: result.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`),
@@ -231,35 +231,33 @@ describe.skipIf(!packageFixturesAvailable(R4))('a required slice of an absent ar
     });
   });
 
-  // Schemas written by hand: translate() does not keep `min: 0`, and never puts a slicing
-  // block on a variant of a choice.
-  describe('hand-written schemas', () => {
-    const handWritten = (elements: Record<string, unknown>) =>
-      ({
-        url: P,
-        name: 'P',
-        type: 'Observation',
-        kind: 'resource',
-        class: 'profile',
-        derivation: 'constraint',
-        base: 'http://hl7.org/fhir/StructureDefinition/Observation',
-        elements,
-      }) as unknown as FHIRSchema;
-
+  describe('slices that ask for nothing', () => {
     it('`min: 0` stated on a slice asks for nothing', async () => {
-      const schema = handWritten({
-        category: { slicing: { slices: { lab: { match: LAB, min: 0 } } } },
-      });
-      expect((await run([schema], observation())).issues).toEqual([]);
+      const optional = [
+        sliced('Observation.category', { type: 'pattern', path: '$this' }),
+        row('Observation.category:lab', { sliceName: 'lab', min: 0, patternCodeableConcept: LAB }),
+      ];
+      expect((await run([profile('Observation', optional)], observation())).issues).toEqual([]);
     });
 
     it('a variant of a choice is absent whenever another one is chosen', async () => {
-      const schema = handWritten({
-        valueCodeableConcept: {
-          choiceOf: 'value',
-          slicing: { slices: { a: { match: { text: 'a' }, min: 1 } } },
-        },
-      });
+      // A required slice inside the CodeableConcept variant of value[x].
+      const inVariant = [
+        row('Observation.value[x]:valueCodeableConcept', {
+          sliceName: 'valueCodeableConcept',
+          type: [{ code: 'CodeableConcept' }],
+        }),
+        sliced('Observation.value[x]:valueCodeableConcept.coding', {
+          type: 'value',
+          path: 'code',
+        }),
+        row('Observation.value[x]:valueCodeableConcept.coding:a', {
+          sliceName: 'a',
+          min: 1,
+        }),
+        row('Observation.value[x]:valueCodeableConcept.coding:a.code', { fixedCode: 'a' }),
+      ];
+      const schema = profile('Observation', inVariant);
       expect((await run([schema], observation({ valueString: 'x' }))).issues).toEqual([]);
       expect((await run([schema], observation())).issues).toEqual([]);
     });
@@ -284,12 +282,7 @@ describe.skipIf(!packageFixturesAvailable(R4))('a required slice of an absent ar
 });
 
 const US = 'hl7.fhir.us.core';
-describe.skipIf(![R4, US].every(packageFixturesAvailable))('on US Core', () => {
-  const map = buildResolverMap(
-    [R4, US].every(packageFixturesAvailable)
-      ? [...loadPackageFixtures(R4), ...loadPackageFixtures(US)]
-      : [],
-  );
+describe.skipIf(![R4, US].every(packageAvailable))('on US Core', () => {
   const BMI = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-bmi';
   const VITALS = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-vital-signs';
 
@@ -308,9 +301,7 @@ describe.skipIf(![R4, US].every(packageFixturesAvailable))('on US Core', () => {
         code: 'kg/m2',
       },
     };
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, {
-      fhirpath: false,
-    });
+    const result = await validate(await packageContext([R4, US], [], { fhirpath: false }), data);
     // `category` itself is required too (fs301, by a rule of another schema).
     expect(result.issues.map((i) => `${i.code} ${i.path.join('.')}`)).toEqual([
       'fs301 category',

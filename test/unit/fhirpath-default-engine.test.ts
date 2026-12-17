@@ -1,56 +1,71 @@
 import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import type { FHIRSchema } from '../../src/converter/types';
+import { type Context, createContext, type ResolveReference, validate } from '../../src/index';
 import { createAtomicFhirpath } from '../../src/validator/fhirpath-atomic';
+import { DEFAULT_CONFIG, type ValidateSettings } from '../../src/validator/index';
 import {
-  DEFAULT_CONFIG,
-  type ValidateContext,
-  type ValidateSettings,
-  fromSchemas,
-  validate,
-} from '../../src/validator/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+  CORE,
+  packageAvailable,
+  packageContext,
+  type SdRows,
+  sd,
+  testContext,
+} from '../support/sd';
 
 // The default FHIRPath engine (@atomic-ehr/fhirpath) as the validator drives it: the type
 // of the value comes from the validator's own schemas, an expression the engine refuses
 // is reported and never evaluated another way, `trace()` prints nothing.
 
-const U = 'http://example.org/StructureDefinition/';
-const CORE = 'http://hl7.org/fhir/StructureDefinition/';
-const rule = (expression: string) => ({ expression, human: expression, severity: 'error' });
-const type = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${U}${name}`, name, type: name, kind: 'complex-type', class: 'type', ...more }) as never;
+const rule = (key: string, expression: string) => ({
+  key,
+  expression,
+  human: expression,
+  severity: 'error',
+});
+const one = { min: 0, max: '1' };
+const many = { min: 0, max: '*' };
+const t = (code: string) => [{ code }];
 
-const schemas: Record<string, FHIRSchema> = {
-  BackboneElement: type('BackboneElement', { elements: {} }),
-  Thing: type('Thing', {
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      name: { type: 'string', constraint: { 'name-1': rule("trace('name').length() <= 3") } },
-      when: { type: 'dateTime', constraint: { 'when-1': rule(WHEN()) } },
-      notes: { type: 'string', array: true },
-      stays: {
-        type: 'BackboneElement',
-        array: true,
-        elements: { kind: { type: 'code' }, nights: { type: 'integer' } },
-        constraint: { 'stay-1': rule('nights > 0') },
-      },
-    },
-    constraint: {
-      'thing-1': rule('notes or name'),
+// Types are asked for by the core url of their code.
+const backbone = sd({ type: 'BackboneElement', kind: 'complex-type' });
+const thing = sd({ type: 'Thing' }, {
+  Thing: {
+    constraint: [
+      rule('thing-1', 'notes or name'),
       // `length()` of a backbone element: the engine refuses it when it knows the type,
       // and answers `true` when it does not (nothing matches the first condition).
-      'thing-2': rule("stays.where(kind = 'none' and $this.length() > 0).empty()"),
-    },
-  }),
-};
+      rule('thing-2', "stays.where(kind = 'none' and $this.length() > 0).empty()"),
+    ],
+  },
+  'Thing.name': {
+    ...one,
+    type: t('string'),
+    constraint: [rule('name-1', "trace('name').length() <= 3")],
+  },
+  'Thing.when': { ...one, type: t('dateTime'), constraint: [rule('when-1', WHEN())] },
+  'Thing.notes': { ...many, type: t('string') },
+  'Thing.stays': {
+    ...many,
+    type: t('BackboneElement'),
+    constraint: [rule('stay-1', 'nights > 0')],
+  },
+  'Thing.stays.kind': { ...one, type: t('code') },
+  'Thing.stays.nights': { ...one, type: t('integer') },
+} as SdRows);
 function WHEN() {
   return '$this is dateTime implies ($this as dateTime).toString().length() >= 10';
 }
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const resolve: (ref: string) => FHIRSchema | undefined = (ref) => schemas[ref] ?? byUrl.get(ref);
+const thingContext = (settings?: ValidateSettings) =>
+  testContext([backbone, thing], settings ? { settings } : {});
+// What the engine is given as its type model: the resolver of a context, asked by a type
+// name or a url.
+const lookupOf =
+  (ctx: Context) =>
+  (ref: string): Promise<FHIRSchema | undefined> =>
+    ctx.fhirschema.resolve(ref.includes('/') ? ref : `${CORE}${ref}`);
+const things = thingContext();
+const resolve = async (ref: string) => lookupOf(await things)(ref);
 const brief = (r: {
   issues: Array<{
     code: string;
@@ -61,7 +76,7 @@ const brief = (r: {
 }) => r.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.') || '(root)'} ${i.rule?.key}`);
 const check = async (data: Record<string, unknown>, settings?: ValidateSettings) =>
   brief(
-    await validate({ resolve: fromSchemas(resolve), settings }, [], {
+    await validate(await thingContext(settings), {
       resourceType: 'Thing',
       name: 'a',
       ...data,
@@ -131,7 +146,7 @@ describe('default engine: an expression it refuses', () => {
 
   it('one value that is not a Boolean is true — with the type as well', async () => {
     expect(await check({ notes: ['x'] }, SKIP_2)).toEqual([]);
-    const neither = await validate({ resolve: fromSchemas(resolve), settings: SKIP_2 }, [], {
+    const neither = await validate(await thingContext(SKIP_2), {
       resourceType: 'Thing',
     });
     expect(brief(neither)).toEqual(['fs601 error (root) thing-1']);
@@ -143,7 +158,7 @@ describe('default engine: an expression it refuses', () => {
 
   it('refused for the typed value: fs602 — it is not evaluated again without the type', async () => {
     const data = { stays: [{ kind: 'night', nights: 1 }] };
-    const result = await validate({ resolve: fromSchemas(resolve) }, [], {
+    const result = await validate(await thingContext(), {
       resourceType: 'Thing',
       name: 'a',
       ...data,
@@ -154,9 +169,9 @@ describe('default engine: an expression it refuses', () => {
   });
 
   it('the answer does not depend on what was validated before', async () => {
-    const ctx: ValidateContext = { resolve: fromSchemas((ref) => resolve(ref)) };
+    const ctx = await thingContext();
     const run = async (data: Record<string, unknown>) =>
-      brief(await validate(ctx, [], { resourceType: 'Thing', name: 'a', ...data }));
+      brief(await validate(ctx, { resourceType: 'Thing', name: 'a', ...data }));
     const first = await run({ stays: [{ kind: 'night', nights: 0 }] });
     expect(first).toEqual(['fs602 warning (root) thing-2', 'fs601 error stays.0 stay-1']);
     expect(await run({ stays: [{ kind: 'night', nights: 0 }] })).toEqual(first);
@@ -223,37 +238,27 @@ describe('default engine: a type name answered with a schema derived from the ty
 });
 
 describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
-  const core = (name: string, more: Record<string, unknown>) =>
-    ({ ...(type(name, more) as object), url: `${CORE}${name}`, version: '4.3.0' }) as never;
-  const model: Record<string, FHIRSchema> = {
-    BackboneElement: core('BackboneElement', { elements: {} }),
-    ElementDefinition: core('ElementDefinition', {
-      elements: {
-        id: { type: 'string' },
-        path: { type: 'string' },
-        type: {
-          type: 'BackboneElement',
-          array: true,
-          elements: { code: { type: 'uri' }, targetProfile: { type: 'canonical', array: true } },
-        },
-        binding: { type: 'BackboneElement', elements: { strength: { type: 'code' } } },
+  const R4B = { version: '4.3.0' };
+  const model = [
+    sd({ type: 'BackboneElement', kind: 'complex-type', ...R4B }),
+    sd({ type: 'ElementDefinition', kind: 'complex-type', ...R4B }, {
+      'ElementDefinition.id': { ...one, type: t('string') },
+      'ElementDefinition.path': { ...one, type: t('string') },
+      'ElementDefinition.type': { ...many, type: t('BackboneElement') },
+      'ElementDefinition.type.code': { ...one, type: t('uri') },
+      'ElementDefinition.type.targetProfile': { ...many, type: t('canonical') },
+      'ElementDefinition.binding': { ...one, type: t('BackboneElement') },
+      'ElementDefinition.binding.strength': { ...one, type: t('code') },
+    } as SdRows),
+    sd({ type: 'StructureDefinition', ...R4B }, {
+      'StructureDefinition.snapshot': {
+        ...one,
+        type: t('BackboneElement'),
+        constraint: [rule('sdf-24', SDF_24), rule('sdf-25', SDF_25)],
       },
-    }),
-    StructureDefinition: core('StructureDefinition', {
-      kind: 'resource',
-      class: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        snapshot: {
-          type: 'BackboneElement',
-          elements: { element: { type: 'ElementDefinition', array: true } },
-          constraint: { 'sdf-24': rule(SDF_24), 'sdf-25': rule(SDF_25) },
-        },
-      },
-    }),
-  };
-  const urls = new Map(Object.values(model).map((s) => [s.url, s]));
-  const find: (ref: string) => FHIRSchema | undefined = (ref) => model[ref] ?? urls.get(ref);
+      'StructureDefinition.snapshot.element': { ...many, type: t('ElementDefinition') },
+    } as SdRows),
+  ];
   const el = (path: string, code: string, more: Record<string, unknown> = {}) => ({
     id: path,
     path,
@@ -281,7 +286,7 @@ describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
     replace: DEFAULT_CONFIG.replace.filter((entry) => entry.key.startsWith('sdf-')),
   };
   const run = async (data: unknown, settings: ValidateSettings = SDF) => {
-    const result = await validate({ resolve: fromSchemas(find), settings }, [], data);
+    const result = await validate(await testContext(model, { settings }), data);
     return {
       issues: brief(result),
       replaced: (result.replaced ?? []).map((r) => `${r.key}×${r.count}`),
@@ -306,11 +311,11 @@ describe('default replacements: sdf-24 and sdf-25 of R4B', () => {
 
 // ─── published packages ───────────────────────────────────────────────────────
 
-const R4 = packageFixturesAvailable('hl7.fhir.r4.core');
-const US_CORE_3 = R4 && packageFixturesAvailable('hl7.fhir.us.core@3.1.0');
+const R4 = packageAvailable('hl7.fhir.r4.core');
+const US_CORE_3 = R4 && packageAvailable('hl7.fhir.us.core@3.1.0');
 
 describe.skipIf(!R4)('default engine on R4: invariants that test the type of a value', () => {
-  const core = R4 ? loadPackageFixtures('hl7.fhir.r4.core') : [];
+  const core = ['hl7.fhir.r4.core'];
   const observation = (profile: string, effectiveDateTime: string) => ({
     resourceType: 'Observation',
     meta: { profile: [profile] },
@@ -330,9 +335,8 @@ describe.skipIf(!R4)('default engine on R4: invariants that test the type of a v
     effectiveDateTime,
     valueString: 'x',
   });
-  const failed = async (schemas: FHIRSchema[], data: unknown, key: string) => {
-    const map = buildResolverMap(schemas);
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
+  const failed = async (packages: string[], data: unknown, key: string) => {
+    const result = await validate(await packageContext(packages), data);
     return brief(result).filter((line) => line.endsWith(` ${key}`));
   };
 
@@ -346,7 +350,7 @@ describe.skipIf(!R4)('default engine on R4: invariants that test the type of a v
   });
 
   it.skipIf(!US_CORE_3)('us-core-1 (US Core 3.1.0): the same', async () => {
-    const all = [...core, ...(US_CORE_3 ? loadPackageFixtures('hl7.fhir.us.core@3.1.0') : [])];
+    const all = [...core, 'hl7.fhir.us.core@3.1.0'];
     const LAB = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-observation-lab';
     expect(await failed(all, observation(LAB, '2023'), 'us-core-1')).toEqual([
       'fs601 error effectiveDateTime us-core-1',
@@ -358,40 +362,35 @@ describe.skipIf(!R4)('default engine on R4: invariants that test the type of a v
 // ─── resolve() ────────────────────────────────────────────────────────────────
 
 describe('default engine: resolve() and `resolveReference`', () => {
-  const ref = {
-    type: 'Reference',
-    constraint: {
-      // "Signed by a practitioner": decided by what the reference points to.
-      'by-1': rule(
-        'resolve().empty() or resolve().resourceType = "Practitioner"'.replace(/"/g, "'"),
-      ),
-    },
-  };
-  const model: Record<string, FHIRSchema> = {
-    Reference: type('Reference', {
-      elements: {
-        reference: { type: 'string' },
-        identifier: { elements: { system: { type: 'uri' }, value: { type: 'string' } } },
+  const model = [
+    sd({ type: 'Reference', kind: 'complex-type' }, {
+      'Reference.reference': { ...one, type: t('string') },
+      // A group of children without a type of its own (BackboneElement has no SD here).
+      'Reference.identifier': { ...one },
+      'Reference.identifier.system': { ...one, type: t('uri') },
+      'Reference.identifier.value': { ...one, type: t('string') },
+    } as SdRows),
+    sd({ type: 'Note' }, {
+      'Note.id': { ...one, type: t('id') },
+      'Note.author': {
+        ...one,
+        type: t('Reference'),
+        // "Signed by a practitioner": decided by what the reference points to.
+        constraint: [rule('by-1', "resolve().empty() or resolve().resourceType = 'Practitioner'")],
       },
-    }),
-    Note: type('Note', {
-      kind: 'resource',
-      class: 'resource',
-      elements: { resourceType: { type: 'code' }, id: { type: 'id' }, author: ref },
-    }),
-  };
-  const urls = new Map(Object.values(model).map((s) => [s.url, s]));
-  const find: (ref: string) => FHIRSchema | undefined = (r) => model[r] ?? urls.get(r);
+    } as SdRows),
+  ];
+  const noteContext = (resolveReference?: ResolveReference) =>
+    testContext(model, resolveReference ? { resolveReference } : {});
   const note = (author: unknown, more: Record<string, unknown> = {}) => ({
     resourceType: 'Note',
     author,
     ...more,
   });
-  type Options = NonNullable<Parameters<typeof validate>[3]>;
   // (`contained` is not in this model: only the invariant is looked at.)
-  const run = async (data: unknown, resolveReference?: Options['resolveReference']) =>
-    brief(await validate({ resolve: fromSchemas(find) }, [], data, { resolveReference })).filter(
-      (line) => line.endsWith('by-1'),
+  const run = async (data: unknown, resolveReference?: ResolveReference) =>
+    brief(await validate(await noteContext(resolveReference), data)).filter((line) =>
+      line.endsWith('by-1'),
     );
   const ERROR = ['fs601 error author by-1'];
   const AUTHOR = { reference: 'Organization/1' };
@@ -454,19 +453,20 @@ describe('default engine: resolve() and `resolveReference`', () => {
 
   it('belongs to one validation: the next one without it resolves nothing again', async () => {
     // A resolver of its own, so the shared engine is built by the first call below.
-    const ctx: ValidateContext = { resolve: fromSchemas((r) => find(r)) };
-    const options: Options = { resolveReference: () => ({ resourceType: 'Organization' }) };
-    expect(brief(await validate(ctx, [], note(AUTHOR), options))).toEqual(ERROR);
-    expect(brief(await validate(ctx, [], note(AUTHOR)))).toEqual([]);
-    const other: Options = { resolveReference: () => ({ resourceType: 'Practitioner' }) };
-    expect(brief(await validate(ctx, [], note(AUTHOR), other))).toEqual([]);
+    const fcm = (await noteContext()).fcm;
+    const ctx = createContext({ fcm });
+    const withIt = { ...ctx, resolveReference: () => ({ resourceType: 'Organization' }) };
+    expect(brief(await validate(withIt, note(AUTHOR)))).toEqual(ERROR);
+    expect(brief(await validate(ctx, note(AUTHOR)))).toEqual([]);
+    const other = { ...ctx, resolveReference: () => ({ resourceType: 'Practitioner' }) };
+    expect(brief(await validate(other, note(AUTHOR)))).toEqual([]);
   });
 
   it('createAtomicFhirpath takes it as an option; withReferences gives another view', async () => {
     const data = note(AUTHOR);
     const expression = 'author.resolve().resourceType';
     const variables = { resource: data, rootResource: data };
-    const engine = await createAtomicFhirpath(find as never, {
+    const engine = await createAtomicFhirpath(lookupOf(await noteContext()) as never, {
       resolveReference: () => ({ resourceType: 'Organization' }),
     });
     expect(await engine.evaluate(expression, data, variables)).toEqual(['Organization']);
@@ -478,14 +478,8 @@ describe('default engine: resolve() and `resolveReference`', () => {
   });
 });
 
-const US_CORE = R4 && packageFixturesAvailable('hl7.fhir.us.core');
+const US_CORE = R4 && packageAvailable('hl7.fhir.us.core');
 describe.skipIf(!US_CORE)('resolveReference on US Core 5.0.1: provenance-1', () => {
-  const map = US_CORE
-    ? buildResolverMap([
-        ...loadPackageFixtures('hl7.fhir.us.core'),
-        ...loadPackageFixtures('hl7.fhir.r4.core'),
-      ])
-    : new Map<string, FHIRSchema>();
   // "An agent that is a practitioner or a device acts on behalf of an organization."
   const provenance = (onBehalfOf?: unknown) => ({
     resourceType: 'Provenance',
@@ -509,10 +503,12 @@ describe.skipIf(!US_CORE)('resolveReference on US Core 5.0.1: provenance-1', () 
   });
   const run = async (data: unknown, target?: unknown) => {
     const result = await validate(
-      { resolve: fromSchemas((r) => map.get(r)) },
-      [],
+      await packageContext(
+        ['hl7.fhir.us.core', 'hl7.fhir.r4.core'],
+        [],
+        target ? { resolveReference: () => target } : {},
+      ),
       data,
-      target ? { resolveReference: () => target } : {},
     );
     return brief(result).filter((line) => line.endsWith('provenance-1'));
   };

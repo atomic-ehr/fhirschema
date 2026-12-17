@@ -42,15 +42,15 @@ re-grades them; to get a different set, write a different configuration.
 
 ## Where it goes
 
-The configuration is plain JSON and lives in `ValidateContext.settings`, next to
-`resolve`. The engines (FHIRPath, terminology, reference resolver) stay functions
-in `ValidateOptions`.
+The configuration is plain JSON and lives in `settings` of the context
+(`createContext({ fcm, settings })`), next to the package manager and the engines
+(FHIRPath, terminology, reference resolver), which are functions.
 
 ```ts
-import { DEFAULT_CONFIG, validate } from '@atomic-ehr/fhirschema';
+import { createContext, DEFAULT_CONFIG, validate } from '@atomic-ehr/fhirschema';
 
-const ctx = {
-  resolve,
+const ctx = createContext({
+  fcm,
   settings: {
     skip: [
       ...DEFAULT_CONFIG.skip,
@@ -58,9 +58,9 @@ const ctx = {
     ],
     severity: [{ rule: 'unknown-element', level: 'warning' }],
   },
-};
+});
 
-const result = await validate(ctx, [], resource);
+const result = await validate(ctx, resource);
 ```
 
 Settings are compiled once per settings object (and resolver) into lookup
@@ -784,7 +784,7 @@ Known gaps in what is reported:
 - A rule written in the built-in `Element` shape used for `_field` payloads has
   no schema address; its issues carry only the rule type.
 - `resolve()` in an invariant finds a contained resource and an entry of the same
-  Bundle. Any other target takes `validate(…, { resolveReference })`; without it
+  Bundle. Any other target takes `createContext({ resolveReference })`; without it
   the invariant is decided as if the reference pointed to nothing
   (us-core `provenance-1` passes whatever `agent.who` is).
 - An issue names the rule it broke, not the route to it. For that, see

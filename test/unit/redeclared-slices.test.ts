@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FHIRSchema } from '../../src/converter/types';
-import { validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { validate } from '../../src/index';
+import {
+  packageAvailable,
+  packageContext,
+  packageDefinitions,
+  type SdRows,
+  sd,
+  testContext,
+} from '../support/sd';
 
 // A profile may state again a slice its base already has — to raise its `min`, to add a
 // rule, or only to mark it must-support. That is the same slice, constrained further: the
@@ -14,67 +21,97 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 // `@Name` in the expectations is the schema the broken rule is written in (`issue.rule`).
 
 const T = 'http://test/';
-const H = 'http://hl7.org/fhir/StructureDefinition/';
 
-const Thing = {
-  url: `${T}Thing`,
-  name: 'Thing',
-  type: 'Thing',
-  kind: 'resource',
-  elements: {
-    resourceType: { type: 'code' },
-    meta: { elements: { profile: { type: 'canonical', array: true } } },
-    tags: {
-      array: true,
-      elements: {
-        system: { type: 'uri' },
-        code: { type: 'code' },
-        note: { type: 'string' },
-        kind: { elements: { code: { type: 'code' } } },
-      },
+// The test's own resource `Thing` (at the core url of its type: the validator asks a type
+// by the core url of its code): `tags` are items with a system, a code, a note and a
+// `kind` with a code; `extension` holds extensions.
+const model = [
+  sd(
+    { type: 'Thing' },
+    {
+      'Thing.meta': { min: 0, max: '1' },
+      'Thing.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+      'Thing.tags': { min: 0, max: '*' },
+      'Thing.tags.system': { min: 0, max: '1', type: [{ code: 'uri' }] },
+      'Thing.tags.code': { min: 0, max: '1', type: [{ code: 'code' }] },
+      'Thing.tags.note': { min: 0, max: '1', type: [{ code: 'string' }] },
+      'Thing.tags.kind': { min: 0, max: '1' },
+      'Thing.tags.kind.code': { min: 0, max: '1', type: [{ code: 'code' }] },
+      'Thing.extension': { min: 0, max: '*', type: [{ code: 'Extension' }] },
     },
-    extension: { type: 'Extension', array: true },
-  },
-};
-const Extension = {
-  url: `${H}Extension`,
-  name: 'Extension',
-  type: 'Extension',
-  kind: 'complex-type',
-  elements: { url: { type: 'uri' }, valueString: { type: 'string' } },
-};
-const primitives = ['code', 'string', 'canonical', 'uri'].map((name) => ({
-  url: `${H}${name}`,
-  name,
-  type: name,
-  kind: 'primitive-type',
-}));
+  ),
+  sd(
+    { type: 'Extension', kind: 'complex-type' },
+    {
+      'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },
+      'Extension.value[x]': { min: 0, max: '1', type: [{ code: 'string' }] },
+    },
+  ),
+  ...['code', 'string', 'canonical', 'uri'].map((name) =>
+    sd({ type: name, kind: 'primitive-type' }),
+  ),
+];
 
-const profile = (name: string, base: string, elements: unknown) => ({
-  url: `${T}${name}`,
-  name,
-  type: 'Thing',
-  kind: 'resource',
-  derivation: 'constraint',
-  base: `${T}${base}`,
-  elements,
-});
-const sliced = (slices: unknown, discriminator: unknown = [{ type: 'value', path: 'system' }]) => ({
-  tags: { array: true, slicing: { discriminator, rules: 'open', slices } },
-});
+const profile = (name: string, base: string, rows: SdRows) =>
+  sd({ type: 'Thing', url: `${T}${name}`, base: base === 'Thing' ? 'Thing' : `${T}${base}` }, rows);
 
-async function run(schemas: unknown[], profiles: string[], data: Record<string, unknown>) {
-  const map = new Map<string, FHIRSchema>();
-  for (const s of [Thing, Extension, ...primitives, ...schemas] as unknown as FHIRSchema[]) {
-    map.set(s.url as string, s);
-    if (s.derivation !== 'constraint') map.set(s.name as string, s);
+// A slice of `tags`: `match` are the values of its discriminator (fixed values on the
+// children), `rows` what else the slice says of its children.
+interface Slice {
+  match?: Record<string, string>;
+  min?: number;
+  max?: string;
+  sliceIsConstraining?: boolean;
+  rows?: SdRows;
+}
+const FIXED: Record<string, string> = {
+  system: 'fixedUri',
+  code: 'fixedCode',
+  'kind.code': 'fixedCode',
+};
+const sliced = (
+  slices: Record<string, Slice>,
+  discriminator: unknown = [{ type: 'value', path: 'system' }],
+): SdRows => {
+  const rows: SdRows = {
+    'Thing.tags': { slicing: { discriminator, rules: 'open' } } as SdRows[string],
+  };
+  for (const [name, slice] of Object.entries(slices)) {
+    const id = `Thing.tags:${name}`;
+    rows[id] = {
+      path: 'Thing.tags',
+      sliceName: name,
+      ...(slice.min !== undefined ? { min: slice.min } : {}),
+      ...(slice.max !== undefined ? { max: slice.max } : {}),
+      ...(slice.sliceIsConstraining ? { sliceIsConstraining: true } : {}),
+    } as SdRows[string];
+    const children: Record<string, SdRows[string]> = {};
+    for (const [child, value] of Object.entries(slice.match ?? {})) {
+      children[child] = { [FIXED[child] as string]: value };
+    }
+    for (const [child, row] of Object.entries(slice.rows ?? {})) {
+      children[child] = { ...children[child], ...row };
+    }
+    // Rows in the order of the elements of the type.
+    for (const child of ['system', 'code', 'note', 'kind', 'kind.code']) {
+      if (children[child])
+        rows[`${id}.${child}`] = { path: `Thing.tags.${child}`, ...children[child] };
+    }
   }
-  const result = await validate(
-    { resolve: fromSchemas((ref) => map.get(ref)) },
-    [],
-    { resourceType: 'Thing', meta: { profile: profiles.map((p) => `${T}${p}`) }, ...data },
-    { fhirpath: false },
-  );
+  return rows;
+};
+
+async function run(
+  definitions: StructureDefinition[],
+  profiles: string[],
+  data: Record<string, unknown>,
+) {
+  const ctx = await testContext([...model, ...definitions], { fhirpath: false });
+  const result = await validate(ctx, {
+    resourceType: 'Thing',
+    meta: { profile: profiles.map((p) => `${T}${p}`) },
+    ...data,
+  });
   return {
     issues: result.issues
       .filter((i) => i.severity === 'error')
@@ -92,7 +129,7 @@ const Base = profile(
   sliced({
     main: {
       match: { system: 'a' },
-      schema: { required: ['code'], elements: { note: { maxLength: 3 } } },
+      rows: { code: { min: 1 }, note: { maxLength: 3 } },
     },
   }),
 );
@@ -105,11 +142,11 @@ describe('a slice stated again in a derived profile keeps the rules of the base 
   });
 
   for (const [how, main] of [
-    ['with the same match', { match: { system: 'a' }, min: 1, schema: {} }],
-    ['without a match', { match: {}, min: 1, schema: {} }],
-    ['without a schema', { match: {}, min: 1 }],
-    ['as constraining', { sliceIsConstraining: true, match: {}, schema: {} }],
-  ] as const) {
+    ['with the same match', { match: { system: 'a' }, min: 1 }],
+    ['without a match', { min: 1 }],
+    ['without a schema', { min: 1 }],
+    ['as constraining', { sliceIsConstraining: true }],
+  ] as [string, Slice][]) {
     it(`stated again ${how}`, async () => {
       const Leaf = profile('Leaf', 'Base', sliced({ main }));
       expect((await run([Base, Leaf], ['Leaf'], breaksBase)).issues).toEqual(baseFindings);
@@ -120,7 +157,7 @@ describe('a slice stated again in a derived profile keeps the rules of the base 
     const Leaf = profile(
       'Leaf',
       'Base',
-      sliced({ main: { match: {}, schema: { required: ['note'], excluded: ['kind'] } } }),
+      sliced({ main: { rows: { note: { min: 1 }, kind: { max: '0' } } } }),
     );
     const { issues } = await run([Base, Leaf], ['Leaf'], {
       tags: [{ system: 'a', kind: { code: 'k' } }],
@@ -131,27 +168,19 @@ describe('a slice stated again in a derived profile keeps the rules of the base 
   });
 
   it('three levels: every one of them still counts', async () => {
-    const Mid = profile(
-      'Mid',
-      'Base',
-      sliced({ main: { match: {}, schema: { required: ['note'] } } }),
-    );
-    const Leaf = profile('Leaf', 'Mid', sliced({ main: { match: {}, min: 1 } }));
+    const Mid = profile('Mid', 'Base', sliced({ main: { rows: { note: { min: 1 } } } }));
+    const Leaf = profile('Leaf', 'Mid', sliced({ main: { min: 1 } }));
     const { issues } = await run([Base, Mid, Leaf], ['Leaf'], { tags: [{ system: 'a' }] });
     expect(issues.sort()).toEqual(['fs301 tags.0.code @Base', 'fs301 tags.0.note @Mid']);
   });
 
   it('an item of another slice is not touched', async () => {
-    const Leaf = profile(
-      'Leaf',
-      'Base',
-      sliced({ main: { match: {}, schema: { required: ['note'] } } }),
-    );
+    const Leaf = profile('Leaf', 'Base', sliced({ main: { rows: { note: { min: 1 } } } }));
     expect((await run([Base, Leaf], ['Leaf'], { tags: [{ system: 'b' }] })).issues).toEqual([]);
   });
 
   it('the same profile reached twice does not double its findings', async () => {
-    const Leaf = profile('Leaf', 'Base', sliced({ main: { match: {}, min: 1 } }));
+    const Leaf = profile('Leaf', 'Base', sliced({ main: { min: 1 } }));
     const { issues } = await run([Base, Leaf], ['Leaf', 'Base', 'Leaf'], breaksBase);
     expect(issues).toEqual(baseFindings);
   });
@@ -160,31 +189,15 @@ describe('a slice stated again in a derived profile keeps the rules of the base 
 describe('one statement of a slice reached by two ways is one statement', () => {
   // A resource inside another one: the slot names the profile (`profiles`) and the inner
   // resource claims the same profile in `meta.profile`. The profile is in the set twice.
-  const Holder = {
-    url: `${T}Holder`,
-    name: 'Holder',
-    type: 'Holder',
-    kind: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      part: { type: 'Thing', profiles: [{ schema: `${T}Leaf` }] },
-    },
-  };
-  const Leaf = profile('Leaf', 'Base', sliced({ main: { match: {}, min: 1, max: 1 } }));
+  const Holder = sd(
+    { type: 'Holder' },
+    { 'Holder.part': { min: 0, max: '1', type: [{ code: 'Thing', profile: [`${T}Leaf`] }] } },
+  );
+  const Leaf = profile('Leaf', 'Base', sliced({ main: { min: 1, max: '1' } }));
   const holder = async (tags: unknown[]) => {
-    const map = new Map<string, FHIRSchema>();
-    const all = [Thing, Extension, ...primitives, Base, Leaf, Holder] as unknown as FHIRSchema[];
-    for (const s of all) {
-      map.set(s.url as string, s);
-      if (s.derivation !== 'constraint') map.set(s.name as string, s);
-    }
+    const ctx = await testContext([...model, Base, Leaf, Holder], { fhirpath: false });
     const part = { resourceType: 'Thing', meta: { profile: [`${T}Leaf`] }, tags };
-    const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
-      { resourceType: 'Holder', part },
-      { fhirpath: false },
-    );
+    const result = await validate(ctx, { resourceType: 'Holder', part });
     return result.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')} @${String(i.rule?.schema).replace(T, '')}`);
@@ -201,11 +214,11 @@ describe('one statement of a slice reached by two ways is one statement', () => 
 });
 
 describe('cardinality of a slice stated more than once', () => {
-  const withMax = profile('Base', 'Thing', sliced({ main: { match: { system: 'a' }, max: 1 } }));
+  const withMax = profile('Base', 'Thing', sliced({ main: { match: { system: 'a' }, max: '1' } }));
   const two = { tags: [{ system: 'a' }, { system: 'a' }] };
 
   it('`max` of the base survives a statement that only adds `min`', async () => {
-    const Leaf = profile('Leaf', 'Base', sliced({ main: { match: {}, min: 1 } }));
+    const Leaf = profile('Leaf', 'Base', sliced({ main: { min: 1 } }));
     expect((await run([withMax, Leaf], ['Leaf'], two)).issues).toEqual(['fs902 tags @Base']);
     expect((await run([withMax, Leaf], ['Leaf'], { tags: [{ system: 'b' }] })).issues).toEqual([
       'fs902 tags @Leaf',
@@ -217,9 +230,9 @@ describe('cardinality of a slice stated more than once', () => {
     const loose = profile(
       'Base',
       'Thing',
-      sliced({ main: { match: { system: 'a' }, min: 1, max: 3 } }),
+      sliced({ main: { match: { system: 'a' }, min: 1, max: '3' } }),
     );
-    const Leaf = profile('Leaf', 'Base', sliced({ main: { match: {}, min: 2, max: 2 } }));
+    const Leaf = profile('Leaf', 'Base', sliced({ main: { min: 2, max: '2' } }));
     // (An empty array is an error of its own, so "none" is an item of another system.)
     const items = (n: number) => ({
       tags: n === 0 ? [{ system: 'b' }] : Array.from({ length: n }, () => ({ system: 'a' })),
@@ -228,14 +241,14 @@ describe('cardinality of a slice stated more than once', () => {
     expect((await run([loose, Leaf], ['Leaf'], items(2))).issues).toEqual([]);
     expect((await run([loose, Leaf], ['Leaf'], items(3))).issues).toEqual(['fs902 tags @Leaf']);
     // A statement that is looser than the base does not loosen the slice.
-    const Wide = profile('Wide', 'Base', sliced({ main: { match: {}, min: 0, max: 9 } }));
+    const Wide = profile('Wide', 'Base', sliced({ main: { min: 0, max: '9' } }));
     expect((await run([loose, Wide], ['Wide'], items(4))).issues).toEqual(['fs902 tags @Base']);
     expect((await run([loose, Wide], ['Wide'], items(0))).issues).toEqual(['fs902 tags @Base']);
   });
 
   it('one slice has one count: a broken `min` is reported once', async () => {
     const strict = profile('Base', 'Thing', sliced({ main: { match: { system: 'a' }, min: 1 } }));
-    const Leaf = profile('Leaf', 'Base', sliced({ main: { match: {}, min: 1 } }));
+    const Leaf = profile('Leaf', 'Base', sliced({ main: { min: 1 } }));
     expect((await run([strict, Leaf], ['Leaf'], { tags: [{ system: 'b' }] })).issues).toEqual([
       'fs902 tags @Leaf',
     ]);
@@ -249,7 +262,11 @@ describe('what an item of a re-stated slice is recognised by', () => {
     const Leaf = profile(
       'Leaf',
       'Base',
-      sliced({ main: { sliceIsConstraining: true, match: { code: 'x' } } }),
+      // The match is a discriminator value: the profile slices by `system` and `code`.
+      sliced({ main: { sliceIsConstraining: true, match: { code: 'x' } } }, [
+        { type: 'value', path: 'system' },
+        { type: 'value', path: 'code' },
+      ]),
     );
     const of = async (item: unknown) => (await run([one, Leaf], ['Leaf'], { tags: [item] })).issues;
     expect(await of({ system: 'a', code: 'x' })).toEqual([]);
@@ -259,11 +276,19 @@ describe('what an item of a re-stated slice is recognised by', () => {
 
   it('an extension slice stated again without its url is found by the url of the base', async () => {
     const X = `${T}ext/marked`;
-    const ext = (schema: Record<string, unknown>, more: Record<string, unknown> = {}) => ({
-      extension: { slicing: { slices: { marked: { match: {}, schema, ...more } } } },
+    const ext = (profiles: string[], more: SdRows[string] = {}): SdRows => ({
+      'Thing.extension': {
+        slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+      } as SdRows[string],
+      'Thing.extension:marked': {
+        path: 'Thing.extension',
+        sliceName: 'marked',
+        type: [{ code: 'Extension', ...(profiles.length ? { profile: profiles } : {}) }],
+        ...more,
+      },
     });
-    const B = profile('Base', 'Thing', ext({ type: 'Extension', url: X }));
-    const Leaf = profile('Leaf', 'Base', ext({ type: 'Extension' }, { min: 1 }));
+    const B = profile('Base', 'Thing', ext([X]));
+    const Leaf = profile('Leaf', 'Base', ext([], { min: 1 }));
     const present = { extension: [{ url: X, valueString: 'v' }] };
     expect((await run([B, Leaf], ['Leaf'], present)).issues).toEqual([]);
     expect((await run([B, Leaf], ['Leaf'], {})).issues).toEqual(['fs902 extension @Leaf']);
@@ -291,14 +316,7 @@ describe('what an item of a re-stated slice is recognised by', () => {
         {
           main: {
             match: { system: 'a' },
-            schema: {
-              elements: {
-                system: { fixed: { type: 'uri', value: 'a' } },
-                kind: {
-                  elements: { code: { binding: { strength: 'required', valueSet: `${T}vs` } } },
-                },
-              },
-            },
+            rows: { 'kind.code': { binding: { strength: 'required', valueSet: `${T}vs` } } },
           },
         },
         twoParts,
@@ -315,11 +333,8 @@ describe('what an item of a re-stated slice is recognised by', () => {
       sliced(
         {
           main: {
-            match: { kind: { code: 'k' } },
-            schema: {
-              required: ['note'],
-              elements: { kind: { elements: { code: { fixed: { type: 'code', value: 'k' } } } } },
-            },
+            match: { 'kind.code': 'k' },
+            rows: { note: { min: 1 } },
           },
         },
         twoParts,
@@ -344,15 +359,16 @@ const KBV = [
   'de.basisprofil.r4@0.9.13',
   'de.gevko.emdaf@1.2.0',
 ];
-const kbvReady = KBV.every(packageFixturesAvailable);
+const kbvReady = KBV.every(packageAvailable);
+// The url of a definition in the fixture packages, by its name.
+const urlOf = (fixtures: string[], name: string) =>
+  fixtures.flatMap((f) => packageDefinitions(f)).find((d) => d.name === name)?.url as string;
 describe.skipIf(!kbvReady)('on real packages: KBV base profiles and what derives from them', () => {
-  const all = kbvReady ? KBV.flatMap((id) => loadPackageFixtures(id)) : [];
-  const map = buildResolverMap(all);
-  const named = (name: string) => all.find((s) => s.name === name) as FHIRSchema;
-  const errors = async (schema: FHIRSchema, data: unknown) =>
+  const named = (name: string) => urlOf(KBV, name);
+  const errors = async (profile: string, data: Record<string, unknown>) =>
     (
-      await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [schema], data, {
-        fhirpath: false,
+      await validate(await packageContext(KBV, [], { fhirpath: false }), data, {
+        profiles: [profile],
       })
     ).issues
       .filter((i) => i.severity === 'error')
@@ -381,11 +397,9 @@ describe.skipIf(!kbvReady)('on real packages: KBV base profiles and what derives
 });
 
 const SHC = ['hl7.fhir.r4.core', 'hl7.fhir.uv.shc-vaccination@0.6.2'];
-const shcReady = SHC.every(packageFixturesAvailable);
+const shcReady = SHC.every(packageAvailable);
 describe.skipIf(!shcReady)('on real packages: SMART Health Cards vaccination', () => {
-  const all = shcReady ? SHC.flatMap((id) => loadPackageFixtures(id)) : [];
-  const map = buildResolverMap(all);
-  const named = (name: string) => all.find((s) => s.name === name) as FHIRSchema;
+  const named = (name: string) => urlOf(SHC, name);
 
   // SHCVaccinationAD allows one CVX coding (slice `cvx`, max 1). SHCVaccinationDM derives
   // from it and states the slice again, only to forbid `display` and friends.
@@ -403,14 +417,8 @@ describe.skipIf(!shcReady)('on real packages: SMART Health Cards vaccination', (
       },
     };
     for (const name of ['SHCVaccinationAD', 'SHCVaccinationDM']) {
-      const result = await validate(
-        { resolve: fromSchemas((ref) => map.get(ref)) },
-        [named(name)],
-        immunization,
-        {
-          fhirpath: false,
-        },
-      );
+      const ctx = await packageContext(SHC, [], { fhirpath: false });
+      const result = await validate(ctx, immunization, { profiles: [named(name)] });
       const errors = result.issues.filter((i) => i.severity === 'error');
       expect(errors.map((i) => `${name} ${i.code} ${i.path.join('.')}`)).toEqual([
         `${name} fs902 vaccineCode.coding`,
@@ -425,17 +433,20 @@ describe.skipIf(!shcReady)('on real packages: SMART Health Cards vaccination', (
 // that is in the data is reported as missing.
 const DIGA = [...KBV, 'kbv.mio.diga@1.0.0-festlegung'];
 const OBS_DE = join(import.meta.dir, '../../../fhir-test-cases/validator/obs-de.json');
-const digaReady = DIGA.every(packageFixturesAvailable) && existsSync(OBS_DE);
+const digaReady = DIGA.every(packageAvailable) && existsSync(OBS_DE);
 describe.skipIf(!digaReady)('on real packages: KBV MIO DiGA body weight (obs-de)', () => {
   it('with its base loaded, the only error is the fixed coding version', async () => {
-    const all = DIGA.flatMap((id) => loadPackageFixtures(id)).map((s) =>
-      s.name === 'KBV_PR_Base_Observation_Body_Weight' ? { ...s, version: '1.2.1' } : s,
+    // The base at the version the profile pins: a copy of the package's definition.
+    const base = DIGA.flatMap((f) => packageDefinitions(f)).find(
+      (d) => d.name === 'KBV_PR_Base_Observation_Body_Weight',
     );
-    const map = buildResolverMap(all);
+    const ctx = await packageContext(
+      DIGA,
+      [{ ...base, version: '1.2.1' } as unknown as StructureDefinition],
+      { fhirpath: false },
+    );
     const data = JSON.parse(readFileSync(OBS_DE, 'utf8'));
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, {
-      fhirpath: false,
-    });
+    const result = await validate(ctx, data);
     expect(
       result.issues
         .filter((i) => i.severity === 'error')

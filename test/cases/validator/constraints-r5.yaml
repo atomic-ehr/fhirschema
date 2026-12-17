@@ -1,7 +1,6 @@
 suite: 'FHIRPath constraints on R5 — %context / %resource / %rootResource (aidbox constraints-test)'
 # aidbox `constraints-test` builds its context from hl7.fhir.r5.core plus the
-# handwritten fixture contained-invariant-profile.json; the profile below is that
-# StructureDefinition translated to FHIRSchema (only the `index` keys removed).
+# handwritten fixture contained-invariant-profile.json, inlined below.
 defaults:
   usePackages:
     - hl7.fhir.r5.core
@@ -12,26 +11,32 @@ tests:
       aidbox/constraints-test/contained-invariant-profile (L109): invariants cont-1/2/3 check that %context, %resource and %rootResource are set
       correctly on a contained resource, its child and a sibling element → all three hold; the only error is dom-3 — the contained Practitioner has
       no id, so nothing can refer to it (the Java validator reports it too; Aidbox does not)
-    schemas: []
-    registry:
-      - name: MyContainedProfile
-        type: Patient
-        kind: resource
-        class: profile
+    definitions:
+      - type: Patient
         url: http://hl7.org//fhir/test/StructureDefinition/contained-invariant-profile
+        name: MyContainedProfile
         version: 1.0.0
-        derivation: constraint
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          contained:
-            type: Practitioner
+        base: Patient
+        rows:
+          Patient.contained:
+            type: [{ code: Practitioner }]
             constraint:
-              cont-1: {expression: '%context.type().name.trace(''cont-1-context:'') = ''Practitioner'' and %resource.type().name.trace(''cont-1-resource'') = ''Patient'' and %rootResource.type().name.trace(''cont-1-root'') = ''Patient''', human: Check context variables are set correctly, severity: error}
-            elements:
-              name: {constraint: {cont-2: {expression: '%context.type().name.trace(''cont-2-context:'') = ''HumanName'' and %resource.type().name.trace(''cont-2-resource'') = ''Practitioner'' and %rootResource.type().name.trace(''cont-2-rootResource'') = ''Patient''', human: Check context variables are set correctly, severity: error}}}
-          generalPractitioner:
+              - key: cont-1
+                severity: error
+                human: Check context variables are set correctly
+                expression: "%context.type().name.trace('cont-1-context:') = 'Practitioner' and %resource.type().name.trace('cont-1-resource') = 'Patient' and %rootResource.type().name.trace('cont-1-root') = 'Patient'"
+          Patient.contained.name:
             constraint:
-              cont-3: {expression: '%context.type().name.trace(''cont-3-context'') = ''Reference'' and %resource.type().name.trace(''cont-3-resource'') = ''Patient'' and %rootResource.type().name.trace(''cont-3-rootresource'') = ''Patient''', human: Check context variables are set correctly, severity: error}
+              - key: cont-2
+                severity: error
+                human: Check context variables are set correctly
+                expression: "%context.type().name.trace('cont-2-context:') = 'HumanName' and %resource.type().name.trace('cont-2-resource') = 'Practitioner' and %rootResource.type().name.trace('cont-2-rootResource') = 'Patient'"
+          Patient.generalPractitioner:
+            constraint:
+              - key: cont-3
+                severity: error
+                human: Check context variables are set correctly
+                expression: "%context.type().name.trace('cont-3-context') = 'Reference' and %resource.type().name.trace('cont-3-resource') = 'Patient' and %rootResource.type().name.trace('cont-3-rootresource') = 'Patient'"
     data:
       resourceType: Patient
       meta:

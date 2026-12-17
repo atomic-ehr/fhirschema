@@ -85,66 +85,15 @@ Pipeline and parity against official IG snapshots: `docs/snapshoting.md`.
 
 ### Validate a resource
 
-```ts
-import { fromSchemas, validate } from '@atomic-ehr/fhirschema';
-
-// where definitions come from: one function — a package manager (fcm, below) or, in a test,
-// schemas in memory
-const ctx = { resolve: fromSchemas(schemas) };
-
-const result = await validate(ctx, [patientProfile], resource);
-if (!result.valid) {
-  for (const issue of result.issues) {
-    console.log(issue.code, issue.path.join('.'), issue.message);
-  }
-}
-```
-
-`validate` is **async**. FHIRPath invariants are evaluated by default with
-[`@atomic-ehr/fhirpath`](https://github.com/atomic-ehr/fhirpath); its type model
-is the schemas `ctx.resolve` answers, so nothing is downloaded. Pass `{ fhirpath: false }` to
-skip invariants, or `{ fhirpath: myEngine }` to use another engine: it is called
-as `evaluate(expression, value, variables, node)`, where `node` says what the
-value is (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`).
-`%rootResource` is the resource that contains `%resource` — the same one unless
-it is in `contained`; a Bundle is not the root of its entries.
-`resolve()` in an invariant finds contained resources and entries of the same
-Bundle; pass `{ resolveReference: ({ reference }) => resource }` to give it
-anything else. An
-invariant written on an element of a primitive type is evaluated on the value
-itself (`{ type: 'dateTime' }`).
-
-A binding (is the code in the value set?) and a reference (does the target
-exist?) are not checked by `validate`: it collects them in `result.deferred`.
-`resolveDeferred` answers them with your terminology service and your store of
-resources — for one result, or for a whole batch with one query:
-
-```ts
-const results = await Promise.all(resources.map((r) => validate(ctx, [], r)));
-const done = await resolveDeferred(results, { terminology, referenceResolver });
-```
-
-A ready engine asks terminology servers, as the Java validator does — a chain of them,
-with an answer cache in memory and, when you turn it on, on disk:
-
-```ts
-const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx') }); // tx.fhir.org/r4
-```
-
-See [docs/deferred-checks.md](docs/deferred-checks.md).
-
-Every definition the validator looks up is asked of one function, `ctx.resolve(url,
-{ version?, sourceContext? })` → a schema or `undefined`. What stands behind it is built from
-wrappers of the same shape: the package manager
+Everything the validator needs comes in one context, built once and passed first to every
+call. Definitions come from the package manager
 [`@atomic-ehr/fhir-canonical-manager`](https://github.com/atomic-ehr/fhir-canonical-manager)
-(fcm) through `fromFcm`, schemas in memory through `fromSchemas`, caches (`withMemoryCache`,
-`withFileCache`) and an order (`firstOf`). The walk of the data is async and asks `resolve`
-where it needs a definition, in one walk (DESIGN.md §11.2). `validate()` itself never goes to the network; fcm does,
-only with `resolveMissing` switched on in its configuration:
+(fcm) — the only source; `ctx.fhirschema` translates what fcm answers and keeps the
+translations.
 
 ```ts
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
-import { fromFcm, validate, withFileCache, withMemoryCache } from '@atomic-ehr/fhirschema';
+import { createContext, createTerminology, resolveDeferred, validate } from '@atomic-ehr/fhirschema';
 
 const fcm = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
@@ -153,43 +102,82 @@ const fcm = createCanonicalManager({
 });
 await fcm.init();
 
-// answers kept in memory and in files; misses are asked again by the next validation
-const resolve = withMemoryCache(
-  withFileCache(fromFcm(fcm), { dir: '.fhir/fhirschema-cache', namespace: 'r4' }),
-);
-const ctx = { resolve }; // reuse it for many validations
-const result = await validate(ctx, [], resource);
+const ctx = createContext({
+  fcm,
+  cache: { dir: '.fhir/fhirschema-cache', namespace: 'r4' }, // translations in files too (optional)
+  terminology: createTerminology({}),                         // tx.fhir.org/r4
+  settings: { skip: [{ rule: 'constraint', key: 'dom-6' }] },
+});
+
+const result = await validate(ctx, resource, { profiles: [usCorePatientUrl] });
+if (!result.valid) {
+  for (const issue of result.issues) {
+    console.log(issue.code, issue.path.join('.'), issue.message);
+  }
+}
+```
+
+`validate(ctx, resource, { profiles?, now?, strict? })` is **async** and walks the data once:
+a definition is asked of `ctx.fhirschema` where the walk needs it — the profiles given, the
+ones in `meta.profile`, every `base`, type and extension on the way (DESIGN.md §11.2).
+`validate()` itself never goes to the network; fcm does, only with `resolveMissing` switched
+on in its configuration. A definition fcm does not have is `fs701`; an error it throws is
+the error of `validate`, not hidden.
+
+FHIRPath invariants are evaluated by default with
+[`@atomic-ehr/fhirpath`](https://github.com/atomic-ehr/fhirpath); its type model is the
+schemas `ctx.fhirschema` answers. `createContext({ fhirpath: false })` skips invariants,
+`createContext({ fhirpath: myEngine })` uses another engine: it is called as
+`evaluate(expression, value, variables, node)`, where `node` says what the value is
+(`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`). `%rootResource` is the
+resource that contains `%resource` — the same one unless it is in `contained`; a Bundle is
+not the root of its entries. `resolve()` in an invariant finds contained resources and
+entries of the same Bundle; `createContext({ resolveReference: ({ reference }) => resource })`
+gives it anything else. An invariant written on an element of a primitive type is
+evaluated on the value itself (`{ type: 'dateTime' }`).
+
+A binding (is the code in the value set?) and a reference (does the target exist?) are not
+checked by `validate`: it collects them in `result.deferred`. `resolveDeferred(ctx, …)`
+answers them with `ctx.terminology` and `ctx.referenceResolver` — for one result, or for a
+whole batch with one query:
+
+```ts
+const results = await Promise.all(resources.map((r) => validate(ctx, r)));
+const done = await resolveDeferred(ctx, results);
+```
+
+The terminology engine asks terminology servers, as the Java validator does — a chain of
+them, with an answer cache in memory and, when you turn it on, on disk:
+
+```ts
+const terminology = createTerminology({ cache: fileTerminologyCache('.cache/tx') }); // tx.fhir.org/r4
+```
+
+See [docs/deferred-checks.md](docs/deferred-checks.md).
+
+In tests the package manager lives in memory — StructureDefinitions handed to
+`createMemoryManager` of fcm, the same path as in production:
+
+```ts
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+
+const fcm = createMemoryManager([patientSd, myProfileSd]);
+await fcm.init();
+const ctx = createContext({ fcm });
 ```
 
 How it works, with examples: [docs/definition-resolve.md](docs/definition-resolve.md).
 
-A definition `resolve` does not have is `fs701`; an error it throws is not hidden.
+A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in a `base`,
+in a reference target). fcm is asked for that version; a pinned version that is not loaded
+is an error everywhere — `fs701` (`fs1006` for a reference target), with or without
+`strict` — and another version is never used in its place.
 
-A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in
-a `base`, in a reference target). `resolve` is asked for it as written; a
-registry keyed by url alone is then asked for the url, and its schema is used
-when it is that version (or states none). A pinned version that is not loaded
-is an error everywhere — `fs701` (`fs1006` for a reference target), with or
-without `strict` — and another version is never used in its place.
-
-A reference without a version means the version in the package of the schema it
-is written in and in that package's dependencies (FHIR R6). That takes a
-`resolve` that knows packages: the validator asks it with `sourceContext` — the package the
-reference is written in. In memory, `createRegistry` follows that package and its
-dependencies (fcm 0.0.31 does not: it prefers the package itself, otherwise the first entry
-it has for the url):
-
-```ts
-const registry = createRegistry({
-  packages: [
-    { name: 'hl7.fhir.r4.core', version: '4.0.1', schemas: r4 },
-    { name: 'hl7.fhir.us.core', version: '6.1.0',
-      dependencies: { 'hl7.fhir.r4.core': '4.0.1' }, schemas: usCore },
-  ],
-  root: ['hl7.fhir.us.core#6.1.0'],   // where references written in data resolve from
-});
-await validate({ resolve: fromSchemas(registry) }, [], resource);
-```
+A reference without a version means the version in the package of the definition it is
+written in and in that package's dependencies (FHIR R6). The validator asks fcm with
+`sourceContext` — the package the reference is written in. fcm 0.0.33 prefers the entry of
+that package itself, otherwise the first entry it has for the url; it does not follow the
+dependencies.
 
 `settings.versions: ['url|version', …]` is the version manifest: it says which
 version a reference without one means, whatever `resolve` answers;
@@ -236,7 +224,7 @@ name → type HumanName → use`. See
 [docs/validator-schema-paths.md](docs/validator-schema-paths.md).
 
 The validator iterates over **data**, not schema; inheritance and type
-references resolve at runtime through `ctx.resolve`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
+references resolve at runtime through `ctx.fhirschema`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
 
 ## Development
 

@@ -1,8 +1,8 @@
 suite: Reference target sync check (fs1001)
-# A `Reference` element with `refers: [{ profile: canonical }, ...]` constrains its
+# A `Reference` element with `type[].targetProfile` constrains its
 # target resource type. We do a syntactic check: parse the
 # `reference.reference` string, extract the resource type, compare against
-# the type each target allows (the `type` of the schema its canonical names).
+# the `type` of the StructureDefinition named by each canonical.
 # Every list of targets is a rule of its own: a profile narrows its base.
 #
 # Out of scope (deferred per DESIGN §12): actually fetching the target and
@@ -12,142 +12,105 @@ defaults:
   useR4: true
 
 tests:
-  # ─── inline schema with refers constraint ─────────────────────────────
+  # ─── inline definition with targetProfile ─────────────────────────────
   - desc: allowed target type
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
-              - { profile: http://hl7.org/fhir/StructureDefinition/Group }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
-          type: { type: uri }
-          display: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+                  - http://hl7.org/fhir/StructureDefinition/Group
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'Patient/123' }
     valid: true
 
   - desc: disallowed target type → fs1001
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'Organization/1' }
     issues:
       - { code: fs1001, path: [subject, reference] }
 
   - desc: absolute URL — type extracted from path
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'http://example.org/fhir/Patient/123' }
     valid: true
 
   - desc: versioned reference (Patient/123/_history/2) — base type matched
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'Patient/123/_history/2' }
     valid: true
 
   - desc: internal fragment reference (#contained-id) — type unknown, no check
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: '#pat-1' }
     valid: true
 
   - desc: URN reference — type unknown, no check
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers: [{ profile: http://hl7.org/fhir/StructureDefinition/Patient }]
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'urn:uuid:01234567-89ab-cdef-0123-456789abcdef' }
     valid: true
 
   - desc: no `refers` constraint — any target type accepted
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject: { type: [{ code: Reference }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'AnythingGoes/1' }
     valid: true
 
   # ─── via real R4 schemas ──────────────────────────────────────────────
   - desc: Encounter.subject = Patient — allowed
-    schemas: []
     data:
       resourceType: Encounter
       status: in-progress
@@ -156,7 +119,6 @@ tests:
     valid: true
 
   - desc: Encounter.subject = Organization — Encounter.subject refers Patient/Group only
-    schemas: []
     data:
       resourceType: Encounter
       status: in-progress
@@ -166,7 +128,6 @@ tests:
       - { code: fs1001, path: [subject, reference] }
 
   - desc: Observation.subject = Patient — allowed
-    schemas: []
     data:
       resourceType: Observation
       status: final
@@ -175,7 +136,6 @@ tests:
     valid: true
 
   - desc: Patient.generalPractitioner accepts Organization/Practitioner/PractitionerRole; reject Patient
-    schemas: []
     data:
       resourceType: Patient
       generalPractitioner:
@@ -187,26 +147,20 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::reference_target_profile_rejects_wrong_reference_type: profile narrows DocumentReference.subject to a Patient
       profile; subject = Device/foo → fs1001 (content is also missing → fs301)
-    schemas: []
-    registry:
-      - url: http://example.org/StructureDefinition/patient-target
-        name: patient-target
-        type: Patient
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-      - url: http://example.org/StructureDefinition/documentreference-target
-        name: documentreference-target
-        type: DocumentReference
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/DocumentReference
-        required:
-          - subject
-        elements:
-          subject:
-            type: Reference
-            refers: [{ profile: http://example.org/StructureDefinition/patient-target }]
+    definitions:
+      - type: Patient
+        url: http://example.org/StructureDefinition/patient-target
+        base: Patient
+      - type: DocumentReference
+        url: http://example.org/StructureDefinition/documentreference-target
+        base: DocumentReference
+        rows:
+          DocumentReference.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://example.org/StructureDefinition/patient-target
+            min: 1
     _applyProfileUrl: http://example.org/StructureDefinition/documentreference-target
     data:
       resourceType: DocumentReference
@@ -224,25 +178,20 @@ tests:
   - desc: >-
       rh/conformance_quick_wins_test::reference_target_profile_resource_allows_any_resource_type: target profile is a profile on Resource → any
       reference type is accepted
-    schemas: []
-    registry:
-      - url: http://example.org/StructureDefinition/resource-target
-        name: resource-target
-        type: Resource
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Resource
-      - url: http://example.org/StructureDefinition/communication-target
-        name: communication-target
-        type: Communication
-        kind: resource
-        class: profile
-        base: http://hl7.org/fhir/StructureDefinition/Communication
-        elements:
-          about:
-            type: Reference
-            array: true
-            refers: [{ profile: http://example.org/StructureDefinition/resource-target }]
+    definitions:
+      - type: Resource
+        url: http://example.org/StructureDefinition/resource-target
+        base: Resource
+      - type: Communication
+        url: http://example.org/StructureDefinition/communication-target
+        base: Communication
+        rows:
+          Communication.about:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://example.org/StructureDefinition/resource-target
+            max: '*'
     _applyProfileUrl: http://example.org/StructureDefinition/communication-target
     data:
       resourceType: Communication
@@ -253,21 +202,17 @@ tests:
 
   # ─── a list of targets is a rule of its own ───────────────────────────
   - desc: a profile narrows the targets of its base — a type the base allows and the profile does not is fs1001
-    schemas: []
-    registry:
-      - url: http://example.org/StructureDefinition/obs-narrow
-        name: obs-narrow
-        type: Observation
-        kind: resource
-        class: profile
-        derivation: constraint
-        base: http://hl7.org/fhir/StructureDefinition/Observation
-        elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
-              - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+    definitions:
+      - type: Observation
+        url: http://example.org/StructureDefinition/obs-narrow
+        base: Observation
+        rows:
+          Observation.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+                  - http://hl7.org/fhir/StructureDefinition/Device
     _applyProfileUrl: http://example.org/StructureDefinition/obs-narrow
     data:
       resourceType: Observation
@@ -278,21 +223,17 @@ tests:
       - { code: fs1001, path: [subject, reference] }
 
   - desc: … the type both lists allow passes
-    schemas: []
-    registry:
-      - url: http://example.org/StructureDefinition/obs-narrow
-        name: obs-narrow
-        type: Observation
-        kind: resource
-        class: profile
-        derivation: constraint
-        base: http://hl7.org/fhir/StructureDefinition/Observation
-        elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
-              - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+    definitions:
+      - type: Observation
+        url: http://example.org/StructureDefinition/obs-narrow
+        base: Observation
+        rows:
+          Observation.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+                  - http://hl7.org/fhir/StructureDefinition/Device
     _applyProfileUrl: http://example.org/StructureDefinition/obs-narrow
     data:
       resourceType: Observation
@@ -302,21 +243,17 @@ tests:
     valid: true
 
   - desc: … a type neither list allows breaks both rules — two issues
-    schemas: []
-    registry:
-      - url: http://example.org/StructureDefinition/obs-narrow
-        name: obs-narrow
-        type: Observation
-        kind: resource
-        class: profile
-        derivation: constraint
-        base: http://hl7.org/fhir/StructureDefinition/Observation
-        elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Patient }
-              - { profile: http://hl7.org/fhir/StructureDefinition/Device }
+    definitions:
+      - type: Observation
+        url: http://example.org/StructureDefinition/obs-narrow
+        base: Observation
+        rows:
+          Observation.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Patient
+                  - http://hl7.org/fhir/StructureDefinition/Device
     _applyProfileUrl: http://example.org/StructureDefinition/obs-narrow
     data:
       resourceType: Observation
@@ -328,21 +265,16 @@ tests:
       - { code: fs1001, path: [subject, reference] }
 
   - desc: a target whose schema is not found, and the type matches no other target → fs1006, not fs1001
-    schemas:
-      - elements:
-          subject:
-            type: Reference
-            refers:
-              - { profile: http://hl7.org/fhir/StructureDefinition/Group }
-              - { profile: http://example.org/StructureDefinition/not-loaded }
-    registry:
-      - url: Reference
-        name: Reference
-        type: Reference
-        kind: complex-type
-        class: complex-type
-        elements:
-          reference: { type: string }
+    definitions:
+      - type: Thing
+        rows:
+          Thing.subject:
+            type:
+              - code: Reference
+                targetProfile:
+                  - http://hl7.org/fhir/StructureDefinition/Group
+                  - http://example.org/StructureDefinition/not-loaded
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       subject: { reference: 'Patient/1' }
     issues:

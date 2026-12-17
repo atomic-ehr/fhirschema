@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
+import type { StructureDefinition } from '../../src/converter/types';
+import { validate, type ValidateSettings } from '../../src/index';
 import {
-  type ValidateContext,
-  type ValidateSettings,
-  validate,
-  fromSchemas,
-} from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+  CORE,
+  packageAvailable,
+  packageContext,
+  type SdRows,
+  sd,
+  testContext,
+} from '../support/sd';
 
 // dom-3: a contained resource is referred to from elsewhere in the resource that contains
 // it, or itself refers to that resource. Checked in code once the resource is walked, and
@@ -15,92 +17,78 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 // The answers of the Java validator (7.0.10, run on the same resources against R4) are
 // noted where they differ.
 
-const CORE = 'http://hl7.org/fhir/StructureDefinition/';
 const DOM_3 = {
+  key: 'dom-3',
   expression: 'contained.where(false).empty()', // never evaluated: the check is in code
   human: 'a contained resource is referred to, or refers to its container',
-  severity: 'error',
+  severity: 'error' as const,
 };
-const def = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${CORE}${name}`, name, type: name, ...more }) as unknown as FHIRSchema;
-const resource = (name: string, elements: Record<string, unknown>) =>
-  def(name, {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}DomainResource`,
-    elements: { resourceType: { type: 'code' }, ...elements },
-  });
-const type = (name: string, elements: Record<string, unknown>) =>
-  def(name, { kind: 'complex-type', class: 'type', elements });
+const typed = (code: string, max = '1', more: Record<string, unknown> = {}) => ({
+  min: 0,
+  max,
+  type: [{ code, ...more }],
+});
+const resource = (name: string, rows: SdRows) => sd({ type: name, base: 'DomainResource' }, rows);
+const complex = (name: string, rows: SdRows) =>
+  sd({ type: name, kind: 'complex-type', base: 'Element' }, rows);
 
-const MODEL: FHIRSchema[] = [
-  def('Resource', {
-    kind: 'resource',
-    class: 'resource',
-    elements: { id: { type: 'string' } },
-  }),
-  def('DomainResource', {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}Resource`,
-    elements: {
-      text: { type: 'Narrative' },
-      contained: { type: 'Resource', array: true },
-      extension: { type: 'Extension', array: true },
+// The test's own small model, at the core urls of its types (the validator asks a type by
+// the core url of its code).
+const model = (dom3: Record<string, unknown> = DOM_3): StructureDefinition[] => [
+  sd({ type: 'Resource', abstract: true }, { 'Resource.id': typed('string') }),
+  sd(
+    { type: 'DomainResource', abstract: true, base: 'Resource' },
+    {
+      DomainResource: { constraint: [dom3] } as SdRows[string],
+      'DomainResource.text': typed('Narrative'),
+      'DomainResource.contained': typed('Resource', '*'),
+      'DomainResource.extension': typed('Extension', '*'),
     },
-    constraint: { 'dom-3': DOM_3 },
+  ),
+  sd(
+    { type: 'Element', kind: 'complex-type' },
+    { 'Element.id': typed('string'), 'Element.extension': typed('Extension', '*') },
+  ),
+  complex('Narrative', { 'Narrative.div': typed('xhtml') }),
+  complex('Reference', {
+    'Reference.reference': typed('string'),
+    'Reference.display': typed('string'),
   }),
-  type('Narrative', { div: { type: 'xhtml' } }),
-  type('Reference', { reference: { type: 'string' }, display: { type: 'string' } }),
-  type('Extension', {
-    url: { type: 'uri' },
-    valueUri: { type: 'uri' },
-    valueUrl: { type: 'url' },
-    valueCanonical: { type: 'canonical' },
-    valueOid: { type: 'oid' },
-    valueUuid: { type: 'uuid' },
-    valueString: { type: 'string' },
-    valueReference: { type: 'Reference' },
+  complex('Extension', {
+    'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },
+    'Extension.value[x]': {
+      min: 0,
+      max: '1',
+      type: ['uri', 'url', 'canonical', 'oid', 'uuid', 'string', 'Reference'].map((code) => ({
+        code,
+      })),
+    },
   }),
+  ...['string', 'uri', 'url', 'canonical', 'oid', 'uuid', 'xhtml', 'code'].map((name) =>
+    sd({ type: name, kind: 'primitive-type', base: 'Element' }),
+  ),
   resource('Patient', {
-    name: { type: 'string' },
-    doctor: { type: 'Reference', array: true },
-    link: { type: 'canonical' },
+    'Patient.name': typed('string'),
+    'Patient.doctor': typed('Reference', '*'),
+    'Patient.link': typed('canonical'),
   }),
-  resource('Doctor', {
-    name: { type: 'string' },
-    worksAt: { type: 'Reference' },
-    _name: { type: 'Element' },
-  }),
-  resource('Clinic', { name: { type: 'string' }, partOf: { type: 'Reference' } }),
-  resource('Note', { about: { type: 'Reference' }, form: { type: 'canonical' } }),
-  resource('Folder', { item: { type: 'Resource', array: true } }),
+  resource('Doctor', { 'Doctor.name': typed('string'), 'Doctor.worksAt': typed('Reference') }),
+  resource('Clinic', { 'Clinic.name': typed('string'), 'Clinic.partOf': typed('Reference') }),
+  resource('Note', { 'Note.about': typed('Reference'), 'Note.form': typed('canonical') }),
+  resource('Folder', { 'Folder.item': typed('Resource', '*') }),
 ];
+const MODEL = model();
 
-const registry = (schemas: FHIRSchema[]): ((ref: string) => FHIRSchema | undefined) => {
-  const map = new Map<string, FHIRSchema>();
-  for (const s of schemas) {
-    map.set(s.url, s);
-    map.set(s.name, s);
-  }
-  return (ref) => map.get(ref);
-};
 const brief = (
   issues: Array<{ code: string; path: (string | number)[]; rule?: { key?: unknown } }>,
 ) => issues.map((i) => `${i.code} ${String(i.rule?.key ?? '')} @${i.path.join('.')}`);
 
-const run = async (
-  data: unknown,
-  settings?: ValidateSettings,
-  options?: Parameters<typeof validate>[3],
-) => {
-  const ctx: ValidateContext = {
-    resolve: fromSchemas(registry(MODEL)),
+const run = async (data: unknown, settings?: ValidateSettings, options?: { fhirpath?: false }) => {
+  const ctx = await testContext(MODEL, {
     ...(settings ? { settings } : {}),
-  };
-  return validate(ctx, [], data, options);
+    ...(options?.fhirpath === false ? { fhirpath: false as const } : {}),
+  });
+  return validate(ctx, data);
 };
 const dom3 = async (data: unknown) =>
   brief((await run(data)).issues).filter((line) => line.includes('dom-3'));
@@ -289,12 +277,8 @@ describe('dom-3: the rule', () => {
   });
 
   it('the level is the one the invariant is written with', async () => {
-    const asWarning = MODEL.map((s) =>
-      s.name === 'DomainResource'
-        ? ({ ...s, constraint: { 'dom-3': { ...DOM_3, severity: 'warning' } } } as FHIRSchema)
-        : s,
-    );
-    const result = await validate({ resolve: fromSchemas(registry(asWarning)) }, [], orphan);
+    const asWarning = model({ ...DOM_3, severity: 'warning' });
+    const result = await validate(await testContext(asWarning), orphan);
     expect(result.issues.map((i) => `${i.code} ${i.severity} @${i.path.join('.')}`)).toEqual([
       'fs601 warning @contained.0',
     ]);
@@ -302,19 +286,19 @@ describe('dom-3: the rule', () => {
 
   it('an invariant a profile happens to call dom-3 is an invariant like any other', async () => {
     // Only dom-3 of DomainResource is the check in code; this one is evaluated.
-    const named = def('named-patient', {
-      name: 'NamedPatient',
-      type: 'Patient',
-      kind: 'resource',
-      class: 'profile',
-      derivation: 'constraint',
-      base: `${CORE}Patient`,
-      constraint: {
-        'dom-3': { expression: 'name.exists()', human: 'has a name', severity: 'error' },
+    const named = sd(
+      { type: 'Patient', url: `${CORE}named-patient`, name: 'NamedPatient', base: 'Patient' },
+      {
+        Patient: {
+          constraint: [
+            { key: 'dom-3', expression: 'name.exists()', human: 'has a name', severity: 'error' },
+          ],
+        } as SdRows[string],
       },
-    });
-    const ctx: ValidateContext = { resolve: fromSchemas(registry([...MODEL, named])) };
-    const check = async (data: unknown) => brief((await validate(ctx, [named], data)).issues);
+    );
+    const ctx = await testContext([...MODEL, named]);
+    const check = async (data: unknown) =>
+      brief((await validate(ctx, data, { profiles: [named.url] })).issues);
     expect(await check({ resourceType: 'Patient' })).toEqual(['fs601 dom-3 @']);
     expect(await check({ resourceType: 'Patient', name: 'A' })).toEqual([]);
     // …and the check in code still runs next to it.
@@ -325,29 +309,24 @@ describe('dom-3: the rule', () => {
     // The Note refers to a Doctor in another entry, through a profile: the Doctor is
     // walked on trial while the Note is. `#c1` written in that Doctor is the Doctor's
     // business — the Clinic contained in the Note is still referred to by nobody.
-    const namedDoctor = def('named-doctor', {
-      name: 'NamedDoctor',
-      type: 'Doctor',
-      kind: 'resource',
-      class: 'profile',
-      derivation: 'constraint',
-      base: `${CORE}Doctor`,
-      required: ['name'],
-    });
-    const model = [
-      ...MODEL.filter((s) => s.name !== 'Note'),
+    const namedDoctor = sd(
+      { type: 'Doctor', url: `${CORE}named-doctor`, name: 'NamedDoctor', base: 'Doctor' },
+      { 'Doctor.name': { min: 1 } },
+    );
+    const definitions = [
+      ...MODEL.filter((s) => s.type !== 'Note'),
       resource('Note', {
-        about: { type: 'Reference' },
-        author: { type: 'Reference', refers: [{ profile: `${CORE}named-doctor` }] },
+        'Note.about': typed('Reference'),
+        'Note.author': typed('Reference', '1', { targetProfile: [`${CORE}named-doctor`] }),
       }),
       resource('Bundle', {
-        entry: {
-          array: true,
-          elements: { fullUrl: { type: 'uri' }, resource: { type: 'Resource' } },
-        },
+        'Bundle.entry': { min: 0, max: '*' },
+        'Bundle.entry.fullUrl': typed('uri'),
+        'Bundle.entry.resource': typed('Resource'),
       }),
       namedDoctor,
     ];
+    const ctx = await testContext(definitions);
     const bundle = (doctorRefersTo: string) => ({
       resourceType: 'Bundle',
       entry: [
@@ -366,8 +345,7 @@ describe('dom-3: the rule', () => {
         },
       ],
     });
-    const check = async (data: unknown) =>
-      brief((await validate({ resolve: fromSchemas(registry(model)) }, [], data)).issues);
+    const check = async (data: unknown) => brief((await validate(ctx, data)).issues);
     expect(await check(bundle('#c1'))).toEqual(['fs601 dom-3 @entry.0.resource.contained.0']);
     expect(await check(bundle('#other'))).toEqual(['fs601 dom-3 @entry.0.resource.contained.0']);
   });
@@ -375,13 +353,12 @@ describe('dom-3: the rule', () => {
 
 // ─── real definitions ─────────────────────────────────────────────────────────
 
-const R4 = packageFixturesAvailable('hl7.fhir.r4.core');
-const R5 = packageFixturesAvailable('hl7.fhir.r5.core');
+const R4 = packageAvailable('hl7.fhir.r4.core');
+const R5 = packageAvailable('hl7.fhir.r5.core');
 
 describe.skipIf(!R4)('dom-3 on R4 core', () => {
-  const map = R4 ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
   const errors = async (data: unknown) => {
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
+    const result = await validate(await packageContext(['hl7.fhir.r4.core']), data);
     return brief(result.issues.filter((i) => i.severity === 'error'));
   };
   const practitioner = (id: string) => ({ resourceType: 'Practitioner', id });
@@ -510,10 +487,9 @@ describe.skipIf(!R4)('dom-3 on R4 core', () => {
 });
 
 describe.skipIf(!R5)('dom-3 on R5 core', () => {
-  const map = R5 ? buildResolverMap(loadPackageFixtures('hl7.fhir.r5.core')) : new Map();
   it('the same check', async () => {
     const errors = async (data: unknown) => {
-      const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
+      const result = await validate(await packageContext(['hl7.fhir.r5.core']), data);
       return brief(result.issues.filter((i) => i.severity === 'error'));
     };
     const contained = [{ resourceType: 'Practitioner', id: 'p1' }];

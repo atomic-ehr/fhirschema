@@ -1,69 +1,83 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
+import type { ValidationResult } from '../../src/converter/types';
 import {
   type CodeRequest,
   type Deferred,
   type DeferredEngines,
   type ReferenceVerdict,
-  resolveDeferred,
+  resolveDeferred as answer,
   type TerminologyResult,
   type ValidateOptions,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
-import { validateWith } from '../test-helpers';
+import { CORE, sd, testContext } from '../support/sd';
 
 // Checks that need a terminology service or a store of resources are not made by the
 // walk: it collects them (`result.deferred`), and they are answered afterwards by
 // `resolveDeferred`. `validate` itself takes no engine. docs/deferred-checks.md.
 
-const U = 'http://example.org/StructureDefinition/';
+// The types are named by `resourceType` (and inside Bundle entries and `contained`):
+// a type name is looked up as a core url, so the test types have one.
+const U = CORE;
 const THING = `${U}Thing`;
-const type = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${U}${name}`, name, type: name, kind: 'complex-type', class: 'type', ...more }) as never;
-const resource = (name: string, more: Record<string, unknown>) =>
-  type(name, { kind: 'resource', class: 'resource', base: 'Resource', ...more });
+const t = (code: string, max = '1') => ({ min: 0, max, type: [{ code }] });
 const bound = (strength: string, valueSet: string, valueType = 'code') => ({
-  type: valueType,
+  ...t(valueType),
   binding: { strength, valueSet },
 });
+const resource = (type: string, rows: Record<string, unknown> = {}) =>
+  sd({ type, url: `${U}${type}`, base: `${U}Resource` }, rows as never);
+const complex = (type: string, rows: Record<string, unknown>) =>
+  sd({ type, url: `${U}${type}`, kind: 'complex-type' }, rows as never);
 
-const schemas: Record<string, FHIRSchema> = {
-  Resource: type('Resource', {
-    kind: 'resource',
-    class: 'resource',
-    elements: { resourceType: { type: 'code' }, id: { type: 'id' } },
-  }),
-  Thing: resource('Thing', {
-    elements: {
-      code: bound('required', 'urn:vs:letters'),
-      again: bound('required', 'urn:vs:letters'),
-      state: bound('extensible', 'urn:vs:states'),
-      mood: bound('preferred', 'urn:vs:moods'),
-      sample: bound('example', 'urn:vs:samples'),
-      coded: bound('required', 'urn:vs:codings', 'Coding'),
-      owner: { type: 'Reference', refers: [{ profile: THING }, { profile: `${U}Other` }] },
-      helpers: { type: 'Reference', array: true },
-      contained: { type: 'Resource', array: true },
+const DEFINITIONS = [
+  sd({ type: 'Resource', url: `${U}Resource` }, { 'Resource.id': t('id') }),
+  resource('Thing', {
+    'Thing.id': t('id'),
+    'Thing.contained': t('Resource', '*'),
+    'Thing.code': bound('required', 'urn:vs:letters'),
+    'Thing.again': bound('required', 'urn:vs:letters'),
+    'Thing.state': bound('extensible', 'urn:vs:states'),
+    'Thing.mood': bound('preferred', 'urn:vs:moods'),
+    'Thing.sample': bound('example', 'urn:vs:samples'),
+    'Thing.coded': bound('required', 'urn:vs:codings', 'Coding'),
+    'Thing.owner': {
+      min: 0,
+      max: '1',
+      type: [{ code: 'Reference', targetProfile: [THING, `${U}Other`] }],
     },
+    'Thing.helpers': t('Reference', '*'),
   }),
-  Other: resource('Other', { elements: {} }),
-  Coding: type('Coding', {
-    elements: { system: { type: 'uri' }, code: { type: 'code' }, display: { type: 'string' } },
+  resource('Other', { 'Other.id': t('id') }),
+  complex('Coding', {
+    'Coding.system': t('uri'),
+    'Coding.code': t('code'),
+    'Coding.display': t('string'),
   }),
-  Reference: type('Reference', { elements: { reference: { type: 'string' } } }),
-  Bundle: resource('Bundle', {
-    elements: {
-      entry: {
-        array: true,
-        elements: { fullUrl: { type: 'uri' }, resource: { type: 'Resource' } },
-      },
-    },
+  complex('Reference', { 'Reference.reference': t('string') }),
+  resource('Bundle', {
+    'Bundle.id': t('id'),
+    'Bundle.entry': { min: 0, max: '*' },
+    'Bundle.entry.fullUrl': t('uri'),
+    'Bundle.entry.resource': t('Resource'),
   }),
-};
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const resolve = (ref: string) => schemas[ref] ?? byUrl.get(ref);
+];
+const context = (engines: Engines = {}, settings?: ValidateSettings) =>
+  testContext(DEFINITIONS, { fhirpath: false, ...engines, ...(settings ? { settings } : {}) });
+// The deferred checks of one or many results, answered by these engines.
+async function resolveDeferred(
+  input: ValidationResult,
+  engines: Engines,
+): Promise<ValidationResult>;
+async function resolveDeferred(
+  input: ValidationResult[],
+  engines: Engines,
+): Promise<ValidationResult[]>;
+async function resolveDeferred(input: ValidationResult | ValidationResult[], engines: Engines) {
+  const ctx = await context(engines);
+  return Array.isArray(input) ? answer(ctx, input) : answer(ctx, input);
+}
 
 const IN: Record<string, string[]> = {
   'urn:vs:letters': ['a', 'b'],
@@ -100,12 +114,12 @@ const what = (deferred: Deferred[] | undefined) =>
       : `ref ${d.path.join('.')} ${d.reference}`,
   );
 type Engines = Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
-// `validate`, then — when engines are given — `resolveDeferred` with them (validateWith).
-const check = (data: unknown, engines: Engines = {}, settings?: ValidateSettings) =>
-  validateWith({ resolve: fromSchemas(resolve), settings }, [], data, {
-    fhirpath: false,
-    ...engines,
-  });
+// `validate`, then — when engines are given — `resolveDeferred` with them.
+const check = async (data: unknown, engines: Engines = {}, settings?: ValidateSettings) => {
+  const ctx = await context(engines, settings);
+  const result = await validate(ctx, data);
+  return engines.terminology || engines.referenceResolver ? answer(ctx, result) : result;
+};
 
 const thing = (more: Record<string, unknown> = {}) => ({ resourceType: 'Thing', ...more });
 const full = thing({
@@ -421,13 +435,10 @@ describe('a resource inside a resource', () => {
 
 describe('resolveDeferred: validate now, ask later', () => {
   it('validate() asks no engine: the options that took them are refused, not ignored', async () => {
-    const run = (options: Record<string, unknown>) =>
-      validate({ resolve: fromSchemas(resolve) }, [], full, {
-        fhirpath: false,
-        ...options,
-      } as ValidateOptions);
+    const run = async (options: Record<string, unknown>) =>
+      validate(await context(), full, options as ValidateOptions);
     await expect(run({ terminology: engines().options.terminology })).rejects.toThrow(
-      'fhirschema validator: options.terminology was removed — validate() only collects the checks; answer them with resolveDeferred(result, { terminology })',
+      'fhirschema validator: options.terminology was removed — give it to createContext({ terminology })',
     );
     await expect(run({ referenceResolver: { resolve: () => 'resolved' } })).rejects.toThrow(
       'options.referenceResolver was removed',

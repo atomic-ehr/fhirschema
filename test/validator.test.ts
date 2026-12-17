@@ -4,11 +4,11 @@
 // Case file shape:
 //   suite: Human description
 //   defaults:
-//     registry: [ ...FHIRSchemas auto-registered for every test... ]
+//     definitions: [ ...StructureDefinitions (or the compact form of sd()) for every test... ]
 //   tests:
 //     - desc: ...
-//       schemas: [ ...InputSchema[]... ]    # passed as 2nd arg to validate()
-//       registry: [ ...extra schemas for ctx.resolve... ]
+//       definitions: [ ...StructureDefinitions of this test... ]
+//       profiles: [ ...urls passed as validate(ctx, data, { profiles })... ]
 //       data: ...resource...
 //       valid: true                         # shortcut for issues: []
 //       issues:
@@ -39,14 +39,15 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import { relative } from 'node:path';
-import type { FHIRSchema } from '../src/converter/types.js';
 import type {
   ReferenceResolver,
   TerminologyEvaluator,
-  ValidateContext,
   ValidationIssue,
 } from '../src/validator/index.js';
-import { fromSchemas } from '../src/validator/index.js';
+import type { StructureDefinition } from '../src/converter/types.js';
+import { resolveDeferred, validate, type ValidationResult } from '../src/index.js';
+import { packageContext, type SdHead, type SdRows, sd, testContext } from './support/sd.js';
+
 import { createTerminology, jsonTerminologyCache } from '../src/validator/terminology.js';
 
 const TEST_VALUESETS: Record<string, Set<string>> = {
@@ -95,32 +96,23 @@ const referenceResolverAdapter: ReferenceResolver = {
   },
 };
 import {
-  buildResolverMap,
   fhirTestCasesAvailable,
   withProfileRuns,
-  loadPackageFixtures,
-  loadProfileSchema,
+  loadProfileDefinition,
   loadSuites,
   packageFixturesAvailable,
   subsetMatch,
-  validateWith,
   type ValidatorSuite,
 } from './test-helpers.js';
 
 const CASES_DIR = join(import.meta.dir, 'cases', 'validator');
 const files = loadSuites<ValidatorSuite>(CASES_DIR);
 
-/** Build a ctx.resolve from a list of schemas + optional base map. */
-function makeCtx(
-  schemas: FHIRSchema[],
-  base?: Map<string, FHIRSchema>,
-  settings?: Record<string, unknown>,
-): ValidateContext {
-  const overlay = buildResolverMap(schemas);
-  return {
-    resolve: fromSchemas((ref: string) => overlay.get(ref) ?? base?.get(ref)),
-    ...(settings && Object.keys(settings).length > 0 ? { settings } : {}),
-  };
+/** A case's definition: a full StructureDefinition, or the compact form of `sd()`. */
+function definitionOf(x: Record<string, unknown>): StructureDefinition {
+  if (x.resourceType === 'StructureDefinition') return x as unknown as StructureDefinition;
+  const { rows, ...head } = x;
+  return sd(head as unknown as SdHead, (rows ?? {}) as SdRows);
 }
 
 /** Normalize a case-level `path` (string or array) to an array. */
@@ -151,24 +143,6 @@ function matchIssue(
   return true;
 }
 
-// Lazy per-package map cache.
-const pkgMaps = new Map<string, Map<string, FHIRSchema>>();
-function getPackageMap(id: string): Map<string, FHIRSchema> {
-  let m = pkgMaps.get(id);
-  if (!m) {
-    m = buildResolverMap(loadPackageFixtures(id));
-    pkgMaps.set(id, m);
-  }
-  return m;
-}
-
-/** Merge several package maps (later overrides earlier on key collision). */
-function mergeMaps(maps: Map<string, FHIRSchema>[]): Map<string, FHIRSchema> {
-  const out = new Map<string, FHIRSchema>();
-  for (const m of maps) for (const [k, v] of m) out.set(k, v);
-  return out;
-}
-
 for (const file of files) {
   const { suite, defaults, tests } = file.suite;
   const focused = tests.some((t) => t.only);
@@ -178,9 +152,7 @@ for (const file of files) {
     ...(defaults?.useR4 ? ['hl7.fhir.r4.core'] : []),
     ...(defaults?.usePackages ?? []),
   ];
-  const suiteFixturesReady = pkgIds.every(packageFixturesAvailable);
-  const baseMap =
-    pkgIds.length && suiteFixturesReady ? mergeMaps(pkgIds.map(getPackageMap)) : undefined;
+  const _suiteFixturesReady = pkgIds.every(packageFixturesAvailable);
 
   const runs = withProfileRuns(tests);
 
@@ -215,14 +187,16 @@ for (const file of files) {
       }
 
       it(t.desc, async () => {
-        // `_loadProfile: ["validator/some-profile.json", ...]` — read each
-        // SD from fhir-test-cases, translate on the fly, register in ctx.
-        const profileLoaded: FHIRSchema[] = [];
+        // `_loadProfile: ["validator/some-profile.json", ...]` — read each SD from
+        // fhir-test-cases and hand it to the package manager in memory, as written.
+        // Every case runs on StructureDefinitions, as validation does.
+        const definitionsLoaded: StructureDefinition[] = [];
         const lp = (t as { _loadProfile?: unknown })._loadProfile;
         for (const p of Array.isArray(lp) ? lp : [lp]) {
-          // A value set or a code system in the list is not a schema.
-          const schema = typeof p === 'string' ? loadProfileSchema(p) : undefined;
-          if (schema) profileLoaded.push(schema);
+          if (typeof p !== 'string') continue;
+          // A value set or a code system in the list is not a definition.
+          const definition = loadProfileDefinition(p);
+          if (definition) definitionsLoaded.push(definition);
         }
         // `_applyProfile: true` — validate against the loaded profile: its url goes
         // into `data.meta.profile`. Mirrors Java validator CLI's `-profile X` flag,
@@ -238,7 +212,8 @@ for (const file of files) {
         const apply = (t as { _applyProfile?: unknown })._applyProfile === true;
         const applyUrl = (t as { _applyProfileUrl?: unknown })._applyProfileUrl;
         const urlsToApply: string[] = [];
-        if (apply && profileLoaded[0]?.url) urlsToApply.push(profileLoaded[0].url);
+        const firstLoaded = definitionsLoaded[0]?.url;
+        if (apply && firstLoaded) urlsToApply.push(firstLoaded);
         if (typeof applyUrl === 'string') urlsToApply.push(applyUrl);
         if (urlsToApply.length > 0 && mungedData !== null && typeof mungedData === 'object') {
           const d = mungedData as Record<string, unknown>;
@@ -249,19 +224,14 @@ for (const file of files) {
             meta: { ...m, profile: [...new Set([...existing, ...urlsToApply])] },
           };
         }
-        const registry = [
-          ...((defaults?.registry as FHIRSchema[] | undefined) ?? []),
-          ...((t.registry as FHIRSchema[] | undefined) ?? []),
-          ...profileLoaded,
-        ];
         // Per-test `_usePackages` overrides suite defaults — used by
         // Graham IG-package cases that need version-specific fixture dirs.
         const tup = (t as { _usePackages?: unknown })._usePackages;
-        let effectiveBase = baseMap;
+        let fixtureIds = pkgIds;
         if (Array.isArray(tup) && tup.length > 0) {
           const r4 = defaults?.useR4 ? ['hl7.fhir.r4.core'] : [];
           const ids = [...r4, ...tup.filter((x): x is string => typeof x === 'string')];
-          effectiveBase = mergeMaps(ids.map(getPackageMap));
+          fixtureIds = ids;
         }
         const d = defaults as
           | {
@@ -277,7 +247,6 @@ for (const file of files) {
           ...(d?.settings ?? {}),
           ...((t as { settings?: Record<string, unknown> }).settings ?? {}),
         };
-        const ctx = makeCtx(registry, effectiveBase, settings);
         const suiteOpts: Record<string, unknown> = {};
         // Invariants run on the default engine (@atomic-ehr/fhirpath) only in
         // suites that ask for it; the rest of the suite is about structure and
@@ -287,9 +256,36 @@ for (const file of files) {
         if (d?.useTxServer === true) suiteOpts.terminology = txAdapter;
         if (d?.useReferenceResolver === true)
           suiteOpts.referenceResolver = referenceResolverAdapter;
-        const opts = { ...suiteOpts, ...(t.options ?? {}) };
-        // Engines of the suite answer what the walk deferred (resolveDeferred).
-        const result = await validateWith(ctx, t.schemas as FHIRSchema[], mungedData, opts);
+        let result: ValidationResult;
+        {
+          const definitions = [
+            ...((defaults?.definitions ?? []) as Record<string, unknown>[]).map(definitionOf),
+            ...((t.definitions ?? []) as Record<string, unknown>[]).map(definitionOf),
+            ...definitionsLoaded,
+          ];
+          const { fhirpath, terminology, referenceResolver } = suiteOpts as {
+            fhirpath?: false;
+            terminology?: TerminologyEvaluator;
+            referenceResolver?: ReferenceResolver;
+          };
+          const options = {
+            ...(Object.keys(settings).length > 0 ? { settings } : {}),
+            ...(fhirpath === false ? { fhirpath } : {}),
+            ...(terminology ? { terminology } : {}),
+            ...(referenceResolver ? { referenceResolver } : {}),
+          };
+          const ctx =
+            fixtureIds.length > 0
+              ? await packageContext(fixtureIds, definitions, options)
+              : await testContext(definitions, options);
+          const profiles = (t.profiles ?? []) as string[];
+          result = await validate(ctx, mungedData, {
+            ...(profiles.length > 0 ? { profiles } : {}),
+            ...((t.options ?? {}) as Record<string, unknown>),
+          });
+          // Engines of the suite answer what the walk deferred.
+          if (terminology || referenceResolver) result = await resolveDeferred(ctx, result);
+        }
 
         // By default, tests assert only on ERROR-severity issues. Warnings
         // and information surface in result but are invisible to the

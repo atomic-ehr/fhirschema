@@ -1,29 +1,29 @@
-// Where definitions come from (DESIGN.md §11.2): validate() asks one function, `resolve`,
-// where the walk needs a definition, in one walk; caches, a package manager and an order are
-// wrappers around it. No network:
-// the resolvers here are functions over Maps, and every question is counted.
+// Where definitions come from (DESIGN.md §11.2): validate() asks the package manager of its
+// context (`ctx.fcm`) where the walk needs a definition, in one walk; `ctx.fhirschema`
+// translates and keeps what it answers. The wrappers that build `ctx.fhirschema` are tested
+// directly. No network: the managers here are functions over Maps, and every question is
+// counted.
 
 import { describe, expect, it } from 'bun:test';
+import { FcmError } from '@atomic-ehr/fhir-canonical-manager';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONVERTER_VERSION } from '../../src/converter';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import { createContext, type PackageManager, translate, validate } from '../../src/index';
 import {
   type DefinitionResolver,
   definitionKey,
   firstOf,
   fromFcm,
   fromSchemas,
-  type PackageManager,
-  translate,
-  validate,
   withFileCache,
   withMemoryCache,
-} from '../../src/index';
+} from '../../src/validator/source';
 import { createRegistry } from '../../src/validator/registry';
-import { loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageDefinitions, sd as typeSd } from '../support/sd';
 
 const BASE = 'http://example.org/fhir/StructureDefinition/base-patient';
 const PROFILE = 'http://example.org/fhir/StructureDefinition/my-patient';
@@ -292,11 +292,11 @@ describe('the wrappers', () => {
     expect(await fromSchemas(new Map([['Patient', profile]]))(CORE_PATIENT)).toBeUndefined();
   });
 
-  it('fromFcm: the package from resolveEntry, the definition translated; not found is undefined, other errors thrown', async () => {
-    const manager = (fail?: string): PackageManager => ({
+  it('fromFcm: the package from resolveEntry, the definition translated; not found (by its code) is undefined, other errors thrown', async () => {
+    const manager = (fail?: Error): PackageManager => ({
       async resolveEntry(url) {
-        if (fail) throw new Error(fail);
-        if (!held[url]) throw new Error(`Cannot resolve canonical URL: ${url}`);
+        if (fail) throw fail;
+        if (!held[url]) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
         return { package: held[url].pkg };
       },
       async resolve(url) {
@@ -311,38 +311,69 @@ describe('the wrappers', () => {
     ]);
     expect(await fromFcm(manager())(CORE_PATIENT)).toBeUndefined();
     expect(await fromFcm(manager())(BASE)).toBeUndefined();
-    await expect(fromFcm(manager('No matching resource found for x'))(PROFILE)).resolves.toBe(
-      undefined,
-    );
-    await expect(fromFcm(manager('disk full'))(PROFILE)).rejects.toThrow('disk full');
+    await expect(
+      fromFcm(manager(new FcmError('NO_MATCH', 'No matching resource found for x')))(PROFILE),
+    ).resolves.toBe(undefined);
+    await expect(fromFcm(manager(new Error('disk full')))(PROFILE)).rejects.toThrow('disk full');
+    // The text of a message is not read: the same words without the code are an error.
+    await expect(
+      fromFcm(manager(new Error('Cannot resolve canonical URL: x')))(PROFILE),
+    ).rejects.toThrow('Cannot resolve canonical URL');
+    await expect(
+      fromFcm(manager(new FcmError('NOT_INITIALIZED', 'not initialized')))(PROFILE),
+    ).rejects.toThrow('not initialized');
     // fcm's resolve asks its index again: "not found" from there is a miss too.
-    const lost = (message: string): PackageManager => ({
+    const lost = (error: Error): PackageManager => ({
       resolveEntry: async () => ({ package: { name: 'my.ig', version: '2.0.0' } }),
-      resolve: async (url) => {
-        throw new Error(`${message} ${url}`);
+      resolve: async () => {
+        throw error;
       },
     });
-    expect(await fromFcm(lost('Cannot resolve canonical URL:'))(PROFILE)).toBeUndefined();
-    await expect(fromFcm(lost('read failed:'))(PROFILE)).rejects.toThrow('read failed');
+    expect(await fromFcm(lost(new FcmError('NOT_FOUND', 'gone')))(PROFILE)).toBeUndefined();
+    await expect(
+      fromFcm(lost(new FcmError('READ_FAILED', 'read failed')))(PROFILE),
+    ).rejects.toThrow('read failed');
   });
 });
 
 const R4 = 'hl7.fhir.r4.core';
 
+// A package manager over a function: (url, version, the package asking) → what it holds;
+// a miss is fcm's NOT_FOUND. Every question (resolveEntry) is recorded.
+function managerOver(
+  answer: (url: string, version?: string, within?: string) => Held | undefined,
+  delay = 0,
+) {
+  const calls: Call[] = [];
+  const find = (url: string, options?: { version?: string; sourceContext?: { package?: Pkg } }) =>
+    answer(url, options?.version, options?.sourceContext?.package?.name);
+  const fcm: PackageManager = {
+    async resolveEntry(url, options) {
+      const within = options?.sourceContext?.package?.name;
+      calls.push({
+        url,
+        ...(options?.version ? { version: options.version } : {}),
+        ...(within ? { within } : {}),
+      });
+      if (delay > 0) await Bun.sleep(delay);
+      const h = find(url, options);
+      if (!h) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+      return { package: h.pkg };
+    },
+    async resolve(url, options) {
+      const h = find(url, options);
+      if (!h) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+      return h.sd;
+    },
+  };
+  return { fcm, calls };
+}
+
 describe('validations at once on one context', () => {
   // Each validation keeps its own misses: one does not report or ask what another one
   // missed, however they interleave.
-  const slow: DefinitionResolver = async () => {
-    await Bun.sleep(1);
-    return undefined;
-  };
-  const run = (c: { resolve: DefinitionResolver }, t: string) =>
-    validate(
-      c,
-      [],
-      { resourceType: t, meta: { profile: [`http://ex/${t}`] } },
-      { strict: true, fhirpath: false },
-    );
+  const run = (c: ReturnType<typeof createContext>, t: string) =>
+    validate(c, { resourceType: t, meta: { profile: [`http://ex/${t}`] } }, { strict: true });
   const missed = (r: { issues: { code: string; expected?: unknown }[] }) =>
     r.issues
       .filter((i) => i.code === 'fs701')
@@ -350,124 +381,122 @@ describe('validations at once on one context', () => {
       .sort();
 
   it('each reports only what it missed itself', async () => {
-    const c = { resolve: slow };
+    const c = createContext({ fcm: managerOver(() => undefined, 1).fcm, fhirpath: false });
     const [p, o] = await Promise.all([run(c, 'Patient'), run(c, 'Observation')]);
     expect(missed(p)).toEqual(['Patient', 'http://ex/Patient']);
     expect(missed(o)).toEqual(['Observation', 'http://ex/Observation']);
   });
 });
 
-describe('an error of resolve is the error of the validation', () => {
+describe('an error of the package manager is the error of the validation', () => {
   // A Thing with an invariant: the FHIRPath engine asks for the type of `name` (HumanName)
   // while it evaluates the expression — the error must not become fs602 and valid: true.
-  const thing = {
-    url: 'http://x/Thing',
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    elements: { name: { type: 'HumanName' } },
-    constraint: { test: { expression: 'name.empty()', severity: 'error' } },
-  } as unknown as FHIRSchema;
-  const humanName = {
-    url: 'http://x/HumanName',
-    name: 'HumanName',
-    type: 'HumanName',
-    kind: 'complex-type',
-    class: 'complex-type',
-    elements: { family: { type: 'string' } },
-  } as unknown as FHIRSchema;
-  const resolver =
-    (onHumanName: () => FHIRSchema): DefinitionResolver =>
-    async (url) => {
-      if (url.endsWith('/Thing')) return thing;
-      if (url.endsWith('/HumanName')) return onHumanName();
+  const thing = typeSd({ type: 'Thing' }, {
+    Thing: {
+      constraint: [
+        { key: 'test', severity: 'error', human: 'no name', expression: 'name.empty()' },
+      ],
+    },
+    'Thing.name': { min: 0, max: '1', type: [{ code: 'HumanName' }] },
+  } as never);
+  const humanName = typeSd(
+    { type: 'HumanName', kind: 'complex-type' },
+    { 'HumanName.family': { min: 0, max: '1', type: [{ code: 'string' }] } },
+  );
+  const X = { name: 'x', version: '1' };
+  const managerWith = (onHumanName: () => StructureDefinition): PackageManager => {
+    const find = (url: string): StructureDefinition | undefined => {
+      if (url === thing.url) return thing;
+      if (url === humanName.url) return onHumanName();
       return undefined;
     };
+    return {
+      async resolveEntry(url) {
+        const found = find(url);
+        if (!found) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+        return { package: X };
+      },
+      async resolve(url) {
+        const found = find(url);
+        if (!found) throw new FcmError('NOT_FOUND', `Cannot resolve canonical URL: ${url}`);
+        return found;
+      },
+    };
+  };
 
-  it('a throw of resolve inside the FHIRPath engine is thrown by validate', async () => {
-    const resolve = resolver(() => {
+  it('a throw of the manager inside the FHIRPath engine is thrown by validate', async () => {
+    const fcm = managerWith(() => {
       throw new Error('offline');
     });
-    await expect(validate({ resolve }, [], { resourceType: 'Thing' })).rejects.toThrow('offline');
+    await expect(validate(createContext({ fcm }), { resourceType: 'Thing' })).rejects.toThrow(
+      'offline',
+    );
   });
 
   it('a wrong replace entry met on an answer inside the FHIRPath engine is thrown by validate', async () => {
-    const resolve = resolver(() => humanName);
     const settings = {
-      replace: [
-        { rule: 'constraint', schema: 'http://x/HumanName', key: 'bad', expression: 'true' },
-      ],
+      replace: [{ rule: 'constraint', schema: humanName.url, key: 'bad', expression: 'true' }],
     };
-    await expect(
-      validate({ resolve, settings } as never, [], { resourceType: 'Thing' }),
-    ).rejects.toThrow('bad');
+    const ctx = createContext({ fcm: managerWith(() => humanName), settings: settings as never });
+    await expect(validate(ctx, { resourceType: 'Thing' })).rejects.toThrow('bad');
   });
 
-  it('a replace entry whose path crosses into a type asks nothing for it: the address error, not the error of resolve', async () => {
-    const resolve = resolver(() => {
+  it('a replace entry whose path crosses into a type asks nothing for it: the address error, not the error of the manager', async () => {
+    const fcm = managerWith(() => {
       throw new Error('offline');
     });
     const settings = {
       replace: [
-        {
-          rule: 'constraint',
-          schema: 'http://x/Thing',
-          path: 'name.foo',
-          key: 'x',
-          expression: 'true',
-        },
+        { rule: 'constraint', schema: thing.url, path: 'name.foo', key: 'x', expression: 'true' },
       ],
     };
-    const run = validate(
-      { resolve, settings } as never,
-      [],
-      { resourceType: 'Thing' },
-      { fhirpath: false },
+    const ctx = createContext({ fcm, settings: settings as never, fhirpath: false });
+    await expect(validate(ctx, { resourceType: 'Thing' })).rejects.toThrow(
+      'has no element "name.foo"',
     );
-    await expect(run).rejects.toThrow('has no element "name.foo"');
   });
 
-  it('a replace entry naming a schema given as an argument is checked against it', async () => {
-    const resolve: DefinitionResolver = async () => undefined;
+  it('a replace entry naming the schema of the resource is checked when it is answered', async () => {
     const settings = {
-      replace: [{ rule: 'constraint', schema: 'http://x/Thing', key: 'bad', expression: 'true' }],
+      replace: [{ rule: 'constraint', schema: thing.url, key: 'bad', expression: 'true' }],
     };
-    await expect(
-      validate({ resolve, settings } as never, [thing], { resourceType: 'Thing' }),
-    ).rejects.toThrow('bad');
+    const ctx = createContext({ fcm: managerWith(() => humanName), settings: settings as never });
+    await expect(validate(ctx, { resourceType: 'Thing' })).rejects.toThrow('bad');
   });
 
   it('without an error, the invariant is evaluated', async () => {
-    const result = await validate({ resolve: resolver(() => humanName) }, [], {
-      resourceType: 'Thing',
-    });
+    const ctx = createContext({ fcm: managerWith(() => humanName) });
+    const result = await validate(ctx, { resourceType: 'Thing' });
     expect(result.issues.map((i) => i.code)).not.toContain('fs602');
   });
 });
 
-describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 core', () => {
-  const core = new Map<string, FHIRSchema>();
-  if (packageFixturesAvailable(R4)) for (const s of loadPackageFixtures(R4)) core.set(s.url, s);
+describe.skipIf(!packageAvailable(R4))('validate in one walk, on the R4 core', () => {
+  const core = new Map<string, StructureDefinition>();
+  if (packageAvailable(R4)) {
+    for (const s of packageDefinitions(R4))
+      core.set(String(s.url), s as unknown as StructureDefinition);
+  }
   const R4PKG = { name: R4, version: '4.0.1' };
   const held: Record<string, Held> = {
     [PROFILE]: { sd: profileSd, pkg: MY },
     [BASE]: { sd: baseSd, pkg: BASE_PKG },
     [EXT]: { sd: extSd, pkg: MY },
   };
-  const over = (extra: Record<string, Held> = held) =>
-    sourceOver((url) => {
-      const c = core.get(url);
-      return c ? { sd: c, pkg: R4PKG } : extra[url];
-    });
+  const fromCore = (url: string): Held | undefined => {
+    const c = core.get(url);
+    return c ? { sd: c, pkg: R4PKG } : undefined;
+  };
+  const over = (extra: Record<string, Held> = held, delay = 0) =>
+    managerOver((url) => fromCore(url) ?? extra[url], delay);
   const patient = { resourceType: 'Patient', meta: { profile: [PROFILE] } };
   const codes = (r: { issues: Array<{ code: string }> }) => r.issues.map((i) => i.code);
   const genderMissing = (r: { issues: Array<{ code: string; path: unknown[] }> }) =>
     r.issues.some((i) => i.code === 'fs301' && i.path.join('.') === 'gender');
 
   it('the profile is asked, found and applied: gender required by its base', async () => {
-    const { resolve, calls } = over();
-    const r = await validate({ resolve }, [], patient, { strict: true });
+    const { fcm, calls } = over();
+    const r = await validate(createContext({ fcm }), patient, { strict: true });
     expect(codes(r)).not.toContain('fs701');
     expect(genderMissing(r)).toBe(true);
     expect(asked(calls, PROFILE)).toHaveLength(1);
@@ -476,92 +505,78 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 
   });
 
   it('a type the walk misses inside a schema of a package is asked in that package', async () => {
-    const { resolve, calls } = over();
-    await validate({ resolve }, [], { ...patient, name: [{ family: 'x' }] });
+    const { fcm, calls } = over();
+    await validate(createContext({ fcm }), { ...patient, name: [{ family: 'x' }] });
     const humanName = asked(calls, 'http://hl7.org/fhir/StructureDefinition/HumanName');
     expect(humanName.length).toBeGreaterThan(0);
     expect(humanName.every((c) => c.within === R4)).toBe(true);
   });
 
   it('what is not found is fs701, asked once per validation; the next one asks again', async () => {
-    const { resolve, calls } = over({});
-    const ctx = { resolve: withMemoryCache(resolve) };
-    expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
+    const { fcm, calls } = over({});
+    const ctx = createContext({ fcm });
+    expect(codes(await validate(ctx, patient, { strict: true }))).toContain('fs701');
     expect(asked(calls, PROFILE)).toHaveLength(1);
-    expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
+    expect(codes(await validate(ctx, patient, { strict: true }))).toContain('fs701');
     expect(asked(calls, PROFILE)).toHaveLength(2);
   });
 
-  it('a miss is not kept: when the resolver has the profile later, the same context finds it', async () => {
+  it('a miss is not kept: when the manager has the profile later, the same context finds it', async () => {
     let ready = false;
-    const { resolve } = sourceOver((url) => {
-      const c = core.get(url);
-      if (c) return { sd: c, pkg: R4PKG };
-      return ready ? held[url] : undefined;
-    });
-    const ctx = { resolve: withMemoryCache(resolve) };
-    expect(codes(await validate(ctx, [], patient, { strict: true }))).toContain('fs701');
+    const { fcm } = managerOver((url) => fromCore(url) ?? (ready ? held[url] : undefined));
+    const ctx = createContext({ fcm });
+    expect(codes(await validate(ctx, patient, { strict: true }))).toContain('fs701');
     ready = true;
-    const r = await validate(ctx, [], patient, { strict: true });
+    const r = await validate(ctx, patient, { strict: true });
     expect(codes(r)).not.toContain('fs701');
     expect(genderMissing(r)).toBe(true);
   });
 
-  it('validate keeps nothing between calls; a cache around resolve does', async () => {
-    const bare = over();
-    await validate({ resolve: bare.resolve }, [], patient);
-    const before = bare.calls.length;
-    await validate({ resolve: bare.resolve }, [], { ...patient, gender: 'male' });
-    expect(asked(bare.calls.slice(before), PROFILE)).toHaveLength(1);
-    const cachedOver = over();
-    const ctx = { resolve: withMemoryCache(cachedOver.resolve) };
-    await validate(ctx, [], patient);
-    const after = cachedOver.calls.length;
-    await validate(ctx, [], { ...patient, gender: 'male' });
+  it('a context keeps what was found: the second validation asks nothing, a new context asks again', async () => {
+    const { fcm, calls } = over();
+    const ctx = createContext({ fcm });
+    await validate(ctx, patient);
+    const after = calls.length;
+    await validate(ctx, { ...patient, gender: 'male' });
     for (const url of [PROFILE, BASE, EXT, CORE_PATIENT])
-      expect(asked(cachedOver.calls.slice(after), url)).toHaveLength(0);
+      expect(asked(calls.slice(after), url)).toHaveLength(0);
+    await validate(createContext({ fcm }), { ...patient, gender: 'male' });
+    expect(asked(calls.slice(after), PROFILE)).toHaveLength(1);
   });
 
-  it('validations at once over a cache wait for the same answer', async () => {
-    const calls: string[] = [];
-    const slow: DefinitionResolver = async (url) => {
-      calls.push(url);
-      await Bun.sleep(1);
-      const c = core.get(url);
-      const h = c ? { sd: c, pkg: R4PKG } : held[url];
-      return h ? asSchema(h) : undefined;
-    };
-    const ctx = { resolve: withMemoryCache(slow) };
-    const all = await Promise.all(
-      [1, 2, 3].map(() => validate(ctx, [], patient, { strict: true })),
-    );
+  it('validations at once on one context wait for the same answer', async () => {
+    const { fcm, calls } = over(held, 1);
+    const ctx = createContext({ fcm });
+    const all = await Promise.all([1, 2, 3].map(() => validate(ctx, patient, { strict: true })));
     for (const r of all) {
       expect(codes(r)).not.toContain('fs701');
       expect(genderMissing(r)).toBe(true);
     }
-    expect(calls.filter((u) => u === PROFILE)).toHaveLength(1);
+    expect(asked(calls, PROFILE)).toHaveLength(1);
   });
 
-  it('a cold and a warm cache give the same result', async () => {
-    const { resolve } = over();
-    const ctx = { resolve: withMemoryCache(resolve) };
-    const cold = await validate(ctx, [], patient, { strict: true });
-    const warm = await validate(ctx, [], patient, { strict: true });
+  it('a cold and a warm context give the same result', async () => {
+    const ctx = createContext({ fcm: over().fcm });
+    const cold = await validate(ctx, patient, { strict: true });
+    const warm = await validate(ctx, patient, { strict: true });
     expect(warm.notChecked).toEqual(cold.notChecked);
     expect(codes(warm)).toEqual(codes(cold));
   });
 
-  it('an error of resolve is not hidden: validate throws it', async () => {
-    const failing: DefinitionResolver = async () => {
-      throw new Error('the package registry is down');
+  it('an error of the manager is not hidden: validate throws it', async () => {
+    const fcm: PackageManager = {
+      resolveEntry: async () => {
+        throw new Error('the package registry is down');
+      },
+      resolve: async () => undefined,
     };
-    await expect(validate({ resolve: failing }, [], patient)).rejects.toThrow(
+    await expect(validate(createContext({ fcm }), patient)).rejects.toThrow(
       'the package registry is down',
     );
   });
 
   it('an answer is kept for its exact question: P|2 does not answer P', async () => {
-    // The source answers P with version 1 (gender required), P|2 with version 2 (birthDate).
+    // The manager answers P with version 1 (gender required), P|2 with version 2 (birthDate).
     const P = 'http://example.org/fhir/StructureDefinition/p';
     const p1 = sd({
       url: P,
@@ -586,9 +601,9 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 
       },
     });
     const make = () =>
-      sourceOver((url, version) => {
-        const c = core.get(url);
-        if (c) return { sd: c, pkg: R4PKG };
+      managerOver((url, version) => {
+        const c = fromCore(url);
+        if (c) return c;
         if (url !== P) return undefined;
         return version === '2'
           ? { sd: p2, pkg: { name: 'p', version: '2' } }
@@ -596,56 +611,43 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 
       });
     const missing = (r: { issues: Array<{ code: string; path: string[] }> }) =>
       r.issues.filter((i) => i.code === 'fs301').map((i) => i.path.join('.'));
-    const ctx = { resolve: withMemoryCache(make().resolve) };
+    const ctx = createContext({ fcm: make().fcm });
     const pinned = { resourceType: 'Patient', meta: { profile: [`${P}|2`] } };
     const plainP = { resourceType: 'Patient', meta: { profile: [P] } };
-    expect(missing(await validate(ctx, [], pinned))).toEqual(['birthDate']);
-    expect(missing(await validate(ctx, [], plainP))).toEqual(['gender']);
-    expect(missing(await validate({ resolve: make().resolve }, [], plainP))).toEqual(['gender']);
-    // The same over a registry whose root guide depends on p#1, with p#2 loaded too.
-    const registry = createRegistry({
-      packages: [
-        { name: 'app', version: '1', schemas: [], dependencies: { p: '1', [R4]: '4.0.1' } },
-        { name: 'p', version: '1', schemas: [translate(p1)] },
-        { name: 'p', version: '2', schemas: [translate(p2)] },
-        { name: R4, version: '4.0.1', schemas: [...core.values()] },
-      ],
-      root: ['app#1'],
-    });
-    // A source that has only P|2: P without a version is not found, not answered by the
+    expect(missing(await validate(ctx, pinned))).toEqual(['birthDate']);
+    expect(missing(await validate(ctx, plainP))).toEqual(['gender']);
+    expect(missing(await validate(createContext({ fcm: make().fcm }), plainP))).toEqual(['gender']);
+    // A manager that has only P|2: P without a version is not found, not answered by the
     // version another question loaded.
-    const onlyPinned = {
-      resolve: sourceOver((url, version) => {
-        const c = core.get(url);
-        if (c) return { sd: c, pkg: R4PKG };
+    const onlyPinned = createContext({
+      fcm: managerOver((url, version) => {
+        const c = fromCore(url);
+        if (c) return c;
         return url === P && version === '2'
           ? { sd: p2, pkg: { name: 'p', version: '2' } }
           : undefined;
-      }).resolve,
-    };
-    expect(missing(await validate(onlyPinned, [], pinned))).toEqual(['birthDate']);
-    const unpinned = await validate(onlyPinned, [], plainP, { strict: true });
+      }).fcm,
+    });
+    expect(missing(await validate(onlyPinned, pinned))).toEqual(['birthDate']);
+    const unpinned = await validate(onlyPinned, plainP, { strict: true });
     expect(missing(unpinned)).toEqual([]);
     expect(unpinned.issues.some((i) => i.code === 'fs701')).toBe(true);
-    const shared = { resolve: withMemoryCache(fromSchemas(registry)) };
-    expect(missing(await validate(shared, [], pinned))).toEqual(['birthDate']);
-    expect(missing(await validate(shared, [], plainP))).toEqual(['gender']);
   });
 
   it('the addresses of the settings are checked against what is loaded, never asked', async () => {
     // DEFAULT_CONFIG.replace names invariants of US Core 3.0.0 … 6.1.0 and of core types in
     // other FHIR versions (Period|5.0.0 …): asked, they would make a package manager
     // install a package for each of them.
-    const { resolve, calls } = over();
-    await validate({ resolve }, [], patient);
+    const { fcm, calls } = over();
+    await validate(createContext({ fcm }), patient);
     expect(calls.filter((c) => c.url.includes('/us/core/'))).toEqual([]);
     expect(calls.filter((c) => c.version !== undefined)).toEqual([]);
   });
 
   it('one walk: each definition is asked where the walk needs it, once per validation and package', async () => {
-    const { resolve, calls } = over();
+    const { fcm, calls } = over();
     const withExt = { ...patient, extension: [{ url: EXT, valueString: 'x' }] };
-    await validate({ resolve }, [], withExt, { strict: true });
+    await validate(createContext({ fcm }), withExt, { strict: true });
     expect(asked(calls, PROFILE)).toEqual([{ url: PROFILE }]);
     // the base of the profile is asked in the package the profile is from
     expect(asked(calls, BASE)).toEqual([{ url: BASE, within: 'my.ig' }]);
@@ -657,19 +659,23 @@ describe.skipIf(!packageFixturesAvailable(R4))('validate in one walk, on the R4 
   });
 
   it('url|version is asked with the version', async () => {
-    const { resolve, calls } = over();
-    await validate({ resolve }, [], {
+    const { fcm, calls } = over();
+    await validate(createContext({ fcm }), {
       resourceType: 'Patient',
       meta: { profile: [`${BASE}|1.0.0`] },
     });
     expect(asked(calls, BASE)).toEqual([{ url: BASE, version: '1.0.0' }]);
   });
 
-  it('a resolve that throws at once is an error of validate', async () => {
-    const throwing = ((url: string) => {
-      if (url === PROFILE) throw new Error('at once');
-      return Promise.resolve(core.get(url));
-    }) as DefinitionResolver;
-    await expect(validate({ resolve: throwing }, [], patient)).rejects.toThrow('at once');
+  it('a manager that throws at once is an error of validate', async () => {
+    const { fcm: inner } = over();
+    const fcm: PackageManager = {
+      resolveEntry: ((url: string, options?: never) => {
+        if (url === PROFILE) throw new Error('at once');
+        return inner.resolveEntry(url, options);
+      }) as PackageManager['resolveEntry'],
+      resolve: inner.resolve,
+    };
+    await expect(validate(createContext({ fcm }), patient)).rejects.toThrow('at once');
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // References between the entries of a Bundle. The reference validator (Java 7.0.10) was
 // run on every shape below; its answers are in the comments. DESIGN.md §5.14.
@@ -15,10 +14,7 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 //  - The same type and id under different fullUrls is not a finding by itself.
 
 const R4 = 'hl7.fhir.r4.core';
-const available = packageFixturesAvailable(R4);
-const schemas: FHIRSchema[] = available ? loadPackageFixtures(R4) : [];
-const map = buildResolverMap(schemas);
-const resolve = (ref: string) => map.get(ref);
+const available = packageAvailable(R4);
 
 const A = 'http://a.example.org/fhir/';
 const B = 'http://b.example.org/fhir/';
@@ -43,7 +39,10 @@ const observation = (fullUrl: string, reference: string): Entry => ({
 const SUBJECT = 'entry.0.resource.subject.reference';
 
 const check = async (data: unknown, settings?: ValidateSettings) =>
-  validate({ resolve: fromSchemas(resolve), settings }, [], data, { fhirpath: false });
+  validate(
+    await packageContext([R4], [], { fhirpath: false, ...(settings ? { settings } : {}) }),
+    data,
+  );
 const run = async (data: unknown, settings?: ValidateSettings) =>
   (await check(data, settings)).issues.map((i) => `${i.severity} ${i.code} ${i.path.join('.')}`);
 // The references left for the caller to answer (bindings are deferred too: not ours here).

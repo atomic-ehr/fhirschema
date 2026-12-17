@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
+import type { StructureDefinition } from '../../src/converter/types';
 import {
   createTerminology,
   type DeferredEngines,
   readValidateCode,
+  resolveDeferred,
   type TerminologyResult,
   terminologyKey,
   type ValidateSettings,
-  fromSchemas,
   validate,
   validateCodeParameters,
 } from '../../src/index';
-import { validateWith } from '../test-helpers';
+import { CORE, sd, testContext } from '../support/sd';
 
 // A Coding no binding judges — none, or an example one — is checked against its own code
 // system, as the Java validator does (checkCodedElement → CodeSystem/$validate-code): the
@@ -19,54 +19,73 @@ import { validateWith } from '../test-helpers';
 
 const U = 'http://example.org/StructureDefinition/';
 const LOINC = 'http://loinc.org';
-const type = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${U}${name}`, name, type: name, kind: 'complex-type', class: 'type', ...more }) as never;
-const resource = (name: string, more: Record<string, unknown>) =>
-  type(name, { kind: 'resource', class: 'resource', base: 'Resource', ...more });
+const t = (code: string, max = '1') => ({ min: 0, max, type: [{ code }] });
+const complex = (type: string, rows: Record<string, ReturnType<typeof t>>) =>
+  sd({ type, url: `${CORE}${type}`, kind: 'complex-type' }, rows);
+const Thing = sd(
+  { type: 'Thing', url: `${U}Thing`, derivation: 'specialization' },
+  {
+    'Thing.id': t('id'),
+    'Thing.coded': t('Coding'),
+    'Thing.sample': {
+      ...t('Coding'),
+      binding: { strength: 'example', valueSet: 'urn:vs:samples' },
+    },
+    'Thing.bound': {
+      ...t('Coding'),
+      binding: { strength: 'required', valueSet: 'urn:vs:letters' },
+    },
+    'Thing.wide': {
+      ...t('Coding'),
+      binding: { strength: 'extensible', valueSet: 'urn:vs:letters' },
+    },
+    'Thing.concept': t('CodeableConcept'),
+    'Thing.boundConcept': {
+      ...t('CodeableConcept'),
+      binding: { strength: 'preferred', valueSet: 'urn:vs:letters' },
+    },
+    'Thing.codings': t('Coding', '*'),
+    'Thing.amount': t('Quantity'),
+  },
+);
+const TYPES: StructureDefinition[] = [
+  Thing,
+  complex('Quantity', {
+    'Quantity.value': t('decimal'),
+    'Quantity.unit': t('string'),
+    'Quantity.system': t('uri'),
+    'Quantity.code': t('code'),
+  }),
+  complex('Coding', {
+    'Coding.system': t('uri'),
+    'Coding.version': t('string'),
+    'Coding.code': t('code'),
+    'Coding.display': t('string'),
+  }),
+  complex('CodeableConcept', {
+    'CodeableConcept.coding': t('Coding', '*'),
+    'CodeableConcept.text': t('string'),
+  }),
+];
 
-const schemas: Record<string, FHIRSchema> = {
-  Resource: type('Resource', {
-    kind: 'resource',
-    class: 'resource',
-    elements: { resourceType: { type: 'code' }, id: { type: 'id' } },
-  }),
-  Thing: resource('Thing', {
-    elements: {
-      coded: { type: 'Coding' },
-      sample: { type: 'Coding', binding: { strength: 'example', valueSet: 'urn:vs:samples' } },
-      bound: { type: 'Coding', binding: { strength: 'required', valueSet: 'urn:vs:letters' } },
-      wide: { type: 'Coding', binding: { strength: 'extensible', valueSet: 'urn:vs:letters' } },
-      concept: { type: 'CodeableConcept' },
-      boundConcept: {
-        type: 'CodeableConcept',
-        binding: { strength: 'preferred', valueSet: 'urn:vs:letters' },
-      },
-      codings: { type: 'Coding', array: true },
-      amount: { type: 'Quantity' },
-    },
-  }),
-  Quantity: type('Quantity', {
-    elements: {
-      value: { type: 'decimal' },
-      unit: { type: 'string' },
-      system: { type: 'uri' },
-      code: { type: 'code' },
-    },
-  }),
-  Coding: type('Coding', {
-    elements: {
-      system: { type: 'uri' },
-      version: { type: 'string' },
-      code: { type: 'code' },
-      display: { type: 'string' },
-    },
-  }),
-  CodeableConcept: type('CodeableConcept', {
-    elements: { coding: { type: 'Coding', array: true }, text: { type: 'string' } },
-  }),
+// Validates as Thing (and the profiles); with engines, the deferred checks are answered.
+const check = async (
+  data: unknown,
+  options: {
+    settings?: ValidateSettings;
+    profiles?: StructureDefinition[];
+  } & Partial<Pick<DeferredEngines, 'terminology'>> = {},
+  answer = true,
+) => {
+  const { profiles = [], settings, terminology } = options;
+  const ctx = await testContext([...TYPES, ...profiles], {
+    fhirpath: false,
+    ...(settings ? { settings } : {}),
+    ...(terminology ? { terminology } : {}),
+  });
+  const r = await validate(ctx, data, { profiles: [Thing.url, ...profiles.map((p) => p.url)] });
+  return answer ? resolveDeferred(ctx, r) : r;
 };
-const byUrl = new Map(Object.values(schemas).map((s) => [s.url, s]));
-const resolve = (ref: string) => schemas[ref] ?? byUrl.get(ref);
 
 const thing = (more: Record<string, unknown>) => ({ resourceType: 'Thing', ...more });
 const height = (display?: string) => ({
@@ -76,9 +95,7 @@ const height = (display?: string) => ({
 });
 
 const collect = async (data: unknown, settings?: ValidateSettings) => {
-  const r = await validate({ resolve: fromSchemas(resolve), settings }, [], data, {
-    fhirpath: false,
-  });
+  const r = await check(data, { settings }, false);
   return {
     asked: (r.deferred ?? []).map((d) =>
       d.type === 'code'
@@ -127,14 +144,7 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
   });
 
   it('version is passed on', async () => {
-    const r = await validate(
-      { resolve: fromSchemas(resolve) },
-      [],
-      thing({ coded: { ...height(), version: '2.77' } }),
-      {
-        fhirpath: false,
-      },
-    );
+    const r = await check(thing({ coded: { ...height(), version: '2.77' } }), {}, false);
     expect(r.deferred?.[0]).toMatchObject({
       type: 'code',
       value: { system: LOINC, code: '8302-2', version: '2.77' },
@@ -202,10 +212,7 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
 
 describe('answered: a wrong display is fs504, an unknown code fs505', () => {
   const run = (data: unknown, settings?: ValidateSettings, asked: string[] = []) =>
-    validateWith({ resolve: fromSchemas(resolve), settings }, [], data, {
-      fhirpath: false,
-      ...loinc(asked),
-    });
+    check(data, { settings, ...loinc(asked) });
 
   it('the engine is asked with no value set, about a Coding', async () => {
     const asked: string[] = [];
@@ -379,10 +386,7 @@ describe('the terminology engine: a question about a code system', () => {
 // TERMINOLOGY_TX_SYSTEM_VALUESET2). DESIGN.md §5.21.
 describe('the system of a Coding: relative (fs506) or a value set (fs507)', () => {
   const run = (data: unknown, settings?: ValidateSettings, asked: string[] = []) =>
-    validateWith({ resolve: fromSchemas(resolve), settings }, [], data, {
-      fhirpath: false,
-      ...loinc(asked),
-    });
+    check(data, { settings, ...loinc(asked) });
 
   it('a relative system is fs506 at the system, and no code system is asked', async () => {
     const asked: string[] = [];
@@ -427,17 +431,11 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
 
   it('an engine that says the system is a value set: fs507 at the system', async () => {
     const vs = 'http://hl7.org/fhir/ValueSet/administrative-gender';
-    const r = await validateWith(
-      { resolve: fromSchemas(resolve) },
-      [],
-      thing({ coded: { system: vs, code: 'male' } }),
-      {
-        fhirpath: false,
-        terminology: {
-          validateCode: () => ({ verdict: 'not-in', valueSetAsSystem: vs }) as TerminologyResult,
-        },
+    const r = await check(thing({ coded: { system: vs, code: 'male' } }), {
+      terminology: {
+        validateCode: () => ({ verdict: 'not-in', valueSetAsSystem: vs }) as TerminologyResult,
       },
-    );
+    });
     expect(brief(r)).toEqual(['fs507 error coded.system']);
     expect(r.issues[0]).toMatchObject({ got: vs, rule: { rule: 'code' } });
   });
@@ -493,16 +491,10 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
 
 describe('a wrong display is said once per value, however many bindings asked', () => {
   const P = `${U}ThingProfile`;
-  const profile = {
-    url: P,
-    name: 'ThingProfile',
-    type: 'Thing',
-    kind: 'resource',
-    derivation: 'constraint',
-    base: `${U}Thing`,
-    elements: { wide: { binding: { strength: 'extensible', valueSet: 'urn:vs:other' } } },
-  } as unknown as FHIRSchema;
-  const withProfile = (ref: string) => (ref === P ? profile : resolve(ref));
+  const profile = sd(
+    { type: 'Thing', url: P, base: `${U}Thing`, derivation: 'constraint' },
+    { 'Thing.wide': { binding: { strength: 'extensible', valueSet: 'urn:vs:other' } } },
+  );
   const wrong: TerminologyResult = {
     verdict: 'in',
     displayMismatch: { provided: 'Aa', canonical: 'A' },
@@ -510,34 +502,27 @@ describe('a wrong display is said once per value, however many bindings asked', 
 
   it('two bindings, one fs504', async () => {
     const asked: string[] = [];
-    const r = await validateWith(
-      { resolve: fromSchemas(withProfile) },
-      [profile],
-      thing({ wide: { system: 'urn:cs', code: 'a', display: 'Aa' } }),
-      {
-        fhirpath: false,
-        terminology: {
-          validateCode(valueSet) {
-            asked.push(String(valueSet));
-            return wrong;
-          },
+    const r = await check(thing({ wide: { system: 'urn:cs', code: 'a', display: 'Aa' } }), {
+      profiles: [profile],
+      terminology: {
+        validateCode(valueSet) {
+          asked.push(String(valueSet));
+          return wrong;
         },
       },
-    );
+    });
     expect(asked.sort()).toEqual(['urn:vs:letters', 'urn:vs:other']);
     expect(brief(r)).toEqual(['fs504 error wide']);
   });
 
   it('two values with a wrong display are two findings', async () => {
-    const r = await validateWith(
-      { resolve: fromSchemas(withProfile) },
-      [profile],
+    const r = await check(
       thing({
         wide: { system: 'urn:cs', code: 'a', display: 'Aa' },
         coded: height('Body heightt'),
       }),
       {
-        fhirpath: false,
+        profiles: [profile],
         terminology: {
           validateCode: (valueSet) =>
             valueSet === undefined

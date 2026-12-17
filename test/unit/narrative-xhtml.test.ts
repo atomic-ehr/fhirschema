@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, fromSchemas, validate } from '../../src/index';
+import { validate, type ValidateSettings } from '../../src/index';
 import { checkNarrative, narrativeAnchors } from '../../src/validator/xhtml';
 import cases from '../cases/narrative/java-7.0.10.json';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
 // The narrative of a resource (`text.div`, type xhtml) is read as XHTML and held to what
 // FHIR allows in it. DESIGN.md §5.19.
@@ -432,43 +431,54 @@ describe('what the text links to and can be linked at', () => {
 // ─── through validate ────────────────────────────────────────────────────────
 
 const CORE = 'http://hl7.org/fhir/StructureDefinition/';
-const def = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${CORE}${name}`, name, type: name, ...more }) as unknown as FHIRSchema;
-const resource = (name: string, elements: Record<string, unknown>) =>
-  def(name, {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}DomainResource`,
-    elements: { resourceType: { type: 'code' }, ...elements },
-  });
-const type = (name: string, elements: Record<string, unknown>) =>
-  def(name, { kind: 'complex-type', class: 'type', elements });
-
-const MODEL: FHIRSchema[] = [
-  def('Resource', { kind: 'resource', class: 'resource', elements: { id: { type: 'string' } } }),
-  def('DomainResource', {
-    kind: 'resource',
-    class: 'resource',
-    derivation: 'specialization',
-    base: `${CORE}Resource`,
-    elements: { text: { type: 'Narrative' }, contained: { type: 'Resource', array: true } },
-  }),
-  type('Narrative', { status: { type: 'code' }, div: { type: 'xhtml' } }),
-  type('Part', { id: { type: 'string' }, label: { type: 'string' }, note: { type: 'Narrative' } }),
-  resource('Thing', { name: { type: 'string' }, part: { type: 'Part', array: true } }),
+const t = (code: string) => [{ code }];
+const MODEL = [
+  sd(
+    { type: 'Resource', url: `${CORE}Resource`, derivation: 'specialization' },
+    { 'Resource.id': { type: t('string') } },
+  ),
+  sd(
+    {
+      type: 'DomainResource',
+      url: `${CORE}DomainResource`,
+      base: `${CORE}Resource`,
+      derivation: 'specialization',
+    },
+    {
+      'DomainResource.text': { type: t('Narrative') },
+      'DomainResource.contained': { max: '*', type: t('Resource') },
+    },
+  ),
+  sd(
+    {
+      type: 'Narrative',
+      url: `${CORE}Narrative`,
+      kind: 'complex-type',
+      derivation: 'specialization',
+    },
+    { 'Narrative.status': { type: t('code') }, 'Narrative.div': { type: t('xhtml') } },
+  ),
+  sd(
+    { type: 'Part', url: `${CORE}Part`, kind: 'complex-type', derivation: 'specialization' },
+    {
+      'Part.id': { type: t('string') },
+      'Part.label': { type: t('string') },
+      'Part.note': { type: t('Narrative') },
+    },
+  ),
+  sd(
+    {
+      type: 'Thing',
+      url: `${CORE}Thing`,
+      base: `${CORE}DomainResource`,
+      derivation: 'specialization',
+    },
+    { 'Thing.name': { type: t('string') }, 'Thing.part': { max: '*', type: t('Part') } },
+  ),
 ];
 
-const registry = (schemas: FHIRSchema[]): ((ref: string) => FHIRSchema | undefined) => {
-  const map = new Map<string, FHIRSchema>();
-  for (const s of schemas) {
-    map.set(s.url, s);
-    map.set(s.name, s);
-  }
-  return (ref) => map.get(ref);
-};
-const run = (data: unknown, settings?: ValidateSettings) =>
-  validate({ resolve: fromSchemas(registry(MODEL)), ...(settings ? { settings } : {}) }, [], data);
+const run = async (data: unknown, settings?: ValidateSettings) =>
+  validate(await testContext(MODEL, settings ? { settings } : {}), data);
 const thing = (inner: string | undefined, more: Record<string, unknown> = {}) => ({
   resourceType: 'Thing',
   ...(inner === undefined ? {} : { text: { status: 'generated', div: div(inner) } }),
@@ -724,11 +734,9 @@ describe('validate: the settings of the rule `narrative`', () => {
 // ─── on the real schemas ─────────────────────────────────────────────────────
 
 const R4 = 'hl7.fhir.r4.core';
-const available = packageFixturesAvailable(R4);
-const schemas: FHIRSchema[] = available ? loadPackageFixtures(R4) : [];
-const map = buildResolverMap(schemas);
+const available = packageAvailable(R4);
 const real = async (data: unknown) => {
-  const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
+  const result = await validate(await packageContext([R4], []), data);
   return result.issues
     .filter((i) => (i.severity ?? 'error') === 'error')
     .map((i) => `${i.code} ${String(i.rule?.key ?? '')} @${i.path.join('.')}`);

@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
 import {
+  type Context,
   DEFAULT_CONFIG,
   type FHIRPathEvaluator,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import {
+  CORE,
+  packageAvailable,
+  packageContext,
+  type SdRows,
+  sd,
+  testContext,
+} from '../support/sd';
 
 // `settings.replace`: an invariant is evaluated with another expression than the one
 // its schema states. An entry names one invariant — the schema it is written in (one
@@ -15,38 +22,31 @@ import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from 
 // docs/validator-config.md.
 
 const U = 'http://example.org/StructureDefinition/';
-const THING = `${U}Thing`;
-const OTHER = `${U}Other`;
+// Types are asked for by the core url of their code: the test's own types live there.
+const THING = `${CORE}Thing`;
+const OTHER = `${CORE}Other`;
 
 const inv = (key: string, expression: string, severity = 'error') => ({
-  [key]: { expression, human: `${key} failed`, severity },
+  key,
+  expression,
+  human: `${key} failed`,
+  severity,
 });
-const thing = (version: string | undefined, more: Record<string, unknown> = {}) =>
-  ({
-    url: THING,
-    name: 'Thing',
-    type: 'Thing',
-    kind: 'resource',
-    class: 'resource',
-    ...(version ? { version } : {}),
-    elements: {
-      resourceType: { type: 'code' },
-      part: { elements: { a: { type: 'string' } }, constraint: inv('part-1', 'old part') },
-      other: { type: 'Other' },
-    },
-    constraint: { ...inv('thing-1', 'old thing'), ...inv('same-1', 'old same') },
-    ...more,
-  }) as unknown as FHIRSchema;
-const other = {
-  url: OTHER,
-  name: 'Other',
-  type: 'Other',
-  kind: 'complex-type',
-  class: 'type',
-  version: '1.0.0',
-  elements: { b: { type: 'string' } },
-  constraint: inv('same-1', 'old same'),
-} as unknown as FHIRSchema;
+const one = { min: 0, max: '1' };
+const t = (code: string) => [{ code }];
+const thingRows: SdRows = {
+  Thing: { constraint: [inv('thing-1', 'old thing'), inv('same-1', 'old same')] },
+  // A group of children without a type of its own.
+  'Thing.part': { ...one, constraint: [inv('part-1', 'old part')] },
+  'Thing.part.a': { ...one, type: t('string') },
+  'Thing.other': { ...one, type: t('Other') },
+} as SdRows;
+const thing = (version: string | undefined, rows: SdRows = thingRows) =>
+  sd({ type: 'Thing', ...(version ? { version } : {}) }, rows);
+const other = sd({ type: 'Other', kind: 'complex-type', version: '1.0.0' }, {
+  Other: { constraint: [inv('same-1', 'old same')] },
+  'Other.b': { ...one, type: t('string') },
+} as SdRows);
 
 // The engine of the tests: an expression that starts with `old` is false, `boom` throws,
 // anything else is true. It records what it was asked.
@@ -64,19 +64,10 @@ function engine(): FHIRPathEvaluator & { asked: string[] } {
 
 const data = { resourceType: 'Thing', part: { a: 'x' }, other: { b: 'y' } };
 
-async function run(settings: ValidateSettings | undefined, ...schemas: FHIRSchema[]) {
-  const map = new Map<string, FHIRSchema>();
-  for (const s of schemas) {
-    map.set(s.url, s);
-    map.set(s.name, s);
-  }
+async function run(settings: ValidateSettings | undefined, ...definitions: StructureDefinition[]) {
   const fhirpath = engine();
-  const result = await validate(
-    { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-    [],
-    data,
-    { fhirpath },
-  );
+  const ctx = await testContext(definitions, { fhirpath, ...(settings ? { settings } : {}) });
+  const result = await validate(ctx, data);
   return {
     failed: result.issues.map((i) => `${i.code} ${i.severity} ${i.rule?.key}`).sort(),
     asked: [...fhirpath.asked].sort(),
@@ -227,12 +218,10 @@ describe('settings.replace', () => {
 
   it('`path` tells apart the same key written at two places of one schema', async () => {
     const twice = thing('1.0.0', {
-      elements: {
-        resourceType: { type: 'code' },
-        part: { elements: { a: { type: 'string' } }, constraint: inv('thing-1', 'old nested') },
-      },
-      constraint: inv('thing-1', 'old thing'),
-    });
+      Thing: { constraint: [inv('thing-1', 'old thing')] },
+      'Thing.part': { ...one, constraint: [inv('thing-1', 'old nested')] },
+      'Thing.part.a': { ...one, type: t('string') },
+    } as SdRows);
     const entry = {
       rule: 'constraint' as const,
       schema: THING,
@@ -300,20 +289,11 @@ describe('settings.replace', () => {
 
   it("a caller's list REPLACES the default one; other settings keep it", async () => {
     expect((await run({ skip: [] }, thing('1.0.0'), other)).replaced).toBeUndefined();
-    const reference = {
-      url: 'http://hl7.org/fhir/StructureDefinition/Reference',
-      name: 'Reference',
-      type: 'Reference',
-      kind: 'complex-type',
-      class: 'type',
-      version: '4.0.1',
-      elements: { display: { type: 'string' } },
-      constraint: inv('ref-1', 'old ref'),
-    } as unknown as FHIRSchema;
-    const holder = thing('1.0.0', {
-      elements: { resourceType: { type: 'code' }, other: { type: 'Reference' } },
-      constraint: {},
-    });
+    const reference = sd({ type: 'Reference', kind: 'complex-type', version: '4.0.1' }, {
+      Reference: { constraint: [inv('ref-1', 'old ref')] },
+      'Reference.display': { ...one, type: t('string') },
+    } as SdRows);
+    const holder = thing('1.0.0', { 'Thing.other': { ...one, type: t('Reference') } } as SdRows);
     const asked = async (settings: ValidateSettings | undefined) =>
       (await run(settings, holder, reference)).asked.map((e) => e.slice(0, 18));
     expect(await asked(undefined)).toEqual(['reference.exists()']);
@@ -386,8 +366,6 @@ describe('settings.replace: errors in the configuration', () => {
 
 // ─── the default replacements, on real schemas ────────────────────────────────
 
-const CORE = 'http://hl7.org/fhir/StructureDefinition/';
-
 describe('DEFAULT_CONFIG.replace', () => {
   it('names each invariant by schema version and key', () => {
     const addresses = DEFAULT_CONFIG.replace.flatMap((e) =>
@@ -434,20 +412,18 @@ describe('DEFAULT_CONFIG.replace', () => {
   });
 });
 
-const R4 = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'].every(packageFixturesAvailable);
+// One package manager per set of fixture packages; the settings are the test's.
+const fixtures = (pkg: string) => (packageAvailable(pkg) ? packageContext([pkg]) : undefined);
+const withSettings = (ctx: Context | undefined, settings?: ValidateSettings): Context => {
+  if (!ctx) throw new Error('no fixture package');
+  return settings ? { ...ctx, settings } : ctx;
+};
+
+const R4 = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'].every(packageAvailable);
 describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
-  const map = R4
-    ? buildResolverMap([
-        ...loadPackageFixtures('hl7.fhir.us.core'),
-        ...loadPackageFixtures('hl7.fhir.r4.core'),
-      ])
-    : new Map<string, FHIRSchema>();
+  const pkg = R4 ? packageContext(['hl7.fhir.us.core', 'hl7.fhir.r4.core']) : undefined;
   const check = async (resource: unknown, settings?: ValidateSettings) => {
-    const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-      [],
-      resource,
-    );
+    const result = await validate(withSettings(await pkg, settings), resource);
     const keys = ['ref-1', 'per-1', 'bdl-8', 'pd-1', 'que-12'];
     return {
       issues: result.issues
@@ -573,229 +549,205 @@ describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
   });
 });
 
-describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
-  'default replacements on R5 core',
-  () => {
-    const map = packageFixturesAvailable('hl7.fhir.r5.core')
-      ? buildResolverMap(loadPackageFixtures('hl7.fhir.r5.core'))
-      : new Map<string, FHIRSchema>();
-    const check = async (resource: unknown, settings?: ValidateSettings) => {
-      const result = await validate(
-        { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-        [],
-        resource,
-      );
-      return {
-        issues: result.issues
-          .filter((i) => ['ref-1', 'per-1'].includes(i.rule?.key ?? ''))
-          .map((i) => `${i.code} ${i.rule?.key} ${i.path.join('.')}`),
-        replaced: (result.replaced ?? []).map((r) => `${r.key}×${r.count}`),
-      };
+describe.skipIf(!packageAvailable('hl7.fhir.r5.core'))('default replacements on R5 core', () => {
+  const pkg = fixtures('hl7.fhir.r5.core');
+  const check = async (resource: unknown, settings?: ValidateSettings) => {
+    const result = await validate(withSettings(await pkg, settings), resource);
+    return {
+      issues: result.issues
+        .filter((i) => ['ref-1', 'per-1'].includes(i.rule?.key ?? ''))
+        .map((i) => `${i.code} ${i.rule?.key} ${i.path.join('.')}`),
+      replaced: (result.replaced ?? []).map((r) => `${r.key}×${r.count}`),
     };
-    const encounter = (actualPeriod: unknown) => ({
-      resourceType: 'Encounter',
-      status: 'completed',
-      class: [{ text: 'amb' }],
-      actualPeriod,
-    });
+  };
+  const encounter = (actualPeriod: unknown) => ({
+    resourceType: 'Encounter',
+    status: 'completed',
+    class: [{ text: 'amb' }],
+    actualPeriod,
+  });
 
-    it('per-1 has its own text in R5 and its own replacement', async () => {
-      expect(await check(encounter({ start: '2024-01-01' }))).toEqual({
-        issues: [],
-        replaced: ['per-1×1'],
-      });
-      expect((await check(encounter({ start: '2024-01-03', end: '2024-01-02' }))).issues).toEqual([
-        'fs601 per-1 actualPeriod',
-      ]);
-      expect((await check(encounter({ start: '2024-01-01' }), { replace: [] })).issues).toEqual([
-        'fs601 per-1 actualPeriod',
-      ]);
+  it('per-1 has its own text in R5 and its own replacement', async () => {
+    expect(await check(encounter({ start: '2024-01-01' }))).toEqual({
+      issues: [],
+      replaced: ['per-1×1'],
     });
+    expect((await check(encounter({ start: '2024-01-03', end: '2024-01-02' }))).issues).toEqual([
+      'fs601 per-1 actualPeriod',
+    ]);
+    expect((await check(encounter({ start: '2024-01-01' }), { replace: [] })).issues).toEqual([
+      'fs601 per-1 actualPeriod',
+    ]);
+  });
 
-    // `lowBoundary()` of a date is a date, of a date-time a date-time: the two are of
-    // different precision, and `<=` between them is empty when they overlap. Empty is
-    // "cannot tell", which the R5 text reads as a violation; the Java validator passes.
-    it('per-1: a date against a date-time of the same day is not a violation', async () => {
-      const issues = async (start: string, end: string) =>
-        (await check(encounter({ start, end }))).issues;
-      expect(await issues('2023-06-21', '2023-06-21T06:20:00Z')).toEqual([]);
-      expect(await issues('2023-06-21T10:00:00Z', '2023-06-21')).toEqual([]);
-      expect(await issues('2023', '2023-06-21')).toEqual([]);
-      expect(await issues('2023-06', '2023-06-21T06:20:00Z')).toEqual([]);
-      expect(await issues('2023-06-21', '2023-06-21')).toEqual([]);
-      // What can be told is still told.
-      const error = ['fs601 per-1 actualPeriod'];
-      expect(await issues('2023-06-23', '2023-06-21T23:00:00Z')).toEqual(error);
-      expect(await issues('2023-06-23T10:00:00Z', '2023-06-21')).toEqual(error);
-      expect(await issues('2024', '2023-06-21')).toEqual(error);
-      expect(await issues('2023-07', '2023-06-21T06:20:00Z')).toEqual(error);
-      expect(await issues('2023-06-22', '2023-06-21')).toEqual(error);
-      expect(await issues('2023-06-21T06:20:01Z', '2023-06-21T06:20:00Z')).toEqual(error);
-    });
+  // `lowBoundary()` of a date is a date, of a date-time a date-time: the two are of
+  // different precision, and `<=` between them is empty when they overlap. Empty is
+  // "cannot tell", which the R5 text reads as a violation; the Java validator passes.
+  it('per-1: a date against a date-time of the same day is not a violation', async () => {
+    const issues = async (start: string, end: string) =>
+      (await check(encounter({ start, end }))).issues;
+    expect(await issues('2023-06-21', '2023-06-21T06:20:00Z')).toEqual([]);
+    expect(await issues('2023-06-21T10:00:00Z', '2023-06-21')).toEqual([]);
+    expect(await issues('2023', '2023-06-21')).toEqual([]);
+    expect(await issues('2023-06', '2023-06-21T06:20:00Z')).toEqual([]);
+    expect(await issues('2023-06-21', '2023-06-21')).toEqual([]);
+    // What can be told is still told.
+    const error = ['fs601 per-1 actualPeriod'];
+    expect(await issues('2023-06-23', '2023-06-21T23:00:00Z')).toEqual(error);
+    expect(await issues('2023-06-23T10:00:00Z', '2023-06-21')).toEqual(error);
+    expect(await issues('2024', '2023-06-21')).toEqual(error);
+    expect(await issues('2023-07', '2023-06-21T06:20:00Z')).toEqual(error);
+    expect(await issues('2023-06-22', '2023-06-21')).toEqual(error);
+    expect(await issues('2023-06-21T06:20:01Z', '2023-06-21T06:20:00Z')).toEqual(error);
+  });
 
-    it('ref-1 is right in R5: not replaced', async () => {
-      const observation = {
-        resourceType: 'Observation',
-        status: 'final',
-        code: { text: 'x' },
-        subject: { display: 'Peter Chalmers' },
-      };
-      expect(await check(observation)).toEqual({ issues: [], replaced: [] });
-    });
-  },
-);
+  it('ref-1 is right in R5: not replaced', async () => {
+    const observation = {
+      resourceType: 'Observation',
+      status: 'final',
+      code: { text: 'x' },
+      subject: { display: 'Peter Chalmers' },
+    };
+    expect(await check(observation)).toEqual({ issues: [], replaced: [] });
+  });
+});
 
 // ─── STU3 and R4B, on their own core ──────────────────────────────────────────
 
 const STU3 = 'hl7.fhir.r3.core@3.0.2';
-describe.skipIf(!packageFixturesAvailable(STU3))(
-  'default replacements on STU3 core (3.0.2)',
-  () => {
-    const map = packageFixturesAvailable(STU3)
-      ? buildResolverMap(loadPackageFixtures(STU3))
-      : new Map<string, FHIRSchema>();
-    const KEYS = ['ref-1', 'bdl-8', 'opd-2', 'con-4', 'mny-1', 'age-1', 'sdf-3', 'per-1'];
-    const check = async (resource: unknown, settings?: ValidateSettings) => {
-      const result = await validate(
-        { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-        [],
-        resource,
-      );
-      return result.issues
-        .filter((i) => KEYS.includes(i.rule?.key ?? ''))
-        .map((i) => `${i.code} ${i.rule?.key} ${i.path.join('.')}`);
-    };
-    const PUBLISHED: ValidateSettings = { replace: [] };
-    const observation = (more: Record<string, unknown>) => ({
-      resourceType: 'Observation',
-      status: 'final',
-      code: { text: 'x' },
-      ...more,
-    });
-    const condition = (more: Record<string, unknown>) => ({
-      resourceType: 'Condition',
-      subject: { reference: 'Patient/1' },
-      clinicalStatus: 'active',
-      ...more,
-    });
-    const bundle = (entry: Record<string, unknown>) => ({
-      resourceType: 'Bundle',
-      type: 'collection',
-      entry: [{ ...entry, resource: { resourceType: 'Patient', id: '1' } }],
-    });
-    const operation = (parameter: Record<string, unknown>) => ({
-      resourceType: 'OperationDefinition',
-      name: 'x',
+describe.skipIf(!packageAvailable(STU3))('default replacements on STU3 core (3.0.2)', () => {
+  const pkg = fixtures(STU3);
+  const KEYS = ['ref-1', 'bdl-8', 'opd-2', 'con-4', 'mny-1', 'age-1', 'sdf-3', 'per-1'];
+  const check = async (resource: unknown, settings?: ValidateSettings) => {
+    const result = await validate(withSettings(await pkg, settings), resource);
+    return result.issues
+      .filter((i) => KEYS.includes(i.rule?.key ?? ''))
+      .map((i) => `${i.code} ${i.rule?.key} ${i.path.join('.')}`);
+  };
+  const PUBLISHED: ValidateSettings = { replace: [] };
+  const observation = (more: Record<string, unknown>) => ({
+    resourceType: 'Observation',
+    status: 'final',
+    code: { text: 'x' },
+    ...more,
+  });
+  const condition = (more: Record<string, unknown>) => ({
+    resourceType: 'Condition',
+    subject: { reference: 'Patient/1' },
+    clinicalStatus: 'active',
+    ...more,
+  });
+  const bundle = (entry: Record<string, unknown>) => ({
+    resourceType: 'Bundle',
+    type: 'collection',
+    entry: [{ ...entry, resource: { resourceType: 'Patient', id: '1' } }],
+  });
+  const operation = (parameter: Record<string, unknown>) => ({
+    resourceType: 'OperationDefinition',
+    name: 'x',
+    status: 'draft',
+    kind: 'operation',
+    code: 'x',
+    system: true,
+    type: false,
+    instance: false,
+    parameter: [{ name: 'a', use: 'in', min: 0, max: '1', ...parameter }],
+  });
+
+  it('the core definitions of STU3 state no version', async () => {
+    for (const name of ['Reference', 'Bundle', 'OperationDefinition', 'Condition']) {
+      expect((await (await pkg)?.fhirschema.resolve(`${CORE}${name}`))?.version).toBeUndefined();
+    }
+  });
+
+  it('ref-1: a reference with a display only is valid; a broken `#id` is an error', async () => {
+    const display = observation({ subject: { display: 'Peter' } });
+    expect(await check(display)).toEqual([]);
+    expect(await check(display, PUBLISHED)).toEqual(['fs601 ref-1 subject']);
+    expect(await check(observation({ subject: { reference: 'Patient/1' } }))).toEqual([]);
+    expect(await check(observation({ subject: { reference: '#nope' } }))).toEqual([
+      'fs601 ref-1 subject',
+    ]);
+    const contained = { contained: [{ resourceType: 'Patient', id: 'p' }] };
+    expect(await check(observation({ ...contained, subject: { reference: '#p' } }))).toEqual([]);
+  });
+
+  it('bdl-8: an entry with no fullUrl is valid; a versioned fullUrl is an error', async () => {
+    expect(await check(bundle({}))).toEqual([]);
+    expect(await check(bundle({}), PUBLISHED)).toEqual(['fs601 bdl-8 entry.0']);
+    expect(await check(bundle({ fullUrl: 'http://e.org/Patient/1' }))).toEqual([]);
+    expect(await check(bundle({ fullUrl: 'http://e.org/Patient/1/_history/2' }))).toEqual([
+      'fs601 bdl-8 entry.0',
+    ]);
+  });
+
+  it('opd-2: a search type goes with a string parameter only', async () => {
+    expect(await check(operation({ type: 'code' }))).toEqual([]);
+    expect(await check(operation({ type: 'code' }), PUBLISHED)).toEqual([
+      'fs601 opd-2 parameter.0',
+    ]);
+    expect(await check(operation({ type: 'string', searchType: 'token' }))).toEqual([]);
+    expect(await check(operation({ type: 'code', searchType: 'token' }))).toEqual([
+      'fs601 opd-2 parameter.0',
+    ]);
+  });
+
+  // As published `abatement as boolean` is asked of a dateTime too; the Java validator
+  // tests the type first, and an abatement that is a date is no claim that it abated.
+  it('con-4: abated, and still active, is an error; an abatement date is not', async () => {
+    expect(await check(condition({}))).toEqual([]);
+    expect(await check(condition({ abatementBoolean: false }))).toEqual([]);
+    expect(await check(condition({ abatementBoolean: true }))).toEqual(['fs601 con-4 ']);
+    expect(await check(condition({ abatementBoolean: true, clinicalStatus: 'resolved' }))).toEqual(
+      [],
+    );
+    expect(await check(condition({ abatementDateTime: '2020-01-01' }))).toEqual([]);
+  });
+
+  // The Java validator rewrites these three for STU3 too (a bare value as a condition).
+  // The engine takes one value that is not a Boolean for true, so they work as published.
+  it('mny-1, age-1, sdf-3 need no replacement', async () => {
+    const claim = (total: unknown) => ({ resourceType: 'Claim', status: 'active', total });
+    const usd = { system: 'urn:iso:std:iso:4217', code: 'USD' };
+    expect(await check(claim({ value: 5, ...usd }))).toEqual([]);
+    expect(await check(claim({ value: 5 }))).toEqual(['fs601 mny-1 total']);
+    const ucum = { system: 'http://unitsofmeasure.org', code: 'a' };
+    expect(await check(condition({ onsetAge: { value: 5, ...ucum } }))).toEqual([]);
+    expect(await check(condition({ onsetAge: { value: 5 } }))).toEqual(['fs601 age-1 onsetAge']);
+    expect(await check(condition({ onsetAge: { value: 0, ...ucum } }))).toEqual([
+      'fs601 age-1 onsetAge',
+    ]);
+    const definition = (element: Record<string, unknown>) => ({
+      resourceType: 'StructureDefinition',
+      url: 'http://example.org/StructureDefinition/x',
+      name: 'X',
       status: 'draft',
-      kind: 'operation',
-      code: 'x',
-      system: true,
-      type: false,
-      instance: false,
-      parameter: [{ name: 'a', use: 'in', min: 0, max: '1', ...parameter }],
+      kind: 'resource',
+      abstract: false,
+      type: 'Patient',
+      baseDefinition: `${CORE}Patient`,
+      derivation: 'constraint',
+      snapshot: { element: [{ id: 'Patient', path: 'Patient', ...element }] },
     });
+    expect(await check(definition({ definition: 'd', min: 0, max: '*' }))).toEqual([]);
+    expect(await check(definition({ min: 0, max: '*' }))).toEqual(['fs601 sdf-3 snapshot']);
+  });
 
-    it('the core definitions of STU3 state no version', () => {
-      for (const name of ['Reference', 'Bundle', 'OperationDefinition', 'Condition']) {
-        expect(map.get(name)?.version).toBeUndefined();
-      }
-    });
-
-    it('ref-1: a reference with a display only is valid; a broken `#id` is an error', async () => {
-      const display = observation({ subject: { display: 'Peter' } });
-      expect(await check(display)).toEqual([]);
-      expect(await check(display, PUBLISHED)).toEqual(['fs601 ref-1 subject']);
-      expect(await check(observation({ subject: { reference: 'Patient/1' } }))).toEqual([]);
-      expect(await check(observation({ subject: { reference: '#nope' } }))).toEqual([
-        'fs601 ref-1 subject',
-      ]);
-      const contained = { contained: [{ resourceType: 'Patient', id: 'p' }] };
-      expect(await check(observation({ ...contained, subject: { reference: '#p' } }))).toEqual([]);
-    });
-
-    it('bdl-8: an entry with no fullUrl is valid; a versioned fullUrl is an error', async () => {
-      expect(await check(bundle({}))).toEqual([]);
-      expect(await check(bundle({}), PUBLISHED)).toEqual(['fs601 bdl-8 entry.0']);
-      expect(await check(bundle({ fullUrl: 'http://e.org/Patient/1' }))).toEqual([]);
-      expect(await check(bundle({ fullUrl: 'http://e.org/Patient/1/_history/2' }))).toEqual([
-        'fs601 bdl-8 entry.0',
-      ]);
-    });
-
-    it('opd-2: a search type goes with a string parameter only', async () => {
-      expect(await check(operation({ type: 'code' }))).toEqual([]);
-      expect(await check(operation({ type: 'code' }), PUBLISHED)).toEqual([
-        'fs601 opd-2 parameter.0',
-      ]);
-      expect(await check(operation({ type: 'string', searchType: 'token' }))).toEqual([]);
-      expect(await check(operation({ type: 'code', searchType: 'token' }))).toEqual([
-        'fs601 opd-2 parameter.0',
-      ]);
-    });
-
-    // As published `abatement as boolean` is asked of a dateTime too; the Java validator
-    // tests the type first, and an abatement that is a date is no claim that it abated.
-    it('con-4: abated, and still active, is an error; an abatement date is not', async () => {
-      expect(await check(condition({}))).toEqual([]);
-      expect(await check(condition({ abatementBoolean: false }))).toEqual([]);
-      expect(await check(condition({ abatementBoolean: true }))).toEqual(['fs601 con-4 ']);
-      expect(
-        await check(condition({ abatementBoolean: true, clinicalStatus: 'resolved' })),
-      ).toEqual([]);
-      expect(await check(condition({ abatementDateTime: '2020-01-01' }))).toEqual([]);
-    });
-
-    // The Java validator rewrites these three for STU3 too (a bare value as a condition).
-    // The engine takes one value that is not a Boolean for true, so they work as published.
-    it('mny-1, age-1, sdf-3 need no replacement', async () => {
-      const claim = (total: unknown) => ({ resourceType: 'Claim', status: 'active', total });
-      const usd = { system: 'urn:iso:std:iso:4217', code: 'USD' };
-      expect(await check(claim({ value: 5, ...usd }))).toEqual([]);
-      expect(await check(claim({ value: 5 }))).toEqual(['fs601 mny-1 total']);
-      const ucum = { system: 'http://unitsofmeasure.org', code: 'a' };
-      expect(await check(condition({ onsetAge: { value: 5, ...ucum } }))).toEqual([]);
-      expect(await check(condition({ onsetAge: { value: 5 } }))).toEqual(['fs601 age-1 onsetAge']);
-      expect(await check(condition({ onsetAge: { value: 0, ...ucum } }))).toEqual([
-        'fs601 age-1 onsetAge',
-      ]);
-      const definition = (element: Record<string, unknown>) => ({
-        resourceType: 'StructureDefinition',
-        url: 'http://example.org/StructureDefinition/x',
-        name: 'X',
-        status: 'draft',
-        kind: 'resource',
-        abstract: false,
-        type: 'Patient',
-        baseDefinition: `${CORE}Patient`,
-        derivation: 'constraint',
-        snapshot: { element: [{ id: 'Patient', path: 'Patient', ...element }] },
-      });
-      expect(await check(definition({ definition: 'd', min: 0, max: '*' }))).toEqual([]);
-      expect(await check(definition({ min: 0, max: '*' }))).toEqual(['fs601 sdf-3 snapshot']);
-    });
-
-    it('per-1 of STU3 is written with empty(): a period with only a start is valid', async () => {
-      const encounter = {
-        resourceType: 'Encounter',
-        status: 'finished',
-        period: { start: '2020' },
-      };
-      expect(await check(encounter, PUBLISHED)).toEqual([]);
-    });
-  },
-);
+  it('per-1 of STU3 is written with empty(): a period with only a start is valid', async () => {
+    const encounter = {
+      resourceType: 'Encounter',
+      status: 'finished',
+      period: { start: '2020' },
+    };
+    expect(await check(encounter, PUBLISHED)).toEqual([]);
+  });
+});
 
 const R4B = 'hl7.fhir.r4b.core@4.3.0';
-describe.skipIf(!packageFixturesAvailable(R4B))('default replacements on R4B core (4.3.0)', () => {
-  const map = packageFixturesAvailable(R4B)
-    ? buildResolverMap(loadPackageFixtures(R4B))
-    : new Map<string, FHIRSchema>();
+describe.skipIf(!packageAvailable(R4B))('default replacements on R4B core (4.3.0)', () => {
+  const pkg = fixtures(R4B);
   const check = async (resource: unknown, settings?: ValidateSettings) => {
-    const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-      [],
-      resource,
-    );
+    const result = await validate(withSettings(await pkg, settings), resource);
     return {
       issues: result.issues
         .filter((i) => ['ref-1', 'per-1', 'bdl-8'].includes(i.rule?.key ?? ''))
@@ -816,9 +768,10 @@ describe.skipIf(!packageFixturesAvailable(R4B))('default replacements on R4B cor
     period,
   });
 
-  it('the schemas are of version 4.3.0: the entries written for it apply', () => {
-    expect(map.get('Reference')?.version).toBe('4.3.0');
-    expect(map.get('Period')?.version).toBe('4.3.0');
+  it('the schemas are of version 4.3.0: the entries written for it apply', async () => {
+    const ctx = await pkg;
+    expect((await ctx?.fhirschema.resolve(`${CORE}Reference`))?.version).toBe('4.3.0');
+    expect((await ctx?.fhirschema.resolve(`${CORE}Period`))?.version).toBe('4.3.0');
   });
 
   it('ref-1: a reference with a display only is valid', async () => {
@@ -860,24 +813,16 @@ describe.skipIf(!packageFixturesAvailable(R4B))('default replacements on R4B cor
 
 // ─── invariants the engine refused, or left empty on every resource ────────────
 
-const fixtures = (pkg: string) =>
-  packageFixturesAvailable(pkg)
-    ? buildResolverMap(loadPackageFixtures(pkg))
-    : new Map<string, FHIRSchema>();
 const PUBLISHED: ValidateSettings = { replace: [] };
 // Issues of the named invariants: `code severity key path`; an invariant that was not
 // evaluated (fs602) is reported once, wherever it was met first — without the path.
 const found = async (
-  map: Map<string, FHIRSchema>,
+  pkg: Promise<Context> | undefined,
   keys: string[],
   resource: unknown,
   settings?: ValidateSettings,
 ) => {
-  const result = await validate(
-    { resolve: fromSchemas((ref) => map.get(ref)), ...(settings ? { settings } : {}) },
-    [],
-    resource,
-  );
+  const result = await validate(withSettings(await pkg, settings), resource);
   return result.issues
     .filter((i) => keys.includes(i.rule?.key ?? ''))
     .map((i) =>
@@ -912,12 +857,12 @@ for (const [pkg, label, longPath] of [
   // R5 limits the length in eld-20 as well.
   ['hl7.fhir.r5.core', 'R5', [`fs601 error eld-19 ${AT}`, `fs601 warning eld-20 ${AT}`]],
 ] as const) {
-  describe.skipIf(!packageFixturesAvailable(pkg))(
+  describe.skipIf(!packageAvailable(pkg))(
     `default replacements on ${label} core: eld-16, eld-19, eld-20`,
     () => {
-      const map = fixtures(pkg);
+      const ctx = fixtures(pkg);
       const eld = (path: string, sliceName?: string, settings?: ValidateSettings) =>
-        found(map, ELD, definition(path, sliceName), settings);
+        found(ctx, ELD, definition(path, sliceName), settings);
 
       it('as published the engine refuses all three: nothing is checked', async () => {
         expect(await eld('Patient,name', 'a b', PUBLISHED)).toEqual([
@@ -949,10 +894,10 @@ for (const [pkg, label, longPath] of [
   );
 }
 
-describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
+describe.skipIf(!packageAvailable('hl7.fhir.r5.core'))(
   'default replacements on R5 core: exp-2 and ratrng-2',
   () => {
-    const map = fixtures('hl7.fhir.r5.core');
+    const pkg = fixtures('hl7.fhir.r5.core');
     const plan = (expression: Record<string, unknown>) => ({
       resourceType: 'PlanDefinition',
       status: 'draft',
@@ -969,7 +914,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
     });
     const EXP = 'action.0.condition.0.expression';
     const exp = (expression: Record<string, unknown>, settings?: ValidateSettings) =>
-      found(map, ['exp-2'], plan(expression), settings);
+      found(pkg, ['exp-2'], plan(expression), settings);
 
     it('exp-2 as published: an error on every Expression without a name', async () => {
       expect(await exp({}, PUBLISHED)).toEqual([`fs601 error exp-2 ${EXP}`]);
@@ -999,7 +944,7 @@ describe.skipIf(!packageFixturesAvailable('hl7.fhir.r5.core'))(
     });
     const RANGE = 'substance.strength.0.concentrationRatioRange';
     const range = (value: unknown, settings?: ValidateSettings) =>
-      found(map, ['ratrng-2'], ingredient(value), settings);
+      found(pkg, ['ratrng-2'], ingredient(value), settings);
 
     it('ratrng-2 as published: an error on a RatioRange with one numerator', async () => {
       const error = [`fs601 error ratrng-2 ${RANGE}`];
@@ -1039,26 +984,16 @@ describe('default replacement of mdd-1 (R6)', () => {
   // R6 is not among the test fixtures: the schema is a model with the published text.
   const R6_TEXT =
     '(whenHandedOver.hasValue() and whenPrepared.hasValue()) implies whenHandedOver >= whenPrepared';
-  const model = (version: string): Map<string, FHIRSchema> => {
-    const schema = {
-      url: `${CORE}MedicationDispense`,
-      name: 'MedicationDispense',
-      type: 'MedicationDispense',
-      kind: 'resource',
-      class: 'resource',
-      version,
-      elements: {
-        resourceType: { type: 'code' },
-        whenPrepared: { type: 'dateTime' },
-        whenHandedOver: { type: 'dateTime' },
-      },
-      constraint: { 'mdd-1': { expression: R6_TEXT, human: 'order', severity: 'error' } },
-    } as unknown as FHIRSchema;
-    return new Map([
-      [schema.url, schema],
-      ['MedicationDispense', schema],
+  const model = (version: string) =>
+    testContext([
+      sd({ type: 'MedicationDispense', version }, {
+        MedicationDispense: {
+          constraint: [{ key: 'mdd-1', expression: R6_TEXT, human: 'order', severity: 'error' }],
+        },
+        'MedicationDispense.whenPrepared': { ...one, type: t('dateTime') },
+        'MedicationDispense.whenHandedOver': { ...one, type: t('dateTime') },
+      } as SdRows),
     ]);
-  };
   const dispense = (dates: Record<string, string>) => ({
     resourceType: 'MedicationDispense',
     ...dates,

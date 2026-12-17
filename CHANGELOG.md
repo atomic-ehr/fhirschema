@@ -24,7 +24,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 | what | before | after | what to do |
 | --- | --- | --- | --- |
-| Where `validate()` gets definitions | `ctx.resolve(ref, from?)` — a synchronous lookup the caller built up front; `loadReferenced` / `CanonicalSource` to fetch what was missing before | one function, `ctx.resolve(url, { version?, sourceContext? })` → a schema or `undefined`, awaited where the walk needs it (one walk); `fromFcm`, `fromSchemas`, `withMemoryCache`, `withFileCache`, `firstOf` build it; `loadReferenced`, `CanonicalSource`, `refsOfData`, `refsOfSchema` (and the short-lived `source` / `cache` / `sourceOf` / `fileSchemaCache`) are removed; validate keeps nothing between calls | `{ resolve: fromSchemas(registry) }` for a registry you have; `withMemoryCache(withFileCache(fromFcm(fcm), { dir, namespace }))` with a package manager — DESIGN.md §11.2 |
+| Where `validate()` gets definitions | `ctx.resolve(ref, from?)` — a synchronous lookup the caller built up front; `loadReferenced` / `CanonicalSource` to fetch what was missing before; later one function `ctx.resolve` built from `fromFcm` / `fromSchemas` / `withMemoryCache` / `withFileCache` / `firstOf` | the package manager fcm, the only source: `createContext({ fcm, cache?, fhirpath?, terminology?, referenceResolver?, resolveReference?, settings })` → a context passed first to every call; `ctx.fhirschema` translates what fcm answers and keeps it; asked where the walk needs it (one walk). `ValidateContext`, `fromFcm`, `fromSchemas`, `withMemoryCache`, `withFileCache`, `firstOf`, `definitionKey`, `DefinitionResolver` are no longer public | `createContext({ fcm })`; in tests `createMemoryManager(StructureDefinitions)` of fcm 0.0.33 — DESIGN.md §5.1, §11.2 |
+| `validate(ctx, schemas, data, options)` | the schemas to validate against as an argument (with `additionalProfiles`); `options.fhirpath`, `options.resolveReference` | `validate(ctx, resource, { profiles?, now?, strict? })` — profiles by url, answered through `ctx.fhirschema` like any other definition; the FHIRPath engine and `resolveReference` are fields of the context (`createContext({ fhirpath, resolveReference })`); passing them as options throws | `validate(ctx, resource, { profiles: [url] })` |
+| `resolveDeferred(result, { terminology, referenceResolver, resolve })` | the engines as a second argument | `resolveDeferred(ctx, result \| results)` — the engines are those of the context | `createContext({ fcm, terminology, referenceResolver })` |
 | An extension without a definition whose url names an element of another FHIR version (`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) | `fs1101` | not judged: `notChecked` `{ rule: extension, key: <url> }`; the list is `DEFAULT_CONFIG.crossVersionExtensions` (was a pattern in code) | `crossVersionExtensions: []` makes it an ordinary unknown extension — DESIGN.md §5.18 |
 | Unknown extensions Java knows without a definition (`instance-name`, `instance-description` and eight more of SpecialExtensions.KNOWN_EXTENSIONS) | `fs1101` (an error with `errorOnUnknownExtension`) | a warning, as Java — entries of `DEFAULT_CONFIG.extensionsWithoutDefinition` | replace `extensionsWithoutDefinition` |
 | What is let through without a definition (`nema.org`, the tools extensions, `structuredefinition-expression`, `example.org` / `acme.com`), and `xml` / `json` / `ttl` in `CapabilityStatement.format` | written in the code | entries of `DEFAULT_CONFIG` — `extensionsWithoutDefinition`, `exampleExtensionUrls`, `bindingExceptions`; the same behaviour by default | a setting of the same name replaces each list whole — docs/validator-config.md "Default configuration" |
@@ -192,6 +194,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **One context, passed first.** `createContext({ fcm, cache?, fhirpath?, terminology?, referenceResolver?,
+  resolveReference?, settings })` builds what every call needs once: `ctx.fcm` — the package manager, the only
+  source of definitions; `ctx.fhirschema` — the translation of what fcm answers, kept in memory (and in files
+  with `cache: { dir, namespace }`); the engines and the settings. `validate(ctx, resource, { profiles })` and
+  `resolveDeferred(ctx, result)` take it first. fcm's "not found" is read by its error code (`NOT_FOUND`,
+  `NO_MATCH`, fcm 0.0.33), not by its message. Tests give StructureDefinitions to `createMemoryManager` of fcm —
+  the same path as production. docs/definition-resolve.md.
 - **One resolve for every lookup.** `resolveDeferred({ resolve })` takes the same
   `DefinitionResolver` validate was given (`ctx.resolve`) to follow `base` of a target's
   profile; inside, the walk, the settings and the FHIRPath type model share one lookup type.

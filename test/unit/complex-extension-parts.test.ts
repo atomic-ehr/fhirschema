@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import type { StructureDefinition } from '../../src/converter/types';
+import { validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // A complex extension names its parts as slices of `Extension.extension`, and says of each
 // part what it holds: `value[x]` of one type, required, and no extensions of its own.
@@ -36,8 +36,8 @@ const part = (name: string, type: unknown[], more: Record<string, unknown> = {})
     type,
   },
 ];
-const definition = (): FHIRSchema =>
-  translate({
+const definition = (): StructureDefinition =>
+  ({
     resourceType: 'StructureDefinition',
     url: URL,
     name: 'SexParameter',
@@ -57,17 +57,17 @@ const definition = (): FHIRSchema =>
         { id: 'Extension.value[x]', path: 'Extension.value[x]', max: '0' },
       ],
     },
-  } as unknown as StructureDefinition);
+  }) as unknown as StructureDefinition;
 
 const R4 = 'hl7.fhir.r4.core';
-const available = packageFixturesAvailable(R4);
+const available = packageAvailable(R4);
 
 describe.skipIf(!available)('parts of a complex extension', () => {
-  const map = available ? buildResolverMap([...loadPackageFixtures(R4), definition()]) : new Map();
+  const context = () => packageContext([R4], [definition()]);
   const value = { url: 'value', valueCodeableConcept: { text: 'Unknown' } };
   const errors = async (...parts: unknown[]) => {
     const data = { resourceType: 'Patient', extension: [{ url: URL, extension: parts }] };
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
+    const result = await validate(await context(), data);
     return result.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}`);
@@ -130,7 +130,7 @@ describe.skipIf(!available)('parts of a complex extension', () => {
       resourceType: 'Patient',
       extension: [{ url: URL, extension: [value], valueString: 'x' }],
     };
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data);
+    const result = await validate(await context(), data);
     expect(
       result.issues
         .filter((i) => i.severity === 'error')

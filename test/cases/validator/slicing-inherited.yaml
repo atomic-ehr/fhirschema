@@ -10,32 +10,31 @@ defaults:
 
 tests:
   - desc: 'base open + child closed → effective closed; matching item passes'
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
+              discriminator: [{ type: value, path: use }]
               rules: open
-              slices:
-                home:
-                  match: { use: home }
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+          Patient.address:home: { sliceName: home }
+          Patient.address:home.use: { fixedCode: home }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          address:
-            type: Address
-            array: true
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
+              discriminator: [{ type: value, path: use }]
               rules: closed
-              slices:
-                billing:
-                  match: { use: billing }
+          Patient.address:billing: { sliceName: billing }
+          Patient.address:billing.use: { fixedCode: billing }
     data:
       resourceType: Patient
       meta:
@@ -50,32 +49,25 @@ tests:
     # bar constrains that same slice (sliceIsConstraining=true) with max=0.
     # Effective: homeaddress matches {use: home} AND max=0. One home item
     # in data → count 1 exceeds max 0 → fs902.
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices:
-                homeaddress:
-                  min: 1
-                  match: { use: home }
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+              discriminator: [{ type: value, path: use }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, min: 1 }
+          Patient.address:homeaddress.use: { fixedCode: home }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          address:
-            type: Address
-            array: true
-            slicing:
-              slices:
-                homeaddress:
-                  sliceIsConstraining: true
-                  max: 0
+        rows:
+          Patient.address: { max: '*', type: [{ code: Address }] }
+          Patient.address:homeaddress: { sliceName: homeaddress, sliceIsConstraining: true, max: '0' }
     data:
       resourceType: Patient
       meta:
@@ -87,32 +79,31 @@ tests:
       - { code: fs902, path: [address] }
 
   - desc: 'base open + child closed → effective closed; unmatched item → fs901'
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
+              discriminator: [{ type: value, path: use }]
               rules: open
-              slices:
-                home:
-                  match: { use: home }
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+          Patient.address:home: { sliceName: home }
+          Patient.address:home.use: { fixedCode: home }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          address:
-            type: Address
-            array: true
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
+              discriminator: [{ type: value, path: use }]
               rules: closed
-              slices:
-                billing:
-                  match: { use: billing }
+          Patient.address:billing: { sliceName: billing }
+          Patient.address:billing.use: { fixedCode: billing }
     data:
       resourceType: Patient
       meta:
@@ -127,26 +118,35 @@ tests:
   - desc: >-
       aidbox/slicing-validation/slice is constraining -- required slices in a repeating parent must not miscount across its elements (L1859): child
       makes s1 and s2 required; both are present in every contact, at different indexes → valid
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          contact:
-            type: BackboneElement
-            array: true
-            elements:
-              extension: {type: Extension, array: true, slicing: {rules: open, slices: {s1: {min: 0, match: {url: http://example.org/s1}}, s2: {min: 0, match: {url: http://example.org/s2}}}}}
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.contact: { max: '*', type: [{ code: BackboneElement }] }
+          Patient.contact.extension:
+            max: '*'
+            type: [{ code: Extension }]
+            slicing:
+              discriminator: [{ type: value, path: url }]
+              rules: open
+          Patient.contact.extension:s1: { sliceName: s1, min: 0 }
+          Patient.contact.extension:s1.url: { fixedUri: 'http://example.org/s1' }
+          Patient.contact.extension:s2: { sliceName: s2, min: 0 }
+          Patient.contact.extension:s2.url: { fixedUri: 'http://example.org/s2' }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          contact:
-            type: BackboneElement
-            array: true
-            elements:
-              extension: {type: Extension, array: true, slicing: {slices: {s1: {sliceIsConstraining: true, min: 1}, s2: {sliceIsConstraining: true, min: 1}}}}
+        rows:
+          Patient.contact: { max: '*', type: [{ code: BackboneElement }] }
+          Patient.contact.extension:
+            max: '*'
+            type: [{ code: Extension }]
+            slicing:
+              discriminator: [{ type: value, path: url }]
+              rules: open
+          Patient.contact.extension:s1: { sliceName: s1, sliceIsConstraining: true, min: 1 }
+          Patient.contact.extension:s2: { sliceName: s2, sliceIsConstraining: true, min: 1 }
     data:
       resourceType: Patient
       meta:
@@ -176,26 +176,31 @@ tests:
       aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): parent slice matches {use: home} (min 1), child constrains it
       with {text: some} (min 1); item {use: work, text: some} is not in the slice (it has to match both) → slice-cardinality error. Aidbox reports it
       twice, once per statement of `min`; here a slice has one cardinality rule, so once.
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices: {homeaddress: {min: 1, match: {use: home}}}
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+              discriminator: [{ type: value, path: use }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, min: 1 }
+          Patient.address:homeaddress.use: { fixedCode: home }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          address:
-            type: Address
-            array: true
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices: {homeaddress: {sliceIsConstraining: true, min: 1, match: {text: some}}}
+              discriminator: [{ type: value, path: text }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, sliceIsConstraining: true, min: 1 }
+          Patient.address:homeaddress.text: { fixedString: some }
     data:
       resourceType: Patient
       meta:
@@ -211,26 +216,31 @@ tests:
   - desc: >-
       aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): item {use: home, text: invlid} satisfies the parent pattern but
       not the child one → one slice-cardinality error
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices: {homeaddress: {min: 1, match: {use: home}}}
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+              discriminator: [{ type: value, path: use }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, min: 1 }
+          Patient.address:homeaddress.use: { fixedCode: home }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          address:
-            type: Address
-            array: true
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices: {homeaddress: {sliceIsConstraining: true, min: 1, match: {text: some}}}
+              discriminator: [{ type: value, path: text }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, sliceIsConstraining: true, min: 1 }
+          Patient.address:homeaddress.text: { fixedString: some }
     data:
       resourceType: Patient
       meta:
@@ -244,26 +254,31 @@ tests:
         path:
           - address
   - desc: 'aidbox/slicing-validation/slice is contraining -- changing match pattern (L1903): item {use: home, text: some} satisfies both → valid'
-    schemas: []
-    registry:
-      - url: http://example.com/test/slicing/foo
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          address:
-            type: Address
-            array: true
+    definitions:
+      - type: Patient
+        url: http://example.com/test/slicing/foo
+        base: Patient
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices: {homeaddress: {min: 1, match: {use: home}}}
-      - url: http://example.com/test/slicing/bar
-        type: Patient
+              discriminator: [{ type: value, path: use }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, min: 1 }
+          Patient.address:homeaddress.use: { fixedCode: home }
+      - type: Patient
+        url: http://example.com/test/slicing/bar
         base: http://example.com/test/slicing/foo
-        elements:
-          address:
-            type: Address
-            array: true
+        rows:
+          Patient.address:
+            max: '*'
+            type: [{ code: Address }]
             slicing:
-              slices: {homeaddress: {sliceIsConstraining: true, min: 1, match: {text: some}}}
+              discriminator: [{ type: value, path: text }]
+              rules: open
+          Patient.address:homeaddress: { sliceName: homeaddress, sliceIsConstraining: true, min: 1 }
+          Patient.address:homeaddress.text: { fixedString: some }
     data:
       resourceType: Patient
       meta:
@@ -276,18 +291,23 @@ tests:
   - desc: >-
       aidbox/slicing-validation/constraint existing extension (L1624): profile forbids the `breed` sub-extension of patient-animal (slice max 0 inside
       the slice schema); breed present → slice-cardinality error
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Patient
         url: http://example.com/test/slicing/my-profile
-        name: my-profile
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          extension:
+        base: Patient
+        rows:
+          Patient.extension:
             slicing:
-              slices: {custom-animal: {min: 1, match: {url: http://hl7.org/fhir/StructureDefinition/patient-animal}, schema: {type: Extension, elements: {extension: {slicing: {slices: {breed: {max: 0}}}}}}}}
+              discriminator: [{ type: value, path: url }]
+              rules: open
+          Patient.extension:custom-animal: { sliceName: custom-animal, min: 1, type: [{ code: Extension }] }
+          Patient.extension:custom-animal.url: { fixedUri: 'http://hl7.org/fhir/StructureDefinition/patient-animal' }
+          Patient.extension:custom-animal.extension:
+            slicing:
+              discriminator: [{ type: value, path: url }]
+              rules: open
+          Patient.extension:custom-animal.extension:breed: { sliceName: breed, max: '0' }
+          Patient.extension:custom-animal.extension:breed.url: { fixedUri: breed }
     data:
       resourceType: Patient
       id: animal
@@ -308,18 +328,23 @@ tests:
           - 0
           - extension
   - desc: 'aidbox/slicing-validation/constraint existing extension (L1624): same profile, only `species` present → valid'
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Patient
         url: http://example.com/test/slicing/my-profile
-        name: my-profile
-        type: Patient
-        base: http://hl7.org/fhir/StructureDefinition/Patient
-        elements:
-          extension:
+        base: Patient
+        rows:
+          Patient.extension:
             slicing:
-              slices: {custom-animal: {min: 1, match: {url: http://hl7.org/fhir/StructureDefinition/patient-animal}, schema: {type: Extension, elements: {extension: {slicing: {slices: {breed: {max: 0}}}}}}}}
+              discriminator: [{ type: value, path: url }]
+              rules: open
+          Patient.extension:custom-animal: { sliceName: custom-animal, min: 1, type: [{ code: Extension }] }
+          Patient.extension:custom-animal.url: { fixedUri: 'http://hl7.org/fhir/StructureDefinition/patient-animal' }
+          Patient.extension:custom-animal.extension:
+            slicing:
+              discriminator: [{ type: value, path: url }]
+              rules: open
+          Patient.extension:custom-animal.extension:breed: { sliceName: breed, max: '0' }
+          Patient.extension:custom-animal.extension:breed.url: { fixedUri: breed }
     data:
       resourceType: Patient
       id: animal

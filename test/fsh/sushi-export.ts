@@ -2,6 +2,9 @@
 // StructureDefinitions, ValueSets, CodeSystems and Instances; the definitions are
 // translated to FHIRSchemas and every Instance is validated. Slow (SUSHI builds snapshots),
 // kept only to tell what SUSHI would make of a test case.
+import type { Context } from '../../src/validator/context';
+import { resolveDeferred, validate } from '../../src/validator/index';
+import { fromSchemas, type PackageManager } from '../../src/validator/source';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { translate } from '../../src/converter/index';
@@ -9,16 +12,26 @@ import type { FHIRSchema } from '../../src/converter/types';
 import type {
   ReferenceAnswer,
   TerminologyEvaluator,
-  ValidateContext,
   ValidationResult,
 } from '../../src/validator/index';
-import { resolveDeferred, validate, fromSchemas } from '../../src/validator/index';
+
 import { localTerminology } from '../../src/validator/local-terminology';
 import { createRegistry, type RegistryPackage } from '../../src/validator/registry';
 import { createTerminology } from '../../src/validator/terminology';
 import { loadPackageSchemas } from '../../src/fsh/packages';
 
 type Json = Record<string, unknown>;
+
+// What SUSHI compiled and the packages are all this oracle has: it asks no manager — as
+// src/fsh/index.ts.
+const NO_PACKAGE_MANAGER: PackageManager = {
+  resolveEntry: async (url) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+  resolve: async (url) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+};
 // biome-ignore lint/suspicious/noExplicitAny: SUSHI is untyped at this boundary on purpose
 type Sushi = any;
 
@@ -41,7 +54,7 @@ export interface FshValidatorOptions {
    */
   cacheDir?: string | false;
   /** `settings` of the validator (docs/validator-config.md). */
-  settings?: ValidateContext['settings'];
+  settings?: ValidateSettings;
   /**
    * Asked after the value sets and code systems of the FSH, for bindings to value sets
    * the FSH does not define (a terminology server, `createTerminology`).
@@ -165,7 +178,6 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       packages: [{ name: 'fsh', version: '0.0.0', dependencies, schemas }, ...packages],
       root: ['fsh#0.0.0'],
     });
-    const ctx: ValidateContext = { resolve: fromSchemas(registry), settings: options.settings };
     const local = localTerminology(terms);
     const terminology = options.terminology
       ? createTerminology({ servers: [local, options.terminology], cache: false })
@@ -175,6 +187,13 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const all: Sushi[] = pkg.instances;
     const ownResources = all.map((i) => i.toJSON(false) as Json);
     const referenceResolver = { resolve: resolverOver(ownResources) };
+    const ctx: Context = {
+      fcm: NO_PACKAGE_MANAGER,
+      fhirschema: { resolve: fromSchemas(registry) },
+      terminology,
+      referenceResolver,
+      ...(options.settings ? { settings: options.settings } : {}),
+    };
     for (const [n, instance] of all.entries()) {
       const meta = instance._instanceMeta ?? {};
       // Inline instances are checked where they are used; logical-model instances are
@@ -182,14 +201,8 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       if (meta.usage === 'Inline' || meta.sdKind === 'logical') continue;
       const resource = ownResources[n] as Json;
       const profile = meta.instanceOfUrl ? registry.resolve(meta.instanceOfUrl) : undefined;
-      let result = await validate(ctx, profile ? [profile] : [], resource);
-      if (result.deferred?.length) {
-        result = await resolveDeferred(result, {
-          terminology,
-          referenceResolver,
-          resolve: ctx.resolve,
-        });
-      }
+      let result = await validate(ctx, resource, profile ? { profiles: [profile.url] } : {});
+      if (result.deferred?.length) result = await resolveDeferred(ctx, result);
       const source = pkg.fshMap.get(instance.getFileName()) as Json | undefined;
       const location = source?.location as Json | undefined;
       instances.push({

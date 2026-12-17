@@ -11,21 +11,15 @@ defaults:
 
 tests:
   - desc: 'aidbox/slicing-by-union-type-test (L3213): attachment payload matches the contentAttachment slice → valid'
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Communication
         url: payload-sliced-by-type
         name: payload-sliced-by-type
-        type: Communication
-        base: http://hl7.org/fhir/StructureDefinition/Communication
-        elements:
-          payload:
-            array: true
-            min: 1
-            slicing:
-              rules: open
-              slices: {contentAttachment: {min: 1, match: {contentAttachment: {}}}}
+        base: Communication
+        rows:
+          Communication.payload: { min: 1, max: '*', slicing: { discriminator: [{ type: pattern, path: contentAttachment }], rules: open } }
+          Communication.payload:contentAttachment: { sliceName: contentAttachment, min: 1 }
+          Communication.payload:contentAttachment.contentAttachment: { type: [{ code: Attachment }], patternAttachment: {} }
     data:
       resourceType: Communication
       meta:
@@ -38,21 +32,15 @@ tests:
             title: results.pdf
     valid: true
   - desc: 'aidbox/slicing-by-union-type-test (L3213): string payload alone leaves the required contentAttachment slice empty → slice cardinality'
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Communication
         url: payload-sliced-by-type
         name: payload-sliced-by-type
-        type: Communication
-        base: http://hl7.org/fhir/StructureDefinition/Communication
-        elements:
-          payload:
-            array: true
-            min: 1
-            slicing:
-              rules: open
-              slices: {contentAttachment: {min: 1, match: {contentAttachment: {}}}}
+        base: Communication
+        rows:
+          Communication.payload: { min: 1, max: '*', slicing: { discriminator: [{ type: pattern, path: contentAttachment }], rules: open } }
+          Communication.payload:contentAttachment: { sliceName: contentAttachment, min: 1 }
+          Communication.payload:contentAttachment.contentAttachment: { type: [{ code: Attachment }], patternAttachment: {} }
     data:
       resourceType: Communication
       meta:
@@ -66,21 +54,15 @@ tests:
         path:
           - payload
   - desc: 'aidbox/slicing-by-union-type-test (L3213): attachment and string payloads together → valid'
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Communication
         url: payload-sliced-by-type
         name: payload-sliced-by-type
-        type: Communication
-        base: http://hl7.org/fhir/StructureDefinition/Communication
-        elements:
-          payload:
-            array: true
-            min: 1
-            slicing:
-              rules: open
-              slices: {contentAttachment: {min: 1, match: {contentAttachment: {}}}}
+        base: Communication
+        rows:
+          Communication.payload: { min: 1, max: '*', slicing: { discriminator: [{ type: pattern, path: contentAttachment }], rules: open } }
+          Communication.payload:contentAttachment: { sliceName: contentAttachment, min: 1 }
+          Communication.payload:contentAttachment.contentAttachment: { type: [{ code: Attachment }], patternAttachment: {} }
     data:
       resourceType: Communication
       meta:

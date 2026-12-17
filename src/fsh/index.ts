@@ -8,10 +8,11 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { FHIRSchema } from '../converter/types.js';
+import type { Context } from '../validator/context.js';
 import type {
   ReferenceAnswer,
   TerminologyEvaluator,
-  ValidateContext,
+  ValidateSettings,
   ValidationResult,
 } from '../validator/index.js';
 import { resolveDeferred, validate } from '../validator/index.js';
@@ -25,6 +26,16 @@ import { loadPackageSchemas } from './packages.js';
 import { createFshParser, type FshFile } from './parse.js';
 
 type Json = Record<string, unknown>;
+
+// The compiled FSH and its packages are all the FSH validator has: it asks no manager.
+const NO_PACKAGE_MANAGER = {
+  resolveEntry: async (url: string) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+  resolve: async (url: string) => {
+    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
+  },
+};
 
 export { type CompileResult, compileFsh } from './compile.js';
 export { loadPackageSchemas } from './packages.js';
@@ -45,7 +56,7 @@ export interface FshValidatorOptions {
    */
   cacheDir?: string | false;
   /** `settings` of the validator (docs/validator-config.md). */
-  settings?: ValidateContext['settings'];
+  settings?: ValidateSettings;
   /**
    * Asked after the value sets and code systems of the FSH, for bindings to value sets
    * the FSH does not define (a terminology server, `createTerminology`).
@@ -147,7 +158,6 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       ],
       root: ['fsh#0.0.0'],
     });
-    const ctx: ValidateContext = { resolve: fromSchemas(registry), settings: options.settings };
     const local = localTerminology(compiled.terminology);
     const terminology = options.terminology
       ? createTerminology({ servers: [local, options.terminology], cache: false })
@@ -155,6 +165,16 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     // Inline instances are checked inside the resource that holds them.
     const own = compiled.instances.filter((i) => i.usage !== 'Inline');
     const referenceResolver = { resolve: resolverOver(own.map((i) => i.resource)) };
+    // FSH is compiled straight to schemas (no StructureDefinitions): its context answers
+    // from them. It has no package manager to ask — a question beyond the compiled text and
+    // its packages is a miss (FHIR-98: open question, docs/fsh-validate.md).
+    const ctx: Context = {
+      fcm: NO_PACKAGE_MANAGER,
+      fhirschema: { resolve: fromSchemas(registry) },
+      terminology,
+      referenceResolver,
+      ...(options.settings ? { settings: options.settings } : {}),
+    };
 
     const keyOf = fingerprints(compiled.schemas, compiled.terminology, own);
     const nextResults = new Map<string, { key: string; result: ValidationResult }>();
@@ -171,14 +191,8 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
         reused++;
       } else {
         const profile = instance.instanceOf ? registry.resolve(instance.instanceOf) : undefined;
-        result = await validate(ctx, profile ? [profile] : [], resource);
-        if (result.deferred?.length) {
-          result = await resolveDeferred(result, {
-            terminology,
-            referenceResolver,
-            resolve: ctx.resolve,
-          });
-        }
+        result = await validate(ctx, resource, profile ? { profiles: [profile.url] } : {});
+        if (result.deferred?.length) result = await resolveDeferred(ctx, result);
       }
       nextResults.set(id, { key, result });
       instances.push({

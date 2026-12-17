@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { beforeAll, describe, expect, it } from 'bun:test';
 import { withCurrentShapes } from '../../src/converter/legacy-shapes';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { translate, validate } from '../../src/index';
+import { packageAvailable, packageContext, packageDefinitions } from '../support/sd';
 
 // STU3 writes the type profile, the reference targets and the value set of a binding in
 // another shape than R4 and later. The converter reads both (src/converter/legacy-shapes.ts,
@@ -207,12 +207,20 @@ describe('translate() of a definition in the STU3 shape', () => {
 });
 
 const STU3 = 'hl7.fhir.r3.core@3.0.2';
-describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as translated', () => {
-  const map = packageFixturesAvailable(STU3)
-    ? buildResolverMap(loadPackageFixtures(STU3))
-    : new Map<string, FHIRSchema>();
+describe.skipIf(!packageAvailable(STU3))('the STU3 core (3.0.2), as translated', () => {
+  // Every definition of the package, as the context translates it.
+  const map = new Map<string, FHIRSchema>();
+  beforeAll(async () => {
+    const ctx = await packageContext([STU3]);
+    for (const { url } of packageDefinitions(STU3)) {
+      const schema = await ctx.fhirschema.resolve(url as string);
+      if (schema) map.set(url as string, schema as FHIRSchema);
+    }
+  });
+  const schemaOf = (url: string) => map.get(url);
   const elements = (name: string) =>
-    (map.get(name) as unknown as { elements: Record<string, Record<string, unknown>> }).elements;
+    (schemaOf(`${CORE}${name}`) as unknown as { elements: Record<string, Record<string, unknown>> })
+      .elements;
 
   it('every binding with a value set states it as `valueSet`', () => {
     let bindings = 0;
@@ -226,7 +234,7 @@ describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as tran
       for (const child of Object.values((node.elements ?? {}) as Record<string, never>))
         walk(child);
     };
-    for (const schema of new Set(map.values())) walk(schema as never);
+    for (const schema of map.values()) walk(schema as never);
     expect(bindings).toBeGreaterThan(900);
     expect(legacy).toBe(0);
     expect(elements('Patient').gender?.binding).toMatchObject({
@@ -245,19 +253,17 @@ describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as tran
   });
 
   it('a slice of extensions in a profile of the core has its url', () => {
-    const questionnaire = map.get(`${CORE}cqif-questionnaire`) as unknown as {
+    const questionnaire = schemaOf(`${CORE}cqif-questionnaire`) as unknown as {
       elements: { extension: { slices: Record<string, { url?: string }> } };
     };
     expect(questionnaire.elements.extension.slices.library?.url).toBe(`${CORE}cqif-library`);
   });
 
   it('the validator defers a STU3 binding with its value set', async () => {
-    const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
-      { resourceType: 'Patient', gender: 'male' },
-      { fhirpath: false },
-    );
+    const result = await validate(await packageContext([STU3], [], { fhirpath: false }), {
+      resourceType: 'Patient',
+      gender: 'male',
+    });
     expect(result.issues).toEqual([]);
     expect(
       (result.deferred ?? []).map((d) =>
@@ -268,11 +274,9 @@ describe.skipIf(!packageFixturesAvailable(STU3))('the STU3 core (3.0.2), as tran
 
   it('a resource of STU3 is validated by its own shape of the type', async () => {
     const run = async (data: unknown) =>
-      (
-        await validate({ resolve: fromSchemas((ref) => map.get(ref)) }, [], data, {
-          fhirpath: false,
-        })
-      ).issues.map((i) => `${i.code} ${i.path.join('.')}`);
+      (await validate(await packageContext([STU3], [], { fhirpath: false }), data)).issues.map(
+        (i) => `${i.code} ${i.path.join('.')}`,
+      );
     // STU3: Observation.context, and `id` typed id on Resource itself.
     expect(
       await run({

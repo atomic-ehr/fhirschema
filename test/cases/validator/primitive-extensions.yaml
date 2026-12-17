@@ -7,7 +7,11 @@ suite: Primitive extensions (_field) — fs4xx
 
 tests:
   - desc: _field paired with primitive value is accepted
-    schemas: [{ elements: { birthDate: { type: date } } }]
+    definitions:
+      - type: Thing
+        rows:
+          Thing.birthDate: { type: [{ code: date }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       birthDate: '1970-01-01'
       _birthDate:
@@ -17,23 +21,26 @@ tests:
     valid: true
 
   - desc: _field without primitive value is allowed (metadata-only)
-    schemas: [{ elements: { birthDate: { type: date } } }]
+    definitions:
+      - type: Thing
+        rows:
+          Thing.birthDate: { type: [{ code: date }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       _birthDate:
         extension: [{ url: http://example/note, valueString: from-paper-form }]
     valid: true
 
   - desc: _field on non-primitive element is fs401
-    schemas:
-      - elements:
-          name: { type: HumanName }
-    registry:
-      - url: HumanName
-        name: HumanName
-        type: HumanName
+    definitions:
+      - type: Thing
+        rows:
+          Thing.name: { type: [{ code: HumanName }] }
+      - type: HumanName
         kind: complex-type
-        class: complex-type
-        elements: { family: { type: string } }
+        rows:
+          HumanName.family: { type: [{ code: string }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       name: { family: Doe }
       _name: { id: shadow }
@@ -41,7 +48,11 @@ tests:
       - { code: fs401, path: [_name] }
 
   - desc: _field for unknown field is treated as unknown element
-    schemas: [{ elements: { id: { type: id } } }]
+    definitions:
+      - type: Thing
+        rows:
+          Thing.id: { type: [{ code: id }] }
+    profiles: [http://hl7.org/fhir/StructureDefinition/Thing]
     data:
       id: pat-1
       _surprise: { id: shadow }

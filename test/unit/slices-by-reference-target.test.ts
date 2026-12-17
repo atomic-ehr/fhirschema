@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { type ValidateSettings, validate, fromSchemas } from '../../src/index';
+import type { StructureDefinition } from '../../src/converter/types';
+import { type ValidateSettings, validate } from '../../src/index';
+import { type SdRows, sd, testContext } from '../support/sd';
 
 // Slices told apart by the resource a reference leads to — a discriminator that goes
 // through `resolve()`:
@@ -17,111 +18,72 @@ const T = 'http://test/';
 const P = `${T}P`;
 
 const TYPES = ['Condition', 'Observation', 'Patient'];
-const registry = (profile: unknown, drop: string[] = []): Record<string, FHIRSchema> => {
-  const list = [
+const DEFINITIONS: StructureDefinition[] = [
+  sd(
+    { type: 'Box', base: 'Resource' },
     {
-      url: `${H}Box`,
-      name: 'Box',
-      type: 'Box',
-      kind: 'resource',
-      base: `${H}Resource`,
-      derivation: 'specialization',
-      elements: {
-        resourceType: { type: 'code' },
-        id: { type: 'string' },
-        meta: { elements: { profile: { type: 'canonical', array: true } } },
-        contained: { type: 'Resource', array: true },
-        entry: {
-          array: true,
-          elements: { item: { type: 'Reference' }, note: { type: 'string' } },
-        },
-        member: { type: 'Reference', array: true },
-      },
+      'Box.meta': { min: 0, max: '1' },
+      'Box.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+      'Box.contained': { min: 0, max: '*', type: [{ code: 'Resource' }] },
+      'Box.entry': { min: 0, max: '*' },
+      'Box.entry.item': { min: 0, max: '1', type: [{ code: 'Reference' }] },
+      'Box.entry.note': { min: 0, max: '1', type: [{ code: 'string' }] },
+      'Box.member': { min: 0, max: '*', type: [{ code: 'Reference' }] },
     },
-    { url: P, name: 'P', type: 'Box', kind: 'resource', base: `${H}Box`, ...(profile as object) },
+  ),
+  sd(
+    { type: 'Bundle', base: 'Resource' },
     {
-      url: `${H}Bundle`,
-      name: 'Bundle',
-      type: 'Bundle',
-      kind: 'resource',
-      base: `${H}Resource`,
-      derivation: 'specialization',
-      elements: {
-        resourceType: { type: 'code' },
-        type: { type: 'code' },
-        entry: {
-          array: true,
-          elements: { fullUrl: { type: 'uri' }, resource: { type: 'Resource' } },
-        },
-      },
+      'Bundle.type': { min: 0, max: '1', type: [{ code: 'code' }] },
+      'Bundle.entry': { min: 0, max: '*' },
+      'Bundle.entry.fullUrl': { min: 0, max: '1', type: [{ code: 'uri' }] },
+      'Bundle.entry.resource': { min: 0, max: '1', type: [{ code: 'Resource' }] },
     },
-    { url: `${H}Resource`, name: 'Resource', type: 'Resource', kind: 'resource', abstract: true },
+  ),
+  sd(
+    { type: 'Resource', abstract: true },
+    { 'Resource.id': { min: 0, max: '1', type: [{ code: 'string' }] } },
+  ),
+  sd(
+    { type: 'Reference', kind: 'complex-type' },
     {
-      url: `${H}Reference`,
-      name: 'Reference',
-      type: 'Reference',
-      kind: 'complex-type',
-      elements: { reference: { type: 'string' }, display: { type: 'string' } },
+      'Reference.reference': { min: 0, max: '1', type: [{ code: 'string' }] },
+      'Reference.display': { min: 0, max: '1', type: [{ code: 'string' }] },
     },
-    ...TYPES.map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'resource',
-      base: `${H}Resource`,
-      derivation: 'specialization',
-      elements: {
-        resourceType: { type: 'code' },
-        id: { type: 'string' },
-        active: { type: 'boolean' },
-        code: { type: 'string' },
-        tag: {
-          elements: {
-            system: { type: 'string' },
-            code: { type: 'string' },
-            display: { type: 'string' },
-          },
-        },
+  ),
+  sd(
+    { type: 'Coding', kind: 'complex-type' },
+    {
+      'Coding.system': { min: 0, max: '1', type: [{ code: 'string' }] },
+      'Coding.code': { min: 0, max: '1', type: [{ code: 'string' }] },
+      'Coding.display': { min: 0, max: '1', type: [{ code: 'string' }] },
+    },
+  ),
+  ...TYPES.map((type) =>
+    sd(
+      { type, base: 'Resource' },
+      {
+        [`${type}.active`]: { min: 0, max: '1', type: [{ code: 'boolean' }] },
+        [`${type}.code`]: { min: 0, max: '1', type: [{ code: 'string' }] },
+        [`${type}.tag`]: { min: 0, max: '1', type: [{ code: 'Coding' }] },
       },
-    })),
-    // `Active<Type>`: the resource has to state `active`.
-    ...TYPES.map((name) => ({
-      url: `${T}Active${name}`,
-      name: `Active${name}`,
-      type: name,
-      kind: 'resource',
-      base: `${H}${name}`,
-      derivation: 'constraint',
-      required: ['active'],
-    })),
-    // `Coded<X>`: an Observation whose `code` is fixed.
-    ...['A', 'B'].map((code) => ({
-      url: `${T}Coded${code}`,
-      name: `Coded${code}`,
-      type: 'Observation',
-      kind: 'resource',
-      base: `${H}Observation`,
-      derivation: 'constraint',
-      elements: {
-        code: { fixed: { type: 'string', value: code } },
-        tag: { pattern: { type: 'Coding', value: { system: 'http://s', code } } },
+    ),
+  ),
+  // `Active<Type>`: the resource has to state `active`.
+  ...TYPES.map((type) =>
+    sd({ type, url: `${T}Active${type}`, base: type }, { [`${type}.active`]: { min: 1 } }),
+  ),
+  // `Coded<X>`: an Observation whose `code` is fixed.
+  ...['A', 'B'].map((code) =>
+    sd(
+      { type: 'Observation', url: `${T}Coded${code}`, base: 'Observation' },
+      {
+        'Observation.code': { fixedString: code } as SdRows[string],
+        'Observation.tag': { patternCoding: { system: 'http://s', code } } as SdRows[string],
       },
-    })),
-    ...['code', 'string', 'canonical', 'boolean', 'uri'].map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'primitive-type',
-    })),
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    if (drop.includes(schema.url as string)) continue;
-    out[schema.url as string] = schema;
-    if (schema.derivation !== 'constraint') out[schema.name as string] = schema;
-  }
-  return out;
-};
+    ),
+  ),
+];
 
 type Options = {
   settings?: ValidateSettings;
@@ -143,8 +105,18 @@ const report = (result: Awaited<ReturnType<typeof validate>>) => ({
 });
 
 // A Box with `contained` resources and one entry per reference.
-async function run(profile: unknown, contained: unknown[], refs: unknown[], options: Options = {}) {
-  const schemas = registry(profile, options.drop);
+async function context(rows: SdRows, options: Pick<Options, 'drop' | 'settings'> = {}) {
+  const definitions = [...DEFINITIONS, sd({ type: 'Box', url: P, base: 'Box' }, rows)].filter(
+    (d) => !(options.drop ?? []).includes(d.url),
+  );
+  return testContext(definitions, {
+    fhirpath: false,
+    ...(options.settings ? { settings: options.settings } : {}),
+  });
+}
+
+async function run(profile: SdRows, contained: unknown[], refs: unknown[], options: Options = {}) {
+  const ctx = await context(profile, options);
   const box = {
     resourceType: 'Box',
     // In a Bundle the entry is `…/Box/1`: the resource is that one.
@@ -163,16 +135,7 @@ async function run(profile: unknown, contained: unknown[], refs: unknown[], opti
         entry: [{ fullUrl: 'http://x.org/Box/1', resource: box }, ...options.bundle],
       }
     : box;
-  const result = await validate(
-    {
-      resolve: fromSchemas((ref) => schemas[ref]),
-      ...(options.settings ? { settings: options.settings } : {}),
-    },
-    [],
-    data,
-    { fhirpath: false },
-  );
-  return report(result);
+  return report(await validate(ctx, data));
 }
 
 const res = (resourceType: string, id: string, more: object = {}) => ({
@@ -183,31 +146,48 @@ const res = (resourceType: string, id: string, more: object = {}) => ({
 const C = (id: string, more: object = {}) => res('Condition', id, more);
 const O = (id: string, more: object = {}) => res('Observation', id, more);
 
+type Slice = (element: string, name: string) => SdRows;
 const sliced = (
   by: string,
   path: string,
-  slices: Record<string, unknown>,
-  rules = 'closed',
+  slices: Record<string, Slice>,
+  rules: 'open' | 'closed' = 'closed',
   element = 'entry',
-) => ({
-  elements: {
-    [element]: { slicing: { discriminator: [{ type: by, path }], rules, slices } },
-  },
-});
-// A slice of `entry` whose `item` refers to the targets.
-const to = (targets: string[], more: object = {}, schema: object = {}) => ({
-  match: {},
-  schema: {
-    ...schema,
-    elements: { item: { type: 'Reference', refers: targets.map((profile) => ({ profile })) } },
-  },
-  ...more,
-});
+): SdRows => {
+  const rows: SdRows = {
+    [`Box.${element}`]: {
+      slicing: { discriminator: [{ type: by, path }], rules },
+    } as SdRows[string],
+  };
+  for (const [name, slice] of Object.entries(slices))
+    Object.assign(rows, slice(`Box.${element}`, name));
+  return rows;
+};
+// A slice of `entry` whose `item` refers to the targets; `required` — its other elements
+// the slice demands.
+const to =
+  (targets: string[], more: SdRows[string] = {}, required: string[] = []): Slice =>
+  (element, name) => ({
+    [`${element}:${name}`]: { path: element, sliceName: name, ...more },
+    [`${element}:${name}.item`]: {
+      path: `${element}.item`,
+      type: [{ code: 'Reference', ...(targets.length > 0 ? { targetProfile: targets } : {}) }],
+    },
+    ...Object.fromEntries(
+      required.map((e) => [`${element}:${name}.${e}`, { path: `${element}.${e}`, min: 1 }]),
+    ),
+  });
+// A slice of an element that is itself a reference, or holds a resource of `type`.
+const self =
+  (type: SdRows[string]['type'], more: SdRows[string] = {}): Slice =>
+  (element, name) => ({
+    [`${element}:${name}`]: { path: element, sliceName: name, type, ...more },
+  });
 
 describe('slices by the type of the target: `type` + `item.resolve()`', () => {
   const profile = sliced('type', 'item.resolve()', {
-    cond: to([`${H}Condition`], { min: 1, max: 1 }),
-    obs: to([`${H}Observation`], { min: 1, max: 3 }),
+    cond: to([`${H}Condition`], { min: 1, max: '1' }),
+    obs: to([`${H}Observation`], { min: 1, max: '3' }),
   });
 
   it('each item is in the slice of the type it refers to', async () => {
@@ -270,7 +250,7 @@ describe('slices by the type of the target: `type` + `item.resolve()`', () => {
 
   it('a slice may allow several targets: the item is in it when it refers to one of them', async () => {
     const either = sliced('type', 'item.resolve()', {
-      clinical: to([`${H}Condition`, `${H}Observation`], { max: 1 }),
+      clinical: to([`${H}Condition`, `${H}Observation`], { max: '1' }),
       who: to([`${H}Patient`], { min: 1 }),
     });
     const r = await run(either, [C('c'), O('o')], ['#c', '#o']);
@@ -279,7 +259,7 @@ describe('slices by the type of the target: `type` + `item.resolve()`', () => {
 
   it('the rules of the slice hold for its items only', async () => {
     const noted = sliced('type', 'item.resolve()', {
-      cond: to([`${H}Condition`], {}, { required: ['note'] }),
+      cond: to([`${H}Condition`], {}, ['note']),
       obs: to([`${H}Observation`]),
     });
     const r = await run(noted, [C('c'), O('o')], ['#c', '#o']);
@@ -292,32 +272,18 @@ describe('slices by the type of the target: `type` + `item.resolve()`', () => {
         'type',
         path,
         {
-          cond: {
-            match: {},
-            schema: { type: 'Reference', refers: [{ profile: `${H}Condition` }] },
-            max: 1,
-          },
-          obs: {
-            match: {},
-            schema: { type: 'Reference', refers: [{ profile: `${H}Observation` }] },
-            min: 1,
-          },
+          cond: self([{ code: 'Reference', targetProfile: [`${H}Condition`] }], { max: '1' }),
+          obs: self([{ code: 'Reference', targetProfile: [`${H}Observation`] }], { min: 1 }),
         },
         'closed',
         'member',
       );
-      const schemas = registry(direct);
-      const result = await validate(
-        { resolve: fromSchemas((ref) => schemas[ref]) },
-        [],
-        {
-          resourceType: 'Box',
-          meta: { profile: [P] },
-          contained: [C('c1'), C('c2')],
-          member: [{ reference: '#c1' }, { reference: '#c2' }],
-        },
-        { fhirpath: false },
-      );
+      const result = await validate(await context(direct), {
+        resourceType: 'Box',
+        meta: { profile: [P] },
+        contained: [C('c1'), C('c2')],
+        member: [{ reference: '#c1' }, { reference: '#c2' }],
+      });
       expect(report(result).issues).toEqual(['fs902 member cond got 2', 'fs902 member obs got 0']);
     }
   });
@@ -325,8 +291,8 @@ describe('slices by the type of the target: `type` + `item.resolve()`', () => {
 
 describe('a target that is not at hand', () => {
   const profile = sliced('type', 'item.resolve()', {
-    cond: to([`${H}Condition`], { min: 1, max: 1 }),
-    obs: to([`${H}Observation`], { min: 1, max: 3 }),
+    cond: to([`${H}Condition`], { min: 1, max: '1' }),
+    obs: to([`${H}Observation`], { min: 1, max: '3' }),
   });
 
   it('nothing is said about the item: no closed-slicing error, no minimum; the result lists the slices', async () => {
@@ -378,8 +344,8 @@ describe('slices by a profile of the target: `profile` + `item.resolve()`', () =
     'profile',
     'item.resolve()',
     {
-      active: to([`${T}ActiveCondition`], { min: 1, max: 1 }),
-      obs: to([`${H}Observation`], { max: 1 }),
+      active: to([`${T}ActiveCondition`], { min: 1, max: '1' }),
+      obs: to([`${H}Observation`], { max: '1' }),
     },
     'open',
   );
@@ -436,7 +402,7 @@ describe('slices by a value of the target: `value` / `pattern` + `item.resolve()
     sliced(
       by,
       path,
-      { a: to([`${T}CodedA`], { min: 1 }), b: to([`${T}CodedB`], { min: 1, max: 1 }) },
+      { a: to([`${T}CodedA`], { min: 1 }), b: to([`${T}CodedB`], { min: 1, max: '1' }) },
       'open',
     );
 
@@ -486,7 +452,7 @@ describe('slices by a value of the target: `value` / `pattern` + `item.resolve()
 });
 
 describe('a slice that cannot be told apart stays not checked', () => {
-  const cases: Array<[string, unknown, string[]]> = [
+  const cases: Array<[string, SdRows, string[]]> = [
     [
       'the target is any resource',
       sliced('type', 'item.resolve()', { any: to([`${H}Resource`], { min: 1 }) }),
@@ -514,7 +480,7 @@ describe('a slice that cannot be told apart stays not checked', () => {
       sliced(
         'value',
         '$this',
-        { cond: { match: {}, schema: { type: 'Condition' }, min: 1 } },
+        { cond: self([{ code: 'Condition' }], { min: 1 }) },
         'open',
         'contained',
       ),
@@ -569,7 +535,7 @@ describe('a slice that cannot be told apart stays not checked', () => {
 
 describe('settings', () => {
   const profile = sliced('type', 'item.resolve()', {
-    cond: to([`${H}Condition`], { min: 1, max: 1 }),
+    cond: to([`${H}Condition`], { min: 1, max: '1' }),
     obs: to([`${H}Observation`], { min: 1 }),
   });
 
@@ -585,18 +551,12 @@ describe('settings', () => {
     const settings: ValidateSettings = {
       severity: [{ rule: 'slicing', schema: P, path: 'entry', key: 'obs', level: 'warning' }],
     };
-    const schemas = registry(profile);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => schemas[ref]), settings },
-      [],
-      {
-        resourceType: 'Box',
-        meta: { profile: [P] },
-        contained: [C('c')],
-        entry: [{ item: { reference: '#c' } }],
-      },
-      { fhirpath: false },
-    );
+    const result = await validate(await context(profile, { settings }), {
+      resourceType: 'Box',
+      meta: { profile: [P] },
+      contained: [C('c')],
+      entry: [{ item: { reference: '#c' } }],
+    });
     expect(result.valid).toBe(true);
     expect(result.issues.map((i) => `${i.code}/${i.severity}`)).toEqual(['fs902/warning']);
   });

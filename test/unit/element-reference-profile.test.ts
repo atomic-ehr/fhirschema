@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
 import {
+  type Context,
   formatSchemaPath,
   mergeFHIRSchema,
   toOperationOutcome,
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import {
+  CORE,
+  sd as def,
+  packageAvailable,
+  packageContext,
+  type SdRows,
+  testContext,
+} from '../support/sd';
 
 // The value of contentReferenceProfile as the schema keeps it: `url#Type.a.b` → { schema, path: 'a.b' }.
 const ref = (value: string): { schema: string; path?: string } => {
@@ -30,7 +37,8 @@ const ref = (value: string): { schema: string; path?: string } => {
 
 const EXT = 'http://hl7.org/fhir/StructureDefinition/contentReferenceProfile';
 const U = 'http://example.org/StructureDefinition/';
-const THING = `${U}Thing`;
+// A type is asked by the core url of its code.
+const THING = `${CORE}Thing`;
 
 // ─── converter ───────────────────────────────────────────────────────────────
 
@@ -149,163 +157,131 @@ describe('contentReferenceProfile: translate()', () => {
 
 // ─── validator: hand-written schemas ─────────────────────────────────────────
 
-const rule = (expression: string) => ({ expression, human: expression, severity: 'error' });
+const rule = (key: string, expression: string) => ({
+  key,
+  expression,
+  human: expression,
+  severity: 'error' as const,
+});
 
-// `node` is a list; `node.child` is a list of the same (`elementReference`).
-const Thing = {
-  url: THING,
-  name: 'Thing',
-  type: 'Thing',
-  kind: 'resource',
-  class: 'resource',
-  elements: {
-    resourceType: { type: 'code' },
-    meta: { elements: { profile: { type: 'canonical', array: true } } },
-    node: {
-      type: 'BackboneElement',
-      array: true,
-      elements: {
-        name: { type: 'string' },
-        text: { type: 'string' },
-        child: { array: true, elementReference: { schema: THING, path: 'node' } },
-      },
-    },
-  },
-} as unknown as FHIRSchema;
-const BackboneElement = {
-  url: `${U}BackboneElement`,
-  name: 'BackboneElement',
-  type: 'BackboneElement',
-  kind: 'complex-type',
-  class: 'type',
-  elements: {},
-} as unknown as FHIRSchema;
+// `node` is a list; `node.child` is a list of the same (`contentReference`).
+const definitions: StructureDefinition[] = [
+  def({ type: 'BackboneElement', kind: 'complex-type' }),
+  def({ type: 'Thing' }, {
+    'Thing.meta': { min: 0, max: '1' },
+    'Thing.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+    'Thing.node': { min: 0, max: '*', type: [{ code: 'BackboneElement' }] },
+    'Thing.node.name': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Thing.node.text': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Thing.node.kind': { min: 0, max: '1', type: [{ code: 'string' }] },
+    'Thing.node.child': { min: 0, max: '*', contentReference: '#Thing.node' },
+  } as SdRows),
+];
 
-const profile = (
-  name: string,
-  node: Record<string, unknown>,
-  over: Record<string, unknown> = {},
-): FHIRSchema =>
-  ({
-    url: `${U}${name}`,
-    version: '0.1.0',
-    name,
-    type: 'Thing',
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: THING,
-    elements: { node },
-    ...over,
-  }) as unknown as FHIRSchema;
+// The value of the extension on a row: `<profile url>#<element id>`.
+const heldTo = (value: string) => ({ extension: [{ url: EXT, valueUri: value }] });
+const profile = (name: string, rows: SdRows, base = THING): StructureDefinition =>
+  def({ type: 'Thing', url: `${U}${name}`, version: '0.1.0', base }, rows);
 const to = (name: string, id = 'Thing.node') => ref(`${U}${name}#${id}`);
 // The key of the rule `profile` for an entry: `<schema>#<path>`, or the schema alone.
 const keyOf = (r: { schema: string; path?: string }) =>
   r.path ? `${r.schema}#${r.path}` : r.schema;
 
-const PROFILES: FHIRSchema[] = [
+const PROFILES: StructureDefinition[] = [
   // A name is required at the top, and nowhere else: nothing carries the rule inward.
-  profile('plain', { required: ['name'] }),
+  profile('plain', { 'Thing.node.name': { min: 1 } }),
   // …and at every depth: the nested row is held to the outer element of this profile.
   profile('titled', {
-    required: ['name'],
-    elements: { child: { elementReference: { profile: to('titled') } } },
-  }),
+    'Thing.node.name': { min: 1 },
+    'Thing.node.child': heldTo(`${U}titled#Thing.node`),
+  } as SdRows),
   // The rule lives in another profile; the row adds one of its own (no `text` there).
   profile('guide', {
-    elements: { child: { elementReference: { profile: to('titled') }, excluded: ['text'] } },
-  }),
+    'Thing.node.child': heldTo(`${U}titled#Thing.node`),
+    'Thing.node.child.text': { max: '0' },
+  } as SdRows),
   // The element is stated by what the named profile is based on.
-  profile('derived', {}, { base: `${U}titled`, elements: {} }),
-  profile('through-base', {
-    elements: { child: { elementReference: { profile: to('derived') } } },
-  }),
+  profile('derived', {}, `${U}titled`),
+  profile('through-base', { 'Thing.node.child': heldTo(`${U}derived#Thing.node`) } as SdRows),
   // The named element is `1..1` at its own place and sliced there.
   profile('placed', {
-    min: 1,
-    max: 1,
-    required: ['name'],
-    slicing: {
-      rules: 'closed',
-      slices: {
-        main: {
-          min: 1,
-          match: { name: 'Main' },
-          schema: {
-            required: ['text'],
-            constraint: { 'main-1': rule("text.empty() or text != 'no'") },
-          },
-        },
-      },
+    'Thing.node': {
+      min: 1,
+      max: '1',
+      // the slice is told by `kind`, which the data never has: a fixed `name` would be a
+      // rule of the slice too, and a value held to the slice would have to carry it
+      slicing: { discriminator: [{ type: 'value', path: 'kind' }], rules: 'closed' },
     },
-  }),
-  profile('to-placed', { elements: { child: { elementReference: { profile: to('placed') } } } }),
-  profile('to-slice', {
-    elements: { child: { elementReference: { profile: to('placed', 'Thing.node:main') } } },
-  }),
+    'Thing.node.name': { min: 1 },
+    'Thing.node:main': {
+      path: 'Thing.node',
+      sliceName: 'main',
+      min: 1,
+      constraint: [rule('main-1', "text.empty() or text != 'no'")],
+    },
+    'Thing.node:main.kind': { path: 'Thing.node.kind', fixedString: 'main' },
+    'Thing.node:main.text': { path: 'Thing.node.text', min: 1 },
+  } as SdRows),
+  profile('to-placed', { 'Thing.node.child': heldTo(`${U}placed#Thing.node`) } as SdRows),
+  profile('to-slice', { 'Thing.node.child': heldTo(`${U}placed#Thing.node:main`) } as SdRows),
   // Two profiles that hold their rows to each other.
   profile('cyc-a', {
-    elementReference: { profile: to('cyc-b', 'Thing.node.child') },
-    required: ['name'],
-    elements: { child: { elementReference: { profile: to('cyc-a') } } },
-  }),
+    'Thing.node': heldTo(`${U}cyc-b#Thing.node.child`),
+    'Thing.node.name': { min: 1 },
+    'Thing.node.child': heldTo(`${U}cyc-a#Thing.node`),
+  } as SdRows),
   profile('cyc-b', {
-    elements: { child: { elementReference: { profile: to('cyc-a') }, excluded: ['text'] } },
-  }),
+    'Thing.node.child': heldTo(`${U}cyc-a#Thing.node`),
+    'Thing.node.child.text': { max: '0' },
+  } as SdRows),
   // A version in the reference.
-  profile('versioned', {
-    elements: { child: { elementReference: { profile: ref(`${U}titled|0.1.0#Thing.node`) } } },
-  }),
+  profile('versioned', { 'Thing.node.child': heldTo(`${U}titled|0.1.0#Thing.node`) } as SdRows),
   profile('own-version', {
-    required: ['name'],
-    elements: { child: { elementReference: { profile: ref(`${U}own-version|0.1.0#Thing.node`) } } },
-  }),
+    'Thing.node.name': { min: 1 },
+    'Thing.node.child': heldTo(`${U}own-version|0.1.0#Thing.node`),
+  } as SdRows),
   // A sliced row whose reference leads nowhere.
   profile('no-profile-sliced', {
-    elements: {
-      child: {
-        elementReference: { profile: to('missing') },
-        slicing: { slices: { a: { match: { name: 'a' }, schema: {} } } },
-      },
+    'Thing.node.child': {
+      ...heldTo(`${U}missing#Thing.node`),
+      slicing: { discriminator: [{ type: 'value', path: 'name' }], rules: 'open' },
     },
-  }),
-  // What cannot be followed.
+    'Thing.node.child:a': { path: 'Thing.node.child', sliceName: 'a' },
+    'Thing.node.child:a.name': { path: 'Thing.node.child.name', fixedString: 'a' },
+  } as SdRows),
+  // What cannot be followed: the value of the extension as it is written.
   ...(
     [
-      ['no-hash', ref('Thing.node')],
-      ['hash-first', ref('#Thing.node')],
-      ['hash-last', ref(`${U}titled#`)],
-      ['no-profile', to('missing')],
-      ['other-version', ref(`${U}titled|9.9.9#Thing.node`)],
-      ['no-element', to('titled', 'Thing.nope')],
-      ['no-slice', to('placed', 'Thing.node:nope')],
-      ['root', to('titled', 'Thing')],
-      ['choice', to('titled', 'Thing.value[x]')],
-      ['root-empty', { schema: `${U}titled`, path: '' }],
+      ['no-hash', 'Thing.node'],
+      ['hash-first', '#Thing.node'],
+      ['hash-last', `${U}titled#`],
+      ['no-profile', `${U}missing#Thing.node`],
+      ['other-version', `${U}titled|9.9.9#Thing.node`],
+      ['no-element', `${U}titled#Thing.nope`],
+      ['no-slice', `${U}placed#Thing.node:nope`],
+      ['root', `${U}titled#Thing`],
+      ['choice', `${U}titled#Thing.value[x]`],
+      ['root-empty', `${U}titled`],
     ] as const
-  ).map(([name, value]) =>
+  ).map(([name, written]) =>
     profile(name, {
-      elements: {
-        child: {
-          elementReference: { profile: value },
-          constraint: { 'own-1': rule("name.empty() or name != 'x'") },
-        },
+      'Thing.node.child': {
+        ...heldTo(written),
+        constraint: [rule('own-1', "name.empty() or name != 'x'")],
       },
-    }),
+    } as SdRows),
   ),
 ];
 
-const byRef = new Map<string, FHIRSchema>([
-  ['Thing', Thing],
-  [THING, Thing],
-  ['BackboneElement', BackboneElement],
-  ...PROFILES.map((p) => [p.url as string, p] as [string, FHIRSchema]),
-]);
-const check = (name: string, node: unknown, settings?: ValidateSettings) =>
+const context = (settings?: ValidateSettings) =>
+  testContext([...definitions, ...PROFILES], { settings });
+const check = async (name: string, node: unknown, settings?: ValidateSettings) =>
   validate(
-    { resolve: fromSchemas((ref) => byRef.get(ref as string)), settings },
-    [byRef.get(`${U}${name}`) as FHIRSchema],
+    await context(settings),
     { resourceType: 'Thing', node: [node] },
+    {
+      profiles: [`${U}${name}`],
+    },
   );
 const run = async (name: string, node: unknown, settings?: ValidateSettings) =>
   (await check(name, node, settings)).issues.map(
@@ -397,13 +373,21 @@ describe('elementReference.profile: the rules of the named element hold on the v
 
   it('the profile that names itself is not looked up — it need not be in the registry', async () => {
     for (const name of ['titled', 'own-version']) {
-      const self = byRef.get(`${U}${name}`) as FHIRSchema;
+      // the profile is given to validate as a definition of the package, and the resolver
+      // answers nothing for its url
+      const ctx = await context();
+      const url = `${U}${name}`;
+      const resolve = ctx.fhirschema.resolve;
+      let asked = 0;
       const result = await validate(
         {
-          resolve: fromSchemas((ref) => (ref === self.url ? undefined : byRef.get(ref as string))),
+          ...ctx,
+          fhirschema: {
+            resolve: (ref: string) => (ref === url && asked++ > 0 ? undefined : resolve(ref)),
+          },
         },
-        [self],
         { resourceType: 'Thing', node: [{ name: 'a', child: [{ text: 't' }] }] },
+        { profiles: [url] },
       );
       expect(result.issues.map((i) => `${i.code} ${i.path.join('.')}`)).toEqual([
         'fs301 node.0.child.0.name',
@@ -480,9 +464,9 @@ describe('elementReference.profile: a reference that leads nowhere is fs703', ()
 
   it('once per validation, however many values the row left unjudged', async () => {
     const result = await validate(
-      { resolve: fromSchemas((ref) => byRef.get(ref as string)) },
-      [byRef.get(`${U}no-profile`) as FHIRSchema],
+      await context(),
       { resourceType: 'Thing', node: [{ child: [{ name: 'a' }] }, { child: [{ name: 'b' }] }] },
+      { profiles: [`${U}no-profile`] },
     );
     expect(result.issues.map((i) => `${i.code} ${i.path.join('.')}`)).toEqual([
       'fs703 node.0.child.0',
@@ -540,7 +524,7 @@ describe('elementReference.profile: a reference that leads nowhere is fs703', ()
 // ─── against the published definitions: the shapes Java was run on ────────────
 
 const R5 = 'hl7.fhir.r5.core';
-const available = packageFixturesAvailable(R5);
+const available = packageAvailable(R5);
 
 describe.skipIf(!available)('contentReferenceProfile on Composition.section (R5)', () => {
   const B = 'http://example.org/t56/StructureDefinition/';
@@ -591,12 +575,10 @@ describe.skipIf(!available)('contentReferenceProfile on Composition.section (R5)
       row('Composition.section.section.code', { min: 1 }),
     ]),
   ];
-  const map = available
-    ? buildResolverMap([...loadPackageFixtures(R5), ...definitions.map((d) => translate(d))])
-    : new Map<string, FHIRSchema>();
+  const context = available ? packageContext([R5], definitions) : undefined;
   const text = { status: 'generated', div: '<div xmlns="http://www.w3.org/1999/xhtml">x</div>' };
   const errors = async (name: string, section: unknown[]) => {
-    const result = await validate({ resolve: fromSchemas((ref) => map.get(ref as string)) }, [], {
+    const result = await validate((await context) as Context, {
       resourceType: 'Composition',
       meta: { profile: [`${B}${name}`] },
       status: 'final',

@@ -14,19 +14,14 @@ tests:
   - desc: >-
       aidbox/invoice-vdds-rz-test (L3450): CodeableConcept not in the value set the profile binds → exactly one binding error, at
       totalPriceComponent[0].code
-    schemas: []
-    registry:
-      - kind: resource
-        class: profile
+    definitions:
+      - type: Invoice
         url: http://www.solutio.de/charly9/solutiodb/StructureDefinition/invoice-vdds-rz
         name: invoice-vdds-rz
-        type: Invoice
-        base: http://hl7.org/fhir/StructureDefinition/Invoice
-        elements:
-          totalPriceComponent:
-            type: BackboneElement
-            elements:
-              code: {binding: {strength: required, valueSet: urn:vs:colors}}
+        base: Invoice
+        rows:
+          Invoice.totalPriceComponent: { type: [{ code: BackboneElement }] }
+          Invoice.totalPriceComponent.code: { binding: { strength: required, valueSet: urn:vs:colors } }
     data:
       resourceType: Invoice
       status: active

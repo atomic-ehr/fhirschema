@@ -1,20 +1,16 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
 import {
+  type Context,
+  type FHIRPathEvaluator,
   type ReferenceAnswer,
+  type ReferenceResolver,
   resolveDeferred,
+  type StructureDefinition,
   type ValidateSettings,
-  fromSchemas,
   validate,
-  type DefinitionResolver,
 } from '../../src/index';
-import {
-  buildResolverMap,
-  loadPackageFixtures,
-  packageFixturesAvailable,
-  validateWith,
-  type ValidateWithOptions,
-} from '../test-helpers';
+import type { FHIRSchema } from '../../src/converter/types';
+import { CORE, packageAvailable, packageContext, sd, testContext } from '../support/sd';
 
 // A reference whose element allows the type of the target only through profiles
 // (`us-core-patient`, not `Patient`): the target has to conform to one of them.
@@ -26,97 +22,96 @@ import {
 // DESIGN.md §5.10, docs/deferred-checks.md.
 
 const U = 'http://example.org/StructureDefinition/';
-const THING = `${U}Thing`;
+// The types are found by their name (`resourceType`, contained, entries): core urls.
+const THING = `${CORE}Thing`;
 const NAMED = `${U}named-thing`;
 const LINKED = `${U}linked-thing`;
-const type = (name: string, more: Record<string, unknown>) =>
-  ({ url: `${U}${name}`, name, type: name, kind: 'complex-type', class: 'type', ...more }) as never;
-const resource = (name: string, more: Record<string, unknown>) =>
-  type(name, { kind: 'resource', class: 'resource', base: 'Resource', ...more });
-const profile = (url: string, of: string, more: Record<string, unknown>) =>
-  ({
-    url,
-    name: url.slice(url.lastIndexOf('/') + 1),
-    type: of,
-    kind: 'resource',
-    class: 'profile',
-    derivation: 'constraint',
-    base: `${U}${of}`,
-    ...more,
-  }) as never;
+type DefinitionResolver = Context['fhirschema']['resolve'];
+const t = (code: string, max = '1') => ({ type: [{ code }], max });
 const to = (...profiles: string[]) => ({
-  type: 'Reference',
-  refers: profiles.map((p) => ({ profile: p })),
+  type: [{ code: 'Reference', targetProfile: profiles }],
+  max: '1',
 });
 
-const schemas: Record<string, FHIRSchema> = {
-  Resource: type('Resource', {
-    kind: 'resource',
-    class: 'resource',
-    elements: {
-      resourceType: { type: 'code' },
-      id: { type: 'id' },
-      meta: { elements: { profile: { type: 'canonical', array: true } } },
+const DEFINITIONS: StructureDefinition[] = [
+  sd(
+    { type: 'Resource', abstract: true },
+    {
+      'Resource.id': t('id'),
+      'Resource.meta': { max: '1' },
+      'Resource.meta.profile': t('canonical', '*'),
     },
-  }),
-  Thing: resource('Thing', {
-    elements: {
-      name: { type: 'string' },
+  ),
+  sd(
+    { type: 'Thing', base: 'Resource' },
+    {
+      'Thing.name': t('string'),
       // only through a profile
-      owner: to(NAMED),
-      also: to(NAMED),
+      'Thing.owner': to(NAMED),
+      'Thing.also': to(NAMED),
       // the type itself
-      any: to(THING),
+      'Thing.any': to(THING),
       // a profile of this type, or another type
-      either: to(NAMED, `${U}Other`),
+      'Thing.either': to(NAMED, `${CORE}Other`),
       // the schema of one target is not loaded
-      lost: to(NAMED, `${U}not-loaded`),
-      loose: to(THING),
+      'Thing.lost': to(NAMED, `${U}not-loaded`),
+      'Thing.loose': to(THING),
       // one of two profiles
-      pick: to(NAMED, LINKED),
+      'Thing.pick': to(NAMED, LINKED),
       // a version of the profile
-      pinned: to(`${NAMED}|1.0.0`),
+      'Thing.pinned': to(`${NAMED}|1.0.0`),
       // a profile with a rule, or one with none
-      second: to(NAMED, `${U}tight-thing`),
+      'Thing.second': to(NAMED, `${U}tight-thing`),
       // narrowed by the profile LINKED to a Thing of that profile
-      partner: to(THING),
-      contained: { type: 'Resource', array: true },
+      'Thing.partner': to(THING),
+      'Thing.contained': t('Resource', '*'),
     },
-  }),
-  Other: resource('Other', { elements: {} }),
-  Reference: type('Reference', { elements: { reference: { type: 'string' } } }),
-  Bundle: resource('Bundle', {
-    elements: {
-      entry: {
-        array: true,
-        elements: { fullUrl: { type: 'uri' }, resource: { type: 'Resource' } },
-      },
+  ),
+  sd({ type: 'Other', base: 'Resource' }),
+  sd({ type: 'Reference', kind: 'complex-type' }, { 'Reference.reference': t('string') }),
+  sd(
+    { type: 'Bundle', base: 'Resource' },
+    {
+      'Bundle.entry': { max: '*' },
+      'Bundle.entry.fullUrl': t('uri'),
+      'Bundle.entry.resource': t('Resource'),
     },
-  }),
-};
-const profiles: FHIRSchema[] = [
+  ),
   // a Thing with a name
-  profile(NAMED, 'Thing', {
-    required: ['name'],
-    constraint: {
-      'named-1': { expression: 'name.exists()', human: 'named', severity: 'error' },
+  sd({ type: 'Thing', url: NAMED, base: THING }, {
+    Thing: {
+      constraint: [
+        { key: 'named-1', expression: 'name.exists()', human: 'named', severity: 'error' },
+      ],
     },
-  }),
+    'Thing.name': { min: 1 },
+  } as never),
   // derived from it
-  profile(`${U}very-named-thing`, 'Thing', { base: NAMED }),
+  sd({ type: 'Thing', url: `${U}very-named-thing`, base: NAMED }),
   // narrows `loose` of the base: its list is a rule of its own
-  profile(`${U}tight-thing`, 'Thing', { elements: { loose: to(NAMED) } }),
+  sd({ type: 'Thing', url: `${U}tight-thing`, base: THING }, { 'Thing.loose': to(NAMED) }),
   // a Thing with a name whose owner is such a Thing too
-  profile(LINKED, 'Thing', { required: ['name'], elements: { partner: to(LINKED) } }),
+  sd(
+    { type: 'Thing', url: LINKED, base: THING },
+    { 'Thing.name': { min: 1 }, 'Thing.partner': to(LINKED) },
+  ),
 ];
-const byUrl = new Map([...Object.values(schemas), ...profiles].map((s) => [s.url, s]));
-const resolve = (ref: string) => schemas[ref] ?? byUrl.get(ref);
 
-const check = (data: unknown, options: ValidateWithOptions = {}, settings?: ValidateSettings) =>
-  validateWith({ resolve: fromSchemas(resolve), settings }, [], data, {
-    fhirpath: false,
-    ...options,
-  });
+interface CheckOptions {
+  referenceResolver?: ReferenceResolver;
+  fhirpath?: FHIRPathEvaluator | false;
+}
+const context = (options: CheckOptions = {}, settings?: ValidateSettings, without: string[] = []) =>
+  testContext(
+    DEFINITIONS.filter((d) => !without.includes(d.url)),
+    { fhirpath: false, ...options, ...(settings ? { settings } : {}) },
+  );
+// Validated, and the deferred checks answered when a resolver is given.
+const check = async (data: unknown, options: CheckOptions = {}, settings?: ValidateSettings) => {
+  const ctx = await context(options, settings);
+  const result = await validate(ctx, data);
+  return options.referenceResolver ? resolveDeferred(ctx, result) : result;
+};
 const brief = (r: { issues: Array<Record<string, unknown>> }) =>
   r.issues.map(
     (i) =>
@@ -562,19 +557,10 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
   });
 
   it('the level of `severity` travels with the check', async () => {
-    const r = await validateWith(
-      {
-        resolve: fromSchemas(resolve),
-        settings: {
-          severity: [{ rule: 'reference', schema: THING, path: 'owner', level: 'information' }],
-        },
-      },
-      [],
+    const r = await check(
       data,
-      {
-        fhirpath: false,
-        referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: [] }) },
-      },
+      { referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: [] }) } },
+      { severity: [{ rule: 'reference', schema: THING, path: 'owner', level: 'information' }] },
     );
     expect(brief(r).map((line) => line.split(' expected')[0])).toEqual([
       'fs1007 information owner.reference',
@@ -587,23 +573,32 @@ describe('resolveDeferred: the same answers, later', () => {
   const claims = (...claimed: string[]) => ({
     referenceResolver: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
   });
+  // Answered later, with the engines of a context; `resolve` stands in for its definitions.
+  const later = async (
+    result: Awaited<ReturnType<typeof check>>,
+    engines: CheckOptions,
+    resolve?: DefinitionResolver,
+  ) => {
+    const ctx = await context(engines);
+    return resolveDeferred(resolve ? { ...ctx, fhirschema: { resolve } } : ctx, result);
+  };
 
   it('the profile is checked', async () => {
     const result = await check(data);
-    const bad = await resolveDeferred(result, { ...claims(), resolve });
+    const bad = await later(result, claims());
     expect(brief(bad).map(short)).toEqual([
       'fs1007 error owner.reference expected ["…/named-thing"] got "Thing/1"',
     ]);
     expect(bad.valid).toBe(false);
-    expect(brief(await resolveDeferred(result, { ...claims(NAMED), resolve }))).toEqual([]);
+    expect(brief(await later(result, claims(NAMED)))).toEqual([]);
   });
 
-  it('a derived profile needs the schema registry: `resolve`', async () => {
+  it('a derived profile needs the schema registry: the definitions of the context', async () => {
     const result = await check(data);
     const derived = claims(`${U}very-named-thing`);
-    expect(brief(await resolveDeferred(result, { ...derived, resolve }))).toEqual([]);
-    // Without it only the claimed profiles themselves are compared.
-    expect(brief(await resolveDeferred(result, derived)).map(short)).toEqual([
+    expect(brief(await later(result, derived))).toEqual([]);
+    // Without them only the claimed profiles themselves are compared.
+    expect(brief(await later(result, derived, async () => undefined)).map(short)).toEqual([
       'fs1007 error owner.reference expected ["…/named-thing"] got "Thing/1"',
     ]);
   });
@@ -613,6 +608,15 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
   const claims = (...claimed: string[]) => ({
     referenceResolver: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
   });
+  // Answered later, with the engines of a context; `resolve` stands in for its definitions.
+  const later = async (
+    result: Awaited<ReturnType<typeof check>>,
+    engines: CheckOptions,
+    resolve?: DefinitionResolver,
+  ) => {
+    const ctx = await context(engines);
+    return resolveDeferred(resolve ? { ...ctx, fhirschema: { resolve } } : ctx, result);
+  };
   const P = `${U}derived-p`;
   const B = `${U}between-b`;
 
@@ -629,7 +633,7 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
         return { url: B, base: pkg?.name === 'ig' ? NAMED : `${U}other-profile` } as FHIRSchema;
       return undefined;
     };
-    expect(brief(await resolveDeferred(result, { ...claims(P), resolve: inPackages }))).toEqual([]);
+    expect(brief(await later(result, claims(P), inPackages))).toEqual([]);
     expect(asked).toEqual([`${P} -`, `${B} ig#1`]);
   });
 
@@ -641,9 +645,9 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
       if (url === NAMED) return { url: NAMED, version: '2.0.0' } as FHIRSchema;
       return undefined;
     };
-    expect(
-      brief(await resolveDeferred(result, { ...claims(P), resolve: versions })).map(short),
-    ).toEqual(['fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"']);
+    expect(brief(await later(result, claims(P), versions)).map(short)).toEqual([
+      'fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"',
+    ]);
   });
 
   it('an answer that names no version is the version asked for', async () => {
@@ -654,22 +658,19 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
       if (url === NAMED) return { url: NAMED } as FHIRSchema;
       return undefined;
     };
-    expect(
-      brief(await resolveDeferred(result, { ...claims(P), resolve: versions })).map(short),
-    ).toEqual(['fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"']);
+    expect(brief(await later(result, claims(P), versions)).map(short)).toEqual([
+      'fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"',
+    ]);
   });
 });
 
 // ─── real packages ────────────────────────────────────────────────────────────
 
 const REAL = ['hl7.fhir.r4.core', 'hl7.fhir.us.core'];
-describe.skipIf(!REAL.every(packageFixturesAvailable))('on R4 + US Core 5.0.1', () => {
-  const map = REAL.every(packageFixturesAvailable)
-    ? buildResolverMap(REAL.flatMap((id) => loadPackageFixtures(id)))
-    : new Map<string, FHIRSchema>();
+describe.skipIf(!REAL.every(packageAvailable))('on R4 + US Core 5.0.1', () => {
   const UC = 'http://hl7.org/fhir/us/core/StructureDefinition/';
   const run = async (data: unknown) => {
-    const r = await validate({ resolve: fromSchemas((r) => map.get(r)) }, [], data);
+    const r = await validate(await packageContext(REAL, []), data);
     return r.issues
       .filter((i) => i.severity === 'error')
       .map((i) => `${i.code} ${i.path.join('.')}${i.rule?.key ? ` ${i.rule.key}` : ''}`);
@@ -760,7 +761,7 @@ describe.skipIf(!REAL.every(packageFixturesAvailable))('on R4 + US Core 5.0.1', 
   });
 
   it('a target that is elsewhere: deferred with the profile required', async () => {
-    const r = await validate({ resolve: fromSchemas((r) => map.get(r)) }, [], lab('Patient/p1'));
+    const r = await validate(await packageContext(REAL, []), lab('Patient/p1'));
     expect(r.issues.filter((i) => i.severity === 'error')).toEqual([]);
     expect(
       (r.deferred ?? []).filter((d) => d.type === 'reference').map((d) => d.targetProfiles),

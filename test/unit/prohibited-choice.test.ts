@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { toStructureDefinition, translate } from '../../src/converter';
-import type {
-  FHIRSchema,
-  StructureDefinition,
-  StructureDefinitionElement,
-} from '../../src/converter/types';
-import { fromSchemas, validate } from '../../src/validator/index';
+import { validate } from '../../src/index';
+import { sd, testContext } from '../support/sd';
+import type { StructureDefinition, StructureDefinitionElement } from '../../src/converter/types';
 
 // A complex extension prohibits its own value: `Extension.value[x]` with max=0 and no
 // type list. translate() used to drop the row, so the schema allowed any value[x].
@@ -49,26 +46,16 @@ describe('translate: prohibited value[x] without a type list', () => {
 });
 
 describe('translate -> validate: a value where the profile prohibits value[x]', () => {
-  const base: FHIRSchema = {
-    url: 'http://hl7.org/fhir/StructureDefinition/Extension',
-    name: 'Extension',
-    type: 'Extension',
-    kind: 'complex-type',
-    class: 'complex-type',
-    elements: {
-      url: { type: 'uri' },
-      value: { choices: ['valueString', 'valueCode'] },
-      valueString: { type: 'string', choiceOf: 'value' },
-      valueCode: { type: 'code', choiceOf: 'value' },
+  const base = sd(
+    { type: 'Extension', kind: 'complex-type' },
+    {
+      'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },
+      'Extension.value[x]': { min: 0, max: '1', type: [{ code: 'string' }, { code: 'code' }] },
     },
-  };
-  const ctx = {
-    resolve: fromSchemas((ref: string) =>
-      ref === base.url || ref === base.name ? base : undefined,
-    ),
-  };
+  );
   const codes = async (data: unknown): Promise<string[]> => {
-    const result = await validate(ctx, [translate(source)], data, { fhirpath: false });
+    const ctx = await testContext([base, source], { fhirpath: false });
+    const result = await validate(ctx, data, { profiles: [source.url] });
     return result.issues.map((issue) => `${issue.code}@${issue.path.join('.')}`);
   };
   const url = 'http://example.org/StructureDefinition/complex';

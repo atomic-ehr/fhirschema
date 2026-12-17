@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import type {
+  FHIRSchema,
+  StructureDefinition,
+  StructureDefinitionElement,
+} from '../../src/converter/types';
 import {
   toOperationOutcome,
   toStructureDefinition,
   translate,
   type ValidateSettings,
-  fromSchemas,
   validate,
 } from '../../src/index';
 import { ruleOfCode } from '../../src/validator/config';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // The least number of characters of a primitive value. ElementDefinition has `maxLength`
 // as a field; the minimum is the extension `…/StructureDefinition/minLength`
@@ -177,32 +180,28 @@ describe('toStructureDefinition: `minLength` goes back to the extension', () => 
 });
 
 // A model of its own: runs without the package fixtures.
-const primitive = (name: string) =>
-  ({ url: `${H}${name}`, name, type: name, kind: 'primitive-type' }) as unknown as FHIRSchema;
 const T = 'http://test/T';
 
-async function check(elements: Row, data: Row, settings?: ValidateSettings) {
-  const list = [
-    {
-      url: T,
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: { resourceType: { type: 'code' }, ...elements },
-    },
-    ...['code', 'string', 'boolean', 'integer', 'positiveInt', 'decimal', 'date'].map(primitive),
-  ] as unknown as FHIRSchema[];
-  const schemas: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    schemas[schema.url as string] = schema;
-    schemas[schema.name as string] = schema;
-  }
-  const result = await validate(
-    { resolve: fromSchemas((ref) => schemas[ref as string]), ...(settings ? { settings } : {}) },
-    [],
-    { resourceType: 'T', ...data },
-    { fhirpath: false },
-  );
+// One element of T: its type, the minLength extension (when given) and other row fields.
+const el = (code: string, min?: number, more: Partial<StructureDefinitionElement> = {}) =>
+  ({
+    min: 0,
+    max: '1',
+    type: [{ code }],
+    ...(min === undefined ? {} : least(min)),
+    ...more,
+  }) as Partial<StructureDefinitionElement>;
+
+async function check(
+  elements: Record<string, Partial<StructureDefinitionElement>>,
+  data: Row,
+  settings?: ValidateSettings,
+) {
+  const rows: SdRows = {};
+  for (const [name, row] of Object.entries(elements)) rows[`T.${name}`] = row;
+  const t = sd({ type: 'T', url: T, derivation: 'specialization' }, rows);
+  const ctx = await testContext([t], { fhirpath: false, ...(settings ? { settings } : {}) });
+  const result = await validate(ctx, { resourceType: 'T', ...data }, { profiles: [T] });
   return {
     valid: result.valid,
     issues: result.issues.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`),
@@ -213,7 +212,7 @@ async function check(elements: Row, data: Row, settings?: ValidateSettings) {
 }
 
 describe('validate: minLength', () => {
-  const note = { note: { type: 'string', minLength: 4 } };
+  const note = { note: el('string', 4) };
 
   it('a shorter string is fs214, with the limit and the length found', async () => {
     const r = await check(note, { note: 'abc' });
@@ -245,31 +244,28 @@ describe('validate: minLength', () => {
   });
 
   it('zero allows any value', async () => {
-    const r = await check({ note: { type: 'string', minLength: 0 } }, { note: 'a' });
+    const r = await check({ note: el('string', 0) }, { note: 'a' });
     expect(r.issues).toEqual([]);
   });
 
   it('without `minLength` nothing is measured', async () => {
-    expect((await check({ note: { type: 'string' } }, { note: 'a' })).issues).toEqual([]);
+    expect((await check({ note: el('string') }, { note: 'a' })).issues).toEqual([]);
   });
 
   it('each value of a list is measured by itself', async () => {
-    const r = await check(
-      { tags: { type: 'string', array: true, minLength: 3 } },
-      { tags: ['Ann', 'Bo', 'C'] },
-    );
+    const r = await check({ tags: el('string', 3, { max: '*' }) }, { tags: ['Ann', 'Bo', 'C'] });
     expect(r.issues).toEqual(['fs214/error tags.1', 'fs214/error tags.2']);
   });
 
   it('a date is measured as written', async () => {
-    const when = { when: { type: 'date', minLength: 8 } };
+    const when = { when: el('date', 8) };
     expect((await check(when, { when: '1990' })).issues).toEqual(['fs214/error when']);
     expect((await check(when, { when: '1990-01' })).issues).toEqual(['fs214/error when']);
     expect((await check(when, { when: '1990-01-01' })).issues).toEqual([]);
   });
 
   it('a boolean is measured as written: `true` is four characters', async () => {
-    const flag = { flag: { type: 'boolean', minLength: 5 } };
+    const flag = { flag: el('boolean', 5) };
     const r = await check(flag, { flag: true });
     expect(r.issues).toEqual(['fs214/error flag']);
     expect(r.first).toMatchObject({ expected: 5, got: 4 });
@@ -277,7 +273,7 @@ describe('validate: minLength', () => {
   });
 
   it('an integer is measured by its digits', async () => {
-    const count = { count: { type: 'integer', minLength: 3 } };
+    const count = { count: el('integer', 3) };
     const r = await check(count, { count: 12 });
     expect(r.issues).toEqual(['fs214/error count']);
     expect(r.first).toMatchObject({ expected: 3, got: 2 });
@@ -286,12 +282,12 @@ describe('validate: minLength', () => {
   });
 
   it('… also of a type of integer', async () => {
-    const count = { count: { type: 'positiveInt', minLength: 3 } };
+    const count = { count: el('positiveInt', 3) };
     expect((await check(count, { count: 7 })).issues).toEqual(['fs214/error count']);
   });
 
   it('a decimal is not measured — JSON does not keep it as written — and the result says so', async () => {
-    const amount = { amount: { type: 'decimal', minLength: 4 } };
+    const amount = { amount: el('decimal', 4) };
     const r = await check(amount, { amount: 1.5 });
     expect(r.issues).toEqual([]);
     expect(r.notChecked).toEqual([{ rule: 'value-limit', schema: T, path: 'amount', count: 1 }]);
@@ -304,7 +300,7 @@ describe('validate: minLength', () => {
   });
 
   it('both limits hold: too short and too long are two codes', async () => {
-    const both = { note: { type: 'string', minLength: 3, maxLength: 5 } };
+    const both = { note: el('string', 3, { maxLength: 5 }) };
     expect((await check(both, { note: 'ab' })).issues).toEqual(['fs214/error note']);
     expect((await check(both, { note: 'abcdef' })).issues).toEqual(['fs210/error note']);
     expect((await check(both, { note: 'abcd' })).issues).toEqual([]);
@@ -326,7 +322,7 @@ describe('validate: minLength', () => {
 });
 
 describe('validate: minLength and the configuration', () => {
-  const note = { note: { type: 'string', minLength: 4 } };
+  const note = { note: el('string', 4) };
 
   it('`skip` of the rule type turns it off, and the result lists it', async () => {
     const r = await check(note, { note: 'abc' }, { skip: [{ rule: 'value-limit' }] });
@@ -345,7 +341,7 @@ describe('validate: minLength and the configuration', () => {
 
   it('an address without the rule is refused', async () => {
     const run = check(
-      { note: { type: 'string' } },
+      { note: el('string') },
       { note: 'abc' },
       { skip: [{ rule: 'value-limit', schema: T, path: 'note' }] },
     );
@@ -364,7 +360,7 @@ describe('validate: minLength and the configuration', () => {
 
   it('a skipped decimal is counted once, not twice', async () => {
     const r = await check(
-      { amount: { type: 'decimal', minLength: 4 } },
+      { amount: el('decimal', 4) },
       { amount: 1.5 },
       { skip: [{ rule: 'value-limit' }] },
     );
@@ -372,22 +368,21 @@ describe('validate: minLength and the configuration', () => {
   });
 });
 
-const READY = packageFixturesAvailable('hl7.fhir.r4.core');
+const READY = packageAvailable('hl7.fhir.r4.core');
 describe.skipIf(!READY)('validate: minLength of a profile (R4)', () => {
-  const r4 = READY ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core')) : new Map();
-  const run = async (schema: FHIRSchema, data: Row) => {
-    const all = new Map(r4);
-    all.set(schema.url, schema);
-    const result = await validate({ resolve: fromSchemas((ref) => all.get(ref)) }, [schema], {
-      resourceType: schema.type,
-      ...data,
-    });
+  const run = async (profile: StructureDefinition, data: Row) => {
+    const ctx = await packageContext(['hl7.fhir.r4.core'], [profile]);
+    const result = await validate(
+      ctx,
+      { resourceType: profile.type, ...data },
+      { profiles: [profile.url] },
+    );
     return result.issues
       .filter((i) => i.severity !== 'warning')
-      .map((i) => `${i.code} ${i.path.join('.')} ${i.rule?.schema === schema.url}`);
+      .map((i) => `${i.code} ${i.path.join('.')} ${i.rule?.schema === profile.url}`);
   };
   // The rows the Java validator was run on (7.0.10): the same findings.
-  const p = profile('Patient', [
+  const p = profileSd('Patient', [
     { path: 'id', ...least(5) },
     { path: 'active', ...least(5) },
     { path: 'name.family', ...least(4) },

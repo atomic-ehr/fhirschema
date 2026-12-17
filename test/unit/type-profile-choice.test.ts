@@ -1,21 +1,21 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
+import type { StructureDefinition } from '../../src/converter/types';
 import {
   formatSchemaPath,
   toOperationOutcome,
   translate,
-  type ValidateSettings,
-  fromSchemas,
   validate,
+  type ValidateSettings,
 } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // An element may allow several profiles of its type — `profiles` with more than one
 // entry. The value has to conform to at least one of them: the ones it conforms to are
 // applied, and a value that conforms to none is fs704. DESIGN.md §5.3.
 
 const H = 'http://hl7.org/fhir/StructureDefinition/';
-const T = 'http://test/T';
+// T is a type of the test; its url is a core one, so that `resourceType: 'T'` finds it.
+const T = `${H}T`;
 const SQ = `${H}SimpleQuantity`;
 const POS = 'http://test/Positive';
 const BOX_A = 'http://test/BoxA';
@@ -23,97 +23,58 @@ const BOX_B = 'http://test/BoxB';
 const PAIR_B = 'http://test/PairB';
 const PAIR_C = 'http://test/PairC';
 
-const primitive = (name: string) => ({
-  url: `${H}${name}`,
-  name,
-  type: name,
-  kind: 'primitive-type',
+type Row = SdRows[string];
+
+// An element of the given type, with the profiles it allows.
+const of = (code: string, profiles: string[] = [], max = '1'): Row => ({
+  min: 0,
+  max,
+  type: [{ code, ...(profiles.length > 0 ? { profile: profiles } : {}) }],
 });
+const inv = (key: string, severity: 'error' | 'warning', expression = key) => ({
+  key,
+  severity,
+  human: expression,
+  expression,
+});
+const profileOf = (type: string, url: string, rows: SdRows, base?: string) =>
+  sd({ type, url, kind: 'complex-type', base: base ?? type }, rows);
+const complex = (type: string, rows: SdRows) => sd({ type, kind: 'complex-type' }, rows);
 
 // `T` with the given elements; Quantity; two profiles of it — SimpleQuantity prohibits
 // `comparator` and has a warning invariant, Positive requires `value` and binds `code`;
 // Box, a type with a Quantity inside, and two profiles of it — BoxA allows either
 // profile of the quantity, BoxB requires `name`; Pair, a type whose `a` is a Positive
 // already, and two profiles of it — PairB wants `b` Positive too, PairC prohibits `a`.
-const profileOf = (type: string, url: string, name: string, rules: object) => ({
-  url,
-  name,
-  type,
-  kind: 'complex-type',
-  derivation: 'constraint',
-  base: `${H}${type}`,
-  elements: {},
-  ...rules,
-});
-
-const model = (
-  elements: Record<string, unknown>,
-  more: unknown[] = [],
-): Record<string, FHIRSchema> => {
-  const list = [
-    {
-      url: T,
-      name: 'T',
-      type: 'T',
-      kind: 'resource',
-      elements: { resourceType: { type: 'code' }, ...elements },
-    },
-    {
-      url: `${H}Quantity`,
-      name: 'Quantity',
-      type: 'Quantity',
-      kind: 'complex-type',
-      elements: {
-        value: { type: 'decimal' },
-        comparator: { type: 'code' },
-        unit: { type: 'string' },
-        code: { type: 'code' },
-      },
-      constraint: { 'qty-x': { expression: 'qty-x', human: 'qty-x', severity: 'error' } },
-    },
-    profileOf('Quantity', SQ, 'SimpleQuantity', {
-      excluded: ['comparator'],
-      constraint: { 'sq-w': { expression: 'sq-w', human: 'sq-w', severity: 'warning' } },
-    }),
-    profileOf('Quantity', POS, 'Positive', {
-      required: ['value'],
-      elements: { code: { binding: { strength: 'required', valueSet: 'http://test/vs' } } },
-      constraint: { 'pos-e': { expression: 'pos-e', human: 'pos-e', severity: 'error' } },
-    }),
-    {
-      url: `${H}Box`,
-      name: 'Box',
-      type: 'Box',
-      kind: 'complex-type',
-      elements: { amount: { type: 'Quantity' }, name: { type: 'string' } },
-    },
-    profileOf('Box', BOX_A, 'BoxA', {
-      elements: { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: POS }] } },
-    }),
-    profileOf('Box', BOX_B, 'BoxB', { required: ['name'] }),
-    {
-      url: `${H}Pair`,
-      name: 'Pair',
-      type: 'Pair',
-      kind: 'complex-type',
-      elements: { a: { type: 'Quantity', profiles: [{ schema: POS }] }, b: { type: 'Quantity' } },
-    },
-    profileOf('Pair', PAIR_B, 'PairB', {
-      elements: { b: { type: 'Quantity', profiles: [{ schema: POS }] } },
-    }),
-    profileOf('Pair', PAIR_C, 'PairC', { excluded: ['a'] }),
-    primitive('decimal'),
-    primitive('code'),
-    primitive('string'),
-    ...more,
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    out[schema.name as string] = schema;
-  }
-  return out;
-};
+const model = (elements: Record<string, Row>, more: StructureDefinition[] = []) => [
+  sd(
+    { type: 'T' },
+    Object.fromEntries(Object.entries(elements).map(([name, row]) => [`T.${name}`, row])),
+  ),
+  complex('Quantity', {
+    Quantity: { constraint: [inv('qty-x', 'error')] } as Row,
+    'Quantity.value': of('decimal'),
+    'Quantity.comparator': of('code'),
+    'Quantity.unit': of('string'),
+    'Quantity.code': of('code'),
+  }),
+  profileOf('Quantity', SQ, {
+    Quantity: { constraint: [inv('sq-w', 'warning')] } as Row,
+    'Quantity.comparator': { max: '0' },
+  }),
+  profileOf('Quantity', POS, {
+    Quantity: { constraint: [inv('pos-e', 'error')] } as Row,
+    'Quantity.value': { min: 1 },
+    'Quantity.code': { binding: { strength: 'required', valueSet: 'http://test/vs' } },
+  }),
+  complex('Box', { 'Box.amount': of('Quantity'), 'Box.name': of('string') }),
+  profileOf('Box', BOX_A, { 'Box.amount': of('Quantity', [SQ, POS]) }),
+  profileOf('Box', BOX_B, { 'Box.name': { min: 1 } }),
+  complex('Pair', { 'Pair.a': of('Quantity', [POS]), 'Pair.b': of('Quantity') }),
+  profileOf('Pair', PAIR_B, { 'Pair.b': of('Quantity', [POS]) }),
+  profileOf('Pair', PAIR_C, { 'Pair.a': { max: '0' } }),
+  ...more,
+];
 
 type Options = {
   strict?: boolean;
@@ -121,35 +82,35 @@ type Options = {
   settings?: ValidateSettings;
   fail?: string[];
   broken?: string[];
-  // More schemas, and the one to validate against besides the type.
-  more?: unknown[];
+  // More definitions, and the profile to validate against besides the type.
+  more?: StructureDefinition[];
   against?: string;
 };
 
 // `fail`: the invariants that do not hold; `broken`: the ones the engine cannot evaluate.
 async function check(
-  elements: Record<string, unknown>,
+  elements: Record<string, Row>,
   data: Record<string, unknown>,
   options: Options = {},
 ) {
-  const schemas = model(elements, options.more);
+  const definitions = model(elements, options.more).filter((d) => d.url !== options.drop);
   const evaluated: string[] = [];
-  const result = await validate(
-    {
-      resolve: fromSchemas((ref) => (ref === options.drop ? undefined : schemas[ref as string])),
-      ...(options.settings ? { settings: options.settings } : {}),
+  const ctx = await testContext(definitions, {
+    ...(options.settings ? { settings: options.settings } : {}),
+    fhirpath: {
+      evaluate(expression: string) {
+        evaluated.push(expression);
+        if (options.broken?.includes(expression)) throw new Error('not supported');
+        return [!(options.fail ?? []).includes(expression)];
+      },
     },
-    options.against ? [schemas[options.against] as FHIRSchema] : [],
+  });
+  const result = await validate(
+    ctx,
     { resourceType: 'T', ...data },
     {
-      strict: options.strict,
-      fhirpath: {
-        evaluate(expression) {
-          evaluated.push(expression);
-          if (options.broken?.includes(expression)) throw new Error('not supported');
-          return [!(options.fail ?? []).includes(expression)];
-        },
-      },
+      ...(options.against ? { profiles: [options.against] } : {}),
+      ...(options.strict ? { strict: true } : {}),
     },
   );
   return {
@@ -164,7 +125,7 @@ async function check(
   };
 }
 
-const EITHER = { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: POS }] } };
+const EITHER = { amount: of('Quantity', [SQ, POS]) };
 const NONE = { amount: { comparator: '<' } }; // SQ prohibits it, Positive wants a value
 const AT_AMOUNT = { rule: 'profile', schema: T, path: 'amount' } as const;
 
@@ -248,7 +209,7 @@ describe('several profiles of a type: the value conforms to at least one', () =>
 
   it('… nor the same rule broken at another place', async () => {
     // `a` breaks Positive with or without a candidate; `b` breaks it under PairB only.
-    const pair = { pair: { type: 'Pair', profiles: [{ schema: PAIR_B }, { schema: PAIR_C }] } };
+    const pair = { pair: of('Pair', [PAIR_B, PAIR_C]) };
     const r = await check(pair, { pair: { a: { unit: 'mg' }, b: { unit: 'mg' } } });
     expect(r.issues).toEqual([
       'fs704/error pair',
@@ -261,11 +222,11 @@ describe('several profiles of a type: the value conforms to at least one', () =>
   it('… nor the same invariant key written in another schema', async () => {
     // A profile that restates `qty-x` with an expression of its own.
     const STRICT = 'http://test/Strict';
-    const strict = profileOf('Quantity', STRICT, 'Strict', {
-      constraint: { 'qty-x': { expression: 'strict-x', human: 'strict-x', severity: 'error' } },
+    const strict = profileOf('Quantity', STRICT, {
+      Quantity: { constraint: [inv('qty-x', 'error', 'strict-x')] } as Row,
     });
     const r = await check(
-      { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: STRICT }] } },
+      { amount: of('Quantity', [SQ, STRICT]) },
       { amount: { value: 1, comparator: '<' } },
       { more: [strict], fail: ['qty-x', 'strict-x'] },
     );
@@ -285,19 +246,11 @@ describe('several profiles of a type: the value conforms to at least one', () =>
     const UNIT = 'http://test/WithUnit';
     const TP = 'http://test/TP';
     const more = [
-      profileOf('Quantity', UNIT, 'WithUnit', {
-        required: ['unit'],
-        constraint: { 'unit-w': { expression: 'unit-w', human: 'unit-w', severity: 'warning' } },
+      profileOf('Quantity', UNIT, {
+        Quantity: { constraint: [inv('unit-w', 'warning')] } as Row,
+        'Quantity.unit': { min: 1 },
       }),
-      {
-        url: TP,
-        name: 'TP',
-        type: 'T',
-        kind: 'resource',
-        derivation: 'constraint',
-        base: T,
-        elements: { amount: { type: 'Quantity', profiles: [{ schema: UNIT }, { schema: POS }] } },
-      },
+      sd({ type: 'T', url: TP, base: T }, { 'T.amount': of('Quantity', [UNIT, POS]) }),
     ];
     const options = { more, against: TP, fail: ['sq-w', 'unit-w'] };
     // SimpleQuantity of the first list and WithUnit of the second.
@@ -319,12 +272,9 @@ describe('several profiles of a type: the value conforms to at least one', () =>
   it('one rule broken under several candidates is one finding, with a path for each', async () => {
     // WithUnit is based on SimpleQuantity: `comparator` breaks the same rule under both.
     const UNIT = 'http://test/SimpleWithUnit';
-    const unit = {
-      ...profileOf('Quantity', UNIT, 'SimpleWithUnit', { required: ['unit'] }),
-      base: SQ,
-    };
+    const unit = profileOf('Quantity', UNIT, { 'Quantity.unit': { min: 1 } }, SQ);
     const r = await check(
-      { amount: { type: 'Quantity', profiles: [{ schema: SQ }, { schema: UNIT }] } },
+      { amount: of('Quantity', [SQ, UNIT]) },
       { amount: { value: 1, comparator: '<' } },
       { more: [unit] },
     );
@@ -352,7 +302,7 @@ describe('several profiles of a type: the value conforms to at least one', () =>
 
   it('each value of a list is judged by itself', async () => {
     const list = {
-      amount: { type: 'Quantity', array: true, profiles: [{ schema: SQ }, { schema: POS }] },
+      amount: of('Quantity', [SQ, POS], '*'),
     };
     const r = await check(
       list,
@@ -409,22 +359,14 @@ describe('several profiles of a type: a candidate that leads to a schema not fou
   const SLOT_A = 'http://test/SlotA';
   const SLOT_B = 'http://test/SlotB';
   const more = [
-    {
-      url: `${H}Slot`,
-      name: 'Slot',
-      type: 'Slot',
-      kind: 'complex-type',
-      elements: {
-        amount: { type: 'Quantity', profiles: [{ schema: 'http://test/Gone1' }] },
-        name: { type: 'string' },
-      },
-    },
-    profileOf('Slot', SLOT_A, 'SlotA', {
-      elements: { amount: { type: 'Quantity', profiles: [{ schema: 'http://test/Gone2' }] } },
+    complex('Slot', {
+      'Slot.amount': of('Quantity', ['http://test/Gone1']),
+      'Slot.name': of('string'),
     }),
-    profileOf('Slot', SLOT_B, 'SlotB', { required: ['name'] }),
+    profileOf('Slot', SLOT_A, { 'Slot.amount': of('Quantity', ['http://test/Gone2']) }),
+    profileOf('Slot', SLOT_B, { 'Slot.name': { min: 1 } }),
   ];
-  const slot = { slot: { type: 'Slot', profiles: [{ schema: SLOT_A }, { schema: SLOT_B }] } };
+  const slot = { slot: of('Slot', [SLOT_A, SLOT_B]) };
   const data = { slot: { amount: { value: 1 } } };
 
   it('with `strict` such a candidate does not fit', async () => {
@@ -475,7 +417,7 @@ describe('several profiles of a type: settings', () => {
   });
 
   it('the address has to name an element with several profiles', async () => {
-    const single = { amount: { type: 'Quantity', profiles: [{ schema: SQ }] } };
+    const single = { amount: of('Quantity', [SQ]) };
     await expect(check(single, {}, { settings: { skip: [AT_AMOUNT] } })).rejects.toThrow(
       'no profile at "amount" in schema T',
     );
@@ -513,7 +455,7 @@ describe('several profiles of a type: settings', () => {
 });
 
 describe('several profiles of a type: a list inside a candidate', () => {
-  const OUTER = { box: { type: 'Box', profiles: [{ schema: BOX_A }, { schema: BOX_B }] } };
+  const OUTER = { box: of('Box', [BOX_A, BOX_B]) };
 
   it('the inner list is decided inside the trial of the outer candidate', async () => {
     const r = await check(OUTER, { box: { amount: { unit: 'mg' } } }, { fail: ['sq-w'] });
@@ -544,7 +486,7 @@ describe('several profiles of a type: a list inside a candidate', () => {
   });
 
   it('a list inside a single profile works the same', async () => {
-    const single = { box: { type: 'Box', profiles: [{ schema: BOX_A }] } };
+    const single = { box: of('Box', [BOX_A]) };
     const r = await check(single, { box: { amount: { comparator: '<' } } });
     expect(r.issues).toEqual([
       'fs704/error box.amount',
@@ -556,14 +498,11 @@ describe('several profiles of a type: a list inside a candidate', () => {
 
 // The profiles and resources the Java validator (7.0.10) was run on: the verdict is the
 // same for each resource below.
-const REAL = packageFixturesAvailable('hl7.fhir.r4.core');
+const REAL = packageAvailable('hl7.fhir.r4.core');
 
 describe.skipIf(!REAL)('several profiles of a type: on R4 core, as compared with Java', () => {
-  const core = REAL
-    ? buildResolverMap(loadPackageFixtures('hl7.fhir.r4.core'))
-    : new Map<string, FHIRSchema>();
-  const profile = (name: string, type: string, element: object): FHIRSchema =>
-    translate({
+  const profile = (name: string, type: string, element: object): StructureDefinition =>
+    ({
       resourceType: 'StructureDefinition',
       url: `http://t/${name}`,
       name,
@@ -574,30 +513,28 @@ describe.skipIf(!REAL)('several profiles of a type: on R4 core, as compared with
       baseDefinition: `${H}${type}`,
       derivation: 'constraint',
       differential: { element: [element] },
-    } as unknown as StructureDefinition);
+    }) as unknown as StructureDefinition;
   const several = (path: string, code: string, names: string[]) => ({
     id: path,
     path,
     type: [{ code, profile: names.map((name) => `http://t/${name}`) }],
   });
-  const local = new Map<string, FHIRSchema>(
-    [
-      profile('P', 'Patient', several('Patient.address', 'Address', ['A1', 'A2'])),
-      profile('A1', 'Address', { id: 'Address.use', path: 'Address.use', min: 1 }),
-      profile('A2', 'Address', { id: 'Address.type', path: 'Address.type', min: 1 }),
-      profile('PM', 'Patient', several('Patient.address', 'Address', ['A1', 'Missing'])),
-      profile('B', 'Bundle', several('Bundle.entry.resource', 'Patient', ['PA', 'PB'])),
-      profile('PA', 'Patient', { id: 'Patient.birthDate', path: 'Patient.birthDate', min: 1 }),
-      profile('PB', 'Patient', { id: 'Patient.gender', path: 'Patient.gender', min: 1 }),
-    ].map((schema) => [schema.url as string, schema]),
-  );
+  const definitions = [
+    profile('P', 'Patient', several('Patient.address', 'Address', ['A1', 'A2'])),
+    profile('A1', 'Address', { id: 'Address.use', path: 'Address.use', min: 1 }),
+    profile('A2', 'Address', { id: 'Address.type', path: 'Address.type', min: 1 }),
+    profile('PM', 'Patient', several('Patient.address', 'Address', ['A1', 'Missing'])),
+    profile('B', 'Bundle', several('Bundle.entry.resource', 'Patient', ['PA', 'PB'])),
+    profile('PA', 'Patient', { id: 'Patient.birthDate', path: 'Patient.birthDate', min: 1 }),
+    profile('PB', 'Patient', { id: 'Patient.gender', path: 'Patient.gender', min: 1 }),
+  ];
+  const local = new Map(definitions.map((d) => [d.url, translate(d)]));
+  const context = REAL
+    ? packageContext(['hl7.fhir.r4.core'], definitions, { fhirpath: false })
+    : null;
   const run = async (name: string, data: object) => {
-    const result = await validate(
-      { resolve: fromSchemas((ref) => local.get(ref as string) ?? core.get(ref as string)) },
-      [local.get(`http://t/${name}`) as FHIRSchema],
-      data,
-      { fhirpath: false },
-    );
+    const ctx = await (context as ReturnType<typeof packageContext>);
+    const result = await validate(ctx, data, { profiles: [`http://t/${name}`] });
     return result.issues.map((i) => `${i.code}/${i.severity} ${i.path.join('.')}`);
   };
   const patient = (address: object[]) => ({ resourceType: 'Patient', id: 'p', address });

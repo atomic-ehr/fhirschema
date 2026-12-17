@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { translate, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { translate, validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
 
 // A profile may restate a row with `contentReference` (`Questionnaire.item.item` →
 // `#Questionnaire.item`). The nested element holds what the TYPE says; the rules the
@@ -175,17 +175,14 @@ for (const [label, pkg] of [
   ['R4', 'hl7.fhir.r4.core'],
   ['R5', 'hl7.fhir.r5.core'],
 ] as const) {
-  const available = packageFixturesAvailable(pkg);
+  const available = packageAvailable(pkg);
   describe.skipIf(!available)(
     `contentReference restated in a profile: validation (${label})`,
     () => {
-      const core = buildResolverMap(available ? loadPackageFixtures(pkg) : []);
-      const errors = async (profile: FHIRSchema, data: unknown) => {
-        const result = await validate(
-          { resolve: fromSchemas((ref) => (ref === PROFILE ? profile : core.get(ref))) },
-          [profile],
-          data,
-        );
+      const errors = async (profile: StructureDefinition, data: unknown) => {
+        const result = await validate(await packageContext([pkg], [profile]), data, {
+          profiles: [PROFILE],
+        });
         return result.issues
           .filter((i) => (i.severity ?? 'error') === 'error')
           .map((i) => `${i.code} ${i.path.join('.')}`);
@@ -213,7 +210,7 @@ for (const [label, pkg] of [
         ['row not restated', undefined],
       ] as const) {
         it(`${form}: the rule of the profile holds for the outer item only`, async () => {
-          const profile = translate(profileOf(reference));
+          const profile = profileOf(reference);
           // Java: nothing. (Before, for a restated row: fs301 on item.0.item.0.text.)
           expect(await errors(profile, nestedWithoutText)).toEqual([]);
           // Java: "Questionnaire.item.text: minimum required = 1, but only found 0".
@@ -222,7 +219,7 @@ for (const [label, pkg] of [
       }
 
       it('the nested item is still an item: what the type requires of it holds', async () => {
-        const profile = translate(profileOf('#Questionnaire.item'));
+        const profile = profileOf('#Questionnaire.item');
         const nestedWithoutLinkId = questionnaire({
           linkId: 'root',
           text: 'Root',

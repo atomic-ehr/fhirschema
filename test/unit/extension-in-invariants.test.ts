@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { DEFAULT_CONFIG, type ValidateSettings, validate, fromSchemas } from '../../src/index';
-import { buildResolverMap, loadPackageFixtures, packageFixturesAvailable } from '../test-helpers';
+import { DEFAULT_CONFIG, type ValidateSettings, validate } from '../../src/index';
+import { packageAvailable, packageContext, packageDefinitions } from '../support/sd';
 
 // Invariants that look at `extension`. Until engine 0.2.1 the name `extension` on a
 // complex value answered nothing (only the extensions of a primitive were found), so
@@ -20,26 +19,22 @@ const mg = (value: number) => ({
 });
 
 const byKey = async (
-  schemas: FHIRSchema[],
+  fixtures: string[],
   data: unknown,
   key: string,
   settings?: ValidateSettings,
 ) => {
-  const map = buildResolverMap(schemas);
-  const ctx = {
-    resolve: fromSchemas((ref: string) => map.get(ref)),
-    ...(settings ? { settings } : {}),
-  };
-  const result = await validate(ctx, [], data);
+  const ctx = await packageContext(fixtures, [], settings ? { settings } : {});
+  const result = await validate(ctx, data);
   return result.issues
     .filter((i) => i.rule?.rule === 'constraint' && i.rule.key === key)
     .map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`);
 };
 
-const R4 = packageFixturesAvailable('hl7.fhir.r4.core');
+const R4 = packageAvailable('hl7.fhir.r4.core');
 
 describe.skipIf(!R4)('rat-1 (R4): a Ratio that holds only an extension', () => {
-  const core = R4 ? loadPackageFixtures('hl7.fhir.r4.core') : [];
+  const core = ['hl7.fhir.r4.core'];
   const observation = (valueRatio: unknown) => ({
     resourceType: 'Observation',
     status: 'final',
@@ -61,12 +56,10 @@ describe.skipIf(!R4)('rat-1 (R4): a Ratio that holds only an extension', () => {
   });
 });
 
-const US_CORE_8 = R4 && packageFixturesAvailable('hl7.fhir.us.core@8.0.0');
+const US_CORE_8 = R4 && packageAvailable('hl7.fhir.us.core@8.0.0');
 
 describe.skipIf(!US_CORE_8)('us-core-6 (US Core 8.0.0): a name or a data-absent-reason', () => {
-  const all = US_CORE_8
-    ? [...loadPackageFixtures('hl7.fhir.r4.core'), ...loadPackageFixtures('hl7.fhir.us.core@8.0.0')]
-    : [];
+  const all = ['hl7.fhir.r4.core', 'hl7.fhir.us.core@8.0.0'];
   const patient = (name: unknown) => ({
     resourceType: 'Patient',
     meta: { profile: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient'] },
@@ -91,7 +84,7 @@ describe.skipIf(!US_CORE_8)('us-core-6 (US Core 8.0.0): a name or a data-absent-
 // Every answer below is the answer of the Java validator too (run on the same sixteen
 // resources, validator_cli 7.0.10, -version 4.0).
 describe.skipIf(!R4)('ext-1: on by default', () => {
-  const core = R4 ? loadPackageFixtures('hl7.fhir.r4.core') : [];
+  const core = ['hl7.fhir.r4.core'];
   const X = 'http://example.org/x';
   const part = { url: 'part', valueString: 'x' };
   const patient = (data: Record<string, unknown>, settings?: ValidateSettings) =>
@@ -174,26 +167,23 @@ describe.skipIf(!R4)('ext-1: on by default', () => {
   });
 });
 
-describe.skipIf(!R4)('test helper: a type name is the type', () => {
+describe.skipIf(!R4)('a type name is the type', () => {
   // R4 has an extension NAMED `FamilyMemberHistory` (DiagnosticReport-geneticsFamilyMemberHistory).
-  // The resolver map of the tests answered the type name with it, and every
+  // The resolver map of the old tests answered the type name with it, and every
   // FamilyMemberHistory was validated as an Extension.
   it('`FamilyMemberHistory` is the resource, not the extension of that name', async () => {
-    const core = loadPackageFixtures('hl7.fhir.r4.core');
-    const map = buildResolverMap(core);
-    expect(map.get('FamilyMemberHistory')?.url).toBe(`${CORE}FamilyMemberHistory`);
-    expect(core.filter((s) => s.name === 'FamilyMemberHistory').length).toBe(2);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => map.get(ref)) },
-      [],
-      {
-        resourceType: 'FamilyMemberHistory',
-        status: 'completed',
-        patient: { reference: 'Patient/1' },
-        relationship: { text: 'father' },
-      },
-      { fhirpath: false },
+    const named = packageDefinitions('hl7.fhir.r4.core').filter(
+      (d) => d.name === 'FamilyMemberHistory',
     );
+    expect(named.length).toBe(2);
+    const ctx = await packageContext(['hl7.fhir.r4.core'], [], { fhirpath: false });
+    expect((await ctx.fhirschema.resolve(`${CORE}FamilyMemberHistory`))?.kind).toBe('resource');
+    const result = await validate(ctx, {
+      resourceType: 'FamilyMemberHistory',
+      status: 'completed',
+      patient: { reference: 'Patient/1' },
+      relationship: { text: 'father' },
+    });
     expect(result.issues).toEqual([]);
   });
 });

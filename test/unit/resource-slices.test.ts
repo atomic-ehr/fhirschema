@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { FHIRSchema } from '../../src/converter/types';
-import { resolveDeferred, type ValidateSettings, validate, fromSchemas } from '../../src/index';
+import type { StructureDefinition } from '../../src/converter/types';
+import { resolveDeferred, type ValidateSettings, validate } from '../../src/index';
+import { type SdRows, sd, testContext } from '../support/sd';
 
 // A slot that holds a resource (`Bundle.entry.resource`), sliced by `type` or by `profile`:
 //   - a slice may name several types — an item belongs to it when it is one of them;
@@ -8,88 +9,54 @@ import { resolveDeferred, type ValidateSettings, validate, fromSchemas } from '.
 //     slice names: a validation of its own, whose findings are not reported.
 // DESIGN.md §10.1.
 
-const H = 'http://hl7.org/fhir/StructureDefinition/';
+const _H = 'http://hl7.org/fhir/StructureDefinition/';
 const T = 'http://test/';
 const P = `${T}P`;
 
 const TYPES = ['Patient', 'Practitioner', 'PractitionerRole', 'Observation'];
-const registry = (entry: unknown, more: unknown[] = []): Record<string, FHIRSchema> => {
-  const list = [
-    {
-      url: `${T}Box`,
-      name: 'Box',
-      type: 'Box',
-      kind: 'resource',
-      elements: {
-        resourceType: { type: 'code' },
-        meta: { elements: { profile: { type: 'canonical', array: true } } },
-        entry: { array: true, elements: { resource: { type: 'Resource' } } },
+const BOX = `${T}Box`;
+const box = sd(
+  { type: 'Box', url: BOX, derivation: 'specialization' },
+  {
+    'Box.meta': { min: 0, max: '1' },
+    'Box.meta.profile': { min: 0, max: '*', type: [{ code: 'canonical' }] },
+    'Box.entry': { min: 0, max: '*' },
+    'Box.entry.resource': { min: 0, max: '1', type: [{ code: 'Resource' }] },
+  },
+);
+const CORE_SDS: StructureDefinition[] = [
+  sd(
+    { type: 'Resource', abstract: true },
+    { 'Resource.id': { min: 0, max: '1', type: [{ code: 'string' }] } },
+  ),
+  ...TYPES.map((type) =>
+    sd(
+      { type, base: 'Resource' },
+      {
+        [`${type}.active`]: { min: 0, max: '1', type: [{ code: 'boolean' }] },
+        [`${type}.note`]: { min: 0, max: '1', type: [{ code: 'string' }] },
       },
-    },
-    { url: P, name: 'P', type: 'Box', kind: 'resource', base: `${T}Box`, ...(entry as object) },
-    { url: `${H}Resource`, name: 'Resource', type: 'Resource', kind: 'resource', abstract: true },
-    ...TYPES.map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'resource',
-      base: `${H}Resource`,
-      derivation: 'specialization',
-      elements: {
-        resourceType: { type: 'code' },
-        id: { type: 'string' },
-        active: { type: 'boolean' },
-        note: { type: 'string' },
-      },
-    })),
-    // `Active<Type>`: the resource has to state `active`.
-    ...TYPES.map((name) => ({
-      url: `${T}Active${name}`,
-      name: `Active${name}`,
-      type: name,
-      kind: 'resource',
-      base: `${H}${name}`,
-      derivation: 'constraint',
-      required: ['active'],
-    })),
-    {
-      url: `${T}NotedPatient`,
-      name: 'NotedPatient',
-      type: 'Patient',
-      kind: 'resource',
-      base: `${H}Patient`,
-      derivation: 'constraint',
-      required: ['note'],
-    },
-    ...['code', 'string', 'canonical', 'boolean'].map((name) => ({
-      url: `${H}${name}`,
-      name,
-      type: name,
-      kind: 'primitive-type',
-    })),
-    ...more,
-  ] as unknown as FHIRSchema[];
-  const out: Record<string, FHIRSchema> = {};
-  for (const schema of list) {
-    out[schema.url as string] = schema;
-    if (schema.derivation !== 'constraint') out[schema.name as string] = schema;
-  }
-  return out;
-};
+    ),
+  ),
+  // `Active<Type>`: the resource has to state `active`.
+  ...TYPES.map((type) =>
+    sd({ type, url: `${T}Active${type}`, base: type }, { [`${type}.active`]: { min: 1 } }),
+  ),
+  sd({ type: 'Patient', url: `${T}NotedPatient`, base: 'Patient' }, { 'Patient.note': { min: 1 } }),
+];
 
 async function run(
-  profile: unknown,
+  rows: SdRows,
   entry: unknown[],
   settings?: ValidateSettings,
-  more: unknown[] = [],
+  more: StructureDefinition[] = [],
 ) {
-  const schemas = registry(profile, more);
-  const result = await validate(
-    { resolve: fromSchemas((ref) => schemas[ref]), ...(settings ? { settings } : {}) },
-    [],
-    { resourceType: 'Box', meta: { profile: [P] }, entry },
-    { fhirpath: false },
-  );
+  const profile = sd({ type: 'Box', url: P, base: BOX }, rows);
+  const ctx = await testContext([box, ...CORE_SDS, ...more, profile], {
+    fhirpath: false,
+    ...(settings ? { settings } : {}),
+  });
+  const result = await validate(ctx, { resourceType: 'Box', meta: { profile: [P] }, entry });
   return {
     issues: result.issues.map((i) =>
       `${i.code} ${i.path.join('.')} ${i.rule.key ?? ''} ${i.got === undefined ? '' : `got ${JSON.stringify(i.got)}`}`
@@ -102,36 +69,39 @@ async function run(
   };
 }
 
-const sliced = (by: 'type' | 'profile', slices: Record<string, unknown>, rules = 'open') => ({
-  elements: {
-    entry: { slicing: { discriminator: [{ type: by, path: 'resource' }], rules, slices } },
-  },
-});
-// A slice whose `resource` is of one type, or — as the converter writes several types —
-// a choice with one variant per type.
-const of = (types: Array<string | [string, ...string[]]>, more: Record<string, unknown> = {}) => {
-  const el = (t: string | [string, ...string[]]) =>
-    typeof t === 'string'
-      ? { type: t }
-      : { type: t[0], profiles: t.slice(1).map((schema) => ({ schema })) };
-  const typeOf = (t: string | [string, ...string[]]) => (typeof t === 'string' ? t : t[0]);
-  if (types.length === 1) {
-    return { match: {}, schema: { elements: { resource: el(types[0] as string) } }, ...more };
-  }
-  const elements: Record<string, unknown> = {
-    resource: { choices: types.map((t) => `resource${typeOf(t)}`) },
+type Slice = (name: string) => SdRows;
+const sliced = (
+  by: 'type' | 'profile',
+  slices: Record<string, Slice>,
+  rules: 'open' | 'closed' = 'open',
+  path = 'resource',
+): SdRows => {
+  const rows: SdRows = {
+    'Box.entry': { slicing: { discriminator: [{ type: by, path }], rules } } as SdRows[string],
   };
-  for (const t of types) elements[`resource${typeOf(t)}`] = { ...el(t), choiceOf: 'resource' };
-  return { match: {}, schema: { elements }, ...more };
+  for (const [name, slice] of Object.entries(slices)) Object.assign(rows, slice(name));
+  return rows;
 };
+// A slice whose `resource` is of the given types — a type, or a type with its profiles.
+const of =
+  (types: Array<string | [string, ...string[]]>, more: SdRows[string] = {}): Slice =>
+  (name) => ({
+    [`Box.entry:${name}`]: { path: 'Box.entry', sliceName: name, ...more },
+    [`Box.entry:${name}.resource`]: {
+      path: 'Box.entry.resource',
+      type: types.map((t) =>
+        typeof t === 'string' ? { code: t } : { code: t[0], profile: t.slice(1) },
+      ),
+    },
+  });
 const res = (resourceType: string, more: Record<string, unknown> = {}) => ({
   resource: { resourceType, id: '1', ...more },
 });
 
 describe('sliced by type: a slice that names several types', () => {
   const profile = sliced('type', {
-    patient: of(['Patient'], { min: 1, max: 1 }),
-    carers: of(['Practitioner', 'PractitionerRole'], { min: 1, max: 1 }),
+    patient: of(['Patient'], { min: 1, max: '1' }),
+    carers: of(['Practitioner', 'PractitionerRole'], { min: 1, max: '1' }),
   });
 
   it('an item of either type belongs to the slice', async () => {
@@ -157,8 +127,8 @@ describe('sliced by type: a slice that names several types', () => {
 
   it('a slice that names the abstract `Resource` tells nothing apart: it is not checked', async () => {
     const anything = sliced('type', {
-      patient: of(['Patient'], { max: 1 }),
-      anything: of(['Resource'], { max: 1 }),
+      patient: of(['Patient'], { max: '1' }),
+      anything: of(['Resource'], { max: '1' }),
     });
     const r = await run(anything, [res('Patient'), res('Observation'), res('Practitioner')]);
     expect(r).toEqual({ issues: [], notChecked: ['entry anything'] });
@@ -178,13 +148,13 @@ describe('sliced by type: a slice that names several types', () => {
 
 describe('sliced by profile', () => {
   const profile = sliced('profile', {
-    patient: of([['Patient', `${T}ActivePatient`]], { min: 1, max: 1 }),
+    patient: of([['Patient', `${T}ActivePatient`]], { min: 1, max: '1' }),
     carers: of(
       [
         ['Practitioner', `${T}ActivePractitioner`],
         ['PractitionerRole', `${T}ActivePractitionerRole`],
       ],
-      { max: 1 },
+      { max: '1' },
     ),
   });
   const active = { active: true };
@@ -219,8 +189,8 @@ describe('sliced by profile', () => {
 
   it('two slices of one type are told apart by their profiles', async () => {
     const twins = sliced('profile', {
-      active: of([['Patient', `${T}ActivePatient`]], { min: 1, max: 1 }),
-      noted: of([['Patient', `${T}NotedPatient`]], { min: 1, max: 1 }),
+      active: of([['Patient', `${T}ActivePatient`]], { min: 1, max: '1' }),
+      noted: of([['Patient', `${T}NotedPatient`]], { min: 1, max: '1' }),
     });
     const ok = [res('Patient', active), res('Patient', { note: 'n' })];
     expect(await run(twins, ok)).toEqual({ issues: [], notChecked: [] });
@@ -240,7 +210,7 @@ describe('sliced by profile', () => {
 
   it('several profiles of one type: conforming to one of them is enough', async () => {
     const either = sliced('profile', {
-      special: of([['Patient', `${T}ActivePatient`, `${T}NotedPatient`]], { min: 2, max: 2 }),
+      special: of([['Patient', `${T}ActivePatient`, `${T}NotedPatient`]], { min: 2, max: '2' }),
     });
     const r = await run(either, [res('Patient', active), res('Patient', { note: 'n' })]);
     expect(r.issues).toEqual([]);
@@ -251,7 +221,7 @@ describe('sliced by profile', () => {
 
   it('a profile of the abstract `Resource` type: the type of the profile decides', async () => {
     const any = sliced('profile', {
-      special: of([['Resource', `${T}ActivePatient`, `${T}ActivePractitioner`]], { max: 1 }),
+      special: of([['Resource', `${T}ActivePatient`, `${T}ActivePractitioner`]], { max: '1' }),
     });
     const r = await run(any, [
       res('Patient', active),
@@ -273,8 +243,8 @@ describe('sliced by profile', () => {
 
   it('a slice that names a type but no profile is recognised by the type', async () => {
     const mixed = sliced('profile', {
-      patient: of([['Patient', `${T}ActivePatient`]], { max: 0 }),
-      observations: of(['Observation'], { max: 1 }),
+      patient: of([['Patient', `${T}ActivePatient`]], { max: '0' }),
+      observations: of(['Observation'], { max: '1' }),
     });
     const r = await run(mixed, [res('Patient'), res('Observation'), res('Observation')]);
     expect(r.issues).toEqual(['fs902 entry observations got 2']);
@@ -300,47 +270,42 @@ describe('sliced by profile', () => {
   it('a binding inside the profile is not part of the trial: the item is in the slice, the binding is deferred', async () => {
     // `validate` asks no terminology engine, and where the item belongs has to be known
     // during the walk. The binding is checked like any other: collected, answered later.
-    const coded = {
-      url: `${T}CodedPatient`,
-      name: 'CodedPatient',
-      type: 'Patient',
-      kind: 'resource',
-      base: `${H}Patient`,
-      derivation: 'constraint',
-      elements: { note: { binding: { strength: 'required', valueSet: 'urn:vs:notes' } } },
-    };
+    const coded = sd(
+      { type: 'Patient', url: `${T}CodedPatient`, base: 'Patient' },
+      { 'Patient.note': { binding: { strength: 'required', valueSet: 'urn:vs:notes' } } },
+    );
     const byProfile = sliced('profile', {
       patient: of([['Patient', `${T}CodedPatient`]], { min: 1 }),
     });
-    const schemas = registry(byProfile, [coded]);
-    const result = await validate(
-      { resolve: fromSchemas((ref) => schemas[ref]) },
-      [],
-      { resourceType: 'Box', meta: { profile: [P] }, entry: [res('Patient', { note: 'zz' })] },
-      { fhirpath: false },
+    const ctx = await testContext(
+      [box, ...CORE_SDS, coded, sd({ type: 'Box', url: P, base: BOX }, byProfile)],
+      {
+        fhirpath: false,
+        terminology: { validateCode: () => 'not-in' },
+      },
     );
+    const result = await validate(ctx, {
+      resourceType: 'Box',
+      meta: { profile: [P] },
+      entry: [res('Patient', { note: 'zz' })],
+    });
     expect(result.issues).toEqual([]);
     expect(result.deferred).toMatchObject([
       { type: 'terminology', path: ['entry', 0, 'resource', 'note'], valueSet: 'urn:vs:notes' },
     ]);
-    const done = await resolveDeferred(result, { terminology: { validateCode: () => 'not-in' } });
+    const done = await resolveDeferred(ctx, result);
     expect(done.issues.map((i) => `${i.code} ${i.path.join('.')}`)).toEqual([
       'fs501 entry.0.resource.note',
     ]);
   });
 
   it('`profile` through resolve() is still not recognised', async () => {
-    const viaResolve = {
-      elements: {
-        entry: {
-          slicing: {
-            discriminator: [{ type: 'profile', path: 'resource.resolve()' }],
-            rules: 'open',
-            slices: { patient: of([['Patient', `${T}ActivePatient`]], { min: 1 }) },
-          },
-        },
-      },
-    };
+    const viaResolve = sliced(
+      'profile',
+      { patient: of([['Patient', `${T}ActivePatient`]], { min: 1 }) },
+      'open',
+      'resource.resolve()',
+    );
     const r = await run(viaResolve, [res('Observation')]);
     expect(r).toEqual({ issues: [], notChecked: ['entry patient'] });
   });
