@@ -1,87 +1,244 @@
+// The dependency packages of an FSH project, read from an unpacked package directory
+// (`~/.fhir/packages/<name>#<version>/package`, as SUSHI keeps them) and offered as a package
+// manager (`PackageManager` of the validator): the StructureDefinitions as they are, found by
+// url. Translation to schemas is the validator's (`createContext` → `fromFcm`), not ours.
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs';
-import { join, resolve } from 'node:path';
-import { CONVERTER_VERSION, translate } from '../converter/index.js';
-import type { FHIRSchema } from '../converter/types.js';
-import type { RegistryPackage } from '../validator/registry.js';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { coreUrl } from '../converter/core-url.js';
+import type { PackageManager, PackageRef, ResolveOptions } from '../validator/source.js';
 
 type Json = Record<string, unknown>;
 
-/**
- * The schemas of one unpacked FHIR package (`<dir>/package`): every StructureDefinition,
- * translated. With `cacheDir` the translation is kept on disk — the R4 core takes ~2 s to
- * translate and ~0.3 s to read back. The cache is per package directory and converter
- * version and holds a hash of the package's definitions: a package edited in place
- * (`#current`, a local build) is translated again, not served stale.
- */
-export function loadPackageSchemas(dir: string, cacheDir?: string): RegistryPackage {
-  const root = join(dir, 'package');
-  const packageJson = readFileSync(join(root, 'package.json'), 'utf8');
-  const meta = JSON.parse(packageJson) as Json;
-  const name = String(meta.name);
-  const version = String(meta.version);
-  const dependencies = (meta.dependencies ?? {}) as Record<string, string>;
-  const files = structureDefinitionFiles(root);
-  const texts = files.map((file) => readFileSync(join(root, file), 'utf8'));
-  const cache = cacheDir && join(cacheDir, cacheName(dir, name, version));
-  let hash: string | undefined;
-  if (cache) {
-    const h = createHash('sha256').update(packageJson);
-    for (const [i, file] of files.entries()) h.update(`\u0000${file}\u0000${texts[i]}`);
-    hash = h.digest('hex');
-    if (existsSync(cache)) {
-      const kept = JSON.parse(readFileSync(cache, 'utf8')) as {
-        hash?: string;
-        schemas?: FHIRSchema[];
-      };
-      if (kept.hash === hash && kept.schemas) {
-        return { name, version, dependencies, schemas: kept.schemas };
-      }
-    }
-  }
-  const schemas: FHIRSchema[] = [];
-  for (const text of texts) {
-    // A definition the converter cannot read is left out, as if the package lacked it:
-    // data that needs it gets "unknown profile", not a crash of the whole run.
-    try {
-      schemas.push(translate(JSON.parse(text)));
-    } catch {}
-  }
-  if (cache && cacheDir) {
-    mkdirSync(cacheDir, { recursive: true });
-    // Written aside and renamed: a reader never sees half a file.
-    const tmp = `${cache}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ hash, schemas }));
-    renameSync(tmp, cache);
-  }
-  return { name, version, dependencies, schemas };
+/** One unpacked package: what its `package.json` says and where its definitions are. */
+export interface FshPackage {
+  name: string;
+  version: string;
+  dependencies: Record<string, string>;
+  /** `<dir>/<name>#<version>/package` */
+  root: string;
+  /** Its StructureDefinitions, as the package index names them. */
+  entries: PackageEntry[];
 }
 
-// One cache file per package directory: two directories with the same name#version (a
-// published package and a local build of it) do not share one.
-function cacheName(dir: string, name: string, version: string): string {
-  const where = createHash('sha256').update(resolve(dir)).digest('hex').slice(0, 12);
-  return `${name}#${version}.${where}.v${CONVERTER_VERSION}.json`;
+export interface PackageEntry {
+  filename: string;
+  url: string;
+  id?: string;
+  version?: string;
+  type?: string;
+  derivation?: string;
+}
+
+/**
+ * The packages `roots` name (`name#version`) and, transitively, what they depend on, read
+ * from `dir`. The core package (`core`, a package name) is given by the FHIR version: the
+ * other packages name it under several versions, and those are not followed. A package that
+ * is not in `dir` is an error: a profile whose parent silently went missing would make every
+ * Instance look wrong.
+ */
+export function loadPackages(roots: string[], core: string, dir: string): FshPackage[] {
+  const loaded = new Map<string, FshPackage>();
+  const queue = [...roots];
+  const missing: string[] = [];
+  while (queue.length) {
+    const id = queue.shift() as string;
+    if (loaded.has(id)) continue;
+    const root = join(dir, id, 'package');
+    if (!existsSync(join(root, 'package.json'))) {
+      if (!missing.includes(id)) missing.push(id);
+      continue;
+    }
+    const meta = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Json;
+    const pkg: FshPackage = {
+      name: String(meta.name),
+      version: String(meta.version),
+      dependencies: (meta.dependencies ?? {}) as Record<string, string>,
+      root,
+      entries: structureDefinitionEntries(root),
+    };
+    loaded.set(id, pkg);
+    for (const [name, version] of Object.entries(pkg.dependencies)) {
+      if (name !== core) queue.push(`${name}#${version}`);
+    }
+  }
+  if (missing.length) {
+    throw new Error(`FSH dependencies are not in ${dir}: ${missing.join(', ')}`);
+  }
+  return [...loaded.values()];
+}
+
+/** A miss, as fcm says it: the validator reads the `code`, never the message. */
+class NotFound extends Error {
+  code = 'NOT_FOUND';
+}
+
+/**
+ * The packages as a package manager. A url is answered from the package the question is
+ * asked in when that package has it, else from the first package that has it (in the
+ * order given: the core first). A definition is read from its file on first use and kept.
+ */
+export function packageManager(packages: FshPackage[]): PackageManager & {
+  /** The packages, `name#version`. */
+  ids: string[];
+} {
+  const byUrl = new Map<string, Array<{ pkg: FshPackage; entry: PackageEntry }>>();
+  for (const pkg of packages) {
+    for (const entry of pkg.entries) {
+      const list = byUrl.get(entry.url) ?? [];
+      list.push({ pkg, entry });
+      byUrl.set(entry.url, list);
+    }
+  }
+  const read = new Map<string, unknown>();
+  const pick = (url: string, options?: ResolveOptions) => {
+    const all = byUrl.get(url);
+    if (!all) throw new NotFound(`${url} is not in the FSH dependencies`);
+    const versioned = options?.version
+      ? all.filter((x) => x.entry.version === options.version)
+      : all;
+    if (!versioned.length) throw new NotFound(`${url}|${options?.version} is not there`);
+    const from = options?.sourceContext?.package;
+    return (
+      (from && versioned.find((x) => x.pkg.name === from.name && x.pkg.version === from.version)) ||
+      (versioned[0] as { pkg: FshPackage; entry: PackageEntry })
+    );
+  };
+  return {
+    ids: packages.map((p) => `${p.name}#${p.version}`),
+    async resolveEntry(url, options) {
+      const { pkg } = pick(url, options);
+      return { package: { name: pkg.name, version: pkg.version } satisfies PackageRef };
+    },
+    async resolve(url, options) {
+      const { pkg, entry } = pick(url, options);
+      const file = join(pkg.root, entry.filename);
+      if (!read.has(file)) read.set(file, JSON.parse(readFileSync(file, 'utf8')));
+      return read.get(file);
+    },
+  };
+}
+
+/**
+ * FSH names a parent or a type by url, by id or by name. The url of a bare name: a type of
+ * the core (`Patient`) first, then a definition of a dependency by its name or id
+ * (`USCorePatientProfile`, `us-core-patient`). The names are read from the definitions once.
+ */
+export function packageNames(
+  packages: FshPackage[],
+  core: string,
+  defaults: string[] = [],
+): (ref: string) => string | undefined {
+  const urls = new Set(packages.flatMap((p) => p.entries.map((e) => e.url)));
+  let names: Map<string, string> | undefined;
+  const index = () => {
+    const map = new Map<string, string>();
+    // A name the FSH's own dependencies define wins over the same name in a package that
+    // is loaded by default: `Variant` of genomics-reporting, not the core extension.
+    const isDefault = (p: FshPackage) => defaults.includes(`${p.name}#${p.version}`);
+    const ordered = [...packages.filter((p) => !isDefault(p)), ...packages.filter(isDefault)];
+    for (const pkg of ordered) {
+      if (pkg.name === core) continue;
+      for (const entry of pkg.entries) {
+        const sd = JSON.parse(readFileSync(join(pkg.root, entry.filename), 'utf8')) as Json;
+        for (const key of [sd.name, entry.id, entry.url.split('/').pop()]) {
+          if (typeof key === 'string' && key && !map.has(key)) map.set(key, entry.url);
+        }
+      }
+    }
+    return map;
+  };
+  return (ref) => {
+    if (ref.includes('/')) return ref;
+    if (urls.has(coreUrl(ref))) return coreUrl(ref);
+    names ??= index();
+    return names.get(ref);
+  };
 }
 
 // `.index.json` names the type of every file, so 4000 value sets of a terminology package
 // are not opened to find its 30 profiles.
-function structureDefinitionFiles(root: string): string[] {
+function structureDefinitionEntries(root: string): PackageEntry[] {
   const index = join(root, '.index.json');
   if (existsSync(index)) {
     const files = (JSON.parse(readFileSync(index, 'utf8')) as { files?: Json[] }).files ?? [];
     return files
-      .filter((f) => f.resourceType === 'StructureDefinition')
-      .map((f) => String(f.filename));
+      .filter((f) => f.resourceType === 'StructureDefinition' && typeof f.url === 'string')
+      .map((f) => ({
+        filename: String(f.filename),
+        url: String(f.url),
+        id: f.id as string | undefined,
+        version: f.version as string | undefined,
+        type: f.type as string | undefined,
+        derivation: f.derivation as string | undefined,
+      }));
   }
-  return readdirSync(root).filter(
-    (f) => f.startsWith('StructureDefinition-') && f.endsWith('.json'),
-  );
+  const entries: PackageEntry[] = [];
+  for (const filename of readdirSync(root)) {
+    if (!filename.endsWith('.json') || filename === 'package.json') continue;
+    const r = JSON.parse(readFileSync(join(root, filename), 'utf8')) as Json;
+    if (r.resourceType !== 'StructureDefinition' || typeof r.url !== 'string') continue;
+    entries.push({
+      filename,
+      url: r.url,
+      id: r.id as string | undefined,
+      version: r.version as string | undefined,
+      type: r.type as string | undefined,
+      derivation: r.derivation as string | undefined,
+    });
+  }
+  return entries;
+}
+
+/**
+ * A key of the packages and their files, for the file cache of translations: a package
+ * edited in place (`#current`, a local build) or another directory with the same
+ * `name#version` gets a cache of its own.
+ */
+export function packagesKey(packages: FshPackage[]): string {
+  const hash = createHash('sha256');
+  for (const pkg of packages) {
+    hash.update(`${pkg.name}#${pkg.version}\u0000${pkg.root}\n`);
+    for (const entry of pkg.entries) {
+      const stat = statSync(join(pkg.root, entry.filename));
+      hash.update(`${entry.filename}:${stat.size}:${stat.mtimeMs}\n`);
+    }
+  }
+  return `fsh-${hash.digest('hex').slice(0, 16)}`;
+}
+
+const OWN: PackageRef = { name: 'fsh', version: '0.0.0' };
+
+/** StructureDefinitions in memory (what the FSH compiled to) as a package of their own. */
+export function definitionsPackage(structureDefinitions: Json[]): PackageManager {
+  const byUrl = new Map<string, Json>();
+  for (const sd of structureDefinitions) byUrl.set(String(sd.url), sd);
+  const pick = (url: string) => {
+    const sd = byUrl.get(url);
+    if (!sd) throw new NotFound(`${url} is not defined by the FSH`);
+    return sd;
+  };
+  return {
+    async resolveEntry(url) {
+      pick(url);
+      return { package: OWN };
+    },
+    async resolve(url) {
+      return pick(url);
+    },
+  };
+}
+
+/** The StructureDefinitions first, then the packages. */
+export function withDefinitions(
+  structureDefinitions: Json[],
+  packages: PackageManager,
+): PackageManager {
+  const own = definitionsPackage(structureDefinitions);
+  const urls = new Set(structureDefinitions.map((sd) => String(sd.url)));
+  return {
+    resolveEntry: (url, o) =>
+      urls.has(url) ? own.resolveEntry(url, o) : packages.resolveEntry(url, o),
+    resolve: (url, o) => (urls.has(url) ? own.resolve(url, o) : packages.resolve(url, o)),
+  };
 }

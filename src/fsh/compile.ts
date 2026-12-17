@@ -1,7 +1,8 @@
-// FSH → FHIRSchema without a StructureDefinition in between. The input is the parse tree
-// of SUSHI (`sushiImport.importText`, RuleSets already inserted); profiles and extensions
-// become FHIRSchemas the way `translate()` would read the differential SUSHI writes, value
-// sets and code systems become their FHIR JSON, Instances become resources. What SUSHI
+// FSH → StructureDefinitions (differential only, no snapshot), ValueSets, CodeSystems and
+// resources. The input is the parse tree of SUSHI (`sushiImport.importText`, RuleSets
+// already inserted). Rules are applied to a working tree in FHIRSchema shape, written out
+// as a differential (differential.ts) and read back with `translate()`: a profile of the
+// same FSH is built on, and an Instance filled from, exactly what will be validated. What SUSHI
 // infers on its own (an extension's `url`, `value[x]` 0..0 next to sub-extensions, the
 // sum of required slices, values implied by a profile) is inferred here too;
 // docs/fsh-corner-cases.md lists where and why it differs.
@@ -14,6 +15,8 @@ import type { Entity, FshDoc, Rule } from './ast.js';
 import { type PathPart, splitPath } from './paths.js';
 import { fhirValue, plainValue, type ValueNames } from './values.js';
 import { CORE_STRUCTURE_DEFINITION, coreNameOf } from '../converter/core-url.js';
+import { translate } from '../converter/index.js';
+import { toDifferential } from './differential.js';
 
 type Json = Record<string, unknown>;
 type Node = FHIRSchemaElement;
@@ -40,8 +43,8 @@ export interface CompileOptions {
   canonical: string;
   /** Schemas of the packages the FSH builds on, by url, name or type. */
   resolve: (ref: string) => FHIRSchema | undefined;
-  /** Previous result: entities whose source did not change are taken from it. */
-  previous?: CompileResult;
+  /** Default `4.0.1`. */
+  fhirVersion?: string;
 }
 
 export interface CompileMessage {
@@ -61,7 +64,8 @@ export interface CompiledInstance {
 }
 
 export interface CompileResult {
-  schemas: FHIRSchema[];
+  /** Profiles, extensions, logical models and resources: differential only. */
+  structureDefinitions: Json[];
   /** ValueSets and CodeSystems. */
   terminology: Json[];
   instances: CompiledInstance[];
@@ -213,6 +217,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   };
 
   const inProgress = new Set<Entity>();
+  const written = new Map<Entity, Json>();
   function compileStructure(entity: Entity): FHIRSchema | undefined {
     const done = compiled.get(entity);
     if (done) return done;
@@ -222,8 +227,18 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     }
     inProgress.add(entity);
     try {
-      const schema = buildStructure(entity);
-      if (schema) compiled.set(entity, schema);
+      const tree = buildStructure(entity);
+      if (!tree) return undefined;
+      const sd = toDifferential(tree, { fhirVersion: options.fhirVersion });
+      let schema: FHIRSchema;
+      try {
+        schema = translate(sd as never);
+      } catch (e) {
+        error(`${entity.name}: ${(e as Error).message}`, entity);
+        return undefined;
+      }
+      written.set(entity, sd);
+      compiled.set(entity, schema);
       return schema;
     } finally {
       inProgress.delete(entity);
@@ -1413,11 +1428,12 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   }
 
   // --- run ------------------------------------------------------------------------------
-  const schemas: FHIRSchema[] = [];
+  const structureDefinitions: Json[] = [];
   for (const entity of structures) {
     currentRules = entity.rules;
-    const schema = compileStructure(entity);
-    if (schema) schemas.push(schema);
+    compileStructure(entity);
+    const sd = written.get(entity);
+    if (sd) structureDefinitions.push(sd);
   }
   const terminology = [...valueSets.map(compileValueSet), ...codeSystems.map(compileCodeSystem)];
   const out: CompiledInstance[] = instances.map((entity) => {
@@ -1425,12 +1441,14 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     return {
       name: entity.name,
       usage: entity.usage ?? 'Example',
-      instanceOf: of?.url,
+      // Not found stays named: the validator then reports the profile as unknown (fs701)
+      // instead of passing an empty resource.
+      instanceOf: of?.url ?? entity.instanceOf,
       ...at(entity),
       resource: buildInstance(entity),
     };
   });
-  return { schemas, terminology, instances: out, errors, warnings };
+  return { structureDefinitions, terminology, instances: out, errors, warnings };
 }
 
 // What a schema says about the element at `parts`, the types followed: the element of

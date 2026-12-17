@@ -1,14 +1,19 @@
 // The oracle of the FSH compiler (test/fsh/make-expected.ts): SUSHI itself compiles FSH to
-// StructureDefinitions, ValueSets, CodeSystems and Instances; the definitions are
-// translated to FHIRSchemas and every Instance is validated. Slow (SUSHI builds snapshots),
-// kept only to tell what SUSHI would make of a test case.
-import type { Context } from '../../src/validator/context';
-import { resolveDeferred, validate } from '../../src/validator/index';
-import { fromSchemas, type PackageManager } from '../../src/validator/source';
+// StructureDefinitions, ValueSets, CodeSystems and Instances; its StructureDefinitions and
+// the packages are given to the validator's context as package managers, and every Instance
+// is validated. Slow (SUSHI builds snapshots), kept only to tell what SUSHI would make of a
+// test case.
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { translate } from '../../src/converter/index';
-import type { FHIRSchema } from '../../src/converter/types';
+import { basename, dirname, join } from 'node:path';
+import {
+  definitionsPackage,
+  loadPackages,
+  packageManager,
+  withDefinitions,
+} from '../../src/fsh/packages';
+import { type Context, createContext } from '../../src/validator/context';
+import { resolveDeferred, validate } from '../../src/validator/index';
+import { firstOf } from '../../src/validator/source';
 import type {
   ReferenceAnswer,
   TerminologyEvaluator,
@@ -16,22 +21,9 @@ import type {
 } from '../../src/validator/index';
 
 import { localTerminology } from '../../src/validator/local-terminology';
-import { createRegistry, type RegistryPackage } from '../../src/validator/registry';
 import { createTerminology } from '../../src/validator/terminology';
-import { loadPackageSchemas } from '../../src/fsh/packages';
 
 type Json = Record<string, unknown>;
-
-// What SUSHI compiled and the packages are all this oracle has: it asks no manager — as
-// src/fsh/index.ts.
-const NO_PACKAGE_MANAGER: PackageManager = {
-  resolveEntry: async (url) => {
-    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
-  },
-  resolve: async (url) => {
-    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
-  },
-};
 // biome-ignore lint/suspicious/noExplicitAny: SUSHI is untyped at this boundary on purpose
 type Sushi = any;
 
@@ -49,7 +41,7 @@ export interface FshValidatorOptions {
   /** Packages the FSH builds on, `name#version`, e.g. `hl7.fhir.us.core#6.1.0`. */
   dependencies?: string[];
   /**
-   * Where translated schemas of the dependencies are kept between runs. Default
+   * Where the validator keeps its translations of the dependencies between runs. Default
    * `~/.fhir/fhirschema-cache`; `false` — translate every time.
    */
   cacheDir?: string | false;
@@ -91,7 +83,7 @@ export interface FshResult {
   /** What the FSH compiled to: StructureDefinitions, ValueSets, CodeSystems. */
   definitions: Json[];
   /** Milliseconds per step of this run. */
-  timings: { sushi: number; translate: number; validate: number; total: number };
+  timings: { sushi: number; validate: number; total: number };
 }
 
 export interface FshValidator {
@@ -132,13 +124,21 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     options.cacheDir === false
       ? undefined
       : (options.cacheDir ?? join(homedir(), '.fhir', 'fhirschema-cache'));
-  const packages: RegistryPackage[] = (defs.findPackageInfos('*') as Json[])
-    .filter((p) => typeof p.packagePath === 'string' && !p.packagePath.startsWith('virtual:'))
-    .map((p) => loadPackageSchemas(String(p.packagePath), cacheDir));
-  const dependencies = Object.fromEntries(packages.map((p) => [p.name, p.version]));
-
-  // A definition is translated again only when its JSON changed since the last run.
-  let translated = new Map<string, FHIRSchema>();
+  // The packages SUSHI loaded, read by the same loader as src/fsh/index.ts.
+  const paths = (defs.findPackageInfos('*') as Json[])
+    .map((p) => p.packagePath)
+    .filter((p): p is string => typeof p === 'string' && !p.startsWith('virtual:'));
+  const core = basename(paths.find((p) => basename(p).startsWith('hl7.fhir.r4.core#')) ?? '');
+  const packages = loadPackages(
+    paths.map((p) => basename(p)),
+    core.split('#')[0] ?? '',
+    paths[0] ? dirname(paths[0]) : join(homedir(), '.fhir', 'packages'),
+  );
+  const manager = packageManager(packages);
+  const fromPackages = createContext({
+    fcm: manager,
+    ...(cacheDir ? { cache: { dir: cacheDir, namespace: 'fsh-sushi-oracle' } } : {}),
+  }).fhirschema.resolve;
   // SUSHI keeps its messages in module state: one run at a time.
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -163,21 +163,6 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const sushiWarnings = log.warnings.map(message);
     const afterSushi = performance.now();
 
-    const next = new Map<string, FHIRSchema>();
-    const schemas: FHIRSchema[] = [];
-    for (const sd of structureDefinitions) {
-      const key = JSON.stringify(sd);
-      const schema = translated.get(key) ?? translate(sd as never);
-      next.set(key, schema);
-      schemas.push(schema);
-    }
-    translated = next;
-    const afterTranslate = performance.now();
-
-    const registry = createRegistry({
-      packages: [{ name: 'fsh', version: '0.0.0', dependencies, schemas }, ...packages],
-      root: ['fsh#0.0.0'],
-    });
     const local = localTerminology(terms);
     const terminology = options.terminology
       ? createTerminology({ servers: [local, options.terminology], cache: false })
@@ -187,9 +172,10 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const all: Sushi[] = pkg.instances;
     const ownResources = all.map((i) => i.toJSON(false) as Json);
     const referenceResolver = { resolve: resolverOver(ownResources) };
+    const fromSushi = createContext({ fcm: definitionsPackage(structureDefinitions) });
     const ctx: Context = {
-      fcm: NO_PACKAGE_MANAGER,
-      fhirschema: { resolve: fromSchemas(registry) },
+      fcm: withDefinitions(structureDefinitions, manager),
+      fhirschema: { resolve: firstOf(fromSushi.fhirschema.resolve, fromPackages) },
       terminology,
       referenceResolver,
       ...(options.settings ? { settings: options.settings } : {}),
@@ -200,8 +186,8 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       // not resources.
       if (meta.usage === 'Inline' || meta.sdKind === 'logical') continue;
       const resource = ownResources[n] as Json;
-      const profile = meta.instanceOfUrl ? registry.resolve(meta.instanceOfUrl) : undefined;
-      let result = await validate(ctx, resource, profile ? { profiles: [profile.url] } : {});
+      const profiles = meta.instanceOfUrl ? [String(meta.instanceOfUrl)] : undefined;
+      let result = await validate(ctx, resource, profiles ? { profiles } : {});
       if (result.deferred?.length) result = await resolveDeferred(ctx, result);
       const source = pkg.fshMap.get(instance.getFileName()) as Json | undefined;
       const location = source?.location as Json | undefined;
@@ -224,8 +210,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       definitions: [...structureDefinitions, ...terms],
       timings: {
         sushi: round(afterSushi - started),
-        translate: round(afterTranslate - afterSushi),
-        validate: round(end - afterTranslate),
+        validate: round(end - afterSushi),
         total: round(end - started),
       },
     };

@@ -1,45 +1,58 @@
 {
   "sushiErrors": [],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "ShapeObs",
-      "type": "Observation",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "shape-obs",
       "url": "http://example.org/StructureDefinition/shape-obs",
+      "name": "ShapeObs",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Observation",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "elements": {
-        "value": {
-          "slicing": {
-            "discriminator": [
+      "differential": {
+        "element": [
+          {
+            "id": "Observation.value[x]",
+            "path": "Observation.value[x]",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "type",
+                  "path": "$this"
+                }
+              ],
+              "ordered": false,
+              "rules": "open"
+            }
+          },
+          {
+            "id": "Observation.value[x]:valueCodeableConcept",
+            "path": "Observation.value[x]",
+            "sliceName": "valueCodeableConcept",
+            "min": 0,
+            "max": "1",
+            "type": [
               {
-                "type": "type",
-                "path": "$this"
+                "code": "CodeableConcept"
               }
             ],
-            "ordered": false,
-            "rules": "open"
+            "binding": {
+              "strength": "required",
+              "valueSet": "http://example.org/ValueSet/shape-vs"
+            }
           },
-          "index": 0
-        },
-        "valueCodeableConcept": {
-          "type": "CodeableConcept",
-          "binding": {
-            "strength": "required",
-            "valueSet": "http://example.org/ValueSet/shape-vs"
-          },
-          "choiceOf": "value",
-          "max": 1,
-          "index": 1
-        },
-        "method": {
-          "binding": {
-            "strength": "required",
-            "valueSet": "http://example.org/ValueSet/mixed-vs"
-          },
-          "index": 2
-        }
+          {
+            "id": "Observation.method",
+            "path": "Observation.method",
+            "binding": {
+              "strength": "required",
+              "valueSet": "http://example.org/ValueSet/mixed-vs"
+            }
+          }
+        ]
       }
     }
   ],

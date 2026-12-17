@@ -1,14 +1,15 @@
 // Validate the Instances of FSH text against the profiles of the same text. The FSH is
-// compiled straight to FHIRSchemas (src/fsh/compile.ts) — no StructureDefinitions, no
-// snapshots — and every Instance is validated. docs/fsh-validate.md.
+// compiled to StructureDefinitions with a differential only (src/fsh/compile.ts); they and
+// the dependency packages are offered to the validator as one package manager, and every
+// Instance is validated through the validator's own context (`createContext`).
+// docs/fsh-validate.md.
 //
 // Only the parser of SUSHI (`fsh-sushi`, an optional peer dependency) is used, loaded on
 // first use.
-import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { FHIRSchema } from '../converter/types.js';
-import type { Context } from '../validator/context.js';
+import { type Context, createContext } from '../validator/context.js';
 import type {
   ReferenceAnswer,
   TerminologyEvaluator,
@@ -18,27 +19,33 @@ import type {
 import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
-import { createRegistry, type RegistryPackage } from '../validator/registry.js';
-import { fromSchemas } from '../validator/source.js';
+import { firstOf } from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
-import { type CompileMessage, compileFsh } from './compile.js';
-import { loadPackageSchemas } from './packages.js';
+import { type CompileMessage, type CompileResult, compileFsh } from './compile.js';
+import type { FshDoc } from './ast.js';
+import {
+  definitionsPackage,
+  loadPackages,
+  packageManager,
+  packageNames,
+  packagesKey,
+  withDefinitions,
+} from './packages.js';
 import { createFshParser, type FshFile } from './parse.js';
 
 type Json = Record<string, unknown>;
 
-// The compiled FSH and its packages are all the FSH validator has: it asks no manager.
-const NO_PACKAGE_MANAGER = {
-  resolveEntry: async (url: string) => {
-    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
-  },
-  resolve: async (url: string) => {
-    throw Object.assign(new Error(`Cannot resolve canonical URL: ${url}`), { code: 'NOT_FOUND' });
-  },
-};
-
 export { type CompileResult, compileFsh } from './compile.js';
-export { loadPackageSchemas } from './packages.js';
+export { toDifferential } from './differential.js';
+export {
+  definitionsPackage,
+  type FshPackage,
+  loadPackages,
+  packageManager,
+  packageNames,
+  packagesKey,
+  withDefinitions,
+} from './packages.js';
 export { createFshParser, type FshFile, type FshParser } from './parse.js';
 
 export interface FshValidatorOptions {
@@ -51,8 +58,9 @@ export interface FshValidatorOptions {
   /** Unpacked packages, `<dir>/<name>#<version>/package`. Default `~/.fhir/packages`. */
   packagesDir?: string;
   /**
-   * Where translated schemas of the dependencies are kept between runs. Default
-   * `~/.fhir/fhirschema-cache`; `false` — translate every time.
+   * Where the validator keeps translations of the dependency packages between runs
+   * (`createContext({ cache })`). Default `~/.fhir/fhirschema-cache`; `false` — in memory
+   * only.
    */
   cacheDir?: string | false;
   /** `settings` of the validator (docs/validator-config.md). */
@@ -85,8 +93,11 @@ export interface FshResult {
   errors: CompileMessage[];
   warnings: CompileMessage[];
   instances: FshInstanceResult[];
-  /** What the profiles and extensions of the FSH compiled to. */
-  schemas: FHIRSchema[];
+  /**
+   * What the profiles, extensions, logical models and resources of the FSH compiled to:
+   * StructureDefinitions with a differential only.
+   */
+  structureDefinitions: Json[];
   /** The ValueSets and CodeSystems of the FSH. */
   terminology: Json[];
   /** Milliseconds per step of this run. */
@@ -129,16 +140,36 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     [...defaults, ...(options.dependencies ?? [])],
     core,
     options.packagesDir ?? join(homedir(), '.fhir', 'packages'),
+  );
+  const manager = packageManager(packages);
+  const cacheDir =
     options.cacheDir === false
       ? undefined
-      : (options.cacheDir ?? join(homedir(), '.fhir', 'fhirschema-cache')),
-  );
-  const dependencies = Object.fromEntries(packages.map((p) => [p.name, p.version]));
-  const base = createRegistry({
-    packages: [{ name: 'fsh-deps', version: '0.0.0', dependencies, schemas: [] }, ...packages],
-    root: ['fsh-deps#0.0.0'],
-  });
-  const resolveDependency = dependencyResolver(packages, core, base.resolve);
+      : (options.cacheDir ?? join(homedir(), '.fhir', 'fhirschema-cache'));
+  const fromPackages = createContext({
+    fcm: manager,
+    ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
+  }).fhirschema.resolve;
+  const urlOf = packageNames(packages, core, defaults);
+
+  // The compiler asks for the schemas of the dependencies synchronously; the validator
+  // answers asynchronously. What the compiler missed is fetched and the FSH compiled
+  // again, until nothing new is missed. The answers are kept: the packages do not change.
+  const known = new Map<string, FHIRSchema | undefined>();
+  const compile = async (docs: FshDoc[]): Promise<CompileResult> => {
+    for (;;) {
+      const missed = new Set<string>();
+      const resolve = (ref: string) => {
+        const url = urlOf(ref);
+        if (!url) return undefined;
+        if (!known.has(url)) missed.add(url);
+        return known.get(url);
+      };
+      const result = compileFsh(docs, { canonical, fhirVersion, resolve });
+      if (!missed.size) return result;
+      await Promise.all([...missed].map(async (url) => known.set(url, await fromPackages(url))));
+    }
+  };
 
   // The verdict of an Instance from the previous run, kept while nothing it depends on
   // changed (see fingerprints).
@@ -148,16 +179,9 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const files = typeof fsh === 'string' ? [{ path: 'input.fsh', content: fsh }] : fsh;
     const parsed = parser.parse(files);
     const afterParse = performance.now();
-    const compiled = compileFsh(parsed.docs, { canonical, resolve: resolveDependency });
+    const compiled = await compile(parsed.docs);
     const afterCompile = performance.now();
 
-    const registry = createRegistry({
-      packages: [
-        { name: 'fsh', version: '0.0.0', dependencies, schemas: compiled.schemas },
-        ...packages,
-      ],
-      root: ['fsh#0.0.0'],
-    });
     const local = localTerminology(compiled.terminology);
     const terminology = options.terminology
       ? createTerminology({ servers: [local, options.terminology], cache: false })
@@ -165,18 +189,18 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     // Inline instances are checked inside the resource that holds them.
     const own = compiled.instances.filter((i) => i.usage !== 'Inline');
     const referenceResolver = { resolve: resolverOver(own.map((i) => i.resource)) };
-    // FSH is compiled straight to schemas (no StructureDefinitions): its context answers
-    // from them. It has no package manager to ask — a question beyond the compiled text and
-    // its packages is a miss (FHIR-98: open question, docs/fsh-validate.md).
+    // The StructureDefinitions of the FSH are one more package, asked first; the validator
+    // translates them as it translates the packages.
+    const fromFsh = createContext({ fcm: definitionsPackage(compiled.structureDefinitions) });
     const ctx: Context = {
-      fcm: NO_PACKAGE_MANAGER,
-      fhirschema: { resolve: fromSchemas(registry) },
+      fcm: withDefinitions(compiled.structureDefinitions, manager),
+      fhirschema: { resolve: firstOf(fromFsh.fhirschema.resolve, fromPackages) },
       terminology,
       referenceResolver,
       ...(options.settings ? { settings: options.settings } : {}),
     };
 
-    const keyOf = fingerprints(compiled.schemas, compiled.terminology, own);
+    const keyOf = fingerprints(compiled.structureDefinitions, compiled.terminology, own);
     const nextResults = new Map<string, { key: string; result: ValidationResult }>();
     let reused = 0;
     const instances: FshInstanceResult[] = [];
@@ -190,13 +214,13 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
         result = before.result;
         reused++;
       } else {
-        const profile = instance.instanceOf ? registry.resolve(instance.instanceOf) : undefined;
-        result = await validate(ctx, resource, profile ? { profiles: [profile.url] } : {});
+        const profiles = instance.instanceOf ? [instance.instanceOf] : undefined;
+        result = await validate(ctx, resource, profiles ? { profiles } : {});
         if (result.deferred?.length) result = await resolveDeferred(ctx, result);
       }
       nextResults.set(id, { key, result });
       instances.push({
-        id: `${resource.resourceType}/${resource.id}`,
+        id: resource.resourceType ? `${resource.resourceType}/${resource.id}` : instance.name,
         name: instance.name,
         instanceOf: instance.instanceOf,
         usage: instance.usage,
@@ -214,7 +238,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       errors,
       warnings: compiled.warnings,
       instances,
-      schemas: compiled.schemas,
+      structureDefinitions: compiled.structureDefinitions,
       terminology: compiled.terminology,
       timings: {
         parse: round(afterParse - started),
@@ -229,68 +253,12 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   // The parser of SUSHI keeps its messages in module state: one run at a time.
   let queue: Promise<unknown> = Promise.resolve();
   return {
-    packages: packages.map((p) => `${p.name}#${p.version}`),
+    packages: manager.ids,
     validate(fsh) {
       const result = queue.then(() => run(fsh));
       queue = result.catch(() => undefined);
       return result;
     },
-  };
-}
-
-// The packages and what they depend on, read from `dir`. A missing one is an error: a
-// profile that silently lacks its parent would make every Instance look different.
-function loadPackages(
-  roots: string[],
-  core: string,
-  dir: string,
-  cacheDir: string | undefined,
-): RegistryPackage[] {
-  const loaded = new Map<string, RegistryPackage>();
-  const queue = [...roots];
-  const missing: string[] = [];
-  while (queue.length) {
-    const id = queue.shift() as string;
-    if (loaded.has(id)) continue;
-    const path = join(dir, id);
-    if (!existsSync(join(path, 'package', 'package.json'))) {
-      if (!missing.includes(id)) missing.push(id);
-      continue;
-    }
-    const pkg = loadPackageSchemas(path, cacheDir);
-    loaded.set(id, pkg);
-    for (const [name, version] of Object.entries(pkg.dependencies ?? {})) {
-      // The core is given by fhirVersion; packages name it under several versions.
-      if (name !== core) queue.push(`${name}#${version}`);
-    }
-  }
-  if (missing.length) {
-    throw new Error(`FSH dependencies are not in ${dir}: ${missing.join(', ')}`);
-  }
-  return [...loaded.values()];
-}
-
-// FSH names a parent or a type by url, by id or by name. A bare name is first a base
-// type (`Patient`), then a profile of a dependency (`USCorePatientProfile`).
-function dependencyResolver(
-  packages: RegistryPackage[],
-  core: string,
-  resolve: (ref: string) => FHIRSchema | undefined,
-): (ref: string) => FHIRSchema | undefined {
-  const byName = new Map<string, FHIRSchema>();
-  for (const pkg of packages) {
-    if (pkg.name === core) continue;
-    for (const schema of pkg.schemas) {
-      for (const key of [schema.name, schema.url?.split('/').pop()]) {
-        if (key && !byName.has(key)) byName.set(key, schema);
-      }
-    }
-  }
-  return (ref) => {
-    if (ref.includes('/')) return resolve(ref);
-    const found = resolve(ref);
-    if (found && found.derivation !== 'constraint') return found;
-    return byName.get(ref) ?? found;
   };
 }
 
@@ -305,9 +273,9 @@ type OwnInstance = { name: string; file?: string; instanceOf?: string; resource:
 // transitively — a parent, an extension, a profile of a reference, a value set of a
 // binding, a code system of a value set) and the profiles claimed by the Instances it
 // refers to. The dependency packages and the options do not change between runs.
-function fingerprints(schemas: FHIRSchema[], terminology: Json[], own: OwnInstance[]) {
+function fingerprints(structureDefinitions: Json[], terminology: Json[], own: OwnInstance[]) {
   const items = new Map<string, Json>();
-  for (const x of [...schemas, ...terminology] as Json[]) {
+  for (const x of [...structureDefinitions, ...terminology]) {
     if (typeof x.url === 'string') items.set(x.url, x);
   }
   const hashes = new Map<string, string>();

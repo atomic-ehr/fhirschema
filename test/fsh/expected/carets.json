@@ -1,77 +1,101 @@
 {
   "sushiErrors": ["Element Patient.identifier has minimum cardinality 1 but occurs 0 time(s)."],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "CaretPatient",
-      "type": "Patient",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "caret-patient",
       "url": "http://example.org/StructureDefinition/caret-patient",
+      "name": "CaretPatient",
+      "status": "active",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Patient",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Patient",
-      "elements": {
-        "identifier": {
-          "index": 0
-        },
-        "active": {
-          "fixed": {
-            "type": "boolean",
-            "value": true
+      "differential": {
+        "element": [
+          {
+            "id": "Patient.identifier",
+            "path": "Patient.identifier",
+            "min": 1
           },
-          "index": 1
-        },
-        "name": {
-          "short": "The name",
-          "index": 2,
-          "elements": {
-            "family": {
-              "maxLength": 10,
-              "index": 3
+          {
+            "id": "Patient.active",
+            "path": "Patient.active",
+            "fixedBoolean": true
+          },
+          {
+            "id": "Patient.name",
+            "path": "Patient.name",
+            "short": "The name",
+            "definition": "A name of the patient",
+            "comment": "Use the official one"
+          },
+          {
+            "id": "Patient.name.family",
+            "path": "Patient.name.family",
+            "maxLength": 10
+          },
+          {
+            "id": "Patient.telecom",
+            "path": "Patient.telecom",
+            "max": "2"
+          },
+          {
+            "id": "Patient.birthDate",
+            "path": "Patient.birthDate",
+            "mustSupport": true
+          },
+          {
+            "id": "Patient.maritalStatus",
+            "path": "Patient.maritalStatus",
+            "binding": {
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-bindingName",
+                  "valueString": "MaritalStatus"
+                },
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/elementdefinition-isCommonBinding",
+                  "valueBoolean": true
+                }
+              ],
+              "strength": "required",
+              "description": "The domestic partnership status of a person.",
+              "valueSet": "http://hl7.org/fhir/ValueSet/marital-status"
             }
-          }
-        },
-        "telecom": {
-          "array": true,
-          "max": 2,
-          "index": 4
-        },
-        "birthDate": {
-          "mustSupport": true,
-          "index": 5
-        },
-        "maritalStatus": {
-          "binding": {
-            "strength": "required",
-            "valueSet": "http://hl7.org/fhir/ValueSet/marital-status",
-            "description": "The domestic partnership status of a person.",
-            "bindingName": "MaritalStatus",
-            "isCommonBinding": true
           },
-          "index": 6
-        },
-        "multipleBirth": {
-          "slicing": {
-            "discriminator": [
+          {
+            "id": "Patient.multipleBirth[x]",
+            "path": "Patient.multipleBirth[x]",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "type",
+                  "path": "$this"
+                }
+              ],
+              "ordered": false,
+              "rules": "open"
+            }
+          },
+          {
+            "id": "Patient.multipleBirth[x]:multipleBirthInteger",
+            "path": "Patient.multipleBirth[x]",
+            "sliceName": "multipleBirthInteger",
+            "min": 0,
+            "max": "1",
+            "type": [
               {
-                "type": "type",
-                "path": "$this"
+                "code": "integer"
               }
             ],
-            "ordered": false,
-            "rules": "open"
-          },
-          "index": 7
-        },
-        "multipleBirthInteger": {
-          "type": "integer",
-          "minValueInteger": 1,
-          "maxValueInteger": 9,
-          "choiceOf": "multipleBirth",
-          "max": 1,
-          "index": 8
-        }
-      },
-      "required": ["identifier"]
+            "minValueInteger": 1,
+            "maxValueInteger": 9
+          }
+        ]
+      }
     }
   ],
   "terminology": [],

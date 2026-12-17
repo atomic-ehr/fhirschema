@@ -3,27 +3,33 @@
     "The type \"Reference(Organization)\" does not match any of the allowed types: Reference(http://hl7.org/fhir/StructureDefinition/Patient)",
     "Element Observation.subject has minimum cardinality 1 but occurs 0 time(s)."
   ],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "RefObs",
-      "type": "Observation",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "ref-obs",
       "url": "http://example.org/StructureDefinition/ref-obs",
+      "name": "RefObs",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Observation",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "elements": {
-        "subject": {
-          "type": "Reference",
-          "refers": [
-            {
-              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
-            }
-          ],
-          "index": 0
-        }
-      },
-      "required": ["subject"]
+      "differential": {
+        "element": [
+          {
+            "id": "Observation.subject",
+            "path": "Observation.subject",
+            "min": 1,
+            "type": [
+              {
+                "code": "Reference",
+                "targetProfile": ["http://hl7.org/fhir/StructureDefinition/Patient"]
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "terminology": [],

@@ -1,19 +1,23 @@
 {
   "sushiErrors": ["Element Observation.performer has minimum cardinality 1 but occurs 0 time(s)."],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "LabObs",
-      "type": "Observation",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "lab-obs",
       "url": "http://example.org/StructureDefinition/lab-obs",
+      "name": "LabObs",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Observation",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "elements": {
-        "code": {
-          "pattern": {
-            "type": "CodeableConcept",
-            "value": {
+      "differential": {
+        "element": [
+          {
+            "id": "Observation.code",
+            "path": "Observation.code",
+            "patternCodeableConcept": {
               "coding": [
                 {
                   "code": "718-7",
@@ -22,77 +26,83 @@
               ]
             }
           },
-          "type": "CodeableConcept",
-          "index": 0
-        },
-        "performer": {
-          "index": 1
-        },
-        "note": {
-          "max": 1,
-          "index": 2
-        }
-      },
-      "required": ["performer"]
+          {
+            "id": "Observation.performer",
+            "path": "Observation.performer",
+            "min": 1
+          },
+          {
+            "id": "Observation.note",
+            "path": "Observation.note",
+            "max": "1"
+          }
+        ]
+      }
     },
     {
-      "name": "DocBundle",
-      "type": "Bundle",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "doc-bundle",
       "url": "http://example.org/StructureDefinition/doc-bundle",
+      "name": "DocBundle",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Bundle",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Bundle",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Bundle",
-      "elements": {
-        "entry": {
-          "index": 0,
-          "slicing": {
-            "discriminator": [
-              {
-                "type": "type",
-                "path": "resource"
-              },
-              {
-                "type": "profile",
-                "path": "resource"
-              }
-            ],
-            "rules": "open",
-            "slices": {
-              "lab": {
-                "match": {},
-                "schema": {
-                  "array": true,
-                  "index": 1,
-                  "elements": {
-                    "resource": {
-                      "type": "Observation",
-                      "profiles": [
-                        {
-                          "schema": "http://example.org/StructureDefinition/lab-obs"
-                        }
-                      ],
-                      "index": 2
-                    }
-                  }
-                }
-              },
-              "patient": {
-                "match": {},
-                "schema": {
-                  "index": 3,
-                  "elements": {
-                    "resource": {
-                      "type": "Patient",
-                      "index": 4
-                    }
-                  }
+      "differential": {
+        "element": [
+          {
+            "id": "Bundle.entry",
+            "path": "Bundle.entry",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "type",
+                  "path": "resource"
                 },
-                "max": 1
-              }
+                {
+                  "type": "profile",
+                  "path": "resource"
+                }
+              ],
+              "rules": "open"
             }
+          },
+          {
+            "id": "Bundle.entry:lab",
+            "path": "Bundle.entry",
+            "sliceName": "lab",
+            "min": 0,
+            "max": "*"
+          },
+          {
+            "id": "Bundle.entry:lab.resource",
+            "path": "Bundle.entry.resource",
+            "type": [
+              {
+                "code": "Observation",
+                "profile": ["http://example.org/StructureDefinition/lab-obs"]
+              }
+            ]
+          },
+          {
+            "id": "Bundle.entry:patient",
+            "path": "Bundle.entry",
+            "sliceName": "patient",
+            "min": 0,
+            "max": "1"
+          },
+          {
+            "id": "Bundle.entry:patient.resource",
+            "path": "Bundle.entry.resource",
+            "type": [
+              {
+                "code": "Patient"
+              }
+            ]
           }
-        }
+        ]
       }
     }
   ],

@@ -1,148 +1,210 @@
 {
   "sushiErrors": [],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "ExtPatient",
-      "type": "Patient",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "ext-patient",
       "url": "http://example.org/StructureDefinition/ext-patient",
+      "name": "ExtPatient",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Patient",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Patient",
-      "elements": {
-        "extension": {
-          "index": 0,
-          "min": 1,
-          "rules": "open",
-          "required": ["color"],
-          "slices": {
-            "color": {
-              "url": "http://example.org/StructureDefinition/fav-color",
-              "max": 1,
-              "mustSupport": true,
-              "index": 1
+      "differential": {
+        "element": [
+          {
+            "id": "Patient.extension",
+            "path": "Patient.extension",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "value",
+                  "path": "url"
+                }
+              ],
+              "ordered": false,
+              "rules": "open"
             },
-            "pet": {
-              "url": "http://example.org/StructureDefinition/pet",
-              "array": true,
-              "index": 2
-            },
-            "birthPlace": {
-              "url": "http://hl7.org/fhir/StructureDefinition/patient-birthPlace",
-              "max": 1,
-              "index": 3
-            }
+            "min": 1
+          },
+          {
+            "id": "Patient.extension:color",
+            "path": "Patient.extension",
+            "sliceName": "color",
+            "min": 1,
+            "max": "1",
+            "type": [
+              {
+                "code": "Extension",
+                "profile": ["http://example.org/StructureDefinition/fav-color"]
+              }
+            ],
+            "mustSupport": true
+          },
+          {
+            "id": "Patient.extension:pet",
+            "path": "Patient.extension",
+            "sliceName": "pet",
+            "min": 0,
+            "max": "*",
+            "type": [
+              {
+                "code": "Extension",
+                "profile": ["http://example.org/StructureDefinition/pet"]
+              }
+            ]
+          },
+          {
+            "id": "Patient.extension:birthPlace",
+            "path": "Patient.extension",
+            "sliceName": "birthPlace",
+            "min": 0,
+            "max": "1",
+            "type": [
+              {
+                "code": "Extension",
+                "profile": ["http://hl7.org/fhir/StructureDefinition/patient-birthPlace"]
+              }
+            ]
           }
-        }
-      },
-      "required": ["extension"]
+        ]
+      }
     },
     {
-      "name": "FavColor",
-      "type": "Extension",
-      "kind": "complex-type",
-      "class": "extension",
+      "resourceType": "StructureDefinition",
+      "id": "fav-color",
       "url": "http://example.org/StructureDefinition/fav-color",
-      "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Extension",
+      "name": "FavColor",
+      "fhirVersion": "4.0.1",
+      "kind": "complex-type",
+      "abstract": false,
       "context": [
         {
           "type": "element",
           "expression": "Element"
         }
       ],
-      "elements": {
-        "url": {
-          "fixed": {
-            "type": "uri",
-            "value": "http://example.org/StructureDefinition/fav-color"
-          },
-          "index": 1
-        },
-        "value": {
-          "choices": ["valueCode"],
-          "index": 3
-        },
-        "valueCode": {
-          "type": "code",
-          "binding": {
-            "strength": "required",
-            "valueSet": "http://example.org/ValueSet/color-vs"
-          },
-          "choiceOf": "value",
-          "index": 4
-        }
-      },
-      "excluded": ["extension"]
-    },
-    {
-      "name": "Pet",
       "type": "Extension",
-      "kind": "complex-type",
-      "class": "extension",
-      "url": "http://example.org/StructureDefinition/pet",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Extension",
-      "context": [
-        {
-          "type": "element",
-          "expression": "Patient"
-        }
-      ],
-      "elements": {
-        "extension": {
-          "index": 0,
-          "required": ["kind"],
-          "slices": {
-            "kind": {
-              "url": "kind",
-              "max": 1,
-              "index": 1,
-              "elements": {
-                "value": {
-                  "choices": ["valueCode"],
-                  "index": 5
-                },
-                "valueCode": {
-                  "type": "code",
-                  "choiceOf": "value",
-                  "index": 6
-                }
-              },
-              "excluded": ["extension"]
-            },
-            "petName": {
-              "url": "petName",
-              "max": 1,
-              "index": 7,
-              "elements": {
-                "value": {
-                  "choices": ["valueString"],
-                  "index": 11
-                },
-                "valueString": {
-                  "type": "string",
-                  "choiceOf": "value",
-                  "index": 12
-                }
-              },
-              "excluded": ["extension"]
+      "differential": {
+        "element": [
+          {
+            "id": "Extension.extension",
+            "path": "Extension.extension",
+            "max": "0"
+          },
+          {
+            "id": "Extension.url",
+            "path": "Extension.url",
+            "fixedUri": "http://example.org/StructureDefinition/fav-color"
+          },
+          {
+            "id": "Extension.value[x]",
+            "path": "Extension.value[x]",
+            "type": [
+              {
+                "code": "code"
+              }
+            ],
+            "binding": {
+              "strength": "required",
+              "valueSet": "http://example.org/ValueSet/color-vs"
             }
           }
-        },
-        "url": {
-          "fixed": {
-            "type": "uri",
-            "value": "http://example.org/StructureDefinition/pet"
-          },
-          "index": 13
-        },
-        "value": {
-          "choices": [],
-          "index": 15
+        ]
+      }
+    },
+    {
+      "resourceType": "StructureDefinition",
+      "id": "pet",
+      "url": "http://example.org/StructureDefinition/pet",
+      "name": "Pet",
+      "fhirVersion": "4.0.1",
+      "kind": "complex-type",
+      "abstract": false,
+      "context": [
+        {
+          "expression": "Patient",
+          "type": "element"
         }
-      },
-      "required": ["extension"]
+      ],
+      "type": "Extension",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+      "derivation": "constraint",
+      "differential": {
+        "element": [
+          {
+            "id": "Extension.extension",
+            "path": "Extension.extension",
+            "min": 1
+          },
+          {
+            "id": "Extension.extension:kind",
+            "path": "Extension.extension",
+            "sliceName": "kind",
+            "min": 1,
+            "max": "1"
+          },
+          {
+            "id": "Extension.extension:kind.extension",
+            "path": "Extension.extension.extension",
+            "max": "0"
+          },
+          {
+            "id": "Extension.extension:kind.url",
+            "path": "Extension.extension.url",
+            "fixedUri": "kind"
+          },
+          {
+            "id": "Extension.extension:kind.value[x]",
+            "path": "Extension.extension.value[x]",
+            "type": [
+              {
+                "code": "code"
+              }
+            ]
+          },
+          {
+            "id": "Extension.extension:petName",
+            "path": "Extension.extension",
+            "sliceName": "petName",
+            "min": 0,
+            "max": "1"
+          },
+          {
+            "id": "Extension.extension:petName.extension",
+            "path": "Extension.extension.extension",
+            "max": "0"
+          },
+          {
+            "id": "Extension.extension:petName.url",
+            "path": "Extension.extension.url",
+            "fixedUri": "petName"
+          },
+          {
+            "id": "Extension.extension:petName.value[x]",
+            "path": "Extension.extension.value[x]",
+            "type": [
+              {
+                "code": "string"
+              }
+            ]
+          },
+          {
+            "id": "Extension.url",
+            "path": "Extension.url",
+            "fixedUri": "http://example.org/StructureDefinition/pet"
+          },
+          {
+            "id": "Extension.value[x]",
+            "path": "Extension.value[x]",
+            "max": "0"
+          }
+        ]
+      }
     }
   ],
   "terminology": [

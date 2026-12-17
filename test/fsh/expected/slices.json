@@ -2,62 +2,53 @@
   "sushiErrors": [
     "Element Observation.component:diastolic.value[x] has minimum cardinality 1 but occurs 0 time(s)."
   ],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "SlicedObs",
-      "type": "Observation",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "sliced-obs",
       "url": "http://example.org/StructureDefinition/sliced-obs",
+      "name": "SlicedObs",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Observation",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "elements": {
-        "category": {
-          "index": 0,
-          "slicing": {
-            "discriminator": [
-              {
-                "type": "pattern",
-                "path": "$this"
-              }
-            ],
-            "rules": "open",
+      "differential": {
+        "element": [
+          {
+            "id": "Observation.category",
+            "path": "Observation.category",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "pattern",
+                  "path": "$this"
+                }
+              ],
+              "rules": "open"
+            },
+            "min": 1
+          },
+          {
+            "id": "Observation.category:vs",
+            "path": "Observation.category",
+            "sliceName": "vs",
             "min": 1,
-            "slices": {
-              "vs": {
-                "match": {
-                  "coding": [
-                    {
-                      "code": "vital-signs",
-                      "system": "http://terminology.hl7.org/CodeSystem/observation-category"
-                    }
-                  ]
-                },
-                "schema": {
-                  "pattern": {
-                    "type": "CodeableConcept",
-                    "value": {
-                      "coding": [
-                        {
-                          "code": "vital-signs",
-                          "system": "http://terminology.hl7.org/CodeSystem/observation-category"
-                        }
-                      ]
-                    }
-                  },
-                  "type": "CodeableConcept",
-                  "index": 1
-                },
-                "min": 1,
-                "max": 1
-              }
+            "max": "1",
+            "patternCodeableConcept": {
+              "coding": [
+                {
+                  "code": "vital-signs",
+                  "system": "http://terminology.hl7.org/CodeSystem/observation-category"
+                }
+              ]
             }
-          }
-        },
-        "code": {
-          "pattern": {
-            "type": "CodeableConcept",
-            "value": {
+          },
+          {
+            "id": "Observation.code",
+            "path": "Observation.code",
+            "patternCodeableConcept": {
               "coding": [
                 {
                   "code": "85354-9",
@@ -66,117 +57,81 @@
               ]
             }
           },
-          "type": "CodeableConcept",
-          "index": 2
-        },
-        "component": {
-          "array": true,
-          "min": 2,
-          "index": 3,
-          "slicing": {
-            "discriminator": [
-              {
-                "type": "pattern",
-                "path": "code"
-              }
-            ],
-            "rules": "closed",
-            "min": 2,
-            "slices": {
-              "systolic": {
-                "match": {
-                  "code": {
-                    "coding": [
-                      {
-                        "code": "8480-6",
-                        "system": "http://loinc.org"
-                      }
-                    ]
-                  }
-                },
-                "schema": {
-                  "mustSupport": true,
-                  "index": 4,
-                  "elements": {
-                    "code": {
-                      "pattern": {
-                        "type": "CodeableConcept",
-                        "value": {
-                          "coding": [
-                            {
-                              "code": "8480-6",
-                              "system": "http://loinc.org"
-                            }
-                          ]
-                        }
-                      },
-                      "type": "CodeableConcept",
-                      "index": 5
-                    },
-                    "value": {
-                      "choices": ["valueQuantity"],
-                      "index": 7
-                    },
-                    "valueQuantity": {
-                      "type": "Quantity",
-                      "choiceOf": "value",
-                      "index": 8
-                    }
-                  }
-                },
-                "min": 1,
-                "max": 1
-              },
-              "diastolic": {
-                "match": {
-                  "code": {
-                    "coding": [
-                      {
-                        "code": "8462-4",
-                        "system": "http://loinc.org"
-                      }
-                    ]
-                  }
-                },
-                "schema": {
-                  "mustSupport": true,
-                  "index": 9,
-                  "elements": {
-                    "code": {
-                      "pattern": {
-                        "type": "CodeableConcept",
-                        "value": {
-                          "coding": [
-                            {
-                              "code": "8462-4",
-                              "system": "http://loinc.org"
-                            }
-                          ]
-                        }
-                      },
-                      "type": "CodeableConcept",
-                      "index": 10
-                    },
-                    "value": {
-                      "choices": ["valueQuantity"],
-                      "index": 12
-                    },
-                    "valueQuantity": {
-                      "type": "Quantity",
-                      "choiceOf": "value",
-                      "index": 13
-                    }
-                  },
-                  "required": ["value"]
-                },
-                "min": 1,
-                "max": 1
-              }
+          {
+            "id": "Observation.component",
+            "path": "Observation.component",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "pattern",
+                  "path": "code"
+                }
+              ],
+              "rules": "closed"
+            },
+            "min": 2
+          },
+          {
+            "id": "Observation.component:systolic",
+            "path": "Observation.component",
+            "sliceName": "systolic",
+            "min": 1,
+            "max": "1",
+            "mustSupport": true
+          },
+          {
+            "id": "Observation.component:systolic.code",
+            "path": "Observation.component.code",
+            "patternCodeableConcept": {
+              "coding": [
+                {
+                  "code": "8480-6",
+                  "system": "http://loinc.org"
+                }
+              ]
             }
+          },
+          {
+            "id": "Observation.component:systolic.value[x]",
+            "path": "Observation.component.value[x]",
+            "type": [
+              {
+                "code": "Quantity"
+              }
+            ]
+          },
+          {
+            "id": "Observation.component:diastolic",
+            "path": "Observation.component",
+            "sliceName": "diastolic",
+            "min": 1,
+            "max": "1",
+            "mustSupport": true
+          },
+          {
+            "id": "Observation.component:diastolic.code",
+            "path": "Observation.component.code",
+            "patternCodeableConcept": {
+              "coding": [
+                {
+                  "code": "8462-4",
+                  "system": "http://loinc.org"
+                }
+              ]
+            }
+          },
+          {
+            "id": "Observation.component:diastolic.value[x]",
+            "path": "Observation.component.value[x]",
+            "min": 1,
+            "type": [
+              {
+                "code": "Quantity"
+              }
+            ]
           }
-        }
-      },
-      "required": ["category", "component"]
+        ]
+      }
     }
   ],
   "terminology": [],

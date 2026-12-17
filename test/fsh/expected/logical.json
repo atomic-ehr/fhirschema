@@ -1,101 +1,188 @@
 {
   "sushiErrors": [],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "MyModel",
-      "type": "http://example.org/StructureDefinition/my-model",
-      "kind": "logical",
-      "class": "logical",
+      "resourceType": "StructureDefinition",
+      "id": "my-model",
       "url": "http://example.org/StructureDefinition/my-model",
+      "name": "MyModel",
+      "title": "My model",
+      "fhirVersion": "4.0.1",
+      "kind": "logical",
+      "abstract": false,
+      "type": "http://example.org/StructureDefinition/my-model",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
       "derivation": "specialization",
-      "base": "http://hl7.org/fhir/StructureDefinition/Base",
-      "short": "My model",
-      "elements": {
-        "name": {
-          "short": "Name",
-          "type": "string",
-          "index": 0
-        },
-        "tags": {
-          "short": "Tags",
-          "type": "string",
-          "array": true,
-          "index": 1
-        },
-        "address": {
-          "short": "Address",
-          "type": "BackboneElement",
-          "index": 2,
-          "elements": {
-            "city": {
-              "short": "City",
-              "type": "string",
-              "index": 3
-            },
-            "zip": {
-              "short": "Zip",
-              "type": "string",
-              "index": 4
+      "differential": {
+        "element": [
+          {
+            "id": "my-model",
+            "path": "my-model",
+            "short": "My model",
+            "definition": "My model"
+          },
+          {
+            "id": "my-model.name",
+            "path": "my-model.name",
+            "short": "Name",
+            "definition": "The name",
+            "min": 1,
+            "max": "1",
+            "type": [
+              {
+                "code": "string"
+              }
+            ]
+          },
+          {
+            "id": "my-model.tags",
+            "path": "my-model.tags",
+            "short": "Tags",
+            "definition": "Free tags",
+            "min": 0,
+            "max": "*",
+            "type": [
+              {
+                "code": "string"
+              }
+            ]
+          },
+          {
+            "id": "my-model.address",
+            "path": "my-model.address",
+            "short": "Address",
+            "definition": "Where",
+            "min": 0,
+            "max": "1",
+            "type": [
+              {
+                "code": "BackboneElement"
+              }
+            ]
+          },
+          {
+            "id": "my-model.address.city",
+            "path": "my-model.address.city",
+            "short": "City",
+            "definition": "The city",
+            "min": 1,
+            "max": "1",
+            "type": [
+              {
+                "code": "string"
+              }
+            ]
+          },
+          {
+            "id": "my-model.address.zip",
+            "path": "my-model.address.zip",
+            "short": "Zip",
+            "definition": "Postal code",
+            "min": 0,
+            "max": "1",
+            "type": [
+              {
+                "code": "string"
+              }
+            ]
+          },
+          {
+            "id": "my-model.status",
+            "path": "my-model.status",
+            "short": "Status",
+            "definition": "draft | final",
+            "min": 1,
+            "max": "1",
+            "type": [
+              {
+                "code": "code"
+              }
+            ],
+            "binding": {
+              "strength": "required",
+              "valueSet": "http://hl7.org/fhir/ValueSet/publication-status"
             }
           },
-          "required": ["city"]
-        },
-        "status": {
-          "short": "Status",
-          "type": "code",
-          "binding": {
-            "strength": "required",
-            "valueSet": "http://hl7.org/fhir/ValueSet/publication-status"
-          },
-          "index": 5
-        },
-        "ref": {
-          "short": "Who",
-          "type": "Reference",
-          "refers": [
-            {
-              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
-            }
-          ],
-          "index": 6
-        }
-      },
-      "required": ["name", "status"]
+          {
+            "id": "my-model.ref",
+            "path": "my-model.ref",
+            "short": "Who",
+            "definition": "The patient",
+            "min": 0,
+            "max": "1",
+            "type": [
+              {
+                "code": "Reference",
+                "targetProfile": ["http://hl7.org/fhir/StructureDefinition/Patient"]
+              }
+            ]
+          }
+        ]
+      }
     },
     {
-      "name": "MyResource",
-      "type": "MyResource",
-      "kind": "resource",
-      "class": "resource",
+      "resourceType": "StructureDefinition",
+      "id": "MyResource",
       "url": "http://example.org/StructureDefinition/MyResource",
+      "name": "MyResource",
+      "title": "My resource",
       "description": "A resource of my own",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "MyResource",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/DomainResource",
       "derivation": "specialization",
-      "base": "http://hl7.org/fhir/StructureDefinition/DomainResource",
-      "short": "My resource",
-      "elements": {
-        "code": {
-          "short": "Code",
-          "type": "CodeableConcept",
-          "index": 0
-        },
-        "subject": {
-          "short": "Subject",
-          "type": "Reference",
-          "refers": [
-            {
-              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
-            }
-          ],
-          "index": 1
-        },
-        "note": {
-          "short": "Note",
-          "type": "string",
-          "array": true,
-          "index": 2
-        }
-      },
-      "required": ["code"]
+      "differential": {
+        "element": [
+          {
+            "id": "MyResource",
+            "path": "MyResource",
+            "short": "My resource",
+            "definition": "A resource of my own"
+          },
+          {
+            "id": "MyResource.code",
+            "path": "MyResource.code",
+            "short": "Code",
+            "definition": "The code",
+            "min": 1,
+            "max": "1",
+            "type": [
+              {
+                "code": "CodeableConcept"
+              }
+            ]
+          },
+          {
+            "id": "MyResource.subject",
+            "path": "MyResource.subject",
+            "short": "Subject",
+            "definition": "The subject",
+            "min": 0,
+            "max": "1",
+            "type": [
+              {
+                "code": "Reference",
+                "targetProfile": ["http://hl7.org/fhir/StructureDefinition/Patient"]
+              }
+            ]
+          },
+          {
+            "id": "MyResource.note",
+            "path": "MyResource.note",
+            "short": "Note",
+            "definition": "Notes",
+            "min": 0,
+            "max": "*",
+            "type": [
+              {
+                "code": "string"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "terminology": [],

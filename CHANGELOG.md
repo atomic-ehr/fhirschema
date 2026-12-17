@@ -17,6 +17,14 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **FSH compiles to StructureDefinitions** (FHIR-101). `compileFsh` returns
+  `structureDefinitions` (differential only, as SUSHI writes them before a snapshot) instead
+  of `schemas`; `FshResult.schemas` is `FshResult.structureDefinitions`. They reach the
+  validator through `createContext({ fcm })` like any definition — no schemas are handed to
+  it any more. `loadPackageSchemas` is gone: the packages are offered as a package manager
+  (`loadPackages`, `packageManager`, `packageNames`, `definitionsPackage`,
+  `withDefinitions`, `packagesKey`); `cacheDir` is the file cache of the context's
+  translations. [fsh-validate](docs/fsh-validate.md).
 - **No retry with a rewritten expression.** An invariant is evaluated as written, once. The
   default engine no longer catches `as() can only be used on single values` and retries with
   `as(` → `ofType(` (FHIRPath STU1 reading): such an expression is `fs602`. Reading it the
@@ -239,10 +247,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   of the definition around). `fs1106`: a slice of `extension` whose `url` no layer states —
   rule `extension-slice`, skipped by default (DESIGN.md §3.8, docs/validator-config.md).
 - **Validation straight from FSH** — `@atomic-ehr/fhirschema/fsh`: `createFshValidator(options)`
-  loads the dependency packages once, `validate(fsh)` compiles the FSH straight to
-  FHIRSchemas (`compileFsh`, no StructureDefinitions, no snapshots) and validates every
+  loads the dependency packages once, `validate(fsh)` compiles the FSH to
+  StructureDefinitions with a differential only (`compileFsh`, no snapshots), gives them to
+  the validator through the package manager of the context, and validates every
   Instance against the profiles, value sets and code systems of the same FSH (mCODE: 192
-  instances in ~0.7 s warm, ~0.15 s after an edit of one Instance — only the Instances the
+  instances: ~0.13 s a run without an edit, ~0.15 s after an edit of one Instance — only the Instances the
   change touches are validated again, `result.revalidated`). `validateFsh` for one run. Only the
   parser of `fsh-sushi` is used; it is an optional peer dependency. A dependency missing from
   `~/.fhir/packages` is an error. `localTerminology` (value sets decided locally) moved from

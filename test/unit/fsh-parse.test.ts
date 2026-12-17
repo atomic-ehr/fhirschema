@@ -23,6 +23,32 @@ describe('FSH parser', () => {
     expect(parser.parse(files).errors).toEqual(first);
   });
 
+  test('an error in a RuleSet with parameters comes back on every run', () => {
+    const files = [
+      {
+        path: 'params.fsh',
+        content:
+          'RuleSet: Card(path, card)\n* {path} {card} ???\n\nProfile: P\nParent: Patient\n* insert Card(name, 1..1)\n',
+      },
+    ];
+    const first = parser.parse(files).errors;
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.some((e) => e.message.includes('parameterized RuleSet Card'))).toBe(true);
+    expect(parser.parse(files).errors).toEqual(first);
+  });
+
+  test('a RuleSet with parameters inserts the same rules from the kept parse', () => {
+    const content =
+      'RuleSet: Card(path, card)\n* {path} {card}\n\nProfile: P\nParent: Patient\n* insert Card(name, 1..1)\n* insert Card(gender, 1..1)\n';
+    const rules = () =>
+      [...parser.parse([{ path: 'ok.fsh', content }]).docs[0].profiles.values()][0].rules.map(
+        (r: { path?: string; min?: unknown; max?: unknown }) => `${r.path} ${r.min}..${r.max}`,
+      );
+    const first = rules();
+    expect(first).toEqual(['name 1..1', 'gender 1..1']);
+    expect(rules()).toEqual(first);
+  });
+
   test('a fixed file is parsed again and has no errors', () => {
     parser.parse([{ path: 'fixed.fsh', content: BROKEN }]);
     const fixed = BROKEN.replace(' ???', '');

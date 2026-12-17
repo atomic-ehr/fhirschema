@@ -1,8 +1,10 @@
 # Validating straight from FSH
 
-FSH text goes in, the verdict on every `Instance` comes out. The FSH is compiled straight
-to FHIRSchemas — no StructureDefinitions, no snapshots, no IG build, no files on disk — and
-every Instance is validated against its `InstanceOf`.
+FSH text goes in, the verdict on every `Instance` comes out. The FSH is compiled to
+StructureDefinitions with a differential only — no snapshots, no IG build, no files on
+disk — which go to the validator the way every definition does: through the package manager
+of the context (`createContext({ fcm })`), translated by `ctx.fhirschema`. Every Instance is
+validated against its `InstanceOf`.
 
 Only the **parser** of SUSHI is used (`fsh-sushi`, an **optional peer dependency**: install
 it next to the library when you want this, `bun add fsh-sushi`). Without it
@@ -15,7 +17,7 @@ compiler reads each FSH rule, where it follows SUSHI and where it differs:
 ```ts
 import { createFshValidator } from '@atomic-ehr/fhirschema/fsh';
 
-// Once: the schemas of the core and the dependencies (from a cache after the first time).
+// Once: the packages of the core and the dependencies (their translations are cached).
 const validator = await createFshValidator({
   canonical: 'http://hl7.org/fhir/us/mcode',
   dependencies: ['hl7.fhir.us.core#6.1.0'],
@@ -54,14 +56,19 @@ instances:
         - { severity: warning, code: fs601, path: [], message: "A resource should have narrative for robust management" }
         - { code: fs301, path: [birthDate], rule: { rule: required, schema: http://example.org/StructureDefinition/my-patient } }
         - { code: fs301, path: [name, 0, family], rule: { rule: required, schema: http://example.org/StructureDefinition/my-patient } }
-schemas:
-  - url: http://example.org/StructureDefinition/my-patient
-    base: http://hl7.org/fhir/StructureDefinition/Patient
+structureDefinitions:
+  - resourceType: StructureDefinition
+    id: my-patient
+    url: http://example.org/StructureDefinition/my-patient
+    name: MyPatient
+    kind: resource
+    type: Patient
+    baseDefinition: http://hl7.org/fhir/StructureDefinition/Patient
     derivation: constraint
-    required: [birthDate]
-    elements:
-      name: { elements: { family: {} }, required: [family] }
-      birthDate: {}
+    differential:
+      element:
+        - { id: Patient.name.family, path: Patient.name.family, min: 1 }
+        - { id: Patient.birthDate, path: Patient.birthDate, min: 1 }
 timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 ```
 
@@ -73,7 +80,7 @@ timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 | `fhirVersion` | `4.0.1` | its `defaultPackages` of the configuration are loaded — by default the core, the HL7 extensions (`hl7.fhir.uv.extensions.rN#5.2.0`) and the HL7 terminology package (`hl7.terminology.rN#6.2.0`), as the Java validator; all three must be in `packagesDir`, or replace the list in `settings.defaultPackages` |
 | `dependencies` | `[]` | `name#version` of the packages the FSH builds on; their own dependencies follow |
 | `packagesDir` | `~/.fhir/packages` | unpacked packages, `<name>#<version>/package` |
-| `cacheDir` | `~/.fhir/fhirschema-cache` | translated schemas of the dependencies, per package directory and converter version, checked against a hash of the package's definitions (an edited `#current` or local package is translated again); `false` — none |
+| `cacheDir` | `~/.fhir/fhirschema-cache` | the file cache of `createContext` for the translations of the packages' definitions; its namespace is a hash of the package list, their directories and the size and time of every definition file (an edited `#current` or local package is translated again); `false` — none |
 | `settings` | | the validator settings (docs/validator-config.md) |
 | `terminology` | | asked after the FSH's own value sets — e.g. `createTerminology()` for tx.fhir.org |
 
@@ -90,11 +97,12 @@ Packages are not downloaded: a package that is not in `packagesDir` is an error 
   there are errors.
 - `instances` — every Instance except `Usage: #inline` ones (they are checked inside the
   resource that holds them).
-- `schemas`, `terminology` — what the profiles, extensions, value sets and code systems
-  compiled to.
+- `structureDefinitions` — the profiles, extensions, logical models and resources of the
+  FSH as StructureDefinitions (differential only); `terminology` — its ValueSets and
+  CodeSystems.
 - `revalidated` — how many Instances were validated in this run. The validator keeps the
   verdict of every Instance and validates it again only when something it depends on
-  changed: its own resource, any schema, value set or code system of the FSH reachable from
+  changed: its own resource, any StructureDefinition, value set or code system of the FSH reachable from
   it by url (parents, extensions, bindings, profiles of references), or what the Instances
   it refers to claim in `meta.profile`. The verdict is the same as of a fresh validator.
 
@@ -115,10 +123,19 @@ as `fs301`.
 
 ## Pieces
 
-`compileFsh(docs, { canonical, resolve })` and `createFshParser()` are exported too: the
-parser gives the SUSHI parse tree (RuleSets inserted), the compiler turns it into schemas,
-value sets, code systems and resources, asking `resolve` for the schemas of the
-dependencies.
+`compileFsh(docs, { canonical, fhirVersion, resolve })` and `createFshParser()` are
+exported too: the parser gives the SUSHI parse tree (RuleSets inserted), the compiler turns
+it into StructureDefinitions (differential), ValueSets, CodeSystems and resources. It reads
+its own definitions back with `translate`, so a profile built on another one of the same
+FSH sees exactly what the validator will see; `resolve` answers, synchronously, the
+FHIRSchema of a dependency by url or name. `createFshValidator` fills it from the
+context: a run asks for what it lacks, fetches it through `ctx.fhirschema` and compiles
+again.
+
+The packages are offered to the context as a package manager: `loadPackages(roots, core,
+dir)` reads their indexes, `packageManager(packages)` answers urls (the package asking is
+preferred), `packageNames` maps a name, id or core type to a url, `definitionsPackage(sds)`
+and `withDefinitions(sds, manager)` put the FSH's own StructureDefinitions in front.
 
 ## Speed
 
@@ -127,14 +144,15 @@ M-series Mac under load:
 
 | | |
 |---|---|
-| load (once, schema cache warm) | ~0.2 s |
-| parse — first / unchanged files | ~1.2 s / ~0.06 s |
-| compile | ~0.06 s |
-| validate 192 instances | ~0.5–0.7 s |
+| load (once) | ~0.2 s |
+| first run: parse / compile / validate 192 instances | ~0.66 s / ~0.4 s / ~0.8 s |
+| next run, unchanged: parse / compile / validate | ~0.06 s / ~0.07 s / ~0.005 s |
 | validate after an edit of one Instance | ~0.01–0.03 s (1 Instance) |
 | validate after an edit of `CancerPatient` | ~0.3 s (17 Instances, most of them Bundles) |
 
-A whole run after an edit: ~0.15 s for an Instance, ~0.5 s for a profile used by bundles.
+A whole run without an edit: ~0.13 s; after an edit of an Instance ~0.15 s, of a profile
+used by bundles ~0.5 s. Compiling the first time includes fetching and translating the
+definitions of the dependencies it names.
 
 Through SUSHI's own export (StructureDefinitions with snapshots, then `translate`) the
 same loop took 4–4.5 s warm.
@@ -142,13 +160,14 @@ same loop took 4–4.5 s warm.
 ## Compared with SUSHI
 
 `test/fsh/cases/*.fsh` are compiled by SUSHI (`bun test/fsh/make-expected.ts`, the result
-in `test/fsh/expected/`) and by the compiler; `test/unit/fsh-compile.test.ts` requires the
-same schemas, resources and verdicts. On real IGs, against SUSHI's own export:
+in `test/fsh/expected/`, SUSHI's StructureDefinitions without snapshots) and by the
+compiler; `test/unit/fsh-compile.test.ts` requires StructureDefinitions that `translate`
+reads the same as SUSHI's, the same resources and verdicts. On real IGs, against SUSHI's own export (its StructureDefinitions validated the same way):
 
 | IG | instances | same verdict | same resource |
 |---|---|---|---|
 | mCODE (HL7/fhir-mCODE-ig) | 192 | 192 | 188 (the rest: order of extensions) |
-| IPS (HL7/fhir-ips) | 49 | 49 | 46 (not compiled: 3 `ActorDefinition`, an R5 resource) |
+| IPS (HL7/fhir-ips) | 49 | 49 | 46 (3 `ActorDefinition`, an R5 resource: not compiled, `fs701` as with SUSHI) |
 
 "Same resource" ignores the order of keys and the text of the narrative: SUSHI re-serializes
 `text.div` (collapses whitespace, `'` → `"`), the compiler keeps it as written. Open points:

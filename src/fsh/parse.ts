@@ -49,30 +49,55 @@ export async function createFshParser(): Promise<FshParser> {
   // Parsing is the slow part (ANTLR, ~40 ms per file): the last revision of each file is
   // kept, by this parser only — SUSHI's own classes are not changed.
   const lastParse = new Map<string, Parsed>();
+  // A RuleSet with parameters is parsed again for every insert, from text SUSHI generates
+  // (mCODE: ~700 parses, ~0.35 s). Those parses are kept by their text — only the ones the
+  // last run used, so the map does not grow with every edit.
+  let generated = new Map<string, Parsed>();
+  let usedGenerated = new Map<string, Parsed>();
+
+  const remembered = (kept: Parsed) => {
+    const log = utils.errorsAndWarnings;
+    log.errors.push(...kept.errors);
+    log.warnings.push(...kept.warnings);
+    return kept.tree;
+  };
+  const parseLogged = (
+    parseDoc: (input: string, file?: string) => unknown,
+    input: string,
+    file?: string,
+  ): Parsed => {
+    const log = utils.errorsAndWarnings;
+    const errorsBefore = log.errors.length;
+    const warningsBefore = log.warnings.length;
+    const tree = parseDoc(input, file);
+    return {
+      content: input,
+      tree,
+      errors: log.errors.slice(errorsBefore),
+      warnings: log.warnings.slice(warningsBefore),
+    };
+  };
 
   const importer = () => {
     const importer = new sushi.sushiImport.FSHImporter();
     const parseDoc = importer.parseDoc.bind(importer);
-    // `file` is absent when SUSHI parses text it generated (a RuleSet with parameters).
     importer.parseDoc = (input: string, file?: string) => {
-      if (file === undefined) return parseDoc(input, file);
-      const kept = lastParse.get(file);
-      const log = utils.errorsAndWarnings;
-      if (kept && kept.content === input) {
-        log.errors.push(...kept.errors);
-        log.warnings.push(...kept.warnings);
-        return kept.tree;
+      // `file` is absent when SUSHI parses text it generated (a RuleSet with parameters).
+      if (file === undefined) {
+        const kept = usedGenerated.get(input) ?? generated.get(input);
+        if (kept) {
+          usedGenerated.set(input, kept);
+          return remembered(kept);
+        }
+        const parsed = parseLogged(parseDoc, input);
+        usedGenerated.set(input, parsed);
+        return parsed.tree;
       }
-      const errorsBefore = log.errors.length;
-      const warningsBefore = log.warnings.length;
-      const tree = parseDoc(input, file);
-      lastParse.set(file, {
-        content: input,
-        tree,
-        errors: log.errors.slice(errorsBefore),
-        warnings: log.warnings.slice(warningsBefore),
-      });
-      return tree;
+      const kept = lastParse.get(file);
+      if (kept && kept.content === input) return remembered(kept);
+      const parsed = parseLogged(parseDoc, input, file);
+      lastParse.set(file, parsed);
+      return parsed.tree;
     };
     return importer;
   };
@@ -82,6 +107,7 @@ export async function createFshParser(): Promise<FshParser> {
       // SUSHI logs through a global logger: its messages are collected, nothing is printed,
       // and the logger is given back as it was — also to SUSHI used elsewhere in the process.
       const saved = utils.switchToSecretLogger();
+      usedGenerated = new Map();
       let log: Sushi;
       let docs: Sushi[];
       try {
@@ -95,6 +121,7 @@ export async function createFshParser(): Promise<FshParser> {
         }
       } finally {
         log = utils.restoreMainLogger(saved);
+        generated = usedGenerated;
       }
       const errors = log.errors.map((e: Sushi) => ({
         message: e.message,

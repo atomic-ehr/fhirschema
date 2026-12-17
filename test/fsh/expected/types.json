@@ -1,34 +1,41 @@
 {
   "sushiErrors": ["Element Observation.subject has minimum cardinality 1 but occurs 0 time(s)."],
-  "schemas": [
+  "structureDefinitions": [
     {
-      "name": "TypedObs",
-      "type": "Observation",
-      "kind": "resource",
-      "class": "profile",
+      "resourceType": "StructureDefinition",
+      "id": "typed-obs",
       "url": "http://example.org/StructureDefinition/typed-obs",
+      "name": "TypedObs",
+      "fhirVersion": "4.0.1",
+      "kind": "resource",
+      "abstract": false,
+      "type": "Observation",
+      "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Observation",
       "derivation": "constraint",
-      "base": "http://hl7.org/fhir/StructureDefinition/Observation",
-      "constraint": {
-        "obs-value": {
-          "expression": "value.exists() or dataAbsentReason.exists()",
-          "human": "value or dataAbsentReason",
-          "severity": "error"
-        }
-      },
-      "elements": {
-        "status": {
-          "pattern": {
-            "type": "code",
-            "value": "final"
+      "differential": {
+        "element": [
+          {
+            "id": "Observation",
+            "path": "Observation",
+            "constraint": [
+              {
+                "key": "obs-value",
+                "severity": "error",
+                "human": "value or dataAbsentReason",
+                "expression": "value.exists() or dataAbsentReason.exists()",
+                "source": "http://example.org/StructureDefinition/typed-obs"
+              }
+            ]
           },
-          "type": "code",
-          "index": 0
-        },
-        "code": {
-          "pattern": {
-            "type": "CodeableConcept",
-            "value": {
+          {
+            "id": "Observation.status",
+            "path": "Observation.status",
+            "patternCode": "final"
+          },
+          {
+            "id": "Observation.code",
+            "path": "Observation.code",
+            "patternCodeableConcept": {
               "coding": [
                 {
                   "code": "8302-2",
@@ -38,96 +45,102 @@
               ]
             }
           },
-          "type": "CodeableConcept",
-          "index": 1
-        },
-        "subject": {
-          "type": "Reference",
-          "refers": [
-            {
-              "profile": "http://hl7.org/fhir/StructureDefinition/Patient"
-            },
-            {
-              "profile": "http://hl7.org/fhir/StructureDefinition/Group"
-            }
-          ],
-          "index": 2
-        },
-        "performer": {
-          "type": "Reference",
-          "refers": [
-            {
-              "profile": "http://hl7.org/fhir/StructureDefinition/Practitioner"
-            }
-          ],
-          "index": 3
-        },
-        "value": {
-          "choices": ["valueQuantity", "valueString"],
-          "slicing": {
-            "discriminator": [
+          {
+            "id": "Observation.subject",
+            "path": "Observation.subject",
+            "min": 1,
+            "type": [
               {
-                "type": "type",
-                "path": "$this"
+                "code": "Reference",
+                "targetProfile": [
+                  "http://hl7.org/fhir/StructureDefinition/Patient",
+                  "http://hl7.org/fhir/StructureDefinition/Group"
+                ]
               }
-            ],
-            "ordered": false,
-            "rules": "open"
+            ]
           },
-          "index": 4
-        },
-        "valueString": {
-          "type": "string",
-          "choiceOf": "value",
-          "index": 5
-        },
-        "valueQuantity": {
-          "type": "Quantity",
-          "choiceOf": "value",
-          "max": 1,
-          "index": 6,
-          "elements": {
-            "system": {
-              "fixed": {
-                "type": "uri",
-                "value": "http://unitsofmeasure.org"
-              },
-              "index": 7
+          {
+            "id": "Observation.performer",
+            "path": "Observation.performer",
+            "type": [
+              {
+                "code": "Reference",
+                "targetProfile": ["http://hl7.org/fhir/StructureDefinition/Practitioner"]
+              }
+            ]
+          },
+          {
+            "id": "Observation.value[x]",
+            "path": "Observation.value[x]",
+            "slicing": {
+              "discriminator": [
+                {
+                  "type": "type",
+                  "path": "$this"
+                }
+              ],
+              "ordered": false,
+              "rules": "open"
             },
-            "code": {
-              "binding": {
-                "strength": "extensible",
-                "valueSet": "http://hl7.org/fhir/ValueSet/ucum-units"
+            "type": [
+              {
+                "code": "Quantity"
               },
-              "index": 8
-            }
-          }
-        },
-        "method": {
-          "elements": {
-            "text": {
-              "pattern": {
-                "type": "string",
-                "value": "manual"
-              },
-              "type": "string",
-              "index": 10
-            }
-          }
-        },
-        "referenceRange": {
-          "constraint": {
-            "obs-value": {
-              "expression": "value.exists() or dataAbsentReason.exists()",
-              "human": "value or dataAbsentReason",
-              "severity": "error"
+              {
+                "code": "string"
+              }
+            ]
+          },
+          {
+            "id": "Observation.value[x]:valueQuantity",
+            "path": "Observation.value[x]",
+            "sliceName": "valueQuantity",
+            "min": 0,
+            "max": "1",
+            "type": [
+              {
+                "code": "Quantity"
+              }
+            ]
+          },
+          {
+            "id": "Observation.value[x]:valueQuantity.system",
+            "path": "Observation.value[x].system",
+            "fixedUri": "http://unitsofmeasure.org"
+          },
+          {
+            "id": "Observation.value[x]:valueQuantity.code",
+            "path": "Observation.value[x].code",
+            "binding": {
+              "strength": "extensible",
+              "valueSet": "http://hl7.org/fhir/ValueSet/ucum-units"
             }
           },
-          "index": 11
-        }
-      },
-      "required": ["subject"],
-      "excluded": ["interpretation"]
+          {
+            "id": "Observation.interpretation",
+            "path": "Observation.interpretation",
+            "max": "0"
+          },
+          {
+            "id": "Observation.method.text",
+            "path": "Observation.method.text",
+            "patternString": "manual"
+          },
+          {
+            "id": "Observation.referenceRange",
+            "path": "Observation.referenceRange",
+            "constraint": [
+              {
+                "key": "obs-value",
+                "severity": "error",
+                "human": "value or dataAbsentReason",
+                "expression": "value.exists() or dataAbsentReason.exists()",
+                "source": "http://example.org/StructureDefinition/typed-obs"
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "terminology": [],

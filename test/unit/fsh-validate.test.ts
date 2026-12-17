@@ -121,6 +121,16 @@ describe.skipIf(!offline)('FSH validation', () => {
     expect(r.valid).toBe(false);
   });
 
+  test('an Instance of an unknown type is not valid', async () => {
+    const r = await validator.validate('Instance: Ghost\nInstanceOf: NoSuchType\n* name = "x"\n');
+    expect(r.errors).toEqual([
+      { message: 'InstanceOf NoSuchType is not found', file: 'input.fsh', line: 1 },
+    ]);
+    const ghost = r.instances.find((i) => i.name === 'Ghost');
+    expect(ghost?.result.valid).toBe(false);
+    expect(ghost && errors(ghost)).toEqual(['fs701 ']);
+  });
+
   test('a dependency that is not there is an error, not a silent gap', async () => {
     await expect(
       createFshValidator({ dependencies: ['no.such.package#1.0.0'], cacheDir: false }),
@@ -133,7 +143,7 @@ describe.skipIf(!offline)('FSH validation', () => {
     ]);
     expect(r.valid).toBe(true);
     expect(r.instances.map((i) => i.id)).toEqual(['Patient/Lonely']);
-    expect(r.schemas).toEqual([]);
+    expect(r.structureDefinitions).toEqual([]);
   });
 
   test('the next run validates only what the change touches', async () => {
@@ -269,11 +279,12 @@ describe.skipIf(!offline)('FSH validation', () => {
         'Extension: E\n* value[x] only Reference(Patient or Device)\n* value[x] only Reference(Patient)\n',
     );
     expect(r.errors).toEqual([]);
-    const ext = r.schemas.find((s) => s.name === 'E') as unknown as {
-      elements: Record<string, { refers?: { profile: string }[] }>;
+    const ext = r.structureDefinitions.find((s) => s.name === 'E') as unknown as {
+      differential: { element: { id: string; type?: unknown }[] };
     };
-    expect(ext.elements.valueReference?.refers).toEqual([
-      { profile: 'http://hl7.org/fhir/StructureDefinition/Patient' },
+    const value = ext.differential.element.find((e) => e.id === 'Extension.value[x]');
+    expect(value?.type).toEqual([
+      { code: 'Reference', targetProfile: ['http://hl7.org/fhir/StructureDefinition/Patient'] },
     ]);
   });
 
