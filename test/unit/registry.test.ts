@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { type Context, type Registry, validate } from '../../src/index';
+import { type Context, validate } from '../../src/index';
 import { fromSchemas, type PackageManager } from '../../src/validator/source';
-import {
-  compareVersions,
-  createRegistry,
-  generateSnapshot,
-  type RegistryPackage,
-  snapshotSchema,
-} from '../../src/index';
+import { compareVersions, generateSnapshot, snapshotSchema } from '../../src/index';
+import { createRegistry, type Registry, type RegistryPackage } from '../../src/validator/registry';
 import {
   loadPackageFixtures,
   loadRegistryPackage,

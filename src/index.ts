@@ -49,10 +49,8 @@ export type {
   StructureDefinition,
   StructureDefinitionElement,
 } from './converter/types.js';
-// A schema registry that knows packages: resolves a reference without a version the way
-// FHIR R6 says (docs/canonical-versions.md).
-export type { Registry, RegistryOptions, RegistryPackage } from './validator/registry.js';
-export { compareVersions, createRegistry } from './validator/registry.js';
+// The order of versions the R6 rule "the latest" uses (docs/canonical-versions.md).
+export { compareVersions } from './validator/registry.js';
 // What ctx.fcm must answer (fcm's CanonicalManager does): the package of an entry, the resource.
 export type {
   PackageEntry,

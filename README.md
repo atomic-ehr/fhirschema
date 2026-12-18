@@ -340,7 +340,7 @@ tasks/                ← task-tracking workflow
 | [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
 | [docs/deferred-checks.md](docs/deferred-checks.md) | bindings and references: collected by the walk, answered after it — `result.deferred`, `resolveDeferred` |
 | [docs/official-test-suite.md](docs/official-test-suite.md) | the official fhir-test-cases suite against the Java validator: how to run it, where we agree |
-| [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest; `createRegistry` |
+| [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest |
 | [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
 | [docs/system-types.md](docs/system-types.md) | `System.String` and its siblings: in FHIR, in a schema, in the validator; the research, with links |
 | [docs/type-entries.md](docs/type-entries.md) | the targets of a reference (`refers`) and the `type-must-support` marks: in FHIR, in a schema; the research, with links |

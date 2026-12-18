@@ -92,14 +92,6 @@ export type {
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
-export {
-  definitionKey,
-  firstOf,
-  fromFcm,
-  fromSchemas,
-  withFileCache,
-  withMemoryCache,
-} from './source.js';
 import { coreUrl } from '../converter/core-url.js';
 export type { DefinitionResolver, PackageManager, ResolveOptions } from './source.js';
 

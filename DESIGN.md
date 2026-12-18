@@ -788,7 +788,10 @@ interface Context {
 ```
 
 There is no second way in: the validator reads no schema it is handed, only what `ctx.fcm`
-answers, translated by `ctx.fhirschema` (§11.2). Tests do the same — their
+answers, translated by `ctx.fhirschema` (§11.2). `createContext` takes the fields listed above
+and `translations` (a store shared by contexts over the same packages); any other field is an
+error that names it, and `fhirschema` is never taken from the caller. The package exports no
+other source of schemas (`createRegistry`, `fromSchemas`, `firstOf`, the caches are internal). Tests do the same — their
 StructureDefinitions live in a package manager in memory (fcm `createMemoryManager`). The
 context does not change while a validation runs; what belongs to one call (its findings,
 the questions it asked) lives in that call, so validations on one context may run at once.

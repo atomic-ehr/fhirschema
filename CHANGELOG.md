@@ -17,6 +17,16 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **`createContext` takes only its own fields (FHIR-108).** Before, anything else was copied
+  into the context — `fhirschema` too, so a caller could put schemas past fcm, and a misspelt
+  `terminologi` was dropped without a word. Now the fields are `fcm`, `cache`,
+  `translations`, `fhirpath`, `terminology`, `referenceResolver`, `resolveReference`,
+  `settings`; any other throws `createContext does not know the field "…"`, and
+  `fhirschema` throws `createContext does not take fhirschema`. `createRegistry` and the
+  types `Registry`, `RegistryOptions`, `RegistryPackage` are no longer exported (give the
+  definitions to fcm); the internal `src/validator/index.ts` no longer re-exports
+  `definitionKey`, `firstOf`, `fromFcm`, `fromSchemas`, `withFileCache`, `withMemoryCache`.
+
 - **One search for a definition (FHIR-106).** The package manager behind `ctx.fcm` is
   asked `resolveEntry(url, options)` once, and the definition is `read(entry)` — from the
   layer that found it. `PackageManager` is `{ resolveEntry, read }` (fcm's

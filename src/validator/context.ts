@@ -59,13 +59,53 @@ export interface CreateContextOptions {
   settings?: ValidateSettings;
 }
 
+// The fields `createContext` takes. Any other is an error: `fhirschema` is built here from
+// fcm, never handed in, and a misspelt engine must not be dropped without a word.
+const OPTION_FIELDS: ReadonlySet<string> = new Set<keyof CreateContextOptions>([
+  'fcm',
+  'cache',
+  'translations',
+  'fhirpath',
+  'terminology',
+  'referenceResolver',
+  'resolveReference',
+  'settings',
+]);
+
 export function createContext(options: CreateContextOptions): Context {
-  const { fcm, cache, translations, ...rest } = options;
+  for (const field of Object.keys(options)) {
+    if (field === 'fhirschema') {
+      throw new Error(
+        'fhirschema: createContext does not take fhirschema — it translates what fcm answers; give the definitions to fcm',
+      );
+    }
+    if (!OPTION_FIELDS.has(field)) {
+      throw new Error(
+        `fhirschema: createContext does not know the field ${JSON.stringify(field)} — it takes ${[...OPTION_FIELDS].join(', ')}`,
+      );
+    }
+  }
+  const {
+    fcm,
+    cache,
+    translations,
+    fhirpath,
+    terminology,
+    referenceResolver,
+    resolveReference,
+    settings,
+  } = options;
   if (!fcm) throw new Error('fhirschema: createContext needs fcm — every definition comes from it');
   const store: Translations = translations ?? new Map();
   const translated = fromFcm(fcm, store);
   const resolve = withMemoryCache(
     cache ? withFileCache(translated, { ...cache, pool: store }) : translated,
   );
-  return { fcm, fhirschema: { resolve }, ...rest };
+  const ctx: Context = { fcm, fhirschema: { resolve } };
+  if (fhirpath !== undefined) ctx.fhirpath = fhirpath;
+  if (terminology !== undefined) ctx.terminology = terminology;
+  if (referenceResolver !== undefined) ctx.referenceResolver = referenceResolver;
+  if (resolveReference !== undefined) ctx.resolveReference = resolveReference;
+  if (settings !== undefined) ctx.settings = settings;
+  return ctx;
 }

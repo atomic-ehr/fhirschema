@@ -112,11 +112,15 @@ The validator gets every definition from the package manager fcm (`createContext
 DESIGN.md §11.2); it asks with `sourceContext` — the package the reference is written in.
 fcm 0.0.33 prefers the entry of that package itself, otherwise the first entry it has for
 the url: it does not follow the dependencies of the package. `createRegistry` does: it is
-the registry of schemas the converter uses (`snapshotSchema`, `generateSnapshot`) and FSH
-validation uses, and it picks the version a package depends on.
+a registry of schemas for the converter (`snapshotSchema`, `generateSnapshot`), and it
+picks the version a package depends on.
+
+`createRegistry` is not exported by the package: the public way in is `createContext({ fcm })`,
+and a second source of schemas next to fcm is what the context forbids. It lives in
+`src/validator/registry.ts`, for the tests and the scripts of this repository.
 
 ```ts
-import { createRegistry } from '@atomic-ehr/fhirschema';
+import { createRegistry } from './src/validator/registry';
 
 const registry = createRegistry({
   packages: [

@@ -30,6 +30,21 @@ describe('createContext', () => {
     expect(() => createContext({} as CreateContextOptions)).toThrow('needs fcm');
   });
 
+  it('a field it does not know is an error that names it', async () => {
+    const fcm = createMemoryManager([THING] as unknown as Record<string, unknown>[]);
+    expect(() =>
+      createContext({ fcm, terminologi: {} } as unknown as CreateContextOptions),
+    ).toThrow('does not know the field "terminologi"');
+  });
+
+  it('fhirschema is not taken from outside: it translates what fcm answers', async () => {
+    const fcm = createMemoryManager([THING] as unknown as Record<string, unknown>[]);
+    const fhirschema = { resolve: async () => undefined };
+    expect(() => createContext({ fcm, fhirschema } as unknown as CreateContextOptions)).toThrow(
+      'does not take fhirschema',
+    );
+  });
+
   it('cache: the translated definitions are written to the folder', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fs-context-'));
     try {
