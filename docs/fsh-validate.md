@@ -132,10 +132,23 @@ FHIRSchema of a dependency by url or name. `createFshValidator` fills it from th
 context: a run asks for what it lacks, fetches it through `ctx.fhirschema` and compiles
 again.
 
-The packages are offered to the context as a package manager: `loadPackages(roots, core,
-dir)` reads their indexes, `packageManager(packages)` answers urls (the package asking is
-preferred), `packageNames` maps a name, id or core type to a url, `definitionsPackage(sds)`
-and `withDefinitions(sds, manager)` put the FSH's own StructureDefinitions in front.
+Every definition comes from one fcm in memory (`createMemoryManager` of
+`@atomic-ehr/fhir-canonical-manager`): `loadPackages(roots, core, dir)` reads the
+StructureDefinitions of the dependency packages (with their `dependencies`),
+`packageNames` maps a name, id or core type to a url. Each run builds the manager from the
+packages plus one package of its own — the FSH's compiled StructureDefinitions, depending on
+the packages the FSH names — so a url without `|version` is picked by fcm's rule (the asking
+package, then its dependencies, then the first) and a miss is fcm's `FcmError`
+(`NOT_FOUND`, `NO_MATCH`, `INVALID_REFERENCE`). The translations of the packages are kept
+across runs (`createContext({ translations })`); the FSH's own are dropped before each run
+(`dropTranslations`), so an edited profile is translated again and nothing else is.
+
+For FHIR R4 and R4B the definitions SUSHI takes from R5 (`Base`, `DataType`,
+`CodeableReference`, `ActorDefinition`, `Requirements`, `SubscriptionTopic`, `TestPlan`) are
+a package as well, `sushi-r5forR4#1.0.0` from `fsh-sushi`, last in the order —
+`sushiR5ForR4(fhirVersion)`. A logical model's default parent `Base` comes from there; for a
+version without it a parent that is not found is a compile error
+(`MyModel: Parent Base is not found`).
 
 ## Speed
 
@@ -166,8 +179,8 @@ reads the same as SUSHI's, the same resources and verdicts. On real IGs, against
 
 | IG | instances | same verdict | same resource |
 |---|---|---|---|
-| mCODE (HL7/fhir-mCODE-ig) | 192 | 192 | 188 (the rest: order of extensions) |
-| IPS (HL7/fhir-ips) | 49 | 49 | 46 (3 `ActorDefinition`, an R5 resource: not compiled, `fs701` as with SUSHI) |
+| mCODE (HL7/fhir-mCODE-ig) | 192 | 192 | 190 (the rest: order of extensions) |
+| IPS (HL7/fhir-ips) | 49 | 49 | 48 (3 `ActorDefinition`, an R5 resource, valid against SUSHI's R5-for-R4 definition) |
 
 "Same resource" ignores the order of keys and the text of the narrative: SUSHI re-serializes
 `text.div` (collapses whitespace, `'` → `"`), the compiler keeps it as written. Open points:

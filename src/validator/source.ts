@@ -130,7 +130,20 @@ export interface PackageEntry {
   id: string;
   resourceType: string;
   package?: PackageRef;
+  /** The canonical and version of the resource, when the manager says them (fcm does). */
+  url?: string;
+  version?: string;
 }
+
+/**
+ * Translations kept by the definition they are: package, url, version. Shared by contexts
+ * over the same packages (`createContext({ translations })`), a definition is translated
+ * once for all of them.
+ */
+export type Translations = Map<string, FHIRSchema>;
+
+const translationKey = (pkg: PackageRef | undefined, url: string, version: string | undefined) =>
+  JSON.stringify([pkg?.name ?? null, pkg?.version ?? null, url, version ?? null]);
 
 // How fcm says "there is no such definition" — a miss, not an error: an FcmError whose
 // `code` is NOT_FOUND (no such url) or NO_MATCH (not under that version / package). Read by
@@ -174,11 +187,13 @@ const packageText = (pkg: PackageRef | undefined) => (pkg ? ` (${pkg.name}#${pkg
  * StructureDefinition, or one that does not translate, is a DefinitionError; any other error
  * of the manager is thrown as it is. Only translations are kept — a failure is not.
  */
-export function fromFcm(manager: PackageManager): DefinitionResolver {
+export function fromFcm(
+  manager: PackageManager,
+  translations: Translations = new Map(),
+): DefinitionResolver {
   // One definition, one schema: the same StructureDefinition met through two questions (by
   // url and by name, from two packages) is translated once — the validator joins what it
   // reaches by more than one route by identity.
-  const translations = new Map<string, FHIRSchema>();
   return async (url, options) => {
     let entry: PackageEntry;
     try {
@@ -186,6 +201,12 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
     } catch (e) {
       if (isNotFound(e)) return undefined;
       throw e;
+    }
+    // An entry that names its definition (fcm's does) finds a translation without reading
+    // the resource again.
+    if (entry.url !== undefined) {
+      const known = translations.get(translationKey(entry.package, entry.url, entry.version));
+      if (known) return known;
     }
     // One lookup: the resource is read from the entry that was found — a second search could
     // answer from another layer. An entry without its resource is an error, not a miss.
@@ -209,12 +230,7 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
     const pkg = entry.package
       ? { package_name: entry.package.name, package_version: entry.package.version }
       : {};
-    const key = JSON.stringify([
-      entry.package?.name ?? null,
-      entry.package?.version ?? null,
-      resource.url ?? url,
-      resource.version ?? null,
-    ]);
+    const key = translationKey(entry.package, resource.url ?? url, resource.version);
     const known = translations.get(key);
     if (known) return known;
     let schema: FHIRSchema;
@@ -232,6 +248,15 @@ export function fromFcm(manager: PackageManager): DefinitionResolver {
     translations.set(key, schema);
     return schema;
   };
+}
+
+/**
+ * Forgets what one package translated: the definitions of a package that changes (the FSH a
+ * person edits) are translated again, those of the other packages are kept.
+ */
+export function dropTranslations(translations: Translations, pkg: PackageRef): void {
+  const prefix = `${JSON.stringify([pkg.name, pkg.version]).slice(0, -1)},`;
+  for (const key of translations.keys()) if (key.startsWith(prefix)) translations.delete(key);
 }
 
 /**
@@ -269,21 +294,23 @@ export function withMemoryCache(resolve: DefinitionResolver): DefinitionResolver
  */
 export function withFileCache(
   resolve: DefinitionResolver,
-  options: { dir: string; namespace: string },
+  options: { dir: string; namespace: string; pool?: Translations },
 ): DefinitionResolver {
   const { dir, namespace } = options;
   // One definition, one object: what is read from a file and what `resolve` answers are
   // joined by the definition they are (package, url, version) — the validator joins what it
   // reaches by more than one route by identity, so two questions for one definition must
   // not get two copies of it.
-  const pool = new Map<string, FHIRSchema>();
+  // The pool is the store of translations when one is given (`createContext`): the same key.
+  const pool: Translations = options.pool ?? new Map();
   const pooled = (schema: FHIRSchema): FHIRSchema => {
-    const id = JSON.stringify([
-      schema.package_name ?? null,
-      schema.package_version ?? null,
-      schema.url,
-      schema.version ?? null,
-    ]);
+    const id = translationKey(
+      schema.package_name !== undefined && schema.package_version !== undefined
+        ? { name: schema.package_name, version: schema.package_version }
+        : undefined,
+      schema.url ?? '',
+      schema.version,
+    );
     const known = pool.get(id);
     if (known) return known;
     pool.set(id, schema);

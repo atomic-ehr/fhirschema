@@ -1,17 +1,12 @@
-// The dependency packages of FSH, read from an unpacked package directory and offered to the
-// validator as a package manager; the key of the translation cache follows their files.
+// The dependency packages of FSH, read from an unpacked package directory as packages fcm
+// takes in memory; the key of the translation cache follows their files.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  definitionsPackage,
-  loadPackages,
-  packageManager,
-  packageNames,
-  packagesKey,
-  withDefinitions,
-} from '../../src/fsh/packages';
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createFshValidator } from '../../src/fsh/index';
+import { loadPackages, packageNames, packagesKey, sushiR5ForR4 } from '../../src/fsh/packages';
 
 const sd = (url: string, name = 'A') => ({
   resourceType: 'StructureDefinition',
@@ -55,19 +50,21 @@ describe('FSH dependency packages', () => {
     expect(both.map((p) => p.name)).toEqual(['core.local', 'example.local']);
   });
 
-  test('the manager finds a StructureDefinition by url, with its package', async () => {
-    const manager = packageManager(loadPackages(['example.local#current'], 'core.local', home));
-    const entry = await manager.resolveEntry('http://example.local/A');
+  test('a package is what fcm takes in memory: found by url, with its package', async () => {
+    const fcm = createMemoryManager({
+      packages: loadPackages(['example.local#current'], 'core.local', home),
+    });
+    const entry = await fcm.resolveEntry('http://example.local/A');
     expect(entry).toMatchObject({
       resourceType: 'StructureDefinition',
       package: { name: 'example.local', version: 'current' },
     });
-    expect(((await manager.read(entry)) as { name: string }).name).toBe('MyThing');
-    // Read by the entry it gave out: an entry it did not give is not read.
-    await expect(manager.read({ ...entry, id: 'elsewhere' })).rejects.toMatchObject({
+    expect(((await fcm.read(entry)) as { name: string }).name).toBe('MyThing');
+    // The errors are fcm's own, by code.
+    await expect(fcm.read({ ...entry, id: 'elsewhere' })).rejects.toMatchObject({
       code: 'INVALID_REFERENCE',
     });
-    await expect(manager.resolveEntry('http://example.local/Z')).rejects.toMatchObject({
+    await expect(fcm.resolveEntry('http://example.local/Z')).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
   });
@@ -80,59 +77,14 @@ describe('FSH dependency packages', () => {
     expect(urlOf('Nothing')).toBeUndefined();
   });
 
-  test('the definitions of the FSH come before the packages', async () => {
-    const manager = packageManager(loadPackages(['example.local#current'], 'core.local', home));
-    const own = [sd('http://example.local/A', 'Mine')];
-    const both = withDefinitions(own, manager);
-    const entry = await both.resolveEntry('http://example.local/A');
-    expect(((await both.read(entry)) as { name: string }).name).toBe('Mine');
-    expect(await definitionsPackage(own).resolveEntry('http://example.local/A')).toMatchObject({
-      package: { name: 'fsh', version: '0.0.0' },
-    });
-    // The FSH reads only the entries it gave out.
-    await expect(
-      definitionsPackage(own).read({
-        id: 'http://example.local/A',
-        resourceType: 'StructureDefinition',
-      }),
-    ).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
+  test('SUSHI gives an R4 project Base from R5, as a package of its own; R5 has its own', async () => {
+    const r4 = await sushiR5ForR4('4.0.1');
+    expect(r4 && `${r4.name}#${r4.version}`).toBe('sushi-r5forR4#1.0.0');
+    expect(r4?.resources.map((sd) => sd.id)).toContain('Base');
+    expect(r4?.resources.some((sd) => '_timeTraveler' in sd)).toBe(false);
+    expect(await sushiR5ForR4('4.3.0')).toBeDefined();
+    expect(await sushiR5ForR4('5.0.0')).toBeUndefined();
   });
-
-  test('an id is read back only by the package and the layer that gave it out', async () => {
-    const manager = packageManager(loadPackages(['example.local#current'], 'core.local', home));
-    const a = [sd('http://example.local/B', 'Mine')];
-    const layered = withDefinitions(a, manager);
-    // Each layer reads what it gave out.
-    const mine = await layered.resolveEntry('http://example.local/B');
-    expect(((await layered.read(mine)) as { name: string }).name).toBe('Mine');
-    const fromPackages = await layered.resolveEntry('http://example.local/A');
-    expect(((await layered.read(fromPackages)) as { name: string }).name).toBe('MyThing');
-    // An id of one FSH package is not read by another, even with the same url.
-    const other = definitionsPackage(a);
-    const given = await definitionsPackage(a).resolveEntry('http://example.local/B');
-    await expect(other.read(given)).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
-    await expect(definitionsPackage([]).read(given)).rejects.toMatchObject({
-      code: 'INVALID_REFERENCE',
-    });
-    // The layered manager does not take an id it did not wrap, nor a layer it does not have.
-    for (const id of [given.id, JSON.stringify(['elsewhere', given.id]), 'not json']) {
-      await expect(layered.read({ ...given, id })).rejects.toMatchObject({
-        code: 'INVALID_REFERENCE',
-      });
-    }
-    // Two layered managers over the same packages: an id one of them gave out is not read
-    // by the other, however it is written.
-    const lower = definitionsPackage([sd('http://example.local/C', 'Lower')]);
-    const plain = withDefinitions([], lower);
-    const shadowing = withDefinitions([sd('http://example.local/C', 'Own')], lower);
-    const fromPlain = await plain.resolveEntry('http://example.local/C');
-    expect(((await plain.read(fromPlain)) as { name: string }).name).toBe('Lower');
-    await expect(shadowing.read(fromPlain)).rejects.toMatchObject({ code: 'INVALID_REFERENCE' });
-    await expect(plain.read({ ...fromPlain, id: `${fromPlain.id}/x` })).rejects.toMatchObject({
-      code: 'INVALID_REFERENCE',
-    });
-  });
-
   test('an edited package or another directory gets another cache key', () => {
     const key = () => packagesKey(loadPackages(['example.local#current'], 'core.local', home));
     const before = key();
@@ -148,5 +100,86 @@ describe('FSH dependency packages', () => {
       JSON.stringify({ name: 'example.local', version: 'current' }),
     );
     expect(packagesKey(loadPackages(['example.local#current'], 'x', other))).not.toBe(key());
+  });
+});
+
+// The FSH over a small set of packages: a core of its own, configured as the default package.
+describe('FSH: definitions come from fcm', () => {
+  const C = 'http://hl7.org/fhir/StructureDefinition/';
+  let home: string;
+  const def = (url: string, type: string, rows: object[], extra: object = {}) => ({
+    resourceType: 'StructureDefinition',
+    url,
+    name: type,
+    id: type.toLowerCase(),
+    type,
+    kind: 'resource',
+    abstract: false,
+    derivation: 'specialization',
+    status: 'active',
+    differential: { element: [{ id: type, path: type }, ...rows] },
+    ...extra,
+  });
+  const row = (path: string, min: number) => ({
+    id: path,
+    path,
+    min,
+    max: '1',
+    type: [{ code: 'string' }],
+  });
+  const write = (id: string, sds: object[], deps: Record<string, string> = {}) => {
+    const [name, version] = id.split('#');
+    const root = join(home, id, 'package');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name, version, dependencies: deps }),
+    );
+    sds.forEach((sd, i) => {
+      writeFileSync(join(root, `StructureDefinition-${i}.json`), JSON.stringify(sd));
+    });
+  };
+  const validator = (fhirVersion: string, dependencies: string[] = []) =>
+    createFshValidator({
+      packagesDir: home,
+      cacheDir: false,
+      fhirVersion,
+      dependencies,
+      settings: {
+        defaultPackages: { '4.0': ['core.local#1.0.0'], '5.0': ['core.local#1.0.0'] },
+      },
+    });
+  beforeAll(() => {
+    home = mkdtempSync(join(tmpdir(), 'fsh-fcm-'));
+    write('core.local#1.0.0', [def(`${C}string`, 'string', [], { kind: 'primitive-type' })]);
+    // X in two versions: `a` is required in 1.0.0 only.
+    const x = (version: string, min: number) =>
+      def('http://lib/X', 'X', [row('X.id', 0), row('X.a', min), row('X.b', 0)], { version });
+    write('lib.a#1.0.0', [x('1.0.0', 1)]);
+    write('lib.a#2.0.0', [x('2.0.0', 0)]);
+    write('other#1.0.0', [], { 'lib.a': '1.0.0' });
+    write(
+      'dep.b#1.0.0',
+      [def('http://dep.b/Thing', 'Thing', [], { baseDefinition: 'http://lib/X' })],
+      { 'lib.a': '2.0.0' },
+    );
+  });
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+  test('a base without a version is the one its package depends on, not the first loaded', async () => {
+    const v = await validator('4.0.1', ['other#1.0.0', 'dep.b#1.0.0']);
+    // lib.a#1.0.0 comes first (through `other`), dep.b depends on 2.0.0.
+    expect(v.packages.indexOf('lib.a#1.0.0')).toBeLessThan(v.packages.indexOf('lib.a#2.0.0'));
+    const r = await v.validate('Instance: t\nInstanceOf: http://dep.b/Thing\n* b = "x"\n');
+    expect(r.errors).toEqual([]);
+    expect(r.instances[0]?.result.issues).toEqual([]);
+  });
+
+  test('a Logical needs Base: R4 has it from SUSHI, without it the FSH has an error', async () => {
+    const fsh = 'Logical: MyModel\n* name 0..1 string "Name"\n';
+    expect((await (await validator('4.0.1')).validate(fsh)).errors).toEqual([]);
+    expect((await (await validator('5.0.0')).validate(fsh)).errors).toEqual([
+      { message: 'MyModel: Parent Base is not found', file: 'input.fsh', line: 1 },
+    ]);
   });
 });

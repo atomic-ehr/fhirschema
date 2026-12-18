@@ -1,20 +1,15 @@
 // The oracle of the FSH compiler (test/fsh/make-expected.ts): SUSHI itself compiles FSH to
-// StructureDefinitions, ValueSets, CodeSystems and Instances; its StructureDefinitions and
-// the packages are given to the validator's context as package managers, and every Instance
-// is validated. Slow (SUSHI builds snapshots), kept only to tell what SUSHI would make of a
+// StructureDefinitions, ValueSets, CodeSystems and Instances; its StructureDefinitions are a
+// package of their own, given with the packages to the validator's context through one fcm
+// in memory, and every Instance is validated. Slow (SUSHI builds snapshots), kept only to tell what SUSHI would make of a
 // test case.
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import {
-  definitionsPackage,
-  loadPackages,
-  packageManager,
-  packagesKey,
-  withDefinitions,
-} from '../../src/fsh/packages';
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import { loadPackages, sushiR5ForR4 } from '../../src/fsh/packages';
 import { type Context, createContext } from '../../src/validator/context';
 import { resolveDeferred, validate } from '../../src/validator/index';
-import { firstOf } from '../../src/validator/source';
+import { dropTranslations, type Translations } from '../../src/validator/source';
 import type {
   ReferenceAnswer,
   TerminologyEvaluator,
@@ -41,11 +36,6 @@ export interface FshValidatorOptions {
   fhirVersion?: string;
   /** Packages the FSH builds on, `name#version`, e.g. `hl7.fhir.us.core#6.1.0`. */
   dependencies?: string[];
-  /**
-   * Where the validator keeps its translations of the dependencies between runs. Default
-   * `~/.fhir/fhirschema-cache`; `false` — translate every time.
-   */
-  cacheDir?: string | false;
   /** `settings` of the validator (docs/validator-config.md). */
   settings?: ValidateSettings;
   /**
@@ -121,10 +111,6 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   await sushi.utils.loadExternalDependencies(defs, config);
   memoizePackageLookups(defs);
 
-  const cacheDir =
-    options.cacheDir === false
-      ? undefined
-      : (options.cacheDir ?? join(homedir(), '.fhir', 'fhirschema-cache'));
   // The packages SUSHI loaded, read by the same loader as src/fsh/index.ts.
   const paths = (defs.findPackageInfos('*') as Json[])
     .map((p) => p.packagePath)
@@ -135,12 +121,14 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     core.split('#')[0] ?? '',
     paths[0] ? dirname(paths[0]) : join(homedir(), '.fhir', 'packages'),
   );
-  const manager = packageManager(packages);
-  const fromPackages = createContext({
-    fcm: manager,
-    // The translations belong to these packages (FHIR version, dependencies, their files).
-    ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
-  }).fhirschema.resolve;
+  // SUSHI's own virtual package of R5 definitions for R4 (`Base`), last, as SUSHI has it.
+  const r5 = await sushiR5ForR4(options.fhirVersion ?? '4.0.1');
+  if (r5) packages.push(r5);
+  // The translations of the packages are kept in memory and shared by every run; what SUSHI
+  // made is translated again in each.
+  const translations: Translations = new Map();
+  const own = { name: 'sushi-output', version: '0.0.0' };
+  const dependencies = Object.fromEntries(packages.map((p) => [p.name, p.version]));
   // SUSHI keeps its messages in module state: one run at a time.
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -174,14 +162,16 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const all: Sushi[] = pkg.instances;
     const ownResources = all.map((i) => i.toJSON(false) as Json);
     const referenceResolver = { resolve: resolverOver(ownResources) };
-    const fromSushi = createContext({ fcm: definitionsPackage(structureDefinitions) });
-    const ctx: Context = {
-      fcm: withDefinitions(structureDefinitions, manager),
-      fhirschema: { resolve: firstOf(fromSushi.fhirschema.resolve, fromPackages) },
+    dropTranslations(translations, own);
+    const ctx: Context = createContext({
+      fcm: createMemoryManager({
+        packages: [{ ...own, dependencies, resources: structureDefinitions }, ...packages],
+      }),
+      translations,
       terminology,
       referenceResolver,
       ...(options.settings ? { settings: options.settings } : {}),
-    };
+    });
     for (const [n, instance] of all.entries()) {
       const meta = instance._instanceMeta ?? {};
       // Inline instances are checked where they are used; logical-model instances are

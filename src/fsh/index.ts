@@ -1,13 +1,14 @@
 // Validate the Instances of FSH text against the profiles of the same text. The FSH is
-// compiled to StructureDefinitions with a differential only (src/fsh/compile.ts); they and
-// the dependency packages are offered to the validator as one package manager, and every
-// Instance is validated through the validator's own context (`createContext`).
+// compiled to StructureDefinitions with a differential only (src/fsh/compile.ts); they are a
+// package of their own, offered with the dependency packages through one fcm in memory, and
+// every Instance is validated through the validator's own context (`createContext`).
 // docs/fsh-validate.md.
 //
 // Only the parser of SUSHI (`fsh-sushi`, an optional peer dependency) is used, loaded on
 // first use.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema } from '../converter/types.js';
 import { type Context, createContext } from '../validator/context.js';
 import type {
@@ -19,32 +20,32 @@ import type {
 import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
-import { firstOf } from '../validator/source.js';
+import { dropTranslations, type PackageRef, type Translations } from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
 import { type CompileMessage, type CompileResult, compileFsh } from './compile.js';
 import type { FshDoc } from './ast.js';
 import {
-  definitionsPackage,
+  type FshPackage,
   loadPackages,
-  packageManager,
   packageNames,
   packagesKey,
-  withDefinitions,
+  sushiR5ForR4,
 } from './packages.js';
 import { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile } from './parse.js';
 
 type Json = Record<string, unknown>;
 
+/** The package the FSH's own StructureDefinitions are. */
+const OWN: PackageRef = { name: 'fsh', version: '0.0.0' };
+
 export { type CompileResult, compileFsh } from './compile.js';
 export { toDifferential } from './differential.js';
 export {
-  definitionsPackage,
   type FshPackage,
   loadPackages,
-  packageManager,
   packageNames,
   packagesKey,
-  withDefinitions,
+  sushiR5ForR4,
 } from './packages.js';
 export { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile, type FshParser } from './parse.js';
 
@@ -136,21 +137,44 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   const defaults = defaultPackagesFor(fhirVersion, options.settings);
   const core = defaults[0]?.split('#')[0];
   if (!core) throw new Error(`No default packages for FHIR ${fhirVersion} in the configuration`);
+  const roots = [...defaults, ...(options.dependencies ?? [])];
   const packages = loadPackages(
-    [...defaults, ...(options.dependencies ?? [])],
+    roots,
     core,
     options.packagesDir ?? join(homedir(), '.fhir', 'packages'),
   );
-  const manager = packageManager(packages);
+  // What SUSHI gives an R4 project from R5 (`Base` of a Logical): after every other package.
+  const r5 = await sushiR5ForR4(fhirVersion);
+  if (r5) packages.push(r5);
   const cacheDir =
     options.cacheDir === false
       ? undefined
       : (options.cacheDir ?? join(homedir(), '.fhir', 'fhirschema-cache'));
+  // One store of translations for every context over these packages: a definition of a
+  // package is translated once, for the compiler and for every run; only the FSH's own
+  // definitions are translated again in each run.
+  const translations: Translations = new Map();
   const fromPackages = createContext({
-    fcm: manager,
+    fcm: createMemoryManager({ packages }),
+    translations,
     ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
   }).fhirschema.resolve;
-  const urlOf = packageNames(packages, core, defaults);
+  const urlOf = packageNames(
+    packages,
+    core,
+    r5 ? [...defaults, `${r5.name}#${r5.version}`] : defaults,
+  );
+  // The FSH is a package too: it depends on the packages it was given, so a url without a
+  // version is answered from them by the rule of fcm (its own package, its dependencies,
+  // then the first that has it).
+  const dependencies = Object.fromEntries(roots.map((id) => id.split('#') as [string, string]));
+  const ownPackage = (resources: Json[]): FshPackage & PackageRef => ({
+    ...OWN,
+    dependencies,
+    root: 'virtual:fsh',
+    files: [],
+    resources,
+  });
 
   // The compiler asks for the schemas of the dependencies synchronously; the validator
   // answers asynchronously. What the compiler missed is fetched and the FSH compiled
@@ -189,16 +213,19 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     // Inline instances are checked inside the resource that holds them.
     const own = compiled.instances.filter((i) => i.usage !== 'Inline');
     const referenceResolver = { resolve: resolverOver(own.map((i) => i.resource)) };
-    // The StructureDefinitions of the FSH are one more package, asked first; the validator
-    // translates them as it translates the packages.
-    const fromFsh = createContext({ fcm: definitionsPackage(compiled.structureDefinitions) });
-    const ctx: Context = {
-      fcm: withDefinitions(compiled.structureDefinitions, manager),
-      fhirschema: { resolve: firstOf(fromFsh.fhirschema.resolve, fromPackages) },
+    // The StructureDefinitions of the FSH are one more package, the first: one fcm over it
+    // and the dependencies, translated by the validator as it translates the packages. What
+    // the FSH translated before is forgotten — it may have changed.
+    dropTranslations(translations, OWN);
+    const ctx: Context = createContext({
+      fcm: createMemoryManager({
+        packages: [ownPackage(compiled.structureDefinitions), ...packages],
+      }),
+      translations,
       terminology,
       referenceResolver,
       ...(options.settings ? { settings: options.settings } : {}),
-    };
+    });
 
     const keyOf = fingerprints(compiled.structureDefinitions, compiled.terminology, own);
     const nextResults = new Map<string, { key: string; result: ValidationResult }>();
@@ -253,7 +280,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   // The parser of SUSHI keeps its messages in module state: one run at a time.
   let queue: Promise<unknown> = Promise.resolve();
   return {
-    packages: manager.ids,
+    packages: packages.map((p) => `${p.name}#${p.version}`),
     validate(fsh) {
       const result = queue.then(() => run(fsh));
       queue = result.catch(() => undefined);

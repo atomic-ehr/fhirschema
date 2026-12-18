@@ -59,8 +59,9 @@ export type {
   PackageManager,
   PackageRef,
   ResolveOptions,
+  Translations,
 } from './validator/source.js';
-export { DefinitionError } from './validator/source.js';
+export { DefinitionError, dropTranslations } from './validator/source.js';
 // The default FHIRPath engine, for callers that want to build or share one themselves.
 export type { AtomicFhirpath } from './validator/fhirpath-atomic.js';
 export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';

@@ -14,6 +14,7 @@ import {
   type DefinitionResolver,
   fromFcm,
   type PackageManager,
+  type Translations,
   withFileCache,
   withMemoryCache,
 } from './source.js';
@@ -45,6 +46,12 @@ export interface CreateContextOptions {
    * over R5). In memory they are always kept.
    */
   cache?: { dir: string; namespace: string };
+  /**
+   * Where the translations are kept, by package, url and version: a store shared by the
+   * contexts over the same packages translates each definition once for all of them. Its
+   * owner drops what a changed package translated. Default: one of this context's own.
+   */
+  translations?: Translations;
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
@@ -53,9 +60,12 @@ export interface CreateContextOptions {
 }
 
 export function createContext(options: CreateContextOptions): Context {
-  const { fcm, cache, ...rest } = options;
+  const { fcm, cache, translations, ...rest } = options;
   if (!fcm) throw new Error('fhirschema: createContext needs fcm — every definition comes from it');
-  const translated = fromFcm(fcm);
-  const resolve = withMemoryCache(cache ? withFileCache(translated, cache) : translated);
+  const store: Translations = translations ?? new Map();
+  const translated = fromFcm(fcm, store);
+  const resolve = withMemoryCache(
+    cache ? withFileCache(translated, { ...cache, pool: store }) : translated,
+  );
   return { fcm, fhirschema: { resolve }, ...rest };
 }

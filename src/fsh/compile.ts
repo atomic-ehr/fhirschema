@@ -74,15 +74,6 @@ export interface CompileResult {
 }
 
 const SD = CORE_STRUCTURE_DEFINITION;
-const BASE = {
-  name: 'Base',
-  type: 'Base',
-  kind: 'complex-type',
-  class: 'complex-type',
-  url: `${SD}Base`,
-  derivation: 'specialization',
-  elements: {},
-} as unknown as FHIRSchema;
 // Fields of an ElementDefinition that only document it (translate() keeps `short` alone).
 const DOC_CARETS = new Set([
   'short',
@@ -171,10 +162,9 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   const schemaOf = (ref: string): FHIRSchema | undefined => {
     const mine = byName.get(ref);
     if (mine && structures.includes(mine.entity)) return compileStructure(mine.entity);
-    const found = options.resolve(ref) ?? options.resolve(`${SD}${ref}`);
-    // R4 has no Base: SUSHI takes it from R5; a Logical on it starts from nothing.
-    if (!found && (ref === 'Base' || ref === `${SD}Base`)) return BASE;
-    return found;
+    // A definition the FSH does not have is the resolver's (the packages): a miss is an
+    // error of the rule that names it ("Parent Base is not found"), not a schema made up.
+    return options.resolve(ref) ?? options.resolve(`${SD}${ref}`);
   };
   const urlOf = (ref: string): string => byName.get(ref)?.url ?? schemaOf(ref)?.url ?? ref;
   // `merged` is the schema with its bases, as profiles are compiled against it; `filled`

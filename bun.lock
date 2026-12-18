@@ -5,11 +5,11 @@
     "": {
       "name": "@atomic-ehr/fhirschema",
       "dependencies": {
+        "@atomic-ehr/fhir-canonical-manager": "0.0.36",
         "@atomic-ehr/fhirpath": "0.2.4",
         "@atomic-ehr/ucum": "^0.2.5",
       },
       "devDependencies": {
-        "@atomic-ehr/fhir-canonical-manager": "0.0.36",
         "@biomejs/biome": "2.2.4",
         "@types/bun": "latest",
         "@types/js-yaml": "^4.0.9",

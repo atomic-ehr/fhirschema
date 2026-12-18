@@ -33,6 +33,19 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   context had no `Extension`. `notChecked` entries of the same rule with different reasons
   are counted apart.
 
+- **FSH: every definition from one fcm** (FHIR-106). The FSH's StructureDefinitions are a
+  package of a `createMemoryManager` (`@atomic-ehr/fhir-canonical-manager`, now a
+  dependency) next to the dependency packages, depending on them: a url without `|version`
+  is picked by fcm's rule, a miss is `FcmError` (`NOT_FOUND`, `NO_MATCH`,
+  `INVALID_REFERENCE`). `packageManager`, `definitionsPackage`, `withDefinitions` and the
+  classes `NotFound` / `InvalidReference` are gone; `FshPackage` carries `resources` (the
+  StructureDefinitions, read when loaded) and `files`. `createContext({ translations })`
+  shares translations across contexts (`dropTranslations` forgets one package's).
+  The compiler has no made-up `Base` any more: for R4 / R4B the definitions SUSHI takes from
+  R5 (`Base`, `ActorDefinition`, …) are the package `sushi-r5forR4#1.0.0`
+  (`sushiR5ForR4`), as with SUSHI; otherwise a missing parent is a compile error. IPS: the
+  3 `ActorDefinition` Instances compile and are valid, as with SUSHI (were `fs701`).
+
 - **A failure is not read as "not found" or "fine"** (FHIR-105). A definition fcm answers
   that is not a StructureDefinition, or does not translate, is a `DefinitionError`
   (`code`, `canonical`, `package`, `cause`) — before, it was "not found" and was kept so.

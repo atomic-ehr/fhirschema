@@ -1,38 +1,26 @@
 // The dependency packages of an FSH project, read from an unpacked package directory
-// (`~/.fhir/packages/<name>#<version>/package`, as SUSHI keeps them) and offered as a package
-// manager (`PackageManager` of the validator): the StructureDefinitions as they are, found by
-// url. Translation to schemas is the validator's (`createContext` → `fromFcm`), not ours.
+// (`~/.fhir/packages/<name>#<version>/package`, as SUSHI keeps them): their
+// StructureDefinitions as they are, with what `package.json` says. A package here is what
+// fcm takes in memory (`createMemoryManager({ packages })`): fcm finds a definition by url
+// and picks its version by the dependencies; the validator translates it (`createContext`).
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { coreUrl } from '../converter/core-url.js';
-import type {
-  PackageEntry as ManagerEntry,
-  PackageManager,
-  PackageRef,
-  ResolveOptions,
-} from '../validator/source.js';
 
 type Json = Record<string, unknown>;
 
-/** One unpacked package: what its `package.json` says and where its definitions are. */
+/** One package: what its `package.json` says and its StructureDefinitions. */
 export interface FshPackage {
   name: string;
   version: string;
   dependencies: Record<string, string>;
-  /** `<dir>/<name>#<version>/package` */
+  /** `<dir>/<name>#<version>/package`; `virtual:<name>` for a package that has no files. */
   root: string;
-  /** Its StructureDefinitions, as the package index names them. */
-  entries: PackageEntry[];
-}
-
-export interface PackageEntry {
-  filename: string;
-  url: string;
-  id?: string;
-  version?: string;
-  type?: string;
-  derivation?: string;
+  /** The files the StructureDefinitions were read from, in `root`. */
+  files: string[];
+  /** The StructureDefinitions, as the files have them. */
+  resources: Json[];
 }
 
 /**
@@ -55,12 +43,14 @@ export function loadPackages(roots: string[], core: string, dir: string): FshPac
       continue;
     }
     const meta = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Json;
+    const files = structureDefinitionFiles(root);
     const pkg: FshPackage = {
       name: String(meta.name),
       version: String(meta.version),
       dependencies: (meta.dependencies ?? {}) as Record<string, string>,
       root,
-      entries: structureDefinitionEntries(root),
+      files,
+      resources: files.map((file) => JSON.parse(readFileSync(join(root, file), 'utf8')) as Json),
     };
     loaded.set(id, pkg);
     for (const [name, version] of Object.entries(pkg.dependencies)) {
@@ -73,81 +63,49 @@ export function loadPackages(roots: string[], core: string, dir: string): FshPac
   return [...loaded.values()];
 }
 
-/** A miss, as fcm says it: the validator reads the `code`, never the message. */
-class NotFound extends Error {
-  code = 'NOT_FOUND';
-}
-
-/** An entry this manager did not give out, as fcm says it. */
-class InvalidReference extends Error {
-  code = 'INVALID_REFERENCE';
-}
-
 /**
- * The packages as a package manager. A url is answered from the package the question is
- * asked in when that package has it, else from the first package that has it (in the
- * order given: the core first). A definition is read from its file on first use and kept.
+ * The R5 definitions SUSHI gives an R4 / R4B project (`Base`, the parent of a Logical, and
+ * the types R4 may use from R5), as SUSHI gives them: a package of their own,
+ * `sushi-r5forR4#1.0.0`, put after every other package. Taken from SUSHI itself
+ * (`fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4`), for the FHIR versions SUSHI gives them to.
  */
-export function packageManager(packages: FshPackage[]): PackageManager & {
-  /** The packages, `name#version`. */
-  ids: string[];
-} {
-  const byUrl = new Map<string, Array<{ pkg: FshPackage; entry: PackageEntry }>>();
-  for (const pkg of packages) {
-    for (const entry of pkg.entries) {
-      const list = byUrl.get(entry.url) ?? [];
-      list.push({ pkg, entry });
-      byUrl.set(entry.url, list);
-    }
+export async function sushiR5ForR4(fhirVersion: string): Promise<FshPackage | undefined> {
+  // biome-ignore lint/suspicious/noExplicitAny: SUSHI is untyped at this boundary
+  let sushi: any;
+  try {
+    sushi = await import('fsh-sushi');
+  } catch (e) {
+    throw new Error('Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`', {
+      cause: e,
+    });
   }
-  const read = new Map<string, unknown>();
-  const byId = new Map<string, { pkg: FshPackage; entry: PackageEntry }>();
-  const pick = (url: string, options?: ResolveOptions) => {
-    const all = byUrl.get(url);
-    if (!all) throw new NotFound(`${url} is not in the FSH dependencies`);
-    const versioned = options?.version
-      ? all.filter((x) => x.entry.version === options.version)
-      : all;
-    if (!versioned.length) throw new NotFound(`${url}|${options?.version} is not there`);
-    const from = options?.sourceContext?.package;
-    return (
-      (from && versioned.find((x) => x.pkg.name === from.name && x.pkg.version === from.version)) ||
-      (versioned[0] as { pkg: FshPackage; entry: PackageEntry })
-    );
-  };
+  const name = sushi.utils.getFHIRVersionInfo(fhirVersion)?.name;
+  if (name !== 'R4' && name !== 'R4B') return undefined;
+  const resources = (sushi.fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4 as Json[]).map((sd) => {
+    const { _timeTraveler: _, ...definition } = sd;
+    return definition;
+  });
   return {
-    ids: packages.map((p) => `${p.name}#${p.version}`),
-    async resolveEntry(url, options) {
-      const found = pick(url, options);
-      const id = `${found.pkg.name}#${found.pkg.version}/${found.entry.filename}`;
-      byId.set(id, found);
-      return {
-        id,
-        resourceType: 'StructureDefinition',
-        package: { name: found.pkg.name, version: found.pkg.version } satisfies PackageRef,
-      };
-    },
-    async read(reference) {
-      const found = byId.get(reference.id);
-      if (!found) throw new InvalidReference(`${reference.id} was not given by these packages`);
-      const file = join(found.pkg.root, found.entry.filename);
-      if (!read.has(file)) read.set(file, JSON.parse(readFileSync(file, 'utf8')));
-      return read.get(file);
-    },
+    name: 'sushi-r5forR4',
+    version: '1.0.0',
+    dependencies: {},
+    root: 'virtual:sushi-r5forR4',
+    files: [],
+    resources,
   };
 }
 
 /**
  * FSH names a parent or a type by url, by id or by name. The url of a bare name: a type of
  * the core (`Patient`) first, then a definition of a dependency by its name or id
- * (`USCorePatientProfile`, `us-core-patient`). The names are read from the definitions once.
+ * (`USCorePatientProfile`, `us-core-patient`).
  */
 export function packageNames(
   packages: FshPackage[],
   core: string,
   defaults: string[] = [],
 ): (ref: string) => string | undefined {
-  const urls = new Set(packages.flatMap((p) => p.entries.map((e) => e.url)));
+  const urls = new Set(packages.flatMap((p) => p.resources.map((sd) => String(sd.url))));
   let names: Map<string, string> | undefined;
   const index = () => {
     const map = new Map<string, string>();
@@ -157,10 +115,10 @@ export function packageNames(
     const ordered = [...packages.filter((p) => !isDefault(p)), ...packages.filter(isDefault)];
     for (const pkg of ordered) {
       if (pkg.name === core) continue;
-      for (const entry of pkg.entries) {
-        const sd = JSON.parse(readFileSync(join(pkg.root, entry.filename), 'utf8')) as Json;
-        for (const key of [sd.name, entry.id, entry.url.split('/').pop()]) {
-          if (typeof key === 'string' && key && !map.has(key)) map.set(key, entry.url);
+      for (const sd of pkg.resources) {
+        const url = String(sd.url);
+        for (const key of [sd.name, sd.id, url.split('/').pop()]) {
+          if (typeof key === 'string' && key && !map.has(key)) map.set(key, url);
         }
       }
     }
@@ -176,111 +134,37 @@ export function packageNames(
 
 // `.index.json` names the type of every file, so 4000 value sets of a terminology package
 // are not opened to find its 30 profiles.
-function structureDefinitionEntries(root: string): PackageEntry[] {
+function structureDefinitionFiles(root: string): string[] {
   const index = join(root, '.index.json');
   if (existsSync(index)) {
     const files = (JSON.parse(readFileSync(index, 'utf8')) as { files?: Json[] }).files ?? [];
     return files
       .filter((f) => f.resourceType === 'StructureDefinition' && typeof f.url === 'string')
-      .map((f) => ({
-        filename: String(f.filename),
-        url: String(f.url),
-        id: f.id as string | undefined,
-        version: f.version as string | undefined,
-        type: f.type as string | undefined,
-        derivation: f.derivation as string | undefined,
-      }));
+      .map((f) => String(f.filename));
   }
-  const entries: PackageEntry[] = [];
+  const files: string[] = [];
   for (const filename of readdirSync(root)) {
     if (!filename.endsWith('.json') || filename === 'package.json') continue;
     const r = JSON.parse(readFileSync(join(root, filename), 'utf8')) as Json;
-    if (r.resourceType !== 'StructureDefinition' || typeof r.url !== 'string') continue;
-    entries.push({
-      filename,
-      url: r.url,
-      id: r.id as string | undefined,
-      version: r.version as string | undefined,
-      type: r.type as string | undefined,
-      derivation: r.derivation as string | undefined,
-    });
+    if (r.resourceType === 'StructureDefinition' && typeof r.url === 'string') files.push(filename);
   }
-  return entries;
+  return files;
 }
 
 /**
  * A key of the packages and their files, for the file cache of translations: a package
  * edited in place (`#current`, a local build) or another directory with the same
- * `name#version` gets a cache of its own.
+ * `name#version` gets a cache of its own. A package without files is keyed by its content.
  */
 export function packagesKey(packages: FshPackage[]): string {
   const hash = createHash('sha256');
   for (const pkg of packages) {
     hash.update(`${pkg.name}#${pkg.version}\u0000${pkg.root}\n`);
-    for (const entry of pkg.entries) {
-      const stat = statSync(join(pkg.root, entry.filename));
-      hash.update(`${entry.filename}:${stat.size}:${stat.mtimeMs}\n`);
+    for (const file of pkg.files) {
+      const stat = statSync(join(pkg.root, file));
+      hash.update(`${file}:${stat.size}:${stat.mtimeMs}\n`);
     }
+    if (!pkg.files.length) hash.update(JSON.stringify(pkg.resources));
   }
   return `fsh-${hash.digest('hex').slice(0, 16)}`;
-}
-
-const OWN: PackageRef = { name: 'fsh', version: '0.0.0' };
-
-/** StructureDefinitions in memory (what the FSH compiled to) as a package of their own. */
-export function definitionsPackage(structureDefinitions: Json[]): PackageManager {
-  const byUrl = new Map<string, Json>();
-  for (const sd of structureDefinitions) byUrl.set(String(sd.url), sd);
-  // The ids this package gave out — and only those — are read back: an id from another
-  // package, or from another FSH package, is not ours even when it looks alike.
-  const given = new Map<string, Json>();
-  const tag = `fsh-${++definitionPackages}`;
-  return {
-    async resolveEntry(url): Promise<ManagerEntry> {
-      const sd = byUrl.get(url);
-      if (!sd) throw new NotFound(`${url} is not defined by the FSH`);
-      const id = `${tag}:${url}`;
-      given.set(id, sd);
-      return { id, resourceType: 'StructureDefinition', package: OWN };
-    },
-    async read(reference) {
-      const sd = given.get(reference.id);
-      if (!sd) throw new InvalidReference(`${reference.id} was not given by this FSH package`);
-      return sd;
-    },
-  };
-}
-let definitionPackages = 0;
-let instances = 0;
-
-/**
- * The StructureDefinitions first, then the packages. Each entry is read by the layer that
- * gave it out: this manager keeps every id it gave out with the layer and the entry of
- * that layer, and reads only those — an id it did not give out is INVALID_REFERENCE.
- */
-export function withDefinitions(
-  structureDefinitions: Json[],
-  packages: PackageManager,
-): PackageManager {
-  const own = definitionsPackage(structureDefinitions);
-  const urls = new Set(structureDefinitions.map((sd) => String(sd.url)));
-  const tag = `fsh-layers-${++instances}`;
-  const given = new Map<string, { layer: PackageManager; entry: ManagerEntry }>();
-  const give = (layer: PackageManager, entry: ManagerEntry): ManagerEntry => {
-    const id = `${tag}/${given.size}`;
-    given.set(id, { layer, entry });
-    return { ...entry, id };
-  };
-  return {
-    resolveEntry: async (url, o) =>
-      urls.has(url)
-        ? give(own, await own.resolveEntry(url, o))
-        : give(packages, await packages.resolveEntry(url, o)),
-    // Asynchronous like every read: a wrong id is a rejected promise, not a throw.
-    read: async (entry) => {
-      const known = given.get(entry.id);
-      if (!known) throw new InvalidReference(`${entry.id} was not given by this manager`);
-      return known.layer.read(known.entry);
-    },
-  };
 }
