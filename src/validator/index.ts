@@ -2074,7 +2074,7 @@ function unknownExtensionAllowed(ctx: Ctx, url: string): boolean {
 }
 
 // Extension URL dereferencing: when this scope is an Extension carrying an
-// absolute-URL `url`, pull its definition by URL and apply as extra schemaSet
+// absolute `url` (any scheme — `http://…`, `urn:uuid:…`, `urn:oid:…`; ABSOLUTE_URI), pull its definition by URL and apply as extra schemaSet
 // (so e.g. us-core-race sub-extensions validate). Short bare URLs (sub-extension
 // names like "species") are NOT resolved — they collide with the resolver's
 // `name` index and would deref to unrelated canonicals.
@@ -2084,7 +2084,7 @@ async function handleExtension(
   obj: Record<string, unknown>,
   path: (string | number)[],
 ): Promise<SchemaNode[]> {
-  if (typeof obj.url !== 'string' || !obj.url.includes('://')) return expanded;
+  if (typeof obj.url !== 'string' || !ABSOLUTE_URI.test(obj.url)) return expanded;
   // The `extension` rule is addressed by the extension's url. Skipped: the
   // definition is not looked up and only the base Extension shape is checked.
   const rule: RuleAddress = { rule: 'extension', key: obj.url };
@@ -4599,7 +4599,8 @@ async function walkArrayItems(
       // around it, whatever the rules say — as Java. Reported instead of fs901.
       const itemUrl = (valueOfItem(item) as { url?: unknown } | null)?.url;
       if (
-        aroundUrl?.includes('://') &&
+        aroundUrl !== undefined &&
+        ABSOLUTE_URI.test(aroundUrl) &&
         typeof itemUrl === 'string' &&
         !itemUrl.includes(':') &&
         unrecognisable.size === 0 &&

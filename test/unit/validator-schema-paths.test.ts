@@ -341,7 +341,9 @@ describe('root: why the schema is in the set', () => {
       { low: 1, _low: { extension: [{ url: 'urn:x', valueString: 'a' }] } },
       ['Element'],
     );
-    expect(given.issues).toEqual([]);
+    // The required extension is there: no fs301. `urn:x` is an absolute url (FHIR-108) with
+    // no definition, so it is an unknown extension — not a relative part left unchecked.
+    expect(given.issues.map((i) => i[0])).toEqual(['fs1101 _low.extension.0']);
   });
 
   it('with Element but without Extension an extension in `_field` is fs701', async () => {

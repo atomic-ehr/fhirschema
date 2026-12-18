@@ -1,7 +1,7 @@
 // The parser of FSH: a syntax error is reported on every run, also when the file is taken
 // from the parse cache; SUSHI's own classes and logger are left as they were.
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { createFshParser, type FshParser } from '../../src/fsh/parse';
+import { createFshParser, type FshParser, loadSushi } from '../../src/fsh/parse';
 
 const BROKEN = 'Profile: P\nParent: Patient\n* name 0..1 ???\n\nInstance: I\nInstanceOf: P\n';
 
@@ -73,5 +73,50 @@ describe('FSH parser', () => {
     const other = await createFshParser();
     parser.parse([{ path: 'shared.fsh', content: BROKEN }]);
     expect(other.parse([{ path: 'shared.fsh', content: BROKEN }]).errors).toHaveLength(1);
+  });
+});
+
+// Loading SUSHI (FHIR-108): only "the module is not installed" is told as "install SUSHI";
+// any other failure comes out as itself, as the cause.
+describe('loading SUSHI', () => {
+  const missing = (specifier: string) =>
+    Object.assign(new Error(`Cannot find package '${specifier}'`), {
+      code: 'ERR_MODULE_NOT_FOUND',
+      specifier,
+    });
+
+  test('not installed: the error says to install it', async () => {
+    const error = await loadSushi(async (s) => {
+      throw missing(s);
+    }).catch((e: Error) => e);
+    expect((error as Error).message).toBe(
+      'Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`',
+    );
+    expect(((error as Error).cause as { specifier?: string }).specifier).toBe('fsh-sushi');
+  });
+
+  test('installed, but failing to load: that failure, as the cause', async () => {
+    const broken = new SyntaxError('Unexpected token in fsh-sushi/dist/index.js');
+    const error = (await loadSushi(async () => {
+      throw broken;
+    }).catch((e: Error) => e)) as Error;
+    expect(error.message).toContain('SUSHI is installed, but fsh-sushi failed to load');
+    expect(error.message).toContain('Unexpected token');
+    expect(error.cause).toBe(broken);
+  });
+
+  test('a module SUSHI imports is missing: not told as "install SUSHI"', async () => {
+    const inner = missing('antlr4');
+    const error = (await loadSushi(async () => {
+      throw inner;
+    }).catch((e: Error) => e)) as Error;
+    expect(error.message).not.toContain('install the optional dependency');
+    expect(error.cause).toBe(inner);
+  });
+
+  test('installed: both modules come back', async () => {
+    const [sushi, common] = await loadSushi();
+    expect(sushi).toHaveProperty('utils');
+    expect(common).toBeDefined();
   });
 });

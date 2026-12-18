@@ -39,16 +39,50 @@ const DOC_KINDS = [
 /** The canonical of FSH definitions that name none — one place, used by the parser and the validator. */
 export const DEFAULT_FSH_CANONICAL = 'http://example.org';
 
+/** Loads a module of SUSHI by its specifier; tests give their own. */
+export type SushiLoader = (specifier: string) => Promise<unknown>;
+
+const SUSHI_MODULES = ['fsh-sushi', 'fsh-sushi/dist/fhirtypes/common.js'] as const;
+
+// The import failed because this very module is not installed — not a module SUSHI itself
+// imports, and not an error while SUSHI loads. Bun names the module in `specifier`, Node
+// in the message.
+const notInstalled = (error: unknown, specifier: string): boolean => {
+  const e = error as { code?: unknown; specifier?: unknown; message?: unknown } | null;
+  if (e?.code !== 'ERR_MODULE_NOT_FOUND') return false;
+  if (typeof e.specifier === 'string') return e.specifier === specifier;
+  return typeof e.message === 'string' && e.message.includes(`'${specifier}'`);
+};
+
+/**
+ * SUSHI's main module and `fhirtypes/common`. Not installed — the error says to install it;
+ * installed but failing to load — an error that says so, with the failure as the cause.
+ */
+export async function loadSushi(
+  load: SushiLoader = (specifier) => import(specifier),
+): Promise<[Sushi, Sushi]> {
+  const loaded: Sushi[] = [];
+  for (const specifier of SUSHI_MODULES) {
+    try {
+      loaded.push(await load(specifier));
+    } catch (error) {
+      if (notInstalled(error, specifier)) {
+        throw new Error('Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`', {
+          cause: error,
+        });
+      }
+      throw new Error(
+        `Reading FSH: SUSHI is installed, but ${specifier} failed to load: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+  }
+  return [loaded[0], loaded[1]];
+}
+
 export async function createFshParser(options: { canonical?: string } = {}): Promise<FshParser> {
   const canonical = options.canonical ?? DEFAULT_FSH_CANONICAL;
-  let sushi: Sushi;
-  let common: Sushi;
-  try {
-    sushi = await import('fsh-sushi');
-    common = await import('fsh-sushi/dist/fhirtypes/common.js');
-  } catch {
-    throw new Error('Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`');
-  }
+  const [sushi, common] = await loadSushi();
   const utils = sushi.utils;
   // Parsing is the slow part (ANTLR, ~40 ms per file): the last revision of each file is
   // kept, by this parser only — SUSHI's own classes are not changed.

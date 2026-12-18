@@ -17,6 +17,13 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **An extension url with any scheme is absolute (FHIR-108).** Before, only a url with
+  `://` was: an extension named `urn:uuid:…` or `urn:oid:…` was taken for a relative
+  part — its definition was not looked up and its nested parts were not checked (no
+  `fs1107`). Now the test is the one `fullUrl` uses (a scheme, `:`, the rest): such an
+  extension is checked by its definition, and a relative part it does not define is
+  `fs1107`.
+
 - **`createContext` takes only its own fields (FHIR-108).** Before, anything else was copied
   into the context — `fhirschema` too, so a caller could put schemas past fcm, and a misspelt
   `terminologi` was dropped without a word. Now the fields are `fcm`, `cache`,
@@ -272,6 +279,14 @@ Version 11 and the validator change that came with it remove the last of this ki
   used to throw. A definition with neither still throws `has no differential.element`.
 - `structuredefinition-implements` is followed only from a definition that is itself an
   interface. A concrete resource no longer receives the interface's elements.
+
+### Changed: FSH
+
+- **A failure to load SUSHI is not told as "install SUSHI" (FHIR-108).** Before, any error
+  of `import('fsh-sushi')` became "Reading FSH needs SUSHI: install the optional dependency
+  `fsh-sushi`". Now that message is only for SUSHI not installed (`ERR_MODULE_NOT_FOUND`
+  for that module), with the import error as `cause`; any other failure is
+  "Reading FSH: SUSHI is installed, but … failed to load: <reason>", with `cause`.
 
 ### Added: validator
 
