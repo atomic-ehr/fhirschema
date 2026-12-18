@@ -426,8 +426,9 @@ the version of a canonical (`…|1.2`) left out on both sides. One url under two
 puts the extension in both. A nested extension with a relative `url` that no slice of
 the definition around it names is `fs1107` whatever `rules` say — as Java ("Sub-extension
 url 'c' is not defined by the Extension …"); one with an absolute `url` is checked by its
-own definition (§5.18). Absolute is one test everywhere in the validator — a scheme in
-lower case, `:`, and something after it (`http://…`, `urn:uuid:…`, `urn:oid:…`), as for
+own definition (§5.18). Absolute is one test everywhere (`isAbsoluteUri`, validator and
+converter) — a scheme in any case (RFC 3986), `:`, and something after it (`http://…`,
+`HTTPS://…`, `urn:uuid:…`, `urn:oid:…`), as for
 `fullUrl` (fs1003): an extension named by a `urn:` url has its definition looked up, and
 its relative parts are judged by it, as an `http://` one. "Around" is an Extension only: a resource or a datatype that has
 a field `url` of its own (`ValueSet.url`, `Endpoint.address`) defines no sub-extensions,
@@ -3328,7 +3329,7 @@ Notes:
 |--------|------------------------|----------|-------------------------------------------------------------------|
 | fs1001 | invalid-reference-type | error    | Reference targets a resource type a list of targets (`refers`) does not allow; one issue per list broken (§5.10) |
 | fs1002 | unresolved-reference   | warning  | Reference target could not be resolved                            |
-| fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URI: a scheme in lower case, `:`, and something after it with no whitespace (`http://…`, `urn:uuid:…`, `uin:uuid:…`) — as the reference validator reads it. An empty `fullUrl` is `fs120` only |
+| fs1003 | fullurl-not-absolute   | error    | `Bundle.entry.fullUrl` is not an absolute URI: a scheme (case-insensitive, RFC 3986), `:`, and something after it with no whitespace (`http://…`, `HTTPS://…`, `urn:uuid:…`, `uin:uuid:…`) — `isAbsoluteUri`. An empty `fullUrl` is `fs120` only |
 | fs1004 | bundle-ref-ambiguous   | error    | A reference resolves, by the rules of Bundle, to several entries: one `fullUrl`, several versions, and the reference names none (§5.14) |
 | fs1005 | bundle-ref-fullurl-mismatch | warning | A relative reference resolves to no entry, yet entries of that type and id are there under a `fullUrl` it does not reach; one per reference (§5.14) |
 | fs1007 | reference-target-profile | error | The referenced resource is of an allowed type, but the list of targets allows that type only through profiles and it conforms to none of them (a target at hand), or claims none of them (a target the resolver described) (§5.10) |

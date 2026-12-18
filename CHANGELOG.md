@@ -24,6 +24,13 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   extension is checked by its definition, and a relative part it does not define is
   `fs1107`.
 
+- **The scheme of an absolute URI is case-insensitive (FHIR-108, review).** RFC 3986 §3.1:
+  `HTTPS://example.org/ext` and `URN:uuid:…` are absolute — as an extension url, a
+  `fullUrl` and a reference. Before, the validator took only a lower-case scheme (the
+  converter already did not care): such an extension was not looked up and such a
+  `fullUrl` was `fs1003`. One test, `isAbsoluteUri` (`src/converter/core-url.ts`), for the
+  validator, the converter and the FSH compiler.
+
 - **`createContext` takes only its own fields (FHIR-108).** Before, anything else was copied
   into the context — `fhirschema` too, so a caller could put schemas past fcm, and a misspelt
   `terminologi` was dropped without a word. Now the fields are `fcm`, `cache`,
@@ -260,6 +267,7 @@ Version 11 and the validator change that came with it remove the last of this ki
 | the match of a slice by a `value` / `pattern` discriminator | lost | a `pattern[x]` on the child the discriminator names (when the slice does not state that child itself); without a discriminator a StructureDefinition cannot say it |
 | the children of a slice when the slice states only `required` | lost | a `min 1` row per name |
 | the extension an extension slice is (`schema.url`) | lost | `type[].profile` of the slice row |
+| the cardinality of a sliced extension slot (`Patient.extension 1..2`, `1..*`, `1..`) (FHIR-108, review) | `0..*`, or no cardinality at all; only `min >= 2` came back | the slot row's own `min` / `max`; a slot whose min comes only from a required slice stays without one |
 | a `value[x]` sliced by type (`slicing` on the choice, SUSHI writes it for every extension value) (FHIR-103) | lost; the binding of the only variant moved onto the `value[x]` row | the `slicing` on the `value[x]` row, the binding on the variant row, as in the source |
 | the `description` of a slicing (FHIR-103) | lost | on the slicing row |
 | a slice declared without a slicing row (`category` with `min 2` and a slice) (FHIR-103) | an empty `slicing: {}` on the row; read again, the row's `min` became a minimum of the slicing | no slicing on the row |

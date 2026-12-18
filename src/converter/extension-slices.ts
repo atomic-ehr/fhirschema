@@ -1,3 +1,4 @@
+import { isAbsoluteUri } from './core-url.js';
 import type { FHIRSchemaElement } from './types.js';
 
 // `extension` / `modifierExtension` write their slices in a form of their own (DESIGN.md
@@ -23,7 +24,7 @@ export function extensionSlicesAsSlicing(element: FHIRSchemaElement): FHIRSchema
     const statedAsRow = urlRow?.fixed?.value === url;
     // An absolute url is the extension definition, also when a row states it as well: the
     // slice names its profile, and the row (if any) stays a row.
-    if (url !== undefined && isAbsolute(url)) {
+    if (url !== undefined && isAbsoluteUri(url)) {
       sliceSchema.url = url;
     } else if (url !== undefined && !statedAsRow) {
       // A nested extension: its url is the row `url` with `fixedUri`. That `url` is
@@ -64,8 +65,4 @@ export function extensionSlicesAsSlicing(element: FHIRSchemaElement): FHIRSchema
       slices: out,
     },
   } as FHIRSchemaElement;
-}
-
-export function isAbsolute(url: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:/i.test(url);
 }

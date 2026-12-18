@@ -53,10 +53,18 @@ describe.skipIf(!available)('Bundle.entry.fullUrl is an absolute URI', () => {
     ]);
   });
 
-  it('the scheme is in lower case, as the reference validator reads it', async () => {
-    expect(await run(bundle('HTTP://example.org/fhir/Basic/b0'))).toEqual([
-      'fs1003 entry.0.fullUrl',
-    ]);
+  // RFC 3986 §3.1: the scheme is case-insensitive (FHIR-108) — one test of an absolute
+  // URI for the validator and the converter (`isAbsoluteUri`).
+  it('the scheme is case-insensitive', async () => {
+    expect(
+      await run(
+        bundle(
+          'HTTP://example.org/fhir/Basic/b0',
+          'HTTPS://example.org/fhir/Basic/b1',
+          'URN:uuid:0c3151bd-1cbf-4d64-b04d-cd9187a4c6e0',
+        ),
+      ),
+    ).toEqual([]);
   });
 
   it('an empty fullUrl is a wrong uri, reported once', async () => {

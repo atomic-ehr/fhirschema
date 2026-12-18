@@ -1,6 +1,7 @@
 import { bindingToFhir, majorVersion } from './binding.js';
 import { contextToFhir } from './extension-context.js';
-import { extensionSlicesAsSlicing, isAbsolute } from './extension-slices.js';
+import { isAbsoluteUri } from './core-url.js';
+import { extensionSlicesAsSlicing } from './extension-slices.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
 import {
   CONTENT_REFERENCE_PROFILE_EXT,
@@ -282,14 +283,21 @@ function applyCardinality(
   else if (definition) target.max = '1';
 }
 
-// min of the generic extension-slot base row (`Extension.extension 2..*`). Restored
-// only for a required slot with min >= 2 and no folded-in extension `url`: in one
-// translate() output that combination comes from an element row alone. min 1 is not
-// restored — a required slice declared without a base row leaves the same `required`
-// + min 1 on the node, and the slot of such a profile is 0..* (docs/converter-status.md).
-function extensionSlotMin(source: FHIRSchemaElement, required: boolean): number {
-  const min = source.min ?? 0;
-  return required && source.url === undefined && min >= 2 ? min : 0;
+// Cardinality of the extension-slot base row (`Patient.extension 1..2`). translate()
+// puts `min` / `max` on the slot node only from the slot's own row — a required slice
+// leaves a name in the slot's `required` (and maybe the parent's), never a `min` on the
+// node — so a stated `min` / `max` is the slot's and comes back. A node with a folded-in
+// extension `url` carries that extension's cardinality, not the slot's: not restored.
+// Without either the row is the generic 0..* (docs/converter-status.md, Q2).
+function extensionSlotCardinality(
+  source: FHIRSchemaElement,
+  required: boolean,
+): { min?: number; max?: string } {
+  if (source.url !== undefined) return {};
+  const min =
+    source.min !== undefined ? (required ? Math.max(1, source.min) : source.min) : undefined;
+  const max = source.max !== undefined ? String(source.max) : undefined;
+  return { ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
 }
 
 // `ownerType`: the primitive type whose `value` row this is (system-types.ts).
@@ -1034,12 +1042,18 @@ function addElementTree(
       // A profile's row states only what the profile stated: a slot it never restated
       // (only its slices) gets neither type nor cardinality back.
       const slotStated = options.completeCardinality || child.type !== undefined;
+      const slot =
+        isExtensionSlot && child.slicing ? extensionSlotCardinality(child, isRequired) : {};
       const element: StructureDefinitionElement =
         isExtensionSlot && child.slicing
           ? {
               path: elementPath,
-              ...(slotStated || child.array ? { min: extensionSlotMin(child, isRequired) } : {}),
-              ...(slotStated || child.array ? { max: '*' } : {}),
+              ...(slotStated || child.array || slot.min !== undefined
+                ? { min: slot.min ?? 0 }
+                : {}),
+              ...(slotStated || child.array || slot.max !== undefined
+                ? { max: slot.max ?? '*' }
+                : {}),
               ...(slotStated ? { type: [{ code: 'Extension' }] } : {}),
               ...(name === 'modifierExtension' ? { isModifier: true } : {}),
             }
@@ -1205,7 +1219,7 @@ export function toStructureDefinition(
   // with the url's last segment (StructureDefinition.type: "the type name SHOULD start
   // with the final path segment of the type URL").
   const rootPath =
-    schema.kind === 'logical' && isAbsolute(schema.type)
+    schema.kind === 'logical' && isAbsoluteUri(schema.type)
       ? schema.type.slice(schema.type.lastIndexOf('/') + 1)
       : schema.type;
   const rootElement: StructureDefinitionElement = { path: rootPath };

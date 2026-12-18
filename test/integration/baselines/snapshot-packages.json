@@ -33,8 +33,8 @@
     "definitions": 67,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 3350,
-    "detailDistance": 21992,
+    "fieldDistance": 3347,
+    "detailDistance": 21989,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [
@@ -53,8 +53,8 @@
     "definitions": 59,
     "missingRows": 0,
     "extraRows": 0,
-    "fieldDistance": 2904,
-    "detailDistance": 19432,
+    "fieldDistance": 2901,
+    "detailDistance": 19429,
     "notGenerated": [],
     "rowsDiffer": [],
     "orderDiffers": [

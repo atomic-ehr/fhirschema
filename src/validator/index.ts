@@ -92,7 +92,7 @@ export type {
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
-import { coreUrl } from '../converter/core-url.js';
+import { coreUrl, isAbsoluteUri } from '../converter/core-url.js';
 export type { DefinitionResolver, PackageManager, ResolveOptions } from './source.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
@@ -1971,11 +1971,6 @@ function dataTypesOf(schemaSet: SchemaNode[]): Set<string> {
   return out;
 }
 
-// An absolute URI: a scheme, a colon, and something after it — `http://…`, `urn:uuid:…`,
-// `uin:uuid:…`. The scheme is in lower case and the rest has no whitespace, as the
-// reference validator reads it (`Utilities.isAbsoluteUrl`).
-const ABSOLUTE_URI = /^[a-z][a-z0-9+.-]*:\S+$/;
-
 // Bundle integrity + every entry's `fullUrl` must be an absolute URI. Runs once at the
 // Bundle root. An empty `fullUrl` is a wrong uri already (fs120): not reported twice.
 async function handleBundle(
@@ -1990,7 +1985,7 @@ async function handleBundle(
   for (let i = 0; i < entries.length; i++) {
     const fullUrl = (entries[i] as { fullUrl?: unknown } | null)?.fullUrl;
     if (typeof fullUrl !== 'string' || fullUrl === '') continue;
-    if (!ABSOLUTE_URI.test(fullUrl)) {
+    if (!isAbsoluteUri(fullUrl)) {
       addIssue(ctx, {
         code: FS.FULLURL_NOT_ABSOLUTE,
         path: [...path, 'entry', i, 'fullUrl'],
@@ -2074,7 +2069,7 @@ function unknownExtensionAllowed(ctx: Ctx, url: string): boolean {
 }
 
 // Extension URL dereferencing: when this scope is an Extension carrying an
-// absolute `url` (any scheme — `http://…`, `urn:uuid:…`, `urn:oid:…`; ABSOLUTE_URI), pull its definition by URL and apply as extra schemaSet
+// absolute `url` (any scheme — `http://…`, `urn:uuid:…`, `urn:oid:…`; isAbsoluteUri), pull its definition by URL and apply as extra schemaSet
 // (so e.g. us-core-race sub-extensions validate). Short bare URLs (sub-extension
 // names like "species") are NOT resolved — they collide with the resolver's
 // `name` index and would deref to unrelated canonicals.
@@ -2084,7 +2079,7 @@ async function handleExtension(
   obj: Record<string, unknown>,
   path: (string | number)[],
 ): Promise<SchemaNode[]> {
-  if (typeof obj.url !== 'string' || !ABSOLUTE_URI.test(obj.url)) return expanded;
+  if (typeof obj.url !== 'string' || !isAbsoluteUri(obj.url)) return expanded;
   // The `extension` rule is addressed by the extension's url. Skipped: the
   // definition is not looked up and only the base Extension shape is checked.
   const rule: RuleAddress = { rule: 'extension', key: obj.url };
@@ -4600,7 +4595,7 @@ async function walkArrayItems(
       const itemUrl = (valueOfItem(item) as { url?: unknown } | null)?.url;
       if (
         aroundUrl !== undefined &&
-        ABSOLUTE_URI.test(aroundUrl) &&
+        isAbsoluteUri(aroundUrl) &&
         typeof itemUrl === 'string' &&
         !itemUrl.includes(':') &&
         unrecognisable.size === 0 &&
@@ -5179,7 +5174,7 @@ function resolveInBundle(
   const versioned = VERSIONED.exec(ref);
   const plain = versioned?.[1] ?? ref;
   const version = versioned?.[2];
-  const relative = !ABSOLUTE_URI.test(plain);
+  const relative = !isAbsoluteUri(plain);
   const rest = relative && holder !== undefined ? REST_BASE.exec(holder) : null;
   const base = rest ? (rest[1] ?? '') : undefined;
   const absolute = (path: string) =>

@@ -161,11 +161,14 @@ describe.skipIf(!available)(
 
     // An absolute url is any scheme, not only `…://…` (FHIR-108): `urn:uuid:` and `urn:oid:`
     // name an extension as `http://` does.
+    // The scheme is case-insensitive (RFC 3986 §3.1): `HTTPS://` and `URN:uuid:` too.
     for (const url of [
       'urn:uuid:5b2a1d3e-9c4f-4e7a-8b1d-2f6c3a9e0d41',
       'urn:oid:2.16.840.1.113883.3.1937.99',
+      'URN:uuid:5b2a1d3e-9c4f-4e7a-8b1d-2f6c3a9e0d42',
+      'HTTPS://example.org/ext',
     ]) {
-      it(`a urn url (${url.split(':')[1]}) is absolute: its definition is applied`, async () => {
+      it(`${url} is absolute: its definition is applied`, async () => {
         const r = await run(
           [pair('closed', url)],
           patient({ url, extension: [{ url: 'a', valueBoolean: true }] }),
@@ -173,7 +176,7 @@ describe.skipIf(!available)(
         expect(r.issues.some((i) => i.includes('extension.0.extension.0'))).toBe(true);
       });
 
-      it(`a urn url (${url.split(':')[1]}) is absolute: a relative part it does not define is fs1107`, async () => {
+      it(`${url} is absolute: a relative part it does not define is fs1107`, async () => {
         const r = await run(
           [pair('open', url)],
           patient({ url, extension: [{ url: 'c', valueString: 'y' }] }),

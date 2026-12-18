@@ -772,6 +772,14 @@ snapshot comparison worse (`capabilitystatement-search-parameter-combination`: s
 `0..*` shipped, `1..*` generated). Only `min >= 2` is restored. Telling the cases apart needs Q1 settled
 or one more fact in the IR.
 
+*Closed (FHIR-108, review).* translate() now puts `min` / `max` on the slot node only
+from the slot's own row — a required slice leaves only a name in `required`. So the
+reverse writes the slot row's `min` / `max` whenever the node states them
+(`Patient.extension 1..2`, `1..*`, `1..`); a slot whose min comes only from a required
+slice stays without one. In the six packages: us.core 8.0.0-ballot and 6.1.0 round trip
+−3 fields each, `us-core-race` / `-ethnicity` / `-tribal-affiliation` are fixpoints now;
+no number got worse.
+
 ## 8. Change: snapshot through a merge of schemas
 
 Goal (user): get a snapshot by a simple merge of schemas, as an explicit and tested
@@ -1200,7 +1208,7 @@ the slicing stated on a `value[x]` row (snapshot).
 | | question | status at `871ef78` | where |
 | --- | --- | --- | --- |
 | Q1 | Should a slice with `min > 0` make the sliced array required? | **open.** 18 sliced arrays in the six packages have a slice with `min > 0` and are not in `required` | §7 |
-| Q2 | `Extension.extension 1..*` is not restored | **open.** 8 of the 9 rows that state it come back as `0..*` | §7 |
+| Q2 | `Extension.extension 1..*` is not restored | **closed** (FHIR-108 review): the slot row gets its stated `min` / `max` back | §7 |
 | Q3 | Should `translate()` keep `max: 1` when a profile states it? | **decided and done** (`803254b`, `CONVERTER_VERSION` 4) | §8.5, §9.2 |
 | Q4 | Which typed variants of a choice did a profile declare? | **open, not done.** `generateSnapshot` still reads the chain differentials for it, so a snapshot is not yet a function of the merged schema alone | §8.5 |
 | Q5 | The first slice of an extension slot leaks onto the slot | **decided and done** (§13, `CONVERTER_VERSION` 10): the slot is left empty; the three tests that asserted the old behaviour were declared obsolete by the user and rewritten | §9.4, §13 |

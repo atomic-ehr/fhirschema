@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { translate } from '../../src/converter/index';
 import { toStructureDefinition } from '../../src/converter/to-structure-definition';
-import type { FHIRSchema } from '../../src/converter/types';
+import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
 
 const ASSERTED = 'http://hl7.org/fhir/StructureDefinition/condition-assertedDate';
 
@@ -92,5 +93,68 @@ describe('reverse converter: a slice does not borrow the profile of another exte
 
   it('the slice without a type gets the bare Extension type', () => {
     expect(slice('birthsex')?.type).toEqual([{ code: 'Extension' }]);
+  });
+});
+
+// The cardinality of the extension slot itself (`Patient.extension 1..2`) is the slot's,
+// not its slices': translate keeps it on the node and the reverse writes it back on the
+// slot row (FHIR-108). A slot whose min comes only from a required slice stays 0..*.
+describe('reverse converter: the cardinality of a sliced extension slot', () => {
+  const H = 'http://hl7.org/fhir/StructureDefinition/';
+  const profile = (slot: { min?: number; max?: string }, sliceMin = 0) =>
+    ({
+      resourceType: 'StructureDefinition',
+      url: 'http://test/P',
+      name: 'P',
+      type: 'Patient',
+      kind: 'resource',
+      derivation: 'constraint',
+      baseDefinition: `${H}Patient`,
+      abstract: false,
+      differential: {
+        element: [
+          { id: 'Patient', path: 'Patient' },
+          {
+            id: 'Patient.extension',
+            path: 'Patient.extension',
+            ...slot,
+            slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+          },
+          {
+            id: 'Patient.extension:a',
+            path: 'Patient.extension',
+            sliceName: 'a',
+            min: sliceMin,
+            max: '1',
+            type: [{ code: 'Extension', profile: ['http://test/A'] }],
+          },
+        ],
+      },
+    }) as unknown as StructureDefinition;
+  const slotRow = (sd: StructureDefinition) =>
+    sd.differential?.element?.find((e) => e.path === 'Patient.extension' && !e.sliceName);
+
+  for (const [label, slot, row] of [
+    ['1..2', { min: 1, max: '2' }, { min: 1, max: '2' }],
+    ['1..*', { min: 1, max: '*' }, { min: 1, max: '*' }],
+    ['min 1 without max', { min: 1 }, { min: 1 }],
+    ['0..2', { max: '2' }, { min: 0, max: '2' }],
+  ] as const) {
+    it(`${label}: the slot row comes back and translate gives the same schema`, () => {
+      const schema = translate(profile(slot));
+      const back = toStructureDefinition(schema);
+      const r = slotRow(back);
+      expect(r?.min).toBe(row.min);
+      expect(r?.max).toBe('max' in row ? row.max : undefined);
+      expect(translate(back as never)).toEqual(schema);
+    });
+  }
+
+  it('a slot whose min comes only from a required slice stays without a min', () => {
+    const schema = translate(profile({}, 1));
+    const back = toStructureDefinition(schema);
+    expect(slotRow(back)?.min).toBeUndefined();
+    expect(slotRow(back)?.max).toBeUndefined();
+    expect(translate(back as never)).toEqual(schema);
   });
 });

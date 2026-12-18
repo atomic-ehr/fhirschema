@@ -4,7 +4,8 @@
 // these rows back into the same tree (test/unit/fsh-differential.test.ts).
 import { bindingToFhir } from '../converter/binding.js';
 import { contextToFhir } from '../converter/extension-context.js';
-import { extensionSlicesAsSlicing, isAbsolute } from '../converter/extension-slices.js';
+import { isAbsoluteUri } from '../converter/core-url.js';
+import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
 
 type Json = Record<string, unknown>;
@@ -232,7 +233,11 @@ function writeElement(
     if (slice.min !== undefined) sliceRow.min = slice.min;
     if (slice.max !== undefined) sliceRow.max = String(slice.max);
     // An extension slice by an absolute url is that extension's profile.
-    if (schema.type === 'Extension' && typeof schema.url === 'string' && isAbsolute(schema.url)) {
+    if (
+      schema.type === 'Extension' &&
+      typeof schema.url === 'string' &&
+      isAbsoluteUri(schema.url)
+    ) {
       const { url, type: _type, ...rest } = schema as Node & { url: string };
       sliceRow.type = [{ code: 'Extension', profile: [url] }];
       writeElement(rest as Node, `${id}:${name}`, path, w, NO_CARD, sliceRow);

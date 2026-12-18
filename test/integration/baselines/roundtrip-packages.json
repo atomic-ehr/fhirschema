@@ -100,8 +100,8 @@
     "definitions": 67,
     "lostRows": 4,
     "extraRows": 13,
-    "fieldDistance": 168,
-    "detailDistance": 185,
+    "fieldDistance": 165,
+    "detailDistance": 182,
     "rowsDiffer": [
       "us-core-adi-documentreference",
       "us-core-condition-encounter-diagnosis",
@@ -116,21 +116,15 @@
       "us-core-smokingstatus"
     ],
     "orderDiffers": [],
-    "notFixpoint": [
-      "us-core-ethnicity",
-      "us-core-practitionerrole",
-      "us-core-race",
-      "us-core-smokingstatus",
-      "us-core-tribal-affiliation"
-    ],
+    "notFixpoint": ["us-core-practitionerrole", "us-core-smokingstatus"],
     "notStable": ["us-core-smokingstatus"]
   },
   "hl7.fhir.us.core@6.1.0": {
     "definitions": 59,
     "lostRows": 2,
     "extraRows": 6,
-    "fieldDistance": 109,
-    "detailDistance": 117,
+    "fieldDistance": 106,
+    "detailDistance": 114,
     "rowsDiffer": [
       "us-core-condition-encounter-diagnosis",
       "us-core-condition-problems-health-concerns",
@@ -140,12 +134,7 @@
       "us-core-questionnaireresponse"
     ],
     "orderDiffers": [],
-    "notFixpoint": [
-      "us-core-ethnicity",
-      "us-core-practitionerrole",
-      "us-core-race",
-      "us-core-tribal-affiliation"
-    ],
+    "notFixpoint": ["us-core-practitionerrole"],
     "notStable": []
   },
   "hl7.fhir.us.mcode@4.0.0": {
