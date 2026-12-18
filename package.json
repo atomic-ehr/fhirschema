@@ -55,7 +55,7 @@
   },
   "homepage": "https://github.com/atomic-ehr/fhirschema#readme",
   "devDependencies": {
-    "@atomic-ehr/fhir-canonical-manager": "0.0.33",
+    "@atomic-ehr/fhir-canonical-manager": "0.0.36",
     "@biomejs/biome": "2.2.4",
     "@types/bun": "latest",
     "@types/js-yaml": "^4.0.9",

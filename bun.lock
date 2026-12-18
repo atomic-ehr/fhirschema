@@ -9,7 +9,7 @@
         "@atomic-ehr/ucum": "^0.2.5",
       },
       "devDependencies": {
-        "@atomic-ehr/fhir-canonical-manager": "0.0.33",
+        "@atomic-ehr/fhir-canonical-manager": "0.0.36",
         "@biomejs/biome": "2.2.4",
         "@types/bun": "latest",
         "@types/js-yaml": "^4.0.9",
@@ -29,7 +29,7 @@
     },
   },
   "packages": {
-    "@atomic-ehr/fhir-canonical-manager": ["@atomic-ehr/fhir-canonical-manager@0.0.33", "", { "peerDependencies": { "typescript": "^5" }, "bin": { "fcm": "dist/cli/index.js" } }, "sha512-4w1fPtpohmlet8pbqx47gmQnUkh2LYSoWJDqGZvdZ+Lxor7Y//GkGvhAEogfP8DyaWPPMJ0D3KzTodVLc41+mw=="],
+    "@atomic-ehr/fhir-canonical-manager": ["@atomic-ehr/fhir-canonical-manager@0.0.36", "", { "peerDependencies": { "typescript": "^5" }, "bin": { "fcm": "dist/cli/index.js" } }, "sha512-qutTmd3gcl/fYHEU3m3Lm/s5z6ZyPFkScAnePmRaiW/2lp9fGQHawSsojBHIICyTqnJybNTh+03FzT9z5ijs7w=="],
 
     "@atomic-ehr/fhirpath": ["@atomic-ehr/fhirpath@0.2.4", "", { "dependencies": { "@atomic-ehr/fhir-canonical-manager": "^0.0.11", "@atomic-ehr/fhirschema": "^0.0.2", "@atomic-ehr/ucum": "^0.2.5", "fast-xml-parser": "~5.5.8" }, "peerDependencies": { "typescript": "^5" } }, "sha512-JJ/ybyNTQC8C+SISl528lPxPT9FilXptGSavFKZkL9HkisAEagU9IZI1mEEKMm8IvA5N50tXe3vLVtN43loz5w=="],
 
