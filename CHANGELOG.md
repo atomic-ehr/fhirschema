@@ -50,6 +50,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   The compiler asks for a base in the package of the schema that names it and keeps the
   answers by url, version and package: a profile of a dependency is compiled against the
   version of its base that dependency depends on — the one the validator uses.
+  The file cache of translations (`cacheDir`) is keyed by the dependencies of every package
+  and the FSH's own roots too, in their order (`packagesKey(packages, own)`): the same
+  packages with another dependency no longer get the compiler stale bases from the cache.
 
 - **A failure is not read as "not found" or "fine"** (FHIR-105). A definition fcm answers
   that is not a StructureDefinition, or does not translate, is a `DefinitionError`

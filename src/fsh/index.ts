@@ -183,7 +183,9 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   const fromPackages = createContext({
     fcm: createMemoryManager({ packages: [ownPackage([]), ...packages] }),
     translations,
-    ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
+    ...(cacheDir
+      ? { cache: { dir: cacheDir, namespace: packagesKey(packages, dependencies) } }
+      : {}),
   }).fhirschema.resolve;
   const urlOf = packageNames(
     packages,

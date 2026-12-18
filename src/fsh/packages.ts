@@ -155,16 +155,23 @@ function structureDefinitionFiles(root: string): string[] {
  * A key of the packages and their files, for the file cache of translations: a package
  * edited in place (`#current`, a local build) or another directory with the same
  * `name#version` gets a cache of its own. A package without files is keyed by its content.
+ * The dependencies of every package and the FSH's own (`own`, the roots) are in the key, in
+ * their order: they pick the version of a url without `|version`, so the same packages with
+ * another dependency answer otherwise.
  */
-export function packagesKey(packages: FshPackage[]): string {
-  const hash = createHash('sha256');
-  for (const pkg of packages) {
-    hash.update(`${pkg.name}#${pkg.version}\u0000${pkg.root}\n`);
-    for (const file of pkg.files) {
+export function packagesKey(packages: FshPackage[], own: Record<string, string> = {}): string {
+  const key = packages.map((pkg) => ({
+    id: `${pkg.name}#${pkg.version}`,
+    root: pkg.root,
+    dependencies: Object.entries(pkg.dependencies),
+    files: pkg.files.map((file) => {
       const stat = statSync(join(pkg.root, file));
-      hash.update(`${file}:${stat.size}:${stat.mtimeMs}\n`);
-    }
-    if (!pkg.files.length) hash.update(JSON.stringify(pkg.resources));
-  }
+      return [file, stat.size, stat.mtimeMs];
+    }),
+    ...(pkg.files.length ? {} : { resources: pkg.resources }),
+  }));
+  const hash = createHash('sha256').update(
+    JSON.stringify({ own: Object.entries(own), packages: key }),
+  );
   return `fsh-${hash.digest('hex').slice(0, 16)}`;
 }

@@ -80,7 +80,7 @@ timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 | `fhirVersion` | `4.0.1` | its `defaultPackages` of the configuration are loaded — by default the core, the HL7 extensions (`hl7.fhir.uv.extensions.rN#5.2.0`) and the HL7 terminology package (`hl7.terminology.rN#6.2.0`), as the Java validator; all three must be in `packagesDir`, or replace the list in `settings.defaultPackages` |
 | `dependencies` | `[]` | `name#version` of the packages the FSH builds on; their own dependencies follow |
 | `packagesDir` | `~/.fhir/packages` | unpacked packages, `<name>#<version>/package` |
-| `cacheDir` | `~/.fhir/fhirschema-cache` | the file cache of `createContext` for the translations of the packages' definitions; its namespace is a hash of the package list, their directories and the size and time of every definition file (an edited `#current` or local package is translated again); `false` — none |
+| `cacheDir` | `~/.fhir/fhirschema-cache` | the file cache of `createContext` for the translations of the packages' definitions; its namespace is a hash of the package list, their directories, the dependencies of every package and the FSH's own (the roots), in their order, and the size and time of every definition file (an edited `#current` or local package is translated again); `false` — none |
 | `settings` | | the validator settings (docs/validator-config.md) |
 | `terminology` | | asked after the FSH's own value sets — e.g. `createTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] })` for tx.fhir.org |
 

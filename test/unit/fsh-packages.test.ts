@@ -1,7 +1,7 @@
 // The dependency packages of FSH, read from an unpacked package directory as packages fcm
 // takes in memory; the key of the translation cache follows their files.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
@@ -185,6 +185,49 @@ describe('FSH: definitions come from fcm', () => {
     expect(r.errors).toEqual([]);
     expect(r.instances[0]?.resource).toEqual({ resourceType: 'Thing', id: 't', c: 'x' });
     expect(r.instances[0]?.result.issues).toEqual([]);
+  });
+
+  test('the file cache is keyed by the dependencies of the packages too', async () => {
+    // A home of its own: dep.b changes its dependency between the runs.
+    const dir = mkdtempSync(join(tmpdir(), 'fsh-fcm-cache-'));
+    cpSync(home, dir, { recursive: true });
+    const cacheDir = join(dir, '.cache');
+    const both = join(dir, 'both#1.0.0', 'package');
+    mkdirSync(both, { recursive: true });
+    writeFileSync(
+      join(both, 'package.json'),
+      JSON.stringify({ name: 'both', version: '1.0.0', dependencies: { 'lib.a': '2.0.0' } }),
+    );
+    const run = () =>
+      createFshValidator({
+        packagesDir: dir,
+        cacheDir,
+        fhirVersion: '4.0.1',
+        dependencies: ['other#1.0.0', 'dep.b#1.0.0', 'both#1.0.0'],
+        settings: { defaultPackages: { '4.0': ['core.local#1.0.0'] } },
+      }).then((v) => v.validate('Instance: t\nInstanceOf: http://dep.b/Thing\n* c = "x"\n'));
+    try {
+      const first = await run();
+      expect(first.errors).toEqual([]);
+      expect(first.instances[0]?.result.issues).toEqual([]);
+      // Only the dependency of dep.b changes: the same packages, in the same order.
+      writeFileSync(
+        join(dir, 'dep.b#1.0.0', 'package', 'package.json'),
+        JSON.stringify({ name: 'dep.b', version: '1.0.0', dependencies: { 'lib.a': '1.0.0' } }),
+      );
+      const second = await run();
+      // lib.a#1.0.0 has no `c` and requires `a`: the compiler and the validator both see it.
+      expect(second.errors).toEqual([
+        {
+          message: 'The element or path you referenced does not exist: c',
+          file: 'input.fsh',
+          line: 3,
+        },
+      ]);
+      expect(second.instances[0]?.result.issues.map((i) => i.code)).toEqual(['fs301']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('a Logical needs Base: R4 has it from SUSHI, without it the FSH has an error', async () => {
