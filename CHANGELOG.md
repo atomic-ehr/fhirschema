@@ -27,9 +27,11 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 - **`_field` payloads are checked against the definition of `Element`** (FHIR-106). The
   shape written into the validator is gone: `Element` is resolved through the context, in
   the package of the schema asking (schema path `Element (_field) → id`; the `root` step's
-  `via` is `_field`, was `built-in`). Without a definition of `Element` only the shape of
-  the payload is checked and `notChecked` says so (rule `primitive-extension`, with
-  `reason`) — before, the extensions of the payload were silently not walked when the
+  `via` is `_field`, was `built-in`). Without a definition of `Element` the shape of the
+  payload and the element's own rules on `id` / `extension` (a required extension, slices)
+  are checked, and `notChecked` says what only `Element` would have (rule
+  `primitive-extension`, with `reason`); an extension without a definition of `Extension`
+  is `fs701` — before, the extensions of the payload were silently not walked when the
   context had no `Extension`. `notChecked` entries of the same rule with different reasons
   are counted apart.
 
@@ -45,6 +47,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   R5 (`Base`, `ActorDefinition`, …) are the package `sushi-r5forR4#1.0.0`
   (`sushiR5ForR4`), as with SUSHI; otherwise a missing parent is a compile error. IPS: the
   3 `ActorDefinition` Instances compile and are valid, as with SUSHI (were `fs701`).
+  The compiler asks for a base in the package of the schema that names it and keeps the
+  answers by url, version and package: a profile of a dependency is compiled against the
+  version of its base that dependency depends on — the one the validator uses.
 
 - **A failure is not read as "not found" or "fine"** (FHIR-105). A definition fcm answers
   that is not a StructureDefinition, or does not translate, is a `DefinitionError`

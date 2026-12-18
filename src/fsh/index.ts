@@ -20,7 +20,12 @@ import type {
 import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
-import { dropTranslations, type PackageRef, type Translations } from '../validator/source.js';
+import {
+  dropTranslations,
+  type PackageRef,
+  refOfQuestion,
+  type Translations,
+} from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
 import { type CompileMessage, type CompileResult, compileFsh } from './compile.js';
 import type { FshDoc } from './ast.js';
@@ -37,6 +42,13 @@ type Json = Record<string, unknown>;
 
 /** The package the FSH's own StructureDefinitions are. */
 const OWN: PackageRef = { name: 'fsh', version: '0.0.0' };
+
+/** The package a schema of a package says it is from. */
+function packageOf(schema: FHIRSchema | undefined): PackageRef | undefined {
+  return schema?.package_name && schema.package_version
+    ? { name: schema.package_name, version: schema.package_version }
+    : undefined;
+}
 
 export { type CompileResult, compileFsh } from './compile.js';
 export { toDifferential } from './differential.js';
@@ -154,16 +166,6 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   // package is translated once, for the compiler and for every run; only the FSH's own
   // definitions are translated again in each run.
   const translations: Translations = new Map();
-  const fromPackages = createContext({
-    fcm: createMemoryManager({ packages }),
-    translations,
-    ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
-  }).fhirschema.resolve;
-  const urlOf = packageNames(
-    packages,
-    core,
-    r5 ? [...defaults, `${r5.name}#${r5.version}`] : defaults,
-  );
   // The FSH is a package too: it depends on the packages it was given, so a url without a
   // version is answered from them by the rule of fcm (its own package, its dependencies,
   // then the first that has it).
@@ -175,23 +177,47 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     files: [],
     resources,
   });
+  // The compiler asks the packages with the same fcm rule: the FSH's own package is there
+  // (without definitions — the compiler has its own) so that a reference the FSH writes is
+  // answered in its context, as the validator answers it.
+  const fromPackages = createContext({
+    fcm: createMemoryManager({ packages: [ownPackage([]), ...packages] }),
+    translations,
+    ...(cacheDir ? { cache: { dir: cacheDir, namespace: packagesKey(packages) } } : {}),
+  }).fhirschema.resolve;
+  const urlOf = packageNames(
+    packages,
+    core,
+    r5 ? [...defaults, `${r5.name}#${r5.version}`] : defaults,
+  );
 
   // The compiler asks for the schemas of the dependencies synchronously; the validator
   // answers asynchronously. What the compiler missed is fetched and the FSH compiled
-  // again, until nothing new is missed. The answers are kept: the packages do not change.
+  // again, until nothing new is missed. A question is the url, the version and the package
+  // the reference is written in (the schema that names it, else the FSH's own) — the
+  // question the validator asks. The answers are kept: the packages do not change.
   const known = new Map<string, FHIRSchema | undefined>();
   const compile = async (docs: FshDoc[]): Promise<CompileResult> => {
     for (;;) {
-      const missed = new Set<string>();
-      const resolve = (ref: string) => {
-        const url = urlOf(ref);
-        if (!url) return undefined;
-        if (!known.has(url)) missed.add(url);
-        return known.get(url);
+      const missed = new Map<string, () => Promise<FHIRSchema | undefined>>();
+      const resolve = (ref: string, from?: FHIRSchema) => {
+        const named = urlOf(ref);
+        if (!named) return undefined;
+        const { url, version } = refOfQuestion(named);
+        const within = packageOf(from) ?? OWN;
+        const key = JSON.stringify([url, version ?? null, within.name, within.version]);
+        if (known.has(key)) return known.get(key);
+        missed.set(key, () =>
+          fromPackages(url, {
+            ...(version ? { version } : {}),
+            sourceContext: { package: within },
+          }),
+        );
+        return undefined;
       };
       const result = compileFsh(docs, { canonical, fhirVersion, resolve });
       if (!missed.size) return result;
-      await Promise.all([...missed].map(async (url) => known.set(url, await fromPackages(url))));
+      await Promise.all([...missed].map(async ([key, ask]) => known.set(key, await ask())));
     }
   };
 

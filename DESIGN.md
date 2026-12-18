@@ -2400,9 +2400,11 @@ How the pair is walked (`walkPrimitiveField` builds the pairs, `walk` takes one)
   the same element rules, at its own path. Anything else there is `fs401`. The
   definition of `Element` is the one the context resolves, in the package of the
   schema asking (schema path step `root` via `_field`) — no shape is written into
-  the validator. A context without `Element` checks only the shape (an object with
-  `id` and `extension`) and says so in `notChecked`: rule `primitive-extension`,
-  with the reason.
+  the validator. A context without `Element` still checks what the element's own
+  schemas write on `id` / `extension` (required, excluded, slices, the type of
+  each — an extension needs `Extension`, else `fs701`), and only what Element alone
+  would say (the keys no schema of the element names) is not walked; `notChecked`
+  says so: rule `primitive-extension`, with the reason.
 - **What a profile says about the `id` and the extensions of the element is
   applied to `_field`.** Such rules are written on the element, next to the
   rules for its value (`Patient.birthDate.extension:style`,

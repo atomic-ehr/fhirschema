@@ -142,6 +142,11 @@ package, then its dependencies, then the first) and a miss is fcm's `FcmError`
 (`NOT_FOUND`, `NO_MATCH`, `INVALID_REFERENCE`). The translations of the packages are kept
 across runs (`createContext({ translations })`); the FSH's own are dropped before each run
 (`dropTranslations`), so an edited profile is translated again and nothing else is.
+The compiler asks the same fcm the same question as the validator: a base or a type is
+asked in the package of the schema that names it (the FSH's own package when the FSH names
+it), and its answers are kept by url, version and that package — a profile of a dependency
+is compiled against the version of its base the dependency depends on, the one it is
+validated against.
 
 For FHIR R4 and R4B the definitions SUSHI takes from R5 (`Base`, `DataType`,
 `CodeableReference`, `ActorDefinition`, `Requirements`, `SubscriptionTopic`, `TestPlan`) are

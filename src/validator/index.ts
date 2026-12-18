@@ -2648,10 +2648,39 @@ async function walkShadow(
     });
     return;
   }
-  const element = await elementNodes(ctx, typeNode(schemaSet)?.owner, rule);
-  if (!element) return;
   ctx.shadowOf.set(payload, schemaSet);
-  await walkObject(ctx, shadowSchemas(element, schemaSet), payload, pair.shadowPath, false);
+  const element = await elementNodes(ctx, typeNode(schemaSet)?.owner, rule);
+  if (element) {
+    await walkObject(ctx, shadowSchemas(element, schemaSet), payload, pair.shadowPath, false);
+    return;
+  }
+  await walkOwnShadowRules(ctx, schemaSet, payload as Record<string, unknown>, pair.shadowPath);
+}
+
+// Without a definition of Element, what the elements of the set write on `id` / `extension`
+// themselves (required, excluded, slices, the type of each) is still checked: on the keys
+// of the payload they name. The keys only Element would describe are left as they are —
+// elementNodes has said so in notChecked.
+async function walkOwnShadowRules(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  payload: Record<string, unknown>,
+  path: (string | number)[],
+): Promise<void> {
+  const parts = shadowSchemas([], schemaSet);
+  if (parts.length === 0) return;
+  const named = new Set<string>();
+  for (const o of parts) {
+    for (const name of Object.keys(o.el.elements ?? {})) named.add(name);
+    for (const name of [...(o.el.required ?? []), ...(o.el.excluded ?? [])]) named.add(name);
+  }
+  const own = Object.fromEntries(Object.entries(payload).filter(([key]) => named.has(key)));
+  if (Object.keys(own).length > 0) {
+    await walkObject(ctx, parts, own, path, false);
+    return;
+  }
+  checkShadowRequired(ctx, schemaSet, path);
+  await checkAbsentSlices(ctx, parts, {}, path);
 }
 
 // Spec-strict rule: a primitive with `binding.strength=required` cannot be

@@ -313,6 +313,44 @@ describe('root: why the schema is in the set', () => {
     const shape = await run(thing({ _low: 'x' }), { without: ['Element'] });
     expect(shape.issues.map((i) => i[0])).toEqual(['fs401 _low']);
   });
+
+  // The rules a profile writes on the `_field` of its element are the profile's own: they do
+  // not need the definition of Element, only that of Extension.
+  const lowExtension = profileOfThing('LowExtension', THING, {
+    'Thing.low.extension': { min: 1, max: '*', type: [{ code: 'Extension' }] },
+  });
+  const withLowExtension = (data: Record<string, unknown>, without: string[]) =>
+    run(thing(data), { extra: [lowExtension], profiles: [`${U}LowExtension`], without });
+
+  it("without Element the profile's own rules on `_field` are still checked", async () => {
+    const none = await withLowExtension({ low: 1 }, ['Element']);
+    expect(none.issues.map((i) => i[0])).toEqual(['fs301 _low.extension']);
+    const empty = await withLowExtension({ low: 1, _low: { id: 'x' } }, ['Element']);
+    expect(empty.issues.map((i) => i[0])).toEqual(['fs301 _low.extension']);
+    // What only Element says (`id` is an id) is not checked, and the result says so.
+    expect(empty.raw.notChecked).toEqual([
+      {
+        rule: 'primitive-extension',
+        schema: THING,
+        path: 'low',
+        count: 1,
+        reason: 'Element is not defined: only the shape of the `_field` payload is checked',
+      },
+    ]);
+    const given = await withLowExtension(
+      { low: 1, _low: { extension: [{ url: 'urn:x', valueString: 'a' }] } },
+      ['Element'],
+    );
+    expect(given.issues).toEqual([]);
+  });
+
+  it('with Element but without Extension an extension in `_field` is fs701', async () => {
+    const r = await run(thing({ _low: { extension: [{ url: 'urn:x', valueString: 'a' }] } }), {
+      without: ['Extension'],
+    });
+    expect(r.issues[0]?.[0]).toBe('fs701 _low.extension.0');
+    expect(r.raw.issues[0]?.rule).toEqual({ rule: 'profile', key: 'Extension' });
+  });
 });
 
 // ─── one rule, several paths ───────────────────────────────────────────────

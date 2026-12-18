@@ -41,8 +41,13 @@ function ownNode(root: Node, parts: PathPart[]): Node | undefined {
 export interface CompileOptions {
   /** Canonical of the definitions, e.g. `http://example.org`. */
   canonical: string;
-  /** Schemas of the packages the FSH builds on, by url, name or type. */
-  resolve: (ref: string) => FHIRSchema | undefined;
+  /**
+   * Schemas of the packages the FSH builds on, by url (`url|version`), name or type. `from`
+   * is the schema the reference is written in: its package is the context the version is
+   * chosen in (a base of a dependency is the one that dependency depends on). Without it the
+   * reference is the FSH's own.
+   */
+  resolve: (ref: string, from?: FHIRSchema) => FHIRSchema | undefined;
   /** Default `4.0.1`. */
   fhirVersion?: string;
 }
@@ -159,12 +164,12 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   const compiled = new Map<Entity, FHIRSchema>();
   // The discriminator a `^slicing.discriminator[=]` caret means, per slicing.
   const lastDiscriminator = new WeakMap<object, number>();
-  const schemaOf = (ref: string): FHIRSchema | undefined => {
+  const schemaOf = (ref: string, from?: FHIRSchema): FHIRSchema | undefined => {
     const mine = byName.get(ref);
     if (mine && structures.includes(mine.entity)) return compileStructure(mine.entity);
     // A definition the FSH does not have is the resolver's (the packages): a miss is an
     // error of the rule that names it ("Parent Base is not found"), not a schema made up.
-    return options.resolve(ref) ?? options.resolve(`${SD}${ref}`);
+    return options.resolve(ref, from) ?? options.resolve(`${SD}${ref}`, from);
   };
   const urlOf = (ref: string): string => byName.get(ref)?.url ?? schemaOf(ref)?.url ?? ref;
   // `merged` is the schema with its bases, as profiles are compiled against it; `filled`
@@ -178,7 +183,10 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       let result: Node | undefined;
       if (schema) {
         try {
-          const chain = resolveFHIRSchemaChain(schema, { resolve: (r) => schemaOf(r) });
+          const chain = resolveFHIRSchemaChain(schema, {
+            // A base is asked in the package of the schema that names it.
+            resolve: (r, from) => schemaOf(r, from),
+          });
           // materializeSlices writes into the slices of the schemas it merges: give it copies.
           result = asSlicing(
             mergeFHIRSchemaChain(materializeSlices ? structuredClone(chain) : chain, {

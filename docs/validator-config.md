@@ -825,9 +825,10 @@ Known gaps in what is reported:
   binding or a reference no engine was given for is not there: it is in
   `deferred` ([deferred-checks.md](deferred-checks.md)).
 - A `_field` payload is checked against the definition of `Element` the context
-  resolves (in the package of the schema asking). Without one only its shape is
-  checked (an object with `id` and `extension`), and `notChecked` says so: rule
-  `primitive-extension`, with the reason.
+  resolves (in the package of the schema asking). Without one the rules the profile
+  writes on `id` / `extension` of the element are still checked (a required extension,
+  slices, `fs701` when `Extension` is missing); what only `Element` describes is not,
+  and `notChecked` says so: rule `primitive-extension`, with the reason.
 - `resolve()` in an invariant finds a contained resource and an entry of the same
   Bundle. Any other target takes `createContext({ resolveReference })`; without it
   the invariant is decided as if the reference pointed to nothing

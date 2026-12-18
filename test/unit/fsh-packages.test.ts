@@ -153,10 +153,13 @@ describe('FSH: definitions come from fcm', () => {
     home = mkdtempSync(join(tmpdir(), 'fsh-fcm-'));
     write('core.local#1.0.0', [def(`${C}string`, 'string', [], { kind: 'primitive-type' })]);
     // X in two versions: `a` is required in 1.0.0 only.
-    const x = (version: string, min: number) =>
-      def('http://lib/X', 'X', [row('X.id', 0), row('X.a', min), row('X.b', 0)], { version });
+    // `c` is in 2.0.0 only.
+    const x = (version: string, min: number, more: object[] = []) =>
+      def('http://lib/X', 'X', [row('X.id', 0), row('X.a', min), row('X.b', 0), ...more], {
+        version,
+      });
     write('lib.a#1.0.0', [x('1.0.0', 1)]);
-    write('lib.a#2.0.0', [x('2.0.0', 0)]);
+    write('lib.a#2.0.0', [x('2.0.0', 0, [row('X.c', 0)])]);
     write('other#1.0.0', [], { 'lib.a': '1.0.0' });
     write(
       'dep.b#1.0.0',
@@ -172,6 +175,15 @@ describe('FSH: definitions come from fcm', () => {
     expect(v.packages.indexOf('lib.a#1.0.0')).toBeLessThan(v.packages.indexOf('lib.a#2.0.0'));
     const r = await v.validate('Instance: t\nInstanceOf: http://dep.b/Thing\n* b = "x"\n');
     expect(r.errors).toEqual([]);
+    expect(r.instances[0]?.result.issues).toEqual([]);
+  });
+
+  test('the compiler takes the base its package depends on too, as the validator does', async () => {
+    const v = await validator('4.0.1', ['other#1.0.0', 'dep.b#1.0.0']);
+    // `c` is only in lib.a#2.0.0, the version dep.b depends on.
+    const r = await v.validate('Instance: t\nInstanceOf: http://dep.b/Thing\n* c = "x"\n');
+    expect(r.errors).toEqual([]);
+    expect(r.instances[0]?.resource).toEqual({ resourceType: 'Thing', id: 't', c: 'x' });
     expect(r.instances[0]?.result.issues).toEqual([]);
   });
 
