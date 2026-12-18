@@ -260,6 +260,12 @@ Version 11 and the validator change that came with it remove the last of this ki
 | the match of a slice by a `value` / `pattern` discriminator | lost | a `pattern[x]` on the child the discriminator names (when the slice does not state that child itself); without a discriminator a StructureDefinition cannot say it |
 | the children of a slice when the slice states only `required` | lost | a `min 1` row per name |
 | the extension an extension slice is (`schema.url`) | lost | `type[].profile` of the slice row |
+| a `value[x]` sliced by type (`slicing` on the choice, SUSHI writes it for every extension value) (FHIR-103) | lost; the binding of the only variant moved onto the `value[x]` row | the `slicing` on the `value[x]` row, the binding on the variant row, as in the source |
+| the `description` of a slicing (FHIR-103) | lost | on the slicing row |
+| a slice declared without a slicing row (`category` with `min 2` and a slice) (FHIR-103) | an empty `slicing: {}` on the row; read again, the row's `min` became a minimum of the slicing | no slicing on the row |
+| an extension slot a profile does not restate (only its slices) (FHIR-103) | a slot row `0..*` of type `Extension` — read again, the schema gained `type` and `array` | the slicing row only, without type or cardinality. A complete description (a base, a snapshot) keeps `0..*` and the type |
+| a logical model whose `type` is a url (FHIR-103) | rows under the url (`http://…/Model.code`) | rows under the url's last segment (`Model.code`), as the source writes them |
+| `emitChoiceVariants: 'constrained'`: a variant that only repeats its `value[x]` row (FHIR-108) | a row whenever it had a binding, a constraint, `mustSupport` or a `short` other than the text "Value of extension" | a row when it has children or states something the `value[x]` row does not; an invariant of its own under the same key (`ele-1` with another expression) still makes it a row |
 
 ### Changed: `generateSnapshot()`
 

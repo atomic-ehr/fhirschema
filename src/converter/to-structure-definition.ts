@@ -1,6 +1,6 @@
 import { bindingToFhir, majorVersion } from './binding.js';
 import { contextToFhir } from './extension-context.js';
-import { extensionSlicesAsSlicing } from './extension-slices.js';
+import { extensionSlicesAsSlicing, isAbsolute } from './extension-slices.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
 import {
   CONTENT_REFERENCE_PROFILE_EXT,
@@ -591,49 +591,6 @@ function withPatternAt(
   return { ...own, [head]: { ...stated, elements: inner } as FHIRSchemaElement };
 }
 
-function hasVariantSpecificFields(element: FHIRSchemaElement, allowShortSignal: boolean): boolean {
-  if (element.elements && Object.keys(element.elements).length > 0) return true;
-  if (element.slicing) return true;
-  if (element.array) return true;
-  if (element.min !== undefined) return true;
-  if (element.max !== undefined) return true;
-  if (element.refers && element.refers.length > 0) return true;
-  if (element.binding) return true;
-  if (element.pattern) return true;
-  if (element.fixed) return true;
-  if (element.constraint && Object.keys(element.constraint).length > 0) return true;
-  if (element.url) return true;
-  if (element.mustSupport === true) return true;
-  if (element.isModifier === true) return true;
-  if (element.isModifierReason) return true;
-  if (element.isSummary === true) return true;
-  if (element.elementReference && Object.keys(element.elementReference).length > 0) return true;
-  if (element.minLength !== undefined) return true;
-  if (element.mustHaveValue !== undefined) return true;
-  if (element.valueAlternatives !== undefined) return true;
-  if (allowShortSignal && element.short && element.short !== 'Value of extension') return true;
-
-  // If there are any passthrough fields beyond housekeeping/type markers, keep variant.
-  for (const key of Object.keys(element as Record<string, unknown>)) {
-    if (
-      key !== 'type' &&
-      key !== 'profiles' &&
-      key !== 'choiceOf' &&
-      key !== 'index' &&
-      key !== 'base' &&
-      key !== 'short' &&
-      key !== 'mustSupport' &&
-      key !== 'isModifier' &&
-      key !== 'isSummary' &&
-      key !== 'constraint'
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 const isFixedOrPatternKey = (key: string): boolean => /^(fixed|pattern)[A-Z]/.test(key);
 
 // translate() expands a `value[x]` row into a declaration plus one element per type that
@@ -641,17 +598,20 @@ const isFixedOrPatternKey = (key: string): boolean => /^(fixed|pattern)[A-Z]/.te
 // its type list) does not say, so it is not a row of its own. A fixed / pattern value is
 // typed and lives on the variant only; with a single type it goes back onto the
 // `value[x]` row.
+// With `moveTyped: false` the declaration is only compared, never changed: a typed
+// fixed / pattern value the declaration lacks makes the variant a row of its own.
 function variantRepeatsDeclaration(
   variant: StructureDefinitionElement,
   declaration: StructureDefinitionElement,
   singleType: boolean,
+  moveTyped = true,
 ): boolean {
   const own = variant as unknown as Record<string, unknown>;
   const declared = declaration as unknown as Record<string, unknown>;
   const typedValues: string[] = [];
   for (const [key, value] of Object.entries(own)) {
     if (key === 'path' || key === 'type' || value === undefined) continue;
-    if (singleType && isFixedOrPatternKey(key) && declared[key] === undefined) {
+    if (moveTyped && singleType && isFixedOrPatternKey(key) && declared[key] === undefined) {
       typedValues.push(key);
       continue;
     }
@@ -805,6 +765,30 @@ function buildBaseElement(
   return element;
 }
 
+// The slicing a row states: its discriminator, order, rules and description. A schema
+// whose slices were declared without a slicing row has a slicing with none of them —
+// no slicing on the row either (as in the source).
+function buildSlicing(
+  slicing: FHIRSchemaElement['slicing'],
+): StructureDefinitionElement['slicing'] | undefined {
+  if (!slicing) return undefined;
+  const { discriminator, ordered, rules, description } = slicing;
+  if (
+    discriminator === undefined &&
+    ordered === undefined &&
+    rules === undefined &&
+    description === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(discriminator !== undefined ? { discriminator } : {}),
+    ...(ordered !== undefined ? { ordered } : {}),
+    ...(rules !== undefined ? { rules } : {}),
+    ...(description !== undefined ? { description } : {}),
+  };
+}
+
 function addElementTree(
   elements: StructureDefinitionElement[],
   elementMap: Record<string, FHIRSchemaElement>,
@@ -928,7 +912,10 @@ function addElementTree(
       const variantBindings = bindable.map((choiceName) =>
         JSON.stringify(buildBinding(elementMap[choiceName]?.binding, options.fhirVersion)),
       );
+      // A type-sliced choice keeps the binding on the variant rows, where its source
+      // states it (a binding on the sliced `value[x]` row is not read back the same way).
       if (
+        child.slicing === undefined &&
         choiceElement.binding === undefined &&
         variantBindings.length > 0 &&
         variantBindings[0] !== undefined &&
@@ -936,6 +923,9 @@ function addElementTree(
       ) {
         choiceElement.binding = buildBinding(elementMap[bindable[0]].binding, options.fhirVersion);
       }
+      // Type slicing on the choice (`value[x]` sliced by type at `$this`).
+      const choiceSlicing = buildSlicing(child.slicing);
+      if (choiceSlicing) choiceElement.slicing = choiceSlicing;
       elements.push(choiceElement);
 
       const shared = elementMap[`${name}[x]`];
@@ -1000,7 +990,10 @@ function addElementTree(
           emitMode === 'strict'
             ? Boolean(choiceVariant.elements && Object.keys(choiceVariant.elements).length > 0)
             : emitMode === 'constrained'
-              ? hasVariantSpecificFields(choiceVariant, false)
+              ? // A variant is a row when it has children or states something the
+                // `value[x]` row does not: what it repeats from there is inherited.
+                Boolean(choiceVariant.elements && Object.keys(choiceVariant.elements).length > 0) ||
+                !variantRepeatsDeclaration(variantElement, choiceElement, false, false)
               : // A variant the declaration does not list (type slicing without a type
                 // list) is the only place its type is stated: it is always a row.
                 !declaredChoices.includes(choiceName) ||
@@ -1038,13 +1031,16 @@ function addElementTree(
       // The base extension/modifierExtension row is always the generic 0..* Extension
       // slot. Any specific extension folded onto it (url, max, mustSupport) belongs to
       // the named slices, not to the base. modifierExtension keeps its isModifier flag.
+      // A profile's row states only what the profile stated: a slot it never restated
+      // (only its slices) gets neither type nor cardinality back.
+      const slotStated = options.completeCardinality || child.type !== undefined;
       const element: StructureDefinitionElement =
         isExtensionSlot && child.slicing
           ? {
               path: elementPath,
-              min: extensionSlotMin(child, isRequired),
-              max: '*',
-              type: [{ code: 'Extension' }],
+              ...(slotStated || child.array ? { min: extensionSlotMin(child, isRequired) } : {}),
+              ...(slotStated || child.array ? { max: '*' } : {}),
+              ...(slotStated ? { type: [{ code: 'Extension' }] } : {}),
               ...(name === 'modifierExtension' ? { isModifier: true } : {}),
             }
           : buildBaseElement(
@@ -1057,13 +1053,8 @@ function addElementTree(
               options.fhirVersion,
             );
 
-      if (child.slicing) {
-        element.slicing = {
-          discriminator: child.slicing.discriminator,
-          ordered: child.slicing.ordered,
-          rules: child.slicing.rules,
-        };
-      }
+      const slicing = buildSlicing(child.slicing);
+      if (slicing) element.slicing = slicing;
 
       if (prohibited) {
         element.min = 0;
@@ -1210,7 +1201,14 @@ export function toStructureDefinition(
   // cardinality of the root of every chain.
   const complete = options?.completeCardinality ?? schema.derivation !== 'constraint';
   const fhirVersion = options?.fhirVersion ?? (schema.fhir?.fhirVersion as string | undefined);
-  const rootElement: StructureDefinitionElement = { path: schema.type };
+  // The path of the root row. A logical model names its type by a url; its rows start
+  // with the url's last segment (StructureDefinition.type: "the type name SHOULD start
+  // with the final path segment of the type URL").
+  const rootPath =
+    schema.kind === 'logical' && isAbsolute(schema.type)
+      ? schema.type.slice(schema.type.lastIndexOf('/') + 1)
+      : schema.type;
+  const rootElement: StructureDefinitionElement = { path: rootPath };
   if (schema.mandatory !== undefined) rootElement.min = schema.mandatory ? 1 : 0;
   else if (complete) rootElement.min = 0;
   if (schema.repeats !== undefined) rootElement.max = schema.repeats ? '*' : '1';
@@ -1232,13 +1230,13 @@ export function toStructureDefinition(
   }
   const differential: StructureDefinitionElement[] = [rootElement];
 
-  appendExcludedRows(differential, schema.type, schema.excluded, 'leading', schema.elements);
+  appendExcludedRows(differential, rootPath, schema.excluded, 'leading', schema.elements);
   if (schema.elements || schema.required) {
     addElementTree(
       differential,
       schema.elements ?? {},
-      schema.type,
-      schema.type,
+      rootPath,
+      rootPath,
       schema.url,
       schema.required,
       {
@@ -1250,7 +1248,7 @@ export function toStructureDefinition(
     );
   }
   // Top-level prohibitions (max=0 hoisted to schema.excluded[]).
-  appendExcludedRows(differential, schema.type, schema.excluded, 'trailing', schema.elements);
+  appendExcludedRows(differential, rootPath, schema.excluded, 'trailing', schema.elements);
 
   // A primitive type has one row of its own besides the root: its `value`. It comes
   // last, after what the type inherits (`id`, `extension`).

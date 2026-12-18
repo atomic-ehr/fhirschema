@@ -165,6 +165,58 @@ describe('toStructureDefinition: `profiles` goes back to type.profile', () => {
     expect(paths('strict')).toEqual(['T', 'T.value[x]']);
   });
 
+  // What a variant repeats from its `value[x]` row is inherited from there, whatever
+  // the text says: no `short` ("Value of extension") and no invariant key is special.
+  const constrainedPaths = (rows: unknown[]) =>
+    toStructureDefinition(translate(definition(rows)), {
+      emitChoiceVariants: 'constrained',
+    }).differential?.element?.map((e) => e.id ?? e.path);
+  const inv = (expression: string) => ({
+    key: 'ele-1',
+    severity: 'error',
+    human: 'All FHIR elements must have a @value or children',
+    expression,
+  });
+
+  it('a variant that only repeats its value[x] row is not a row when constrained variants are written', () => {
+    expect(
+      constrainedPaths([
+        {
+          path: 'T.value[x]',
+          min: 0,
+          max: '1',
+          short: 'Any text',
+          mustSupport: true,
+          binding: { strength: 'required', valueSet: 'http://test/vs' },
+          constraint: [inv('hasValue()')],
+          type: [{ code: 'string' }, { code: 'code' }],
+        },
+      ]),
+    ).toEqual(['T', 'T.value[x]']);
+  });
+
+  it('a variant stating a same-name invariant of its own is a row when constrained variants are written', () => {
+    expect(
+      constrainedPaths([
+        {
+          id: 'T.value[x]',
+          path: 'T.value[x]',
+          min: 0,
+          max: '1',
+          constraint: [inv('hasValue()')],
+          type: [{ code: 'string' }, { code: 'integer' }],
+        },
+        {
+          id: 'T.value[x]:valueString',
+          path: 'T.value[x]',
+          sliceName: 'valueString',
+          type: [{ code: 'string' }],
+          constraint: [inv('hasValue() or children().exists()')],
+        },
+      ]),
+    ).toEqual(['T', 'T.value[x]', 'T.valueString']);
+  });
+
   it('several profiles are all written back', () => {
     const profile = ['http://test/A', 'http://test/B'];
     const sd = definition([

@@ -40,6 +40,26 @@ the cardinality the profile stated: `min: 1` comes back as `1..`, a prohibited e
 a `value[x]` row for the type that has it. A variant whose only content is the profile
 is not a row of its own.
 
+10. Slicing and type slices
+A slicing comes back with what the schema keeps of it: `discriminator`, `rules`,
+`ordered`, `description` — on a `value[x]` row too (a choice sliced by type, as SUSHI
+writes every extension value; the binding then stays on the variant row). A schema whose
+slices were declared without a slicing row has a slicing with none of these: its row gets
+no `slicing`. An extension slot a profile did not restate (only its slices) gets a row with
+the slicing alone — no type, no cardinality; a complete description keeps `0..*` and
+`Extension`.
+
+11. Variants of a choice with `emitChoiceVariants: 'constrained'`
+A typed variant is a row when it has children or states something the `value[x]` row
+does not. What it repeats from there (binding, invariants, `short`, flags — translate()
+copies them onto every variant) is inherited from the `value[x]` row. No invariant key and
+no text is special: an invariant of the variant's own under a key the `value[x]` row also
+has, but with another expression, makes it a row.
+
+12. Logical models
+A logical model names its type by a url; its rows are written under the url's last segment
+(`http://example.org/Model` → `Model.code`), the form StructureDefinition.type asks for.
+
 ## Measured state
 
 Numbers for the roundtrip and for snapshot generation, with every remaining category of

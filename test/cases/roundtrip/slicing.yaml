@@ -101,7 +101,6 @@ tests:
           - { path: Observation.identifier.system, min: 1, fixedUri: http://test/other }
 
   - desc: the description of a slicing
-    knownGap: slicing.description is lost
     sd:
       differential:
         element:

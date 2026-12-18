@@ -31,6 +31,8 @@ export interface SdHead {
   /** Default: `constraint` when `url` is not the core url of `type`, else `specialization`. */
   derivation?: 'constraint' | 'specialization';
   fhirVersion?: string;
+  /** The path of the root row when it is not `type`: a logical model whose type is a url. */
+  root?: string;
   /** Any other field of the StructureDefinition (context, extension, …). */
   extra?: Record<string, unknown>;
 }
@@ -46,8 +48,9 @@ export function sd(head: SdHead, rows: SdRows = {}): StructureDefinition {
     // The key is the element id; its path is the id without slice names (`a.b:s.c` → `a.b.c`).
     ([id, row]) => ({ id, path: id.replace(/:[^.]+/g, ''), ...row }) as StructureDefinitionElement,
   );
-  if (!element.some((e) => e.path === head.type)) {
-    element.unshift({ id: head.type, path: head.type } as StructureDefinitionElement);
+  const root = head.root ?? head.type;
+  if (!element.some((e) => e.path === root)) {
+    element.unshift({ id: root, path: root } as StructureDefinitionElement);
   }
   return {
     resourceType: 'StructureDefinition',

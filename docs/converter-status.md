@@ -1191,6 +1191,10 @@ the slicing stated on a `value[x]` row is not in the snapshot; `min` / `mustSupp
 a re-declared slice also land on the sliced element; the constrained child of a
 single-typed choice is written after the other children of the type.
 
+Closed since (FHIR-103, cases no longer `knownGap`): `slicing.description`; a logical model
+whose `type` is a url; the slicing row of extension that gained `min 0`, `max *` and a type;
+the slicing stated on a `value[x]` row (snapshot).
+
 ### 10.5 Open questions: status
 
 | | question | status at `871ef78` | where |

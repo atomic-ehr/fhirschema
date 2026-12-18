@@ -262,6 +262,7 @@ export interface StructureDefinitionElement {
     }>;
     rules?: string;
     ordered?: boolean;
+    description?: string;
   };
   short?: string;
   definition?: string;
@@ -427,6 +428,7 @@ export type FhirSchemaSlicing = {
   discriminator?: FhirSchemaSlicingDiscriminator[];
   rules?: string;
   ordered?: boolean;
+  description?: string;
   slices?: { [key in string]: FHIRSchemaElement };
 };
 

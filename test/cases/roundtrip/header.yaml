@@ -111,7 +111,6 @@ tests:
       derivation: specialization
 
   - desc: a logical model whose type is a url
-    knownGap: element paths come back prefixed with the type url instead of the type name
     sd:
       url: http://test/Model
       name: Model

@@ -174,7 +174,11 @@ describe('roundtrip: the source min comes back unchanged', () => {
       ] as StructureDefinitionElement[],
     };
     const back = toStructureDefinition(translate(sd));
-    expect(row(back, 'Extension.extension')).toMatchObject({ min: 0, max: '*' });
+    // The profile states no slot row: the row written for its slicing states no
+    // cardinality either — the slot stays what the base says, 0..* (not min 1).
+    const slot = row(back, 'Extension.extension');
+    expect(slot?.min ?? 0).toBe(0);
+    expect(slot?.max ?? '*').toBe('*');
   });
 
   it('nested: Observation.code.coding min=2 comes back as 2..*', () => {
