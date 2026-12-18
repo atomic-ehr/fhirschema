@@ -1,5 +1,5 @@
 {
- "commit": "6f81457",
+ "commit": "16bef08",
  "rows": {
   "R-E1": 6,
   "R-E2": 5,
@@ -10,7 +10,7 @@
   "R-E10": 6,
   "R-F3": 10,
   "R-F5": 219,
-  "R-F7": 128,
+  "R-F7": 122,
   "R-F15": 11,
   "R-F16": 115,
   "R-F17": 19,
@@ -43,7 +43,7 @@
   "S-E5": 4,
   "S-F1": 18967,
   "S-F2": 842,
-  "S-F4": 130,
+  "S-F4": 124,
   "S-F5": 162,
   "S-F6": 27,
   "S-F7": 179,
@@ -71,14 +71,14 @@
   "total: roundtrip: source rows lost": 81,
   "total: roundtrip: rows the source does not have": 99,
   "total: roundtrip: definitions with the same rows and no difference in validator fields": 552,
-  "total: roundtrip: differences in validator fields": 737,
+  "total: roundtrip: differences in validator fields": 731,
   "total: roundtrip: differences in documentation fields, mode `all`": 1807,
   "total: roundtrip: definitions identical in every field, mode `all`": 0,
   "total: snapshot: shipped rows": 23120,
   "total: snapshot: shipped rows we do not generate": 45,
   "total: snapshot: generated rows the shipped one does not have": 40,
   "total: snapshot: definitions with the same rows in the same order": 820,
-  "total: snapshot: differences in validator fields": 23387,
+  "total: snapshot: differences in validator fields": 23381,
   "total: snapshot: differences in other fields, mode `all`": 6824
  },
  "labels": {
