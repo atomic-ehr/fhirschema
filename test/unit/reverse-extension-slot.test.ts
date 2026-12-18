@@ -101,7 +101,7 @@ describe('reverse converter: a slice does not borrow the profile of another exte
 // slot row (FHIR-108). A slot whose min comes only from a required slice stays 0..*.
 describe('reverse converter: the cardinality of a sliced extension slot', () => {
   const H = 'http://hl7.org/fhir/StructureDefinition/';
-  const profile = (slot: { min?: number; max?: string }, sliceMin = 0) =>
+  const profile = (slot: { min?: number; max?: string }, sliceMin = 0, sliced = true) =>
     ({
       resourceType: 'StructureDefinition',
       url: 'http://test/P',
@@ -118,7 +118,9 @@ describe('reverse converter: the cardinality of a sliced extension slot', () => 
             id: 'Patient.extension',
             path: 'Patient.extension',
             ...slot,
-            slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+            ...(sliced && {
+              slicing: { discriminator: [{ type: 'value', path: 'url' }], rules: 'open' },
+            }),
           },
           {
             id: 'Patient.extension:a',
@@ -156,5 +158,33 @@ describe('reverse converter: the cardinality of a sliced extension slot', () => 
     expect(slotRow(back)?.min).toBeUndefined();
     expect(slotRow(back)?.max).toBeUndefined();
     expect(translate(back as never)).toEqual(schema);
+  });
+
+  // Without a slicing row translate keeps the slot's min only as `required: ['extension']`
+  // on the parent. With no required slice that name is the slot's, and comes back as a row.
+  for (const [label, slot, row] of [
+    ['min 1 without slicing', { min: 1 }, { min: 1 }],
+    ['1..1 without slicing', { min: 1, max: '1' }, { min: 1, max: '1' }],
+  ] as const) {
+    it(`${label}: the slot keeps its min after the round trip`, () => {
+      const schema = translate(profile(slot, 0, false));
+      expect(schema.required).toEqual(['extension']);
+      const back = toStructureDefinition(schema);
+      const r = slotRow(back);
+      expect(r?.min).toBe(row.min);
+      expect(r?.max).toBe('max' in row ? row.max : undefined);
+      // The reverse writes the slicing row, so translate now also keeps min on the node:
+      // the same meaning, and from here the round trip is stable.
+      const again = translate(back as never);
+      expect(again.required).toEqual(['extension']);
+      expect(toStructureDefinition(again)).toEqual(back);
+    });
+  }
+
+  it('with a required slice the slot gets no invented min', () => {
+    const schema = translate(profile({ min: 1 }, 1, false));
+    const back = toStructureDefinition(schema);
+    expect(slotRow(back)?.min).toBeUndefined();
+    expect(back.differential?.element?.find((e) => e.sliceName === 'a')?.min).toBe(1);
   });
 });

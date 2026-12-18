@@ -289,13 +289,24 @@ function applyCardinality(
 // node — so a stated `min` / `max` is the slot's and comes back. A node with a folded-in
 // extension `url` carries that extension's cardinality, not the slot's: not restored.
 // Without either the row is the generic 0..* (docs/converter-status.md, Q2).
+// A slot stated only `min 1` leaves just its name in the parent's `required`: with no
+// required slice to explain that name, it is the slot's own min and comes back. With a
+// required slice the name may be the slice's doing, and no slot min is invented.
 function extensionSlotCardinality(
   source: FHIRSchemaElement,
   required: boolean,
 ): { min?: number; max?: string } {
   if (source.url !== undefined) return {};
+  const slices = Object.values(source.slicing?.slices ?? {}) as Array<{ min?: number }>;
+  const requiredBySlot = required && !slices.some((s) => (s.min ?? 0) >= 1);
   const min =
-    source.min !== undefined ? (required ? Math.max(1, source.min) : source.min) : undefined;
+    source.min !== undefined
+      ? required
+        ? Math.max(1, source.min)
+        : source.min
+      : requiredBySlot
+        ? 1
+        : undefined;
   const max = source.max !== undefined ? String(source.max) : undefined;
   return { ...(min !== undefined && { min }), ...(max !== undefined && { max }) };
 }
