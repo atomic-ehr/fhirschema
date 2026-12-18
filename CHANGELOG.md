@@ -24,6 +24,15 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   Only `resolveEntry` says "not found": an error of `read` is an error, and an entry
   with no resource behind it is `DefinitionError` `NOT_A_STRUCTURE_DEFINITION`.
 
+- **`_field` payloads are checked against the definition of `Element`** (FHIR-106). The
+  shape written into the validator is gone: `Element` is resolved through the context, in
+  the package of the schema asking (schema path `Element (_field) → id`; the `root` step's
+  `via` is `_field`, was `built-in`). Without a definition of `Element` only the shape of
+  the payload is checked and `notChecked` says so (rule `primitive-extension`, with
+  `reason`) — before, the extensions of the payload were silently not walked when the
+  context had no `Extension`. `notChecked` entries of the same rule with different reasons
+  are counted apart.
+
 - **A failure is not read as "not found" or "fine"** (FHIR-105). A definition fcm answers
   that is not a StructureDefinition, or does not translate, is a `DefinitionError`
   (`code`, `canonical`, `package`, `cause`) — before, it was "not found" and was kept so.

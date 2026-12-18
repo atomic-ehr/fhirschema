@@ -824,8 +824,10 @@ Known gaps in what is reported:
   (`parameter.resourcePractitioner`, DESIGN.md §9.5). A
   binding or a reference no engine was given for is not there: it is in
   `deferred` ([deferred-checks.md](deferred-checks.md)).
-- A rule written in the built-in `Element` shape used for `_field` payloads has
-  no schema address; its issues carry only the rule type.
+- A `_field` payload is checked against the definition of `Element` the context
+  resolves (in the package of the schema asking). Without one only its shape is
+  checked (an object with `id` and `extension`), and `notChecked` says so: rule
+  `primitive-extension`, with the reason.
 - `resolve()` in an invariant finds a contained resource and an entry of the same
   Bundle. Any other target takes `createContext({ resolveReference })`; without it
   the invariant is decided as if the reference pointed to nothing

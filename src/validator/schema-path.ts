@@ -3,7 +3,7 @@
 // written on. Reference: docs/validator-schema-paths.md.
 
 /** Why a root schema is in the set. */
-export type SchemaRootVia = 'argument' | 'resourceType' | 'meta.profile' | 'extension' | 'built-in';
+export type SchemaRootVia = 'argument' | 'resourceType' | 'meta.profile' | 'extension' | '_field';
 
 export type SchemaStep =
   /** A schema the validation started from. */

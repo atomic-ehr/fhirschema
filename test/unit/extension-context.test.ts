@@ -495,6 +495,11 @@ function model(version: string | null, definitions: StructureDefinition[]): Stru
       'ElementDefinition.pattern[x]': { ...one, type: [{ code: 'Name' }] },
       'ElementDefinition.label': { ...one, type: [{ code: 'string' }] },
     } as SdRows),
+    // What a `_field` payload is: its extensions are validated through it.
+    sd({ type: 'Element', kind: 'complex-type' }, {
+      'Element.id': { ...one, type: [{ code: 'string' }] },
+      'Element.extension': { ...many, type: [{ code: 'Extension' }] },
+    } as SdRows),
     sd({ type: 'Extension', kind: 'complex-type' }, {
       'Extension.extension': { ...many, type: [{ code: 'Extension' }] },
       'Extension.url': { min: 1, max: '1', type: [{ code: 'uri' }] },

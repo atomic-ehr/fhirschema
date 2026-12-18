@@ -517,12 +517,15 @@ function ruleOff(ctx: Ctx, address: RuleAddress): boolean {
   return true;
 }
 
-function noteNotChecked(ctx: Ctx, address: RuleAddress): void {
-  count(ctx.notChecked, address);
+function noteNotChecked(ctx: Ctx, address: RuleAddress, reason?: string): void {
+  count(ctx.notChecked, reason ? { ...address, reason } : address);
 }
 
-function count(into: Map<string, RuleAddress & { count: number }>, address: RuleAddress): void {
-  const id = `${address.rule}\u0000${address.schema ?? ''}\u0000${address.path ?? ''}\u0000${address.key ?? ''}`;
+function count(
+  into: Map<string, RuleAddress & { count: number; reason?: string }>,
+  address: RuleAddress & { reason?: string },
+): void {
+  const id = `${address.rule}\u0000${address.schema ?? ''}\u0000${address.path ?? ''}\u0000${address.key ?? ''}\u0000${address.reason ?? ''}`;
   const entry = into.get(id);
   if (entry) entry.count++;
   else into.set(id, { ...address, count: 1 });
@@ -605,7 +608,7 @@ type SchemaNode = {
   source?: string;
   // The address of these rules: the schema they are written in and the place
   // inside it (`address.state`, `component:FlowRate.code`; '' for the schema
-  // root). Unknown for the built-in Element schema.
+  // root). Unknown for the Element of a `_field` payload.
   declared?: string;
   at?: string;
   // The schema these rules are written in. A reference found here (`type`, `base`,
@@ -1483,7 +1486,7 @@ async function walk(
     if (pair.hasShadow) await walkShadow(ctx, pair, rule, resolvedSchemas);
     else if (pair.hasValue) {
       checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
-      await checkAbsentSlices(ctx, shadowSchemas(resolvedSchemas), {}, pair.shadowPath);
+      await checkAbsentSlices(ctx, shadowSchemas([], resolvedSchemas), {}, pair.shadowPath);
     }
     if (!pair.hasValue) {
       if (pair.hasShadow) {
@@ -2424,28 +2427,30 @@ function valueAt(root: unknown, path: (string | number)[]): unknown {
   return value;
 }
 
-// Inline SchemaNode describing the Element complex type: `{id?, extension?[]}`.
-// Used to walk `_field` payloads so primitive-extension extensions get full
-// validation (URL deref, choice intersection, required-key checks).
-//
-// Only emitted when Extension is resolvable. If not (e.g. inline-schema
-// tests with no R4 loaded), we fall back to a shape-only check upstream.
-const ELEMENT_SHAPE = {
-  elements: {
-    id: { type: 'id' },
-    extension: { type: 'Extension', array: true },
-  },
-} as FHIRSchemaElement;
-
-// A node belongs to one schema set (addNode may add origins to it), so each
-// use gets its own.
-function elementSchema(): SchemaNode {
-  return {
-    el: ELEMENT_SHAPE,
-    def: ELEMENT_SHAPE,
-    origins: [{ step: { step: 'root', schema: 'Element', via: 'built-in' } }],
-    source: undefined,
-  };
+// A `_field` payload is an Element (`id`, `extension[]`): its definition is asked for like
+// any type, from the schema the primitive element is written in (`owner`), so its version
+// is that of the package. Without a definition only the shape of the payload is checked,
+// and the result says so — a notChecked with the reason, at the address of `rule`.
+// A node belongs to one schema set (addNode may add origins to it), so each use gets its
+// own nodes.
+async function elementNodes(
+  ctx: Ctx,
+  owner: FHIRSchema | undefined,
+  rule: RuleAddress,
+): Promise<SchemaNode[] | undefined> {
+  const element = await ctx.resolve('Element', owner);
+  if (!element) {
+    noteNotChecked(
+      ctx,
+      rule,
+      'Element is not defined: only the shape of the `_field` payload is checked',
+    );
+    return undefined;
+  }
+  const out: SchemaNode[] = [];
+  const step: SchemaStep = { step: 'root', schema: element.url ?? 'Element', via: '_field' };
+  await collectChain(ctx, element, undefined, out, new Set(), { step });
+  return out;
 }
 
 // One element of a primitive type as the walk sees it: the value from `field` and the
@@ -2497,14 +2502,14 @@ async function walkPrimitiveField(
   const rule = addressOf('primitive-extension', self);
   if (hasValue && !Array.isArray(value)) {
     await walk(ctx, schemaSet, value, valuePath);
-    if (hasShadow) await validateShadowPayload(ctx, shadow, shadowPath, rule);
+    if (hasShadow) await validateShadowPayload(ctx, shadow, shadowPath, rule, self?.owner);
     return;
   }
   const values = hasValue ? (value as unknown[]) : [];
   let shadows: unknown[] = [];
   if (hasShadow) {
     if (Array.isArray(shadow)) shadows = shadow;
-    else await validateShadowPayload(ctx, shadow, shadowPath, rule);
+    else await validateShadowPayload(ctx, shadow, shadowPath, rule, self?.owner);
   }
   // `[]` is never written: one issue for the element, at the property that is empty
   // (the Java validator reports one too).
@@ -2565,8 +2570,10 @@ function isShadowChild(name: string): boolean {
   return (SHADOW_CHILDREN as readonly string[]).includes(name);
 }
 
-function shadowSchemas(schemaSet: SchemaNode[]): SchemaNode[] {
-  const out: SchemaNode[] = [elementSchema()];
+// The nodes a `_field` payload is walked with: the Element (`element`) and the `id` /
+// `extension` part of every element of the set.
+function shadowSchemas(element: SchemaNode[], schemaSet: SchemaNode[]): SchemaNode[] {
+  const out: SchemaNode[] = [...element];
   for (const o of schemaSet) {
     const part = shadowPartOf(o.el);
     // The same element, so the same place in the schema: the address of a rule and the
@@ -2641,11 +2648,10 @@ async function walkShadow(
     });
     return;
   }
-  // Walking into the Element shape requires the Extension type to be resolvable
-  // (R4 loaded). Otherwise shape-check only.
-  if ((await ctx.resolve('Extension')) === undefined) return;
+  const element = await elementNodes(ctx, typeNode(schemaSet)?.owner, rule);
+  if (!element) return;
   ctx.shadowOf.set(payload, schemaSet);
-  await walkObject(ctx, shadowSchemas(schemaSet), payload, pair.shadowPath, false);
+  await walkObject(ctx, shadowSchemas(element, schemaSet), payload, pair.shadowPath, false);
 }
 
 // Spec-strict rule: a primitive with `binding.strength=required` cannot be
@@ -2748,6 +2754,7 @@ async function validateShadowPayload(
   payload: unknown,
   path: (string | number)[],
   rule: RuleAddress,
+  owner: FHIRSchema | undefined,
 ): Promise<void> {
   if (!Array.isArray(payload)) {
     addIssue(ctx, {
@@ -2759,9 +2766,6 @@ async function validateShadowPayload(
     });
     return;
   }
-  // Walking into the Element shape requires the Extension type to be resolvable
-  // (R4 loaded). Otherwise shape-check only.
-  const deep = (await ctx.resolve('Extension')) !== undefined;
   for (let i = 0; i < payload.length; i++) {
     const item = payload[i];
     if (item === null) continue;
@@ -2775,7 +2779,8 @@ async function validateShadowPayload(
       });
       continue;
     }
-    if (deep) await walkObject(ctx, [elementSchema()], item, [...path, i], false);
+    const element = await elementNodes(ctx, owner, rule);
+    if (element) await walkObject(ctx, element, item, [...path, i], false);
   }
 }
 

@@ -1300,7 +1300,7 @@ fs501 name.0.use   rule: binding, HumanName, use
 ```
 
 Steps: `root` (with `via`: argument — a profile in `profiles` of `validate` —, resourceType,
-meta.profile, extension, built-in), `base`, `element`, `type`, `typeProfile`,
+meta.profile, extension, `_field` — the definition of `Element` for a `_field` payload), `base`, `element`, `type`, `typeProfile`,
 `slice`, `elementReference`, `elementReferenceProfile`.
 
 Decisions:
@@ -2397,7 +2397,12 @@ How the pair is walked (`walkPrimitiveField` builds the pairs, `walk` takes one)
   no code has been provided; instead, an alternative code … is provided in the
   cross-version extension").
 - **The `_field` half is an `Element`** (id + extension[]) and is walked under
-  the same element rules, at its own path. Anything else there is `fs401`.
+  the same element rules, at its own path. Anything else there is `fs401`. The
+  definition of `Element` is the one the context resolves, in the package of the
+  schema asking (schema path step `root` via `_field`) — no shape is written into
+  the validator. A context without `Element` checks only the shape (an object with
+  `id` and `extension`) and says so in `notChecked`: rule `primitive-extension`,
+  with the reason.
 - **What a profile says about the `id` and the extensions of the element is
   applied to `_field`.** Such rules are written on the element, next to the
   rules for its value (`Patient.birthDate.extension:style`,

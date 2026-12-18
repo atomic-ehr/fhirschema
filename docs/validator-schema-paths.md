@@ -86,7 +86,7 @@ us-core-patient (meta.profile) → base Patient → name → type HumanName → 
 | `resourceType` | the resource's `resourceType` (also for a Bundle entry or a contained resource) |
 | `meta.profile` | a profile the resource claims in `meta.profile` |
 | `extension` | an extension definition looked up by the extension's `url` |
-| `built-in` | the built-in `Element` shape used for `_field` payloads |
+| `_field` | the definition of `Element` a `_field` payload (`id`, `extension`) is checked against |
 
 ## One rule, several paths
 

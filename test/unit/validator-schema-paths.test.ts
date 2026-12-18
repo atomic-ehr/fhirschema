@@ -90,6 +90,14 @@ const definitions: Record<string, StructureDefinition> = {
       },
     },
   ),
+  // What a `_field` payload is.
+  Element: sd(
+    { type: 'Element', kind: 'complex-type' },
+    {
+      'Element.id': { min: 0, max: '1', type: [{ code: 'id' }] },
+      'Element.extension': { min: 0, max: '*', type: [{ code: 'Extension' }] },
+    },
+  ),
   Extension: sd(
     { type: 'Extension', kind: 'complex-type' },
     {
@@ -132,9 +140,14 @@ type Run = {
   settings?: ValidateSettings;
   profiles?: string[];
   extra?: StructureDefinition[];
+  /** Definitions of the model left out. */
+  without?: string[];
 };
 
-async function run(data: unknown, { failing = [], settings, profiles, extra = [] }: Run = {}) {
+async function run(
+  data: unknown,
+  { failing = [], settings, profiles, extra = [], without = [] }: Run = {},
+) {
   const ran: string[] = [];
   const asked: string[] = [];
   const fhirpath: FHIRPathEvaluator = {
@@ -143,7 +156,10 @@ async function run(data: unknown, { failing = [], settings, profiles, extra = []
       return [!failing.includes(expression)];
     },
   };
-  const ctx = await testContext([...Object.values(definitions), ...extra], {
+  const model = Object.entries(definitions)
+    .filter(([name]) => !without.includes(name))
+    .map(([, definition]) => definition);
+  const ctx = await testContext([...model, ...extra], {
     fhirpath,
     ...(settings ? { settings } : {}),
     terminology: {
@@ -277,9 +293,25 @@ describe('root: why the schema is in the set', () => {
     expect(r.issues).toEqual([['fs102 entry.0.resource.low', 'Thing (resourceType) → low']]);
   });
 
-  it('the built-in Element shape of a `_field` payload', async () => {
+  it('a `_field` payload is walked with the definition of Element', async () => {
     const r = await run(thing({ _low: { id: 'bad id!' } }));
-    expect(r.issues).toEqual([['fs110 _low.id', 'Element (built-in) → id']]);
+    expect(r.issues).toEqual([['fs110 _low.id', 'Element (_field) → id']]);
+  });
+
+  it('without a definition of Element only the shape is checked, and the result says so', async () => {
+    const r = await run(thing({ _low: { id: 'bad id!' } }), { without: ['Element'] });
+    expect(r.issues).toEqual([]);
+    expect(r.raw.notChecked).toEqual([
+      {
+        rule: 'primitive-extension',
+        schema: THING,
+        path: 'low',
+        count: 1,
+        reason: 'Element is not defined: only the shape of the `_field` payload is checked',
+      },
+    ]);
+    const shape = await run(thing({ _low: 'x' }), { without: ['Element'] });
+    expect(shape.issues.map((i) => i[0])).toEqual(['fs401 _low']);
   });
 });
 
@@ -447,8 +479,8 @@ describe('formatSchemaPath', () => {
   });
 
   it('a schema named without a slash is printed as is', () => {
-    expect(formatSchemaPath([{ step: 'root', schema: 'Element', via: 'built-in' }])).toBe(
-      'Element (built-in)',
+    expect(formatSchemaPath([{ step: 'root', schema: 'Element', via: '_field' }])).toBe(
+      'Element (_field)',
     );
   });
 });
