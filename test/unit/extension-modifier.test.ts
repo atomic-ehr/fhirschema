@@ -100,4 +100,22 @@ describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))('fs1108: the modifier slo
       count: 1,
     });
   });
+
+  it('a base chain that loops: not known whether a modifier — no fs1108, the reason says it loops', async () => {
+    const ctx = await packageContext(
+      ['hl7.fhir.r4.core'],
+      [definition('loop-a', `${T}loop-b`, {}), definition('loop-b', `${T}loop-a`, {})],
+    );
+    const r = await validate(ctx, {
+      resourceType: 'Patient',
+      modifierExtension: [{ url: `${T}loop-a`, valueString: 'x' }],
+    });
+    expect(r.issues.map((i) => i.code)).not.toContain('fs1108');
+    expect(r.notChecked).toContainEqual({
+      rule: 'extension',
+      key: `${T}loop-a`,
+      reason: 'the base chain of the extension loops',
+      count: 1,
+    });
+  });
 });

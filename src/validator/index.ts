@@ -2136,10 +2136,9 @@ async function checkExtensionModifier(
   if (slot !== 'extension' && slot !== 'modifierExtension') return;
   const inModifierSlot = slot === 'modifierExtension';
   const modifier = await isModifierExtension(ctx, definition);
-  // The base chain is broken or loops (fs701 says so): whether it is a modifier is not known.
-  if (modifier === undefined) {
-    return noteNotChecked(ctx, rule, 'the base of the extension is not found');
-  }
+  // The base chain is broken or loops (an issue of its own says so): whether it is a
+  // modifier is not known, and the reason says which.
+  if (typeof modifier === 'string') return noteNotChecked(ctx, rule, modifier);
   if (modifier === inModifierSlot) return;
   addIssue(ctx, {
     code: FS.EXTENSION_MODIFIER_MISMATCH,
@@ -2154,19 +2153,20 @@ async function checkExtensionModifier(
 }
 
 // `isModifier` of an extension definition: its own, or of the nearest base that states it.
-// `false` only when the chain of bases ends normally without stating it; `undefined` when a
-// base is not found or the chain loops — then it is not known.
-async function isModifierExtension(ctx: Ctx, definition: FHIRSchema): Promise<boolean | undefined> {
+// `false` only when the chain of bases ends normally without stating it; a string (the
+// reason) when a base is not found or the chain loops — then it is not known.
+async function isModifierExtension(ctx: Ctx, definition: FHIRSchema): Promise<boolean | string> {
   const seen = new Set<FHIRSchema>();
-  let cur: FHIRSchema | undefined = definition;
-  while (cur) {
-    if (seen.has(cur)) return undefined;
+  let cur: FHIRSchema = definition;
+  for (;;) {
+    if (seen.has(cur)) return 'the base chain of the extension loops';
     if (cur.isModifier !== undefined) return cur.isModifier === true;
     seen.add(cur);
     if (!cur.base) return false;
-    cur = await ctx.resolve(cur.base, cur);
+    const next = await ctx.resolve(cur.base, cur);
+    if (!next) return 'the base of the extension is not found';
+    cur = next;
   }
-  return undefined;
 }
 
 // ─── where an extension may be used ──────────────────────────────────────────
