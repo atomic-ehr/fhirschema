@@ -77,8 +77,11 @@ the core and the HL7 extensions package — with the version of the extensions p
 the manifest names (`versions.extensions`, `5.3.0-ballot`), as the Java suite does; then
 the packages of the case. No domain is let through by the runner: an extension of HL7 is
 checked against its definition. A cross-version extension
-(`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) without a definition is not
-judged (`crossVersionExtensions`), as Java builds those definitions itself (FHIR-80:
+(`http://hl7.org/fhir/5.0/StructureDefinition/extension-…`) gets its definition from fcm
+`createXverResolver` over the tables of `crossVersionPackage` (fixture
+`hl7.fhir.xver-extensions@0.1.0`, folder `other/`), as Java builds it from the same package
+(FHIR-83: `patient-xver`, `patient-xver-bad`, `ext-xver-modifier-2` match now). Before,
+such an extension without a definition was not judged (FHIR-80:
 13 runs agree now, among them `bundle-urn`, `contained-canonical`, `obs-vs-1`, the
 `xver` runs and `signatures-parameters-example`).
 

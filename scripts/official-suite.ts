@@ -25,11 +25,17 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import {
+  createCanonicalManager,
+  createMemoryManager,
+  createXverResolver,
+  xverTargetTypesOf,
+} from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
   type Context,
   createTerminology,
+  crossVersionPackageOf,
   DEFAULT_CONFIG,
   defaultPackagesFor,
   fileTerminologyCache,
@@ -247,6 +253,36 @@ function fixtureFor(pkg: string): string | undefined {
 }
 
 const FIXTURES = join(import.meta.dir, '..', 'test', 'fixtures');
+
+// Cross-version extensions (FHIR-83): fcm builds their definitions from the tables of
+// settings.crossVersionPackage, as the Java validator does from the same package. What a
+// type name is in the target version comes from the core package's StructureDefinitions
+// (sd.ndjson — primitives included, which have no schemas).
+const xvers = new Map<string, DefinitionResolver | undefined>();
+function xverFor(version: string): DefinitionResolver | undefined {
+  if (xvers.has(version)) return xvers.get(version);
+  const tables = fixtureFor(crossVersionPackageOf(RUN_SETTINGS));
+  const core = CORE[version];
+  let resolver: DefinitionResolver | undefined;
+  if (tables && core && existsSync(join(FIXTURES, tables, 'other'))) {
+    const coreDir = join(FIXTURES, core);
+    const definitions = readFileSync(join(coreDir, 'sd.ndjson'), 'utf8')
+      .split('\n')
+      .filter((line) => line.length > 0)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const fhirVersion = (JSON.parse(readFileSync(join(coreDir, 'package.json'), 'utf8')) as Json)
+      .version as string;
+    resolver = fromFcm(
+      createXverResolver({
+        tables: join(FIXTURES, tables, 'other'),
+        fhirVersion,
+        targetTypes: xverTargetTypesOf(createMemoryManager(definitions)),
+      }),
+    );
+  }
+  xvers.set(version, resolver);
+  return resolver;
+}
 // The core package is the bottom layer of every run already.
 const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.core$/;
 
@@ -493,7 +529,8 @@ async function runOne(
     // The packages of the case answer first. A case that lets the Java validator fetch asks
     // the package manager for what they lack — the validator walks, asks the misses at
     // once, walks again (DESIGN.md §11.2).
-    const own = fromSchemas(lookup);
+    const xver = xverFor(version);
+    const own = xver ? firstOf(fromSchemas(lookup), xver) : fromSchemas(lookup);
     const resolve =
       FETCH && test['fetch-canonicals'] === true
         ? firstOf(own, await managerFor(version))

@@ -17,6 +17,25 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **Cross-version extensions are checked by their definitions (FHIR-83).** Before, an
+  extension `http://hl7.org/fhir/<X.Y>/StructureDefinition/extension-…` without a definition
+  went to `notChecked` (`crossVersionExtensions`) and was never `fs1101`. Now the definitions
+  come from the resolver like any other — fcm `createXverResolver` builds them from the tables
+  of the package `settings.crossVersionPackage` (new; `DEFAULT_CONFIG`:
+  `hl7.fhir.xver-extensions#0.1.0`, the one Java loads; `crossVersionPackageOf(settings)`
+  returns it). Without a resolver, or for an unknown version, an unknown element or an element
+  with no change across versions, it is `fs1101`, as Java reports an error there.
+  `crossVersionExtensions` stays: it names the urls whose context and required-binding findings
+  are warnings. Official suite: `patient-xver` (0 → 1), `patient-xver-bad` (0 → 2),
+  `ext-xver-modifier-2` (0 → 2) errors — now as Java; no other run, no change on the 586
+  published examples. DESIGN.md §5.18.
+
+- **`fs1108`: an extension in the wrong slot for its definition (FHIR-83).** The root
+  `isModifier` of the definition must match where the extension stands: a modifier definition
+  in `extension`, or a non-modifier in `modifierExtension`, is an error, rule `extension`, key —
+  the url (Java `EXTENSION_EXT_MODIFIER_Y` / `_N`). Before, nothing was said. To silence it,
+  `skip` the rule `extension` by the url.
+
 - **An extension url with any scheme is absolute (FHIR-108).** Before, only a url with
   `://` was: an extension named `urn:uuid:…` or `urn:oid:…` was taken for a relative
   part — its definition was not looked up and its nested parts were not checked (no

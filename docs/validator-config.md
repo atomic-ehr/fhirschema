@@ -204,7 +204,7 @@ Every issue code belongs to exactly one type.
 | `attachment` | fs215, fs216 | `Attachment.size` and `Attachment.hash` against `Attachment.data` (DESIGN.md §5.17) | — |
 | `narrative` | fs123–fs127 | the XHTML of a narrative: read as XML (fs123), what HTML may be in it (fs124), its addresses (fs125), its links into the resource (fs126), not empty (fs127) — DESIGN.md §5.19 | key: `syntax`, `content`, `url`, `link`, `empty` |
 | `extension-slice` | fs1106 | a slice of `extension` / `modifierExtension` whose `url` no layer states — skipped by default (DESIGN.md §3.8) | schema, path, key (slice name) |
-| `extension` | fs1101–fs1105, fs1107 | a nested extension whose relative `url` no slice of the definition around it names (fs1107, as Java; DESIGN.md §3.8); extension definition (fs1101 — a warning; an error with `errorOnUnknownExtension`, DESIGN.md §5.18), understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
+| `extension` | fs1101–fs1105, fs1107, fs1108 | a nested extension whose relative `url` no slice of the definition around it names (fs1107, as Java; DESIGN.md §3.8); extension definition (fs1101 — a warning; an error with `errorOnUnknownExtension`, DESIGN.md §5.18), understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
 
 ## Default configuration
 
@@ -291,9 +291,14 @@ the settings, and a list is a list — a string where a list is expected (`value
   `{ url }`, `{ prefix }` or `{ contains }`.
 - `exampleExtensionUrls` — urls let through only with `allowExampleExtensions: true`.
 - `crossVersionExtensions` — urls of the extensions that name an element of another FHIR
-  version. Without a definition such an extension is not judged (`notChecked`
-  `{ rule: extension, key: <url> }`), never `fs1101`; with one, its context and
-  required-binding findings are warnings. Java builds these definitions itself.
+  version. Their definitions come from the resolver (fcm `createXverResolver`, built from
+  the tables of `crossVersionPackage`); without one such an extension is `fs1101`, as any
+  unknown extension. With one, its context and required-binding findings are warnings, as
+  in Java; this list says which urls.
+- `crossVersionPackage` — the package with the cross-version tables
+  (`hl7.fhir.xver-extensions#0.1.0`, as Java loads). The validator does not read it: it
+  tells the caller which package to install and give to fcm `createXverResolver`
+  (`crossVersionPackageOf(settings)`), as the official-suite runner does.
 - `bindingExceptions` — values a binding does not ask about: `xml` / `json` / `ttl` in
   `CapabilityStatement.format`, bound to `mimetypes` that holds none of them, up to R5.
 - `extensionContexts` — places an extension may stand besides the contexts its definition
@@ -579,7 +584,8 @@ data. A system that must know every extension it receives turns it into an error
 | `allowExampleExtensions` | `false` | `true`: the urls of `exampleExtensionUrls` stay warnings |
 | `extensionsWithoutDefinition` | Java's list | urls that stay warnings whatever the flag; `{ url }`, `{ prefix }`, `{ contains }` |
 | `exampleExtensionUrls` | `example.org`, `acme.com` | what `allowExampleExtensions` lets through |
-| `crossVersionExtensions` | `http://hl7.org/fhir/<version>/StructureDefinition/extension-` for 1.0 … 6.0 | without a definition — `notChecked`, not `fs1101` |
+| `crossVersionExtensions` | `http://hl7.org/fhir/<version>/StructureDefinition/extension-` for 1.0 … 6.0 | context and required-binding findings are warnings |
+| `crossVersionPackage` | `hl7.fhir.xver-extensions#0.1.0` | the tables for fcm `createXverResolver` |
 
 By default these stay warnings, as in the Java validator: `nema.org` (DICOM),
 `http://hl7.org/fhir/tools/StructureDefinition/…`,

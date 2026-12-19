@@ -13,7 +13,7 @@
 // Auto-runs on `bun run test` via the `pretest` hook. `--force` rebuilds everything.
 // Both output dirs are gitignored.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CONVERTER_VERSION, translate } from '../src/converter/index.ts';
 import type { StructureDefinition } from '../src/converter/types.ts';
@@ -25,6 +25,12 @@ type Pkg = {
   /** Either a fetchable URL or a local .tgz path (relative to repo root). */
   url?: string;
   localTgz?: string;
+  /**
+   * Package folders copied into the fixture as they are, next to the schemas — for
+   * packages whose content is not StructureDefinitions (the cross-version tables of
+   * hl7.fhir.xver-extensions live in `other/`).
+   */
+  keep?: string[];
 };
 
 const ROOT = join(import.meta.dir, '..');
@@ -143,6 +149,10 @@ const PACKAGES: Pkg[] = [
     url: 'https://packages.simplifier.net/hl7.fhir.us.dental-data-exchange/1.0.0' },
   { id: 'hl7.fhir.uv.sql-on-fhir', version: '3.0.0-ballot',
     url: 'https://packages2.fhir.org/packages/hl7.fhir.uv.sql-on-fhir/3.0.0-ballot' },
+  // The tables the official validator builds cross-version extensions from
+  // (settings.crossVersionPackage; fcm createXverResolver reads other/xver-paths-*.json).
+  { id: 'hl7.fhir.xver-extensions', version: '0.1.0', keep: ['other'],
+    url: 'https://packages.simplifier.net/hl7.fhir.xver-extensions/0.1.0' },
 ];
 
 /**
@@ -265,7 +275,8 @@ async function main(): Promise<void> {
     const out = join(FIXTURES_ROOT, dirName);
     const found = readVersion(out);
 
-    if (!force && found === CONVERTER_VERSION && existsSync(join(out, SD_FILE))) {
+    const kept = (pkg.keep ?? []).every((d) => existsSync(join(out, d)));
+    if (!force && found === CONVERTER_VERSION && existsSync(join(out, SD_FILE)) && kept) {
       await ensurePackageJson(pkg, out);
       fresh++;
       continue;
@@ -279,7 +290,9 @@ async function main(): Promise<void> {
           : 'missing'
         : found !== CONVERTER_VERSION
           ? `built with converter v${found}`
-          : `no ${SD_FILE}`;
+          : !kept
+            ? `no ${pkg.keep?.join(', ')}`
+            : `no ${SD_FILE}`;
 
     const tmp = join(TMP, dirName);
     rmSync(tmp, { recursive: true, force: true });
@@ -295,6 +308,7 @@ async function main(): Promise<void> {
     // without one and it is rebuilt next time.
     rmSync(out, { recursive: true, force: true });
     const { written, skipped } = translatePackage(srcDir, out);
+    for (const d of pkg.keep ?? []) cpSync(join(srcDir, d), join(out, d), { recursive: true });
     await ensurePackageJson(pkg, out);
     writeVersion(out);
     rebuilt++;

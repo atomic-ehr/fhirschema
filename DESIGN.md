@@ -1958,7 +1958,7 @@ extensionsWithoutDefinition:      # stay warnings whatever errorOnUnknownExtensi
 exampleExtensionUrls:             # let through only with allowExampleExtensions: true
   - { contains: example.org }
   - { contains: acme.com }
-crossVersionExtensions:           # no definition: not judged (notChecked), never fs1101
+crossVersionExtensions:           # context / required-binding findings are warnings
   - { prefix: http://hl7.org/fhir/1.0/StructureDefinition/extension- }
   - { prefix: http://hl7.org/fhir/1.4/StructureDefinition/extension- }
   - { prefix: http://hl7.org/fhir/3.0/StructureDefinition/extension- }
@@ -1978,13 +1978,28 @@ of the build and the tools that Java knows without a definition (`instance-name`
 over the flag.
 
 **Cross-version extensions.** `http://hl7.org/fhir/5.0/StructureDefinition/extension-Patient.foo`
-names an element of another FHIR version. Java builds its definition itself from that
-version (XVerExtensionManager); there is no package of them to load here. So an url of
-`crossVersionExtensions` without a definition is **not judged**: it goes to `notChecked`
-(`{ rule: extension, key: <url> }`), not `fs1101` — nothing is claimed either way. When a
-definition of it is loaded (a package `hl7.fhir.uv.xver-…`), it is checked by it as any
-extension, and its findings on context (§5.18) and on a required binding (§8) are warnings,
-as in Java. `crossVersionExtensions: []` makes such an url an ordinary unknown extension.
+names an element of another FHIR version. Java builds its definition itself from the tables
+of the package `hl7.fhir.xver-extensions` (XVerExtensionManager, `other/xver-paths-X.Y.json`).
+Here the definitions come the same way as any other: from the resolver. fcm's
+`createXverResolver` (FHIR-83) builds them from those tables — `settings.crossVersionPackage`
+names the package (`DEFAULT_CONFIG`: `hl7.fhir.xver-extensions#0.1.0`), the caller installs it
+and puts the resolver into its chain. The validator has no special path for them: without a
+definition — no resolver, an unknown version, an unknown element, an element with no change
+across versions — it is `fs1101`, as any unknown extension (Java: an error "invalid Version",
+"invalid Element id", "no changes across versions" at the same place). With one, it is
+checked by it as any extension; its findings on context (§5.18) and on a required binding
+(§8) are warnings, as in Java (`crossVersionExtensions` names those urls;
+`crossVersionExtensions: []` makes them errors). A modifier element becomes a definition with
+`isModifier: true`: in `extension` it is `fs1108`, like any modifier extension there.
+Differences from Java 7.0.10: a type marked `!` in the tables is used without the mark (Java
+does not check such a value at all), and a child marked `!` is a slice (Java does not
+recognise it); a type the target version does not have is left out and reported by fcm
+(`xver-type-unmatched`).
+
+**Modifier slot.** The root `isModifier` of an extension definition must match where the
+extension stands: a modifier definition in `extension`, or one that is not a modifier in
+`modifierExtension`, is `fs1108` (error, rule `extension`, key — the url; `expected` / `got` —
+the slot), for every extension with a definition — Java's `EXTENSION_EXT_MODIFIER_Y` / `_N`.
 
 An extension of HL7 that is real is not let through by an address: its definition is
 loaded. The default packages of a FHIR version — `defaultPackages` of `DEFAULT_CONFIG` —
@@ -3354,6 +3369,7 @@ Notes:
 | fs1105 | extension-fhir-version            | error    | The definition is for other versions of FHIR than the one of the resource. `expected` — the range, `got` — the version |
 | fs1106 | extension-slice-without-url       | error    | A slice of `extension` / `modifierExtension` has no `url` anywhere in the chain of the profile (§3.8). A fault of the profile; skipped by default (`notChecked`), `settings` turn it on. Rule `extension-slice` (schema, path, key — the slice name) |
 | fs1107 | sub-extension-not-defined         | error    | A nested extension has a relative `url` that no slice of the definition around it names (§3.8), whatever `rules` say — as Java. Key — the url of the definition around |
+| fs1108 | extension-modifier-mismatch       | error    | The root `isModifier` of the extension's definition does not match its slot: a modifier definition in `extension`, or a non-modifier in `modifierExtension` (§5.18) — as Java. Key — the url of the extension; `expected` / `got` — the slot.
 
 ### 13.1 Stability rules
 
