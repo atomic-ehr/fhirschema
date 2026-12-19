@@ -98,11 +98,17 @@ export interface ValidatorConfig {
   /** Urls of extensions that stay `fs1101` warnings with `errorOnUnknownExtension`. */
   extensionsWithoutDefinition?: UrlMatch[];
   /**
-   * Urls of extensions that carry an element of another FHIR version. Without a loaded
-   * definition such an extension is not judged (`notChecked`, rule `extension`), not
-   * `fs1101`; its findings on a code are warnings.
+   * Urls of extensions that carry an element of another FHIR version. Their findings on
+   * context (fs1103–fs1105) and on a required binding are warnings, as in Java. Their
+   * definitions are not here: a resolver builds them (fcm `createXverResolver` over the
+   * tables of `crossVersionPackage`); without one such an extension is `fs1101`.
    */
   crossVersionExtensions?: UrlMatch[];
+  /**
+   * The package (`name#version`) whose `other/xver-paths-<X.Y>.json` tables a caller hands
+   * to fcm `createXverResolver`, as Java loads it. The validator loads nothing itself.
+   */
+  crossVersionPackage?: string;
   /** Urls of extensions `allowExampleExtensions` lets through. */
   exampleExtensionUrls?: UrlMatch[];
   /** Values a binding does not ask about. */
@@ -272,6 +278,7 @@ export const DEFAULT_CONFIG: {
   defaultPackages: Record<string, string[]>;
   extensionsWithoutDefinition: UrlMatch[];
   crossVersionExtensions: UrlMatch[];
+  crossVersionPackage: string;
   exampleExtensionUrls: UrlMatch[];
   bindingExceptions: BindingException[];
   extensionContexts: ExtensionContextAddition[];
@@ -324,7 +331,7 @@ export const DEFAULT_CONFIG: {
   ],
   // `http://hl7.org/fhir/<N.N>/StructureDefinition/extension-<element>`: an element of
   // another FHIR version. Java builds their definitions itself (XVerExtensionManager);
-  // no package holds them.
+  // here a resolver does (crossVersionPackage). The list only makes findings warnings.
   crossVersionExtensions: [
     { prefix: 'http://hl7.org/fhir/1.0/StructureDefinition/extension-' },
     { prefix: 'http://hl7.org/fhir/1.4/StructureDefinition/extension-' },
@@ -334,6 +341,9 @@ export const DEFAULT_CONFIG: {
     { prefix: 'http://hl7.org/fhir/5.0/StructureDefinition/extension-' },
     { prefix: 'http://hl7.org/fhir/6.0/StructureDefinition/extension-' },
   ],
+  // The tables the Java validator 7.0.10 builds cross-version extensions from (it loads
+  // this package by default).
+  crossVersionPackage: 'hl7.fhir.xver-extensions#0.1.0',
   exampleExtensionUrls: [{ contains: 'example.org' }, { contains: 'acme.com' }],
   // Up to R5 CapabilityStatement.format is xml | json | ttl or a mime type, yet it is bound
   // to mimetypes, which holds none of the three (Java: isFormatShortcut).
@@ -617,6 +627,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.EXTENSION_FHIR_VERSION]: 'extension',
   [FS.EXTENSION_SLICE_WITHOUT_URL]: 'extension-slice',
   [FS.SUB_EXTENSION_NOT_DEFINED]: 'extension',
+  [FS.EXTENSION_MODIFIER_MISMATCH]: 'extension',
 };
 
 /** The rule type an issue code belongs to. Every `fs…` code has exactly one. */
@@ -726,6 +737,7 @@ const SETTINGS_KEYS = new Set<string>([
   'defaultPackages',
   'extensionsWithoutDefinition',
   'crossVersionExtensions',
+  'crossVersionPackage',
   'exampleExtensionUrls',
   'bindingExceptions',
   'extensionContexts',
@@ -812,6 +824,7 @@ async function build(
 ): Promise<CompiledConfig> {
   const s = settings ?? {};
   if (s.defaultPackages !== undefined) compileDefaultPackages(s.defaultPackages);
+  if (s.crossVersionPackage !== undefined) crossVersionPackageOf(s);
   const replaceAddresses = new Map<string, ReplacementAddress[]>();
   const config: CompiledConfig = {
     skip: new Map(),
@@ -1048,6 +1061,19 @@ export function defaultPackagesFor(fhirVersion: string, settings?: ValidatorConf
   );
   const key = fhirVersion.split('.').slice(0, 2).join('.');
   return [...(map[key] ?? [])];
+}
+
+/**
+ * The package of the cross-version tables (`name#version`): `settings.crossVersionPackage`
+ * when given, else `DEFAULT_CONFIG.crossVersionPackage`. The caller installs it and hands
+ * its `other/` folder to fcm `createXverResolver`.
+ */
+export function crossVersionPackageOf(settings?: ValidatorConfig): string {
+  const id = given(settings?.crossVersionPackage, DEFAULT_CONFIG.crossVersionPackage);
+  if (typeof id !== 'string' || !/^[^#\s]+#[^#\s]+$/.test(id)) {
+    bad(`crossVersionPackage: "${String(id)}" is not "name#version"`);
+  }
+  return id;
 }
 
 const REPLACEMENT_KEYS = new Set<string>(['rule', 'schema', 'path', 'key', 'expression']);

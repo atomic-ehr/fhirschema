@@ -325,6 +325,7 @@ describe('default configuration', () => {
       'defaultPackages',
       'extensionsWithoutDefinition',
       'crossVersionExtensions',
+      'crossVersionPackage',
       'exampleExtensionUrls',
       'bindingExceptions',
       'extensionContexts',
@@ -646,8 +647,10 @@ describe('skip — the rule is not run', () => {
   it('extension: the understood-modifier check goes with the whole type', async () => {
     const data = thing({ modifierExtension: [{ url: EXTENSION, valueString: 'x' }] });
     const strict = { errorOnUnknownModifierExtension: true };
+    // The core Extension is not a modifier: in modifierExtension it is fs1108 too (as Java).
     expect((await run(data, { settings: strict })).issues).toEqual([
       'fs1102 error modifierExtension.0',
+      'fs1108 error modifierExtension.0',
     ]);
     const after = await run(data, { settings: { ...strict, skip: [{ rule: 'extension' }] } });
     expect(after.issues).toEqual([]);

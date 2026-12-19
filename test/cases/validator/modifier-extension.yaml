@@ -20,6 +20,19 @@ tests:
   - desc: 'with the flag on, a modifierExtension in the understood list is valid'
     settings:
       errorOnUnknownModifierExtension: true
+      understoodModifierExtensions: ['http://example.com/understood-modifier']
+    schemas: []
+    data:
+      resourceType: Patient
+      modifierExtension:
+        - url: 'http://example.com/understood-modifier'
+    valid: true
+
+  # patient-animal is not a modifier (isModifier of its root is false): in modifierExtension
+  # it is fs1108 whatever the understood list says — as Java (EXTENSION_EXT_MODIFIER_Y).
+  - desc: 'an extension whose definition is not a modifier, in modifierExtension → fs1108'
+    settings:
+      errorOnUnknownModifierExtension: true
       understoodModifierExtensions: ['http://hl7.org/fhir/StructureDefinition/patient-animal']
     schemas: []
     data:
@@ -29,7 +42,8 @@ tests:
           extension:
             - url: species
               valueCodeableConcept: { coding: [{ code: dog }] }
-    valid: true
+    issues:
+      - { code: fs1108, path: [modifierExtension, 0] }
 
   - desc: 'with the flag on, a modifierExtension not in the understood list → fs1102'
     settings:

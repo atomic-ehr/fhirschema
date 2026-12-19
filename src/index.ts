@@ -120,6 +120,7 @@ export type { Context, CreateContextOptions } from './validator/context.js';
 export { createContext } from './validator/context.js';
 // Validator (single-pass, data-driven, snapshot-less)
 export {
+  crossVersionPackageOf,
   DEFAULT_CONFIG,
   defaultPackagesFor,
   formatSchemaPath,

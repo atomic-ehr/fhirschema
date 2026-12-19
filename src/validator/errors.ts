@@ -143,6 +143,9 @@ export const FS = {
   EXTENSION_SLICE_WITHOUT_URL: 'fs1106',
   // A nested extension with a relative url that no slice of its definition names.
   SUB_EXTENSION_NOT_DEFINED: 'fs1107',
+  // The definition of the extension is a modifier and it stands in `extension`, or it is not
+  // one and it stands in `modifierExtension`.
+  EXTENSION_MODIFIER_MISMATCH: 'fs1108',
 } as const;
 
 export type FSCode = (typeof FS)[keyof typeof FS];

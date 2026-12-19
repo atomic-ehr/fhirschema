@@ -153,6 +153,7 @@ describe('the lists are checked when settings are read', () => {
       defaultPackages: DEFAULT_CONFIG.defaultPackages,
       extensionsWithoutDefinition: DEFAULT_CONFIG.extensionsWithoutDefinition,
       crossVersionExtensions: DEFAULT_CONFIG.crossVersionExtensions,
+      crossVersionPackage: DEFAULT_CONFIG.crossVersionPackage,
       exampleExtensionUrls: DEFAULT_CONFIG.exampleExtensionUrls,
       bindingExceptions: DEFAULT_CONFIG.bindingExceptions,
       extensionContexts: DEFAULT_CONFIG.extensionContexts,
@@ -180,7 +181,7 @@ const r4 = async (settings: Record<string, unknown>) =>
   packageContext(['hl7.fhir.r4.core'], [], { settings: settings as never });
 
 describe.skipIf(!R4)(
-  'crossVersionExtensions: an element of another FHIR version is not judged',
+  'crossVersionExtensions: without a resolver of their definitions, an unknown extension',
   () => {
     const XVER = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-Patient.contact.role';
     const data = {
@@ -196,23 +197,12 @@ describe.skipIf(!R4)(
         .filter((i) => i.code.startsWith('fs11'))
         .map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`);
 
-    it('by default it is notChecked, not fs1101, with errorOnUnknownExtension too', async () => {
+    // Its definition comes from the chain of fcm (createXverResolver, FHIR-83); the list
+    // does not let it through (xver-extensions.test.ts).
+    it('fs1101, as any extension without a definition, not notChecked', async () => {
       const r = await run({ errorOnUnknownExtension: true });
-      expect(codes(r)).toEqual(['fs1101 error extension.1']);
-      expect(r.notChecked?.some((n) => n.rule === 'extension' && n.key === XVER)).toBe(true);
-    });
-
-    it("a caller's empty list makes it an unknown extension again", async () => {
-      const r = await run({ errorOnUnknownExtension: true, crossVersionExtensions: [] });
       expect(codes(r)).toEqual(['fs1101 error extension.0', 'fs1101 error extension.1']);
-    });
-
-    it("a caller's list replaces the default one: another prefix is not judged", async () => {
-      const r = await run({
-        errorOnUnknownExtension: true,
-        crossVersionExtensions: [{ prefix: 'http://unknown.org/' }],
-      });
-      expect(codes(r)).toEqual(['fs1101 error extension.0']);
+      expect(r.notChecked?.some((n) => n.rule === 'extension' && n.key === XVER)).toBe(false);
     });
   },
 );
@@ -264,6 +254,7 @@ describe('a list setting is a list; null is a mistake, not the default', () => {
     for (const key of [
       'extensionsWithoutDefinition',
       'crossVersionExtensions',
+      'crossVersionPackage',
       'exampleExtensionUrls',
       'bindingExceptions',
       'extensionContexts',

@@ -75,6 +75,7 @@ export type {
   ValidatorConfig,
 } from './config.js';
 export {
+  crossVersionPackageOf,
   DEFAULT_CONFIG,
   defaultPackagesFor,
   matchesUrl,
@@ -2101,12 +2102,6 @@ async function handleExtension(
       return expanded;
     }
   }
-  if (!extSchema && matchesUrl(ctx.config.crossVersionExtensions, obj.url)) {
-    // An element of another FHIR version: its definition is not in any package, so the
-    // extension is not judged (settings.crossVersionExtensions).
-    noteNotChecked(ctx, rule);
-    return expanded;
-  }
   if (!extSchema) {
     // Opportunistic: definition not available → warn (not error) and leave the
     // content unvalidated. (Bare sub-extension names are excluded above.)
@@ -2117,10 +2112,37 @@ async function handleExtension(
     addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity, path, rule, got: obj.url });
     return expanded;
   }
+  checkExtensionModifier(ctx, extSchema, obj.url, path, rule);
   await checkExtensionContext(ctx, extSchema, obj, path, rule);
   const out = [...expanded];
   await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
   return out;
+}
+
+// A modifier extension stands in `modifierExtension`, any other in `extension` (fs1108, as
+// Java EXTENSION_EXT_MODIFIER_Y / _N): the definition says which it is (`isModifier` of its
+// root element). A nested extension and one at a place that is not a slot are not judged.
+function checkExtensionModifier(
+  ctx: Ctx,
+  definition: FHIRSchema,
+  url: string,
+  path: (string | number)[],
+  rule: RuleAddress,
+): void {
+  const slot = path[path.length - 2];
+  if (slot !== 'extension' && slot !== 'modifierExtension') return;
+  const inModifierSlot = slot === 'modifierExtension';
+  if ((definition.isModifier === true) === inModifierSlot) return;
+  addIssue(ctx, {
+    code: FS.EXTENSION_MODIFIER_MISMATCH,
+    path,
+    rule,
+    expected: inModifierSlot ? 'extension' : 'modifierExtension',
+    got: slot,
+    message: inModifierSlot
+      ? `the extension ${url} is not a modifier: it stands in extension, not modifierExtension`
+      : `the extension ${url} is a modifier: it stands in modifierExtension, not extension`,
+  });
 }
 
 // ─── where an extension may be used ──────────────────────────────────────────
@@ -2752,7 +2774,8 @@ function checkValueDemanded(
   }
 }
 
-// An element of another FHIR version, carried as an extension (settings.crossVersionExtensions).
+// An element of another FHIR version, carried as an extension: an url of
+// settings.crossVersionExtensions (as Java, only the url is looked at).
 function crossVersionExtensionOf(ctx: Ctx, shadow: unknown): string | undefined {
   const extensions = (shadow as { extension?: unknown } | null)?.extension;
   if (!Array.isArray(extensions)) return undefined;
