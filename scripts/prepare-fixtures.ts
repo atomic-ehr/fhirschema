@@ -17,9 +17,10 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { join } from 'node:path';
 import { CONVERTER_VERSION, translate } from '../src/converter/index.ts';
 import type { StructureDefinition } from '../src/converter/types.ts';
+import { crossVersionPackageOf, type ValidatorConfig } from '../src/validator/config.ts';
 import { readVersion, writeVersion } from './fixture-cache.ts';
 
-type Pkg = {
+export type Pkg = {
   id: string;
   version: string;
   /** Either a fetchable URL or a local .tgz path (relative to repo root). */
@@ -150,10 +151,16 @@ const PACKAGES: Pkg[] = [
   { id: 'hl7.fhir.uv.sql-on-fhir', version: '3.0.0-ballot',
     url: 'https://packages2.fhir.org/packages/hl7.fhir.uv.sql-on-fhir/3.0.0-ballot' },
   // The tables the official validator builds cross-version extensions from
-  // (settings.crossVersionPackage; fcm createXverResolver reads other/xver-paths-*.json).
-  { id: 'hl7.fhir.xver-extensions', version: '0.1.0', keep: ['other'],
-    url: 'https://packages.simplifier.net/hl7.fhir.xver-extensions/0.1.0' },
+  // (fcm createXverResolver reads other/xver-paths-*.json): the package
+  // settings.crossVersionPackage names — DEFAULT_CONFIG, the one place it is written.
+  crossVersionFixture(),
 ];
+
+/** The fixture of the cross-version tables: the package `crossVersionPackageOf(settings)` names. */
+export function crossVersionFixture(settings?: ValidatorConfig): Pkg {
+  const [id, version] = crossVersionPackageOf(settings).split('#') as [string, string];
+  return { id, version, keep: ['other'], url: `https://packages.simplifier.net/${id}/${version}` };
+}
 
 /**
  * The package tarball, from the local store when present. Remote packages are
@@ -323,4 +330,4 @@ async function main(): Promise<void> {
   );
 }
 
-await main();
+if (import.meta.main) await main();

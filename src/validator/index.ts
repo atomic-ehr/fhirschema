@@ -2112,7 +2112,7 @@ async function handleExtension(
     addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity, path, rule, got: obj.url });
     return expanded;
   }
-  checkExtensionModifier(ctx, extSchema, obj.url, path, rule);
+  await checkExtensionModifier(ctx, extSchema, obj.url, path, rule);
   await checkExtensionContext(ctx, extSchema, obj, path, rule);
   const out = [...expanded];
   await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
@@ -2120,19 +2120,22 @@ async function handleExtension(
 }
 
 // A modifier extension stands in `modifierExtension`, any other in `extension` (fs1108, as
-// Java EXTENSION_EXT_MODIFIER_Y / _N): the definition says which it is (`isModifier` of its
-// root element). A nested extension and one at a place that is not a slot are not judged.
-function checkExtensionModifier(
+// Java EXTENSION_EXT_MODIFIER_Y / _N): the definition says which it is — `isModifier` of its
+// root element, or of the nearest base that states it (a profile of an extension need not
+// restate it). Every extension with a definition is judged, a nested one with an absolute
+// url too (`extension.0.extension.0`, DESIGN.md §5.18 "Modifier slot"); a bare sub-extension
+// name has no definition and does not get here.
+async function checkExtensionModifier(
   ctx: Ctx,
   definition: FHIRSchema,
   url: string,
   path: (string | number)[],
   rule: RuleAddress,
-): void {
+): Promise<void> {
   const slot = path[path.length - 2];
   if (slot !== 'extension' && slot !== 'modifierExtension') return;
   const inModifierSlot = slot === 'modifierExtension';
-  if ((definition.isModifier === true) === inModifierSlot) return;
+  if ((await isModifierExtension(ctx, definition)) === inModifierSlot) return;
   addIssue(ctx, {
     code: FS.EXTENSION_MODIFIER_MISMATCH,
     path,
@@ -2143,6 +2146,17 @@ function checkExtensionModifier(
       ? `the extension ${url} is not a modifier: it stands in extension, not modifierExtension`
       : `the extension ${url} is a modifier: it stands in modifierExtension, not extension`,
   });
+}
+
+// `isModifier` of an extension definition: its own, or of the nearest base that states it.
+async function isModifierExtension(ctx: Ctx, definition: FHIRSchema): Promise<boolean> {
+  const seen = new Set<FHIRSchema>();
+  for (let cur: FHIRSchema | undefined = definition; cur && !seen.has(cur); ) {
+    if (cur.isModifier !== undefined) return cur.isModifier === true;
+    seen.add(cur);
+    cur = cur.base ? await ctx.resolve(cur.base, cur) : undefined;
+  }
+  return false;
 }
 
 // ─── where an extension may be used ──────────────────────────────────────────

@@ -1999,7 +1999,9 @@ recognise it); a type the target version does not have is left out and reported 
 **Modifier slot.** The root `isModifier` of an extension definition must match where the
 extension stands: a modifier definition in `extension`, or one that is not a modifier in
 `modifierExtension`, is `fs1108` (error, rule `extension`, key — the url; `expected` / `got` —
-the slot), for every extension with a definition — Java's `EXTENSION_EXT_MODIFIER_Y` / `_N`.
+the slot), for every extension with a definition, a nested one with an absolute url too
+(`extension.0.extension.0`) — Java's `EXTENSION_EXT_MODIFIER_Y` / `_N`. A profile of an extension
+that does not restate `isModifier` keeps the one of the nearest base that states it.
 
 An extension of HL7 that is real is not let through by an address: its definition is
 loaded. The default packages of a FHIR version — `defaultPackages` of `DEFAULT_CONFIG` —

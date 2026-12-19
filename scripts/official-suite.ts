@@ -29,6 +29,8 @@ import {
   createCanonicalManager,
   createMemoryManager,
   createXverResolver,
+  type ReportEntry,
+  type TCanonicalManager as CanonicalManager,
   xverTargetTypesOf,
 } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
@@ -43,6 +45,7 @@ import {
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
+  type ValidatorConfig,
   validate,
 } from '../src/index';
 // The fixtures are schemas translated beforehand (scripts/prepare-fixtures.ts): the runner
@@ -162,9 +165,11 @@ const FETCH_DIR =
     ? (args[FETCH_AT + 1] as string)
     : join(import.meta.dir, '..', '.cache', 'fetch');
 const PACKAGE_CATALOG = 'https://packages2.fhir.org/packages';
-const managers = new Map<string, Promise<DefinitionResolver>>();
-function managerFor(version: string): Promise<DefinitionResolver> {
-  let manager = managers.get(version);
+const managers = new Map<string, Promise<CanonicalManager>>();
+function managerFor(version: string, settings: ValidatorConfig): Promise<CanonicalManager> {
+  const xver = xverFor(version, settings);
+  const key = `${version} ${xver ? crossVersionPackageOf(settings) : ''}`;
+  let manager = managers.get(key);
   if (!manager) {
     // fcm joins its working directory to the current one: a relative path keeps it there.
     const dir = relative(process.cwd(), join(FETCH_DIR, version));
@@ -172,11 +177,28 @@ function managerFor(version: string): Promise<DefinitionResolver> {
       packages: [],
       workingDir: dir,
       resolveMissing: { catalog: PACKAGE_CATALOG, fhirVersion: version },
+      // Cross-version extensions: the resolver is in the chain of the manager.
+      ...(xver ? { resolvers: [xver] } : {}),
     });
-    manager = fcm.init().then(() => fromFcm(fcm));
-    managers.set(version, manager);
+    manager = fcm.init().then(() => fcm);
+    managers.set(key, manager);
   }
   return manager;
+}
+
+/**
+ * The package manager of a case — `ctx.fcm`: with `--fetch-canonicals` and a case that
+ * fetches, the one that installs what is missing; else the cross-version resolver alone
+ * (the definitions of the case itself are the fixtures, answered before it). Without
+ * either, a manager that knows nothing.
+ */
+export async function caseFcm(
+  version: string,
+  settings: ValidatorConfig,
+  fetches = false,
+): Promise<PackageManager> {
+  if (FETCH && fetches) return managerFor(version, settings);
+  return xverFor(version, settings) ?? CASE_ONLY;
 }
 
 // The settings of every run: DEFAULT_CONFIG.defaultPackages with the versions of the HL7
@@ -258,13 +280,24 @@ const FIXTURES = join(import.meta.dir, '..', 'test', 'fixtures');
 // settings.crossVersionPackage, as the Java validator does from the same package. What a
 // type name is in the target version comes from the core package's StructureDefinitions
 // (sd.ndjson — primitives included, which have no schemas).
-const xvers = new Map<string, DefinitionResolver | undefined>();
-function xverFor(version: string): DefinitionResolver | undefined {
-  if (xvers.has(version)) return xvers.get(version);
-  const tables = fixtureFor(crossVersionPackageOf(RUN_SETTINGS));
+// The tables are those of the case's settings.crossVersionPackage; without them such an
+// extension is fs1101, and the runner says so once per package and version.
+const xvers = new Map<string, CanonicalManager | undefined>();
+export const xverWarnings: string[] = [];
+export function xverFor(version: string, settings: ValidatorConfig): CanonicalManager | undefined {
+  const pkg = crossVersionPackageOf(settings);
+  const key = `${pkg} ${version}`;
+  if (xvers.has(key)) return xvers.get(key);
+  const tables = fixtureFor(pkg);
   const core = CORE[version];
-  let resolver: DefinitionResolver | undefined;
-  if (tables && core && existsSync(join(FIXTURES, tables, 'other'))) {
+  let resolver: CanonicalManager | undefined;
+  if (!core) {
+    // No core package of this version: the runner does not run its cases at all.
+  } else if (!tables || !existsSync(join(FIXTURES, tables, 'other'))) {
+    const warning = `cross-version extensions (FHIR ${version}): no tables of ${pkg} — test/fixtures/${tables ?? pkg.replace('#', '@')}/other is missing (bun run prepare-fixtures); such extensions are fs1101`;
+    xverWarnings.push(warning);
+    console.warn(`[official-suite] ${warning}`);
+  } else {
     const coreDir = join(FIXTURES, core);
     const definitions = readFileSync(join(coreDir, 'sd.ndjson'), 'utf8')
       .split('\n')
@@ -272,16 +305,21 @@ function xverFor(version: string): DefinitionResolver | undefined {
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     const fhirVersion = (JSON.parse(readFileSync(join(coreDir, 'package.json'), 'utf8')) as Json)
       .version as string;
-    resolver = fromFcm(
-      createXverResolver({
-        tables: join(FIXTURES, tables, 'other'),
-        fhirVersion,
-        targetTypes: xverTargetTypesOf(createMemoryManager(definitions)),
-      }),
-    );
+    resolver = createXverResolver({
+      tables: join(FIXTURES, tables, 'other'),
+      fhirVersion,
+      targetTypes: xverTargetTypesOf(createMemoryManager(definitions)),
+    });
   }
-  xvers.set(version, resolver);
+  xvers.set(key, resolver);
   return resolver;
+}
+
+/** What the cross-version resolvers left out or could not map (fcm `report()`), by key. */
+export function xverReport(): Array<{ resolver: string; entry: ReportEntry }> {
+  return [...xvers].flatMap(([resolver, xver]) =>
+    (xver?.report() ?? []).map((entry) => ({ resolver, entry })),
+  );
 }
 // The core package is the bottom layer of every run already.
 const CORE_PACKAGE = /^hl7\.fhir\.r\d+b?\.core$/;
@@ -529,12 +567,9 @@ async function runOne(
     // The packages of the case answer first. A case that lets the Java validator fetch asks
     // the package manager for what they lack — the validator walks, asks the misses at
     // once, walks again (DESIGN.md §11.2).
-    const xver = xverFor(version);
-    const own = xver ? firstOf(fromSchemas(lookup), xver) : fromSchemas(lookup);
-    const resolve =
-      FETCH && test['fetch-canonicals'] === true
-        ? firstOf(own, await managerFor(version))
-        : own;
+    // Cross-version extensions and fetched definitions come from ctx.fcm, as any definition.
+    const fcm = await caseFcm(version, settings, test['fetch-canonicals'] === true);
+    const resolve = fcm === CASE_ONLY ? fromSchemas(lookup) : firstOf(fromSchemas(lookup), fromFcm(fcm));
     const terminology = [...ownTerminology, ...packageTerminology];
     const server = txFor(version);
     // The case first — it knows its own value sets; then the server, if there is one.
@@ -542,7 +577,7 @@ async function runOne(
     if (terminology.length > 0) chain.push(localTerminology(terminology));
     if (server) chain.push(server);
     const ctx: Context = {
-      fcm: CASE_ONLY,
+      fcm,
       fhirschema: { resolve },
       settings,
       ...(chain.length > 0
@@ -636,6 +671,11 @@ if (import.meta.main) {
   if (out) writeFileSync(out, JSON.stringify(results));
   const total = summarize(results);
   console.log(JSON.stringify(total));
+  const report = xverReport();
+  if (report.length > 0) {
+    console.log(`cross-version resolver report: ${report.length} entries`);
+    for (const { resolver, entry } of report) console.log(`  ${resolver}: ${JSON.stringify(entry)}`);
+  }
   const bySuite = new Map<string, RunResult[]>();
   for (const r of results) bySuite.set(r.suite, [...(bySuite.get(r.suite) ?? []), r]);
   for (const [suite, rows] of [...bySuite].sort((a, b) => b[1].length - a[1].length)) {

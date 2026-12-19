@@ -332,6 +332,8 @@ export const DEFAULT_CONFIG: {
   // `http://hl7.org/fhir/<N.N>/StructureDefinition/extension-<element>`: an element of
   // another FHIR version. Java builds their definitions itself (XVerExtensionManager);
   // here a resolver does (crossVersionPackage). The list only makes findings warnings.
+  // The same urls as fcm DEFAULT_XVER_URL (test/unit/official-suite-xver.test.ts checks
+  // it); written out as prefixes because a UrlMatch is a prefix, not a pattern.
   crossVersionExtensions: [
     { prefix: 'http://hl7.org/fhir/1.0/StructureDefinition/extension-' },
     { prefix: 'http://hl7.org/fhir/1.4/StructureDefinition/extension-' },

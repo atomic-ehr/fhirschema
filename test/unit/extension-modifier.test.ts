@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'bun:test';
+import type { StructureDefinition } from '../../src/converter/types';
+import { validate } from '../../src/index';
+import { packageAvailable, packageContext } from '../support/sd';
+
+// The modifier slot (fs1108, DESIGN.md §5.18 "Modifier slot"): the root `isModifier` of an
+// extension definition must match where the extension stands — for every extension with a
+// definition, a nested one with an absolute url too. A profile of an extension that does
+// not restate `isModifier` keeps the one of its base.
+
+const T = 'http://t/StructureDefinition/';
+
+function definition(id: string, base: string, root: Record<string, unknown>): StructureDefinition {
+  return {
+    resourceType: 'StructureDefinition',
+    id,
+    url: `${T}${id}`,
+    name: id,
+    status: 'active',
+    fhirVersion: '4.0.1',
+    kind: 'complex-type',
+    abstract: false,
+    context: [{ type: 'element', expression: 'Element' }],
+    type: 'Extension',
+    baseDefinition: base,
+    derivation: 'constraint',
+    differential: {
+      element: [
+        { id: 'Extension', path: 'Extension', ...root },
+        { id: 'Extension.url', path: 'Extension.url', fixedUri: `${T}${id}` },
+        { id: 'Extension.value[x]', path: 'Extension.value[x]', type: [{ code: 'string' }] },
+      ],
+    },
+  } as unknown as StructureDefinition;
+}
+
+const DEFINITIONS = [
+  definition('mod', 'http://hl7.org/fhir/StructureDefinition/Extension', {
+    isModifier: true,
+    isModifierReason: 'test',
+  }),
+  // A profile of `mod` that does not restate isModifier: still a modifier.
+  definition('mod-profile', `${T}mod`, { short: 'a profile of mod' }),
+];
+
+async function codes(data: Record<string, unknown>): Promise<string[]> {
+  const ctx = await packageContext(['hl7.fhir.r4.core'], DEFINITIONS);
+  const r = await validate(ctx, data);
+  return r.issues
+    .filter((i) => i.code === 'fs1108')
+    .map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`);
+}
+
+describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))('fs1108: the modifier slot', () => {
+  it('a profile of a modifier extension is a modifier: in extension it is fs1108', async () => {
+    expect(
+      await codes({
+        resourceType: 'Patient',
+        extension: [{ url: `${T}mod-profile`, valueString: 'x' }],
+      }),
+    ).toEqual(['fs1108 error extension.0']);
+    expect(
+      await codes({
+        resourceType: 'Patient',
+        modifierExtension: [{ url: `${T}mod-profile`, valueString: 'x' }],
+      }),
+    ).toEqual([]);
+  });
+
+  it('a nested extension with an absolute url is judged too', async () => {
+    expect(
+      await codes({
+        resourceType: 'Patient',
+        extension: [
+          {
+            url: 'http://example.org/outer',
+            extension: [{ url: `${T}mod`, valueString: 'x' }],
+          },
+        ],
+      }),
+    ).toEqual(['fs1108 error extension.0.extension.0']);
+  });
+});
