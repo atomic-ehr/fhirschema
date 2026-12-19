@@ -80,4 +80,24 @@ describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))('fs1108: the modifier slo
       }),
     ).toEqual(['fs1108 error extension.0.extension.0']);
   });
+
+  it('a broken base chain: not known whether a modifier — no fs1108, the rule is not checked', async () => {
+    const ctx = await packageContext(
+      ['hl7.fhir.r4.core'],
+      [definition('derived', `${T}missing`, {})],
+    );
+    const r = await validate(ctx, {
+      resourceType: 'Patient',
+      modifierExtension: [{ url: `${T}derived`, valueString: 'x' }],
+    });
+    const found = r.issues.map((i) => i.code);
+    expect(found).toContain('fs701');
+    expect(found).not.toContain('fs1108');
+    expect(r.notChecked).toContainEqual({
+      rule: 'extension',
+      key: `${T}derived`,
+      reason: 'the base of the extension is not found',
+      count: 1,
+    });
+  });
 });

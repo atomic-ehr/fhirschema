@@ -2135,7 +2135,12 @@ async function checkExtensionModifier(
   const slot = path[path.length - 2];
   if (slot !== 'extension' && slot !== 'modifierExtension') return;
   const inModifierSlot = slot === 'modifierExtension';
-  if ((await isModifierExtension(ctx, definition)) === inModifierSlot) return;
+  const modifier = await isModifierExtension(ctx, definition);
+  // The base chain is broken or loops (fs701 says so): whether it is a modifier is not known.
+  if (modifier === undefined) {
+    return noteNotChecked(ctx, rule, 'the base of the extension is not found');
+  }
+  if (modifier === inModifierSlot) return;
   addIssue(ctx, {
     code: FS.EXTENSION_MODIFIER_MISMATCH,
     path,
@@ -2149,14 +2154,19 @@ async function checkExtensionModifier(
 }
 
 // `isModifier` of an extension definition: its own, or of the nearest base that states it.
-async function isModifierExtension(ctx: Ctx, definition: FHIRSchema): Promise<boolean> {
+// `false` only when the chain of bases ends normally without stating it; `undefined` when a
+// base is not found or the chain loops — then it is not known.
+async function isModifierExtension(ctx: Ctx, definition: FHIRSchema): Promise<boolean | undefined> {
   const seen = new Set<FHIRSchema>();
-  for (let cur: FHIRSchema | undefined = definition; cur && !seen.has(cur); ) {
+  let cur: FHIRSchema | undefined = definition;
+  while (cur) {
+    if (seen.has(cur)) return undefined;
     if (cur.isModifier !== undefined) return cur.isModifier === true;
     seen.add(cur);
-    cur = cur.base ? await ctx.resolve(cur.base, cur) : undefined;
+    if (!cur.base) return false;
+    cur = await ctx.resolve(cur.base, cur);
   }
-  return false;
+  return undefined;
 }
 
 // ─── where an extension may be used ──────────────────────────────────────────

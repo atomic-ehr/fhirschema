@@ -2001,7 +2001,10 @@ extension stands: a modifier definition in `extension`, or one that is not a mod
 `modifierExtension`, is `fs1108` (error, rule `extension`, key — the url; `expected` / `got` —
 the slot), for every extension with a definition, a nested one with an absolute url too
 (`extension.0.extension.0`) — Java's `EXTENSION_EXT_MODIFIER_Y` / `_N`. A profile of an extension
-that does not restate `isModifier` keeps the one of the nearest base that states it.
+that does not restate `isModifier` keeps the one of the nearest base that states it. When a base
+of the chain is not found or the chain loops, whether it is a modifier is not known: no `fs1108`,
+the rule is listed as not checked (reason `the base of the extension is not found`); the missing
+base itself is `fs701`. Not a modifier — only when the chain ends normally.
 
 An extension of HL7 that is real is not let through by an address: its definition is
 loaded. The default packages of a FHIR version — `defaultPackages` of `DEFAULT_CONFIG` —
