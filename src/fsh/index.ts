@@ -72,7 +72,7 @@ export interface FshValidatorOptions {
   packagesDir?: string;
   /**
    * Where the validator keeps translations of the dependency packages between runs
-   * (`createContext({ cache })`). Default `~/.fhir/fhirschema-cache`; `false` — in memory
+   * (`createContext({ fileCache })`). Default `~/.fhir/fhirschema-cache`; `false` — in memory
    * only.
    */
   cacheDir?: string | false;
@@ -184,7 +184,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     fcm: createMemoryManager({ packages: [ownPackage([]), ...packages] }),
     translations,
     ...(cacheDir
-      ? { cache: { dir: cacheDir, namespace: packagesKey(packages, dependencies) } }
+      ? { fileCache: { dir: cacheDir, namespace: packagesKey(packages, dependencies) } }
       : {}),
   }).fhirschema.resolve;
   const urlOf = packageNames(

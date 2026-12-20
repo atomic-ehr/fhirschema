@@ -110,7 +110,7 @@ await fcm.init();
 
 const ctx = createContext({
   fcm,
-  cache: { dir: '.fhir/fhirschema-cache', namespace: 'r4' }, // translations in files too (optional)
+  fileCache: { dir: '.fhir/fhirschema-cache', namespace: 'r4' }, // translations in files too (optional)
   terminology: createTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] }), // tx.fhir.org/r4
   settings: { skip: [{ rule: 'constraint', key: 'dom-6' }] },
 });

@@ -36,6 +36,7 @@ import {
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';
 import {
   type Context,
+  createCache,
   createTerminology,
   crossVersionPackageOf,
   DEFAULT_CONFIG,
@@ -579,6 +580,8 @@ async function runOne(
     const ctx: Context = {
       fcm,
       fhirschema: { resolve },
+      // A context made by hand over the definitions of one case: its own cache.
+      cache: createCache(),
       settings,
       ...(chain.length > 0
         ? {

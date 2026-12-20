@@ -3023,7 +3023,7 @@ const fcm = createCanonicalManager({
 });
 await fcm.init();
 
-const ctx = createContext({ fcm, cache: { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' } });
+const ctx = createContext({ fcm, fileCache: { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' } });
 const result = await validate(ctx, resource, { profiles: [myProfile.url] });
 
 // a test: the same path, the package manager in memory
@@ -3046,7 +3046,7 @@ is no definition:  thrown — DefinitionError { code: NOT_A_STRUCTURE_DEFINITION
 keeps:             answers in memory for the life of the context, by the exact question;
                    a question being asked is shared — validations at once wait for one
                    answer; misses and errors are not kept (the next validation asks again)
-in files too:      createContext({ cache: { dir, namespace } }) — one file per question;
+in files too:      createContext({ fileCache: { dir, namespace } }) — one file per question;
                    namespace names the packages behind fcm and their revision
 key of a question: [namespace, url, version, package, package version, CONVERTER_VERSION]
                    — a schema of another converter version is never read

@@ -3,6 +3,7 @@
 // translates what it answers and keeps the translations (`ctx.fhirschema`). There is no
 // second way in: no schemas given directly, no mode without a package manager.
 
+import { type Cache, createCache } from '@atomic-ehr/core/runtime';
 import type {
   FHIRPathEvaluator,
   ReferenceResolver,
@@ -25,6 +26,12 @@ export interface Context {
   /** What fhirschema adds over fcm: a definition translated into a schema, and kept. */
   fhirschema: { resolve: DefinitionResolver };
   /**
+   * What can be computed again is kept here, and nowhere else (`@atomic-ehr/core/runtime`):
+   * nothing is kept by a module. A cache belongs to one set of definitions — one `fcm`; a
+   * context made by hand over other definitions takes its own (`createCache()`).
+   */
+  cache: Cache;
+  /**
    * The FHIRPath engine for invariants. Omitted — the default engine, its type model the
    * schemas of `ctx.fhirschema`; `false` — invariants are not evaluated.
    */
@@ -41,11 +48,16 @@ export interface Context {
 export interface CreateContextOptions {
   fcm: PackageManager;
   /**
+   * The cache of the context. Default: one of its own. Given — the one an application
+   * shares between the libraries over the same `fcm` (`system()` of `@atomic-ehr/core/runtime`).
+   */
+  cache?: Cache;
+  /**
    * Translations kept in files too: `dir`, and `namespace` — the set of packages behind
    * fcm and its revision (the same url without a version means another thing over R4 and
    * over R5). In memory they are always kept.
    */
-  cache?: { dir: string; namespace: string };
+  fileCache?: { dir: string; namespace: string };
   /**
    * Where the translations are kept, by package, url and version: a store shared by the
    * contexts over the same packages translates each definition once for all of them. Its
@@ -64,6 +76,7 @@ export interface CreateContextOptions {
 const OPTION_FIELDS: ReadonlySet<string> = new Set<keyof CreateContextOptions>([
   'fcm',
   'cache',
+  'fileCache',
   'translations',
   'fhirpath',
   'terminology',
@@ -87,7 +100,8 @@ export function createContext(options: CreateContextOptions): Context {
   }
   const {
     fcm,
-    cache,
+    cache: given,
+    fileCache,
     translations,
     fhirpath,
     terminology,
@@ -96,12 +110,19 @@ export function createContext(options: CreateContextOptions): Context {
     settings,
   } = options;
   if (!fcm) throw new Error('fhirschema: createContext needs fcm — every definition comes from it');
+  // `cache` used to be the folder of the files: taken for a cache it would fail far from here.
+  if (given !== undefined && typeof (given as Partial<Cache>).namespace !== 'function') {
+    throw new Error(
+      'fhirschema: createContext({ cache }) takes a cache (createCache()); the folder of translations kept in files is fileCache: { dir, namespace }',
+    );
+  }
+  const cache = given ?? createCache();
   const store: Translations = translations ?? new Map();
   const translated = fromFcm(fcm, store);
   const resolve = withMemoryCache(
-    cache ? withFileCache(translated, { ...cache, pool: store }) : translated,
+    fileCache ? withFileCache(translated, { ...fileCache, pool: store }) : translated,
   );
-  const ctx: Context = { fcm, fhirschema: { resolve } };
+  const ctx: Context = { fcm, fhirschema: { resolve }, cache };
   if (fhirpath !== undefined) ctx.fhirpath = fhirpath;
   if (terminology !== undefined) ctx.terminology = terminology;
   if (referenceResolver !== undefined) ctx.referenceResolver = referenceResolver;

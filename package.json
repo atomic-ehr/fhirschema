@@ -69,6 +69,7 @@
     "fsh-sushi": "^3.21.1"
   },
   "dependencies": {
+    "@atomic-ehr/core": "0.1.0",
     "@atomic-ehr/fhir-canonical-manager": "0.0.37",
     "@atomic-ehr/fhirpath": "0.2.4",
     "@atomic-ehr/ucum": "^0.2.5"

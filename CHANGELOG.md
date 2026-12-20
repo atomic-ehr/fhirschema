@@ -17,6 +17,14 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **The context has a cache: `ctx.cache` (FHIR-112).** It is the cache of
+  `@atomic-ehr/core/runtime` (a new dependency, `0.1.0`): `createContext` makes one for each
+  context, or takes the one an application shares between the libraries
+  (`createContext({ cache })`). What can be computed again is kept there and nowhere else.
+  **`createContext({ cache: { dir, namespace } })` is now `fileCache: { dir, namespace }`** —
+  the old shape under `cache` is an error that says so. A context written by hand
+  (`{ fcm, fhirschema }`) needs `cache: createCache()` (exported).
+
 - **Cross-version extensions are checked by their definitions (FHIR-83).** Before, an
   extension `http://hl7.org/fhir/<X.Y>/StructureDefinition/extension-…` without a definition
   went to `notChecked` (`crossVersionExtensions`) and was never `fs1101`. Now the definitions

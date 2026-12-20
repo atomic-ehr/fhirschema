@@ -26,7 +26,7 @@ await fcm.init();
 
 const ctx = createContext({
   fcm,
-  cache: { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' },   // optional
+  fileCache: { dir: '.fhir/fhirschema-cache', namespace: 'r4 app#1' },   // optional
   terminology: createTerminology({ servers: [{ url: 'https://tx.fhir.org/r4' }] }),
   settings: { skip: [{ rule: 'constraint', key: 'dom-6' }] },
 });
@@ -88,7 +88,7 @@ no definition:     an answer that is not a StructureDefinition, or does not tran
 keeps:             answers in memory for the life of the context, by the exact question;
                    a question being asked is shared — validations at once wait for one
                    answer; misses and errors are not kept (the next validation asks again)
-in files too:      createContext({ cache: { dir, namespace } }) — one file per question;
+in files too:      createContext({ fileCache: { dir, namespace } }) — one file per question;
                    namespace names the packages behind fcm and their revision (the same
                    question without a version means different things over R4 and R5)
 key:               [namespace, url, version, package, package version, CONVERTER_VERSION]

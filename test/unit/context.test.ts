@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import {
   type CreateContextOptions,
+  createCache,
   createContext,
   resolveDeferred,
   validate,
@@ -45,10 +46,29 @@ describe('createContext', () => {
     );
   });
 
-  it('cache: the translated definitions are written to the folder', async () => {
+  it('cache: every context has one of its own; a given one is taken as it is', async () => {
+    const a = await contextOver();
+    const b = await contextOver();
+    expect(typeof a.cache.namespace).toBe('function');
+    expect(a.cache).not.toBe(b.cache);
+    const shared = createCache();
+    expect((await contextOver({ cache: shared })).cache).toBe(shared);
+  });
+
+  it('cache: the folder of files is fileCache — given as cache it is an error that says so', async () => {
+    const fcm = createMemoryManager([THING] as unknown as Record<string, unknown>[]);
+    expect(() =>
+      createContext({
+        fcm,
+        cache: { dir: '/tmp/x', namespace: 'test' },
+      } as unknown as CreateContextOptions),
+    ).toThrow('fileCache: { dir, namespace }');
+  });
+
+  it('fileCache: the translated definitions are written to the folder', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fs-context-'));
     try {
-      const ctx = await contextOver({ cache: { dir, namespace: 'test' } });
+      const ctx = await contextOver({ fileCache: { dir, namespace: 'test' } });
       const result = await validate(ctx, { resourceType: 'Thing' });
       expect(result.issues.map((i) => i.code)).toEqual(['fs301']);
       expect(readdirSync(dir).length).toBeGreaterThan(0);
@@ -81,7 +101,7 @@ describe('cache: one definition is one object, whether read from a file or answe
   const run = async (dir: string) => {
     const fcm = createMemoryManager([THING_C, P] as unknown as Record<string, unknown>[]);
     await fcm.init();
-    const ctx = createContext({ fcm, cache: { dir, namespace: 'test' } });
+    const ctx = createContext({ fcm, fileCache: { dir, namespace: 'test' } });
     const result = await validate(ctx, { resourceType: 'Thing' }, { profiles: ['http://x/P'] });
     return result.issues.map((i) => `${i.code} ${(i.schemaPaths ?? []).length}`);
   };
@@ -103,13 +123,13 @@ describe('cache: a broken file is an error, not a miss', () => {
   it('a cache file that is not JSON fails the validation, with the file in the message', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fs-context-'));
     try {
-      await validate(await contextOver({ cache: { dir, namespace: 'test' } }), {
+      await validate(await contextOver({ fileCache: { dir, namespace: 'test' } }), {
         resourceType: 'Thing',
       });
       const files = readdirSync(dir);
       expect(files.length).toBeGreaterThan(0);
       for (const file of files) writeFileSync(join(dir, file), '{ not json');
-      const again = validate(await contextOver({ cache: { dir, namespace: 'test' } }), {
+      const again = validate(await contextOver({ fileCache: { dir, namespace: 'test' } }), {
         resourceType: 'Thing',
       });
       await expect(again).rejects.toThrow('not JSON');

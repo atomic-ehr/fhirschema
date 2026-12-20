@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { FHIRSchema, StructureDefinition } from '../../src/converter/types';
-import { type Context, validate } from '../../src/index';
+import { type Context, createCache, validate } from '../../src/index';
 import { fromSchemas, type PackageManager } from '../../src/validator/source';
 import { compareVersions, generateSnapshot, snapshotSchema } from '../../src/index';
 import { createRegistry, type Registry, type RegistryPackage } from '../../src/validator/registry';
@@ -50,6 +50,7 @@ const NO_PACKAGE_MANAGER: PackageManager = {
 const over = (registry: Registry, fhirpath?: false): Context => ({
   fcm: NO_PACKAGE_MANAGER,
   fhirschema: { resolve: fromSchemas(registry) },
+  cache: createCache(),
   ...(fhirpath === false ? { fhirpath: false } : {}),
 });
 

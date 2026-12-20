@@ -118,6 +118,9 @@ export type {
 // The context every function takes first (DESIGN.md §5.1): fcm, the translations, engines.
 export type { Context, CreateContextOptions } from './validator/context.js';
 export { createContext } from './validator/context.js';
+// The cache of a context (`ctx.cache`): for a context made by hand.
+export type { Cache } from '@atomic-ehr/core/runtime';
+export { createCache } from '@atomic-ehr/core/runtime';
 // Validator (single-pass, data-driven, snapshot-less)
 export {
   crossVersionPackageOf,
