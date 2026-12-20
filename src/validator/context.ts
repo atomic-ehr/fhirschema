@@ -15,7 +15,7 @@ import {
   type DefinitionResolver,
   fromFcm,
   type PackageManager,
-  type Translations,
+  revisionOf,
   withFileCache,
   withMemoryCache,
 } from './source.js';
@@ -27,8 +27,10 @@ export interface Context {
   fhirschema: { resolve: DefinitionResolver };
   /**
    * What can be computed again is kept here, and nowhere else (`@atomic-ehr/core/runtime`):
-   * nothing is kept by a module. A cache belongs to one set of definitions — one `fcm`; a
-   * context made by hand over other definitions takes its own (`createCache()`).
+   * the answers of `fhirschema.resolve`, the translations, what is computed from schema
+   * nodes. Nothing is kept by a module. A cache belongs to one set of definitions — one
+   * `fcm`; a context made by hand over other definitions takes its own (`createCache()`).
+   * `await ctx.cache.clear()` forgets all of it.
    */
   cache: Cache;
   /**
@@ -59,11 +61,12 @@ export interface CreateContextOptions {
    */
   fileCache?: { dir: string; namespace: string };
   /**
-   * Where the translations are kept, by package, url and version: a store shared by the
-   * contexts over the same packages translates each definition once for all of them. Its
-   * owner drops what a changed package translated. Default: one of this context's own.
+   * The cache the translations are kept in, by package, url and version. Default: `cache`.
+   * One given to several contexts over the same packages — each over its own `fcm` and its
+   * own `cache` — translates each definition once for all of them; its owner drops what a
+   * package that changed translated (`dropTranslations`).
    */
-  translations?: Translations;
+  translations?: Cache;
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
@@ -116,11 +119,24 @@ export function createContext(options: CreateContextOptions): Context {
       'fhirschema: createContext({ cache }) takes a cache (createCache()); the folder of translations kept in files is fileCache: { dir, namespace }',
     );
   }
+  // `translations` used to be a Map.
+  if (
+    translations !== undefined &&
+    typeof (translations as Partial<Cache>).namespace !== 'function'
+  ) {
+    throw new Error(
+      'fhirschema: createContext({ translations }) takes a cache (createCache()) shared by contexts over the same packages',
+    );
+  }
   const cache = given ?? createCache();
-  const store: Translations = translations ?? new Map();
+  const store = translations ?? cache;
+  // Every key carries the revision of fcm: what was kept before fcm changed does not answer
+  // after it.
+  const revision = () => revisionOf(fcm);
   const translated = fromFcm(fcm, store);
   const resolve = withMemoryCache(
-    fileCache ? withFileCache(translated, { ...fileCache, pool: store }) : translated,
+    fileCache ? withFileCache(translated, { ...fileCache, pool: store, revision }) : translated,
+    { cache, revision },
   );
   const ctx: Context = { fcm, fhirschema: { resolve }, cache };
   if (fhirpath !== undefined) ctx.fhirpath = fhirpath;

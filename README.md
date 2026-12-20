@@ -89,7 +89,7 @@ Everything the validator needs comes in one context, built once and passed first
 call. Definitions come from the package manager
 [`@atomic-ehr/fhir-canonical-manager`](https://github.com/atomic-ehr/fhir-canonical-manager)
 (fcm) — the only source; `ctx.fhirschema` translates what fcm answers and keeps the
-translations.
+translations in `ctx.cache` (`await ctx.cache.clear()` forgets them).
 
 ```ts
 import { createCanonicalManager } from '@atomic-ehr/fhir-canonical-manager';

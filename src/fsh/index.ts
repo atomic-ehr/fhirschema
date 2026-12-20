@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema } from '../converter/types.js';
+import { createCache } from '@atomic-ehr/core/runtime';
 import { type Context, createContext } from '../validator/context.js';
 import type {
   ReferenceAnswer,
@@ -20,12 +21,7 @@ import type {
 import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
-import {
-  dropTranslations,
-  type PackageRef,
-  refOfQuestion,
-  type Translations,
-} from '../validator/source.js';
+import { dropTranslations, type PackageRef, refOfQuestion } from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
 import { type CompileMessage, type CompileResult, compileFsh } from './compile.js';
 import type { FshDoc } from './ast.js';
@@ -165,7 +161,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   // One store of translations for every context over these packages: a definition of a
   // package is translated once, for the compiler and for every run; only the FSH's own
   // definitions are translated again in each run.
-  const translations: Translations = new Map();
+  const translations = createCache();
   // The FSH is a package too: it depends on the packages it was given, so a url without a
   // version is answered from them by the rule of fcm (its own package, its dependencies,
   // then the first that has it).
@@ -244,7 +240,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     // The StructureDefinitions of the FSH are one more package, the first: one fcm over it
     // and the dependencies, translated by the validator as it translates the packages. What
     // the FSH translated before is forgotten — it may have changed.
-    dropTranslations(translations, OWN);
+    await dropTranslations(translations, OWN);
     const ctx: Context = createContext({
       fcm: createMemoryManager({
         packages: [ownPackage(compiled.structureDefinitions), ...packages],

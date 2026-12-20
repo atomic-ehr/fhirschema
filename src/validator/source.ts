@@ -5,11 +5,13 @@
 // behind it is the caller's choice, built from the wrappers here: a package manager
 // (`fromFcm`), schemas in memory (`fromSchemas`), a cache in memory or in files
 // (`withMemoryCache`, `withFileCache`), several of them in order (`firstOf`). validate
-// keeps the answers of one validation only; what lives longer lives in the wrappers.
+// keeps the answers of one validation only; what lives longer lives in a cache
+// (`ctx.cache` of @atomic-ehr/core/runtime) — nothing is kept by a module or by a wrapper.
 // fhirschema goes to no network itself: the package manager does, when its own
 // configuration says so (fcm: `resolveMissing`).
 
 import { createHash } from 'node:crypto';
+import { type Cache, createCache } from '@atomic-ehr/core/runtime';
 import { CONVERTER_VERSION, translate } from '../converter/index.js';
 import type { FHIRSchema, StructureDefinition } from '../converter/types.js';
 import { createRegistry, type Registry } from './registry.js';
@@ -123,6 +125,22 @@ export interface PackageManager {
   resolveEntry(url: string, options?: ResolveOptions): Promise<PackageEntry>;
   /** The resource of that entry — read from the layer that found it, never looked up again. */
   read(entry: PackageEntry): Promise<unknown>;
+  /**
+   * A number that changes when an answer of the manager may have changed — a package added,
+   * replaced, fetched. It is a part of every key fhirschema keeps a definition under: what
+   * was kept before a change does not answer after it. A manager that never changes has none.
+   */
+  revision?(): number;
+}
+
+/** The revision of a manager; 0 for one that has none. Not a number is an error. */
+export function revisionOf(manager: PackageManager): number {
+  if (manager.revision === undefined) return 0;
+  const revision = manager.revision();
+  if (typeof revision !== 'number' || !Number.isFinite(revision)) {
+    throw new Error(`fhirschema: ctx.fcm.revision() answers a number, got ${String(revision)}`);
+  }
+  return revision;
 }
 
 /** What `resolveEntry` answers (fcm's IndexEntry has these and more). */
@@ -136,14 +154,30 @@ export interface PackageEntry {
 }
 
 /**
- * Translations kept by the definition they are: package, url, version. Shared by contexts
- * over the same packages (`createContext({ translations })`), a definition is translated
- * once for all of them.
+ * How many definitions a cache keeps — answers by the question, translations by the
+ * definition. More than any set of packages holds. Past it the least recently used goes; a
+ * definition asked again after that is translated again, and is another object.
  */
-export type Translations = Map<string, FHIRSchema>;
+export const DEFINITIONS_KEPT = 100_000;
 
-const translationKey = (pkg: PackageRef | undefined, url: string, version: string | undefined) =>
-  JSON.stringify([pkg?.name ?? null, pkg?.version ?? null, url, version ?? null]);
+// The namespaces of fhirschema's definitions in a cache. A name is taken with the same
+// options every time, so each is taken here and nowhere else.
+//  - answers: by the exact question (url, version, the package it is asked from);
+//  - translations: by the definition it is (package, url, version) — one definition, one
+//    object, whatever question found it. Shared by contexts over the same packages
+//    (`createContext({ translations })`), a definition is translated once for all of them.
+const answersOf = (cache: Cache) =>
+  cache.namespace<FHIRSchema>('fhirschema.schemas', { max: DEFINITIONS_KEPT });
+const translationsOf = (cache: Cache) =>
+  cache.namespace<FHIRSchema>('fhirschema.translations', { max: DEFINITIONS_KEPT });
+
+// The package first: `dropTranslations` forgets by this prefix.
+const translationKey = (
+  pkg: PackageRef | undefined,
+  url: string,
+  version: string | undefined,
+  revision: number,
+) => JSON.stringify([pkg?.name ?? null, pkg?.version ?? null, url, version ?? null, revision]);
 
 // How fcm says "there is no such definition" — a miss, not an error: an FcmError whose
 // `code` is NOT_FOUND (no such url) or NO_MATCH (not under that version / package). Read by
@@ -185,15 +219,18 @@ const packageText = (pkg: PackageRef | undefined) => (pkg ? ` (${pkg.name}#${pkg
  * A package manager: asks it, translates the StructureDefinition it answers with and says
  * which package it is from. Not found is undefined. A resource that is not a
  * StructureDefinition, or one that does not translate, is a DefinitionError; any other error
- * of the manager is thrown as it is. Only translations are kept — a failure is not.
+ * of the manager is thrown as it is. Only translations are kept — a failure is not. They are
+ * kept in `translations` (a cache: `ctx.cache`, or one shared by several contexts), under
+ * the revision of the manager.
  */
 export function fromFcm(
   manager: PackageManager,
-  translations: Translations = new Map(),
+  translations: Cache = createCache(),
 ): DefinitionResolver {
   // One definition, one schema: the same StructureDefinition met through two questions (by
   // url and by name, from two packages) is translated once — the validator joins what it
   // reaches by more than one route by identity.
+  const kept = translationsOf(translations);
   return async (url, options) => {
     let entry: PackageEntry;
     try {
@@ -202,10 +239,15 @@ export function fromFcm(
       if (isNotFound(e)) return undefined;
       throw e;
     }
+    // Read after the manager answered: a package it fetched to answer is a part of the
+    // revision the entry belongs to.
+    const revision = revisionOf(manager);
     // An entry that names its definition (fcm's does) finds a translation without reading
     // the resource again.
     if (entry.url !== undefined) {
-      const known = translations.get(translationKey(entry.package, entry.url, entry.version));
+      const known = await kept.get(
+        translationKey(entry.package, entry.url, entry.version, revision),
+      );
       if (known) return known;
     }
     // One lookup: the resource is read from the entry that was found — a second search could
@@ -230,60 +272,52 @@ export function fromFcm(
     const pkg = entry.package
       ? { package_name: entry.package.name, package_version: entry.package.version }
       : {};
-    const key = translationKey(entry.package, resource.url ?? url, resource.version);
-    const known = translations.get(key);
-    if (known) return known;
-    let schema: FHIRSchema;
-    try {
-      schema = translate({ ...resource, ...pkg } as StructureDefinition);
-    } catch (e) {
-      throw new DefinitionError(
-        'TRANSLATE_FAILED',
-        url,
-        entry.package,
-        `fhirschema: ${url}${packageText(entry.package)} does not translate: ${(e as Error)?.message ?? String(e)}`,
-        { cause: e },
-      );
-    }
-    translations.set(key, schema);
-    return schema;
-  };
-}
-
-/**
- * Forgets what one package translated: the definitions of a package that changes (the FSH a
- * person edits) are translated again, those of the other packages are kept.
- */
-export function dropTranslations(translations: Translations, pkg: PackageRef): void {
-  const prefix = `${JSON.stringify([pkg.name, pkg.version]).slice(0, -1)},`;
-  for (const key of translations.keys()) if (key.startsWith(prefix)) translations.delete(key);
-}
-
-/**
- * Keeps answers in memory, by the exact question; a question being asked is shared, so
- * validations running at once wait for one answer. A miss and an error are not kept: the
- * next question asks again.
- */
-export function withMemoryCache(resolve: DefinitionResolver): DefinitionResolver {
-  const answers = new Map<string, FHIRSchema>();
-  const inflight = new Map<string, Promise<FHIRSchema | undefined>>();
-  return async (url, options) => {
-    const key = definitionKey(url, options);
-    const known = answers.get(key);
-    if (known) return known;
-    const pending = inflight.get(key);
-    if (pending) return pending;
-    const question = resolve(url, options).then((answer) => {
-      if (answer) answers.set(key, answer);
-      return answer;
+    const key = translationKey(entry.package, resource.url ?? url, resource.version, revision);
+    // Translated once, also for two questions at once; a failure is not kept.
+    return kept.getOrSet(key, () => {
+      try {
+        return translate({ ...resource, ...pkg } as StructureDefinition);
+      } catch (e) {
+        throw new DefinitionError(
+          'TRANSLATE_FAILED',
+          url,
+          entry.package,
+          `fhirschema: ${url}${packageText(entry.package)} does not translate: ${(e as Error)?.message ?? String(e)}`,
+          { cause: e },
+        );
+      }
     });
-    inflight.set(key, question);
-    try {
-      return await question;
-    } finally {
-      inflight.delete(key);
-    }
   };
+}
+
+/**
+ * Forgets what one package translated: the definitions of a package that changes under the
+ * same name and version (the FSH a person edits) are translated again, those of the other
+ * packages are kept. `translations` is the cache they are kept in. The answers a context
+ * already gave are its own (`ctx.cache`): after a change, make a new context or clear its
+ * cache — a manager that says its `revision` needs neither.
+ */
+export async function dropTranslations(translations: Cache, pkg: PackageRef): Promise<void> {
+  const prefix = `${JSON.stringify([pkg.name, pkg.version]).slice(0, -1)},`;
+  await translationsOf(translations).deleteWhere((key) => key.startsWith(prefix));
+}
+
+/**
+ * Keeps answers in memory — in `cache` — by the exact question and the revision of what
+ * answers; a question being asked is shared, so validations running at once wait for one
+ * answer. A miss and an error are not kept: the next question asks again.
+ */
+export function withMemoryCache(
+  resolve: DefinitionResolver,
+  options: { cache?: Cache; revision?: () => number } = {},
+): DefinitionResolver {
+  const answers = answersOf(options.cache ?? createCache());
+  const revision = options.revision ?? (() => 0);
+  // async: a revision that throws is a rejection of the question, as every other error is.
+  return async (url, opts) =>
+    answers.getOrSet(JSON.stringify([revision(), definitionKey(url, opts)]), () =>
+      resolve(url, opts),
+    );
 }
 
 /**
@@ -294,28 +328,28 @@ export function withMemoryCache(resolve: DefinitionResolver): DefinitionResolver
  */
 export function withFileCache(
   resolve: DefinitionResolver,
-  options: { dir: string; namespace: string; pool?: Translations },
+  options: { dir: string; namespace: string; pool?: Cache; revision?: () => number },
 ): DefinitionResolver {
   const { dir, namespace } = options;
+  const revision = options.revision ?? (() => 0);
   // One definition, one object: what is read from a file and what `resolve` answers are
   // joined by the definition they are (package, url, version) — the validator joins what it
   // reaches by more than one route by identity, so two questions for one definition must
   // not get two copies of it.
-  // The pool is the store of translations when one is given (`createContext`): the same key.
-  const pool: Translations = options.pool ?? new Map();
-  const pooled = (schema: FHIRSchema): FHIRSchema => {
-    const id = translationKey(
-      schema.package_name !== undefined && schema.package_version !== undefined
-        ? { name: schema.package_name, version: schema.package_version }
-        : undefined,
-      schema.url ?? '',
-      schema.version,
+  // The pool is the cache of translations when one is given (`createContext`): the same key.
+  const pool = translationsOf(options.pool ?? createCache());
+  const pooled = (schema: FHIRSchema): Promise<FHIRSchema> =>
+    pool.getOrSet(
+      translationKey(
+        schema.package_name !== undefined && schema.package_version !== undefined
+          ? { name: schema.package_name, version: schema.package_version }
+          : undefined,
+        schema.url ?? '',
+        schema.version,
+        revision(),
+      ),
+      () => schema,
     );
-    const known = pool.get(id);
-    if (known) return known;
-    pool.set(id, schema);
-    return schema;
-  };
   return async (url, opts) => {
     const key = definitionKey(url, opts, namespace);
     const file = `${dir}/${createHash('sha256').update(key).digest('hex')}.json`;

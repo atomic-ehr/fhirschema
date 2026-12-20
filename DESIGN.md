@@ -795,7 +795,7 @@ interface Context {
 
 There is no second way in: the validator reads no schema it is handed, only what `ctx.fcm`
 answers, translated by `ctx.fhirschema` (§11.2). `createContext` takes the fields listed above
-and `translations` (a store shared by contexts over the same packages); any other field is an
+and `translations` (a cache shared by contexts over the same packages; default — `cache`); any other field is an
 error that names it, and `fhirschema` is never taken from the caller. The package exports no
 other source of schemas (`createRegistry`, `fromSchemas`, `firstOf`, the caches are internal). Tests do the same — their
 StructureDefinitions live in a package manager in memory (fcm `createMemoryManager`). The
@@ -810,6 +810,13 @@ read again. What is computed from a schema node and is the same for every valida
 element without its place, the limits written on it, extension slices as slicing) is kept
 by the context, in `ctx.cache` (namespace `fhirschema.derived`), and taken once before the
 walk — the walk itself does not ask the cache. `ctx.cache.clear()` drops it.
+
+The definitions are kept there too: the answers of `ctx.fhirschema.resolve` by the question
+(`fhirschema.schemas`) and the translations by the definition (`fhirschema.translations`).
+Every key carries `ctx.fcm.revision()` — a number the manager changes when its answers may
+have changed (a package added, replaced, fetched); a manager that never changes has no
+`revision` and counts as 0. So a context over a manager that loads packages as it goes never
+answers with what it translated before the load.
 
 The compiled settings and the default FHIRPath engine are built for each validation and kept
 nowhere. Both are cheap (about 15 µs each; a validation of a US Core example takes about
@@ -3063,12 +3070,18 @@ any other error:   thrown; validate fails with it
 an answer that
 is no definition:  thrown — DefinitionError { code: NOT_A_STRUCTURE_DEFINITION |
                    TRANSLATE_FAILED, canonical, package, cause }; not kept, asked again
-keeps:             answers in memory for the life of the context, by the exact question;
-                   a question being asked is shared — validations at once wait for one
-                   answer; misses and errors are not kept (the next validation asks again)
+keeps:             in ctx.cache, two namespaces — fhirschema.schemas: answers by the exact
+                   question; fhirschema.translations: schemas by the definition they are
+                   (package, url, version), so two questions for one definition get one
+                   object. A question being asked is shared — validations at once wait for
+                   one answer; misses and errors are not kept (the next validation asks again)
+revision:          every key carries ctx.fcm.revision() (0 for a manager that has none):
+                   what was kept before fcm changed does not answer after it
+forgets:           await ctx.cache.clear() — everything; dropTranslations(cache, pkg) — the
+                   translations of one package in a cache shared by several contexts
 in files too:      createContext({ fileCache: { dir, namespace } }) — one file per question;
                    namespace names the packages behind fcm and their revision
-key of a question: [namespace, url, version, package, package version, CONVERTER_VERSION]
+key of a file:     [namespace, url, version, package, package version, CONVERTER_VERSION]
                    — a schema of another converter version is never read
 ```
 

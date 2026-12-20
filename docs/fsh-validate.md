@@ -140,8 +140,9 @@ packages plus one package of its own — the FSH's compiled StructureDefinitions
 the packages the FSH names — so a url without `|version` is picked by fcm's rule (the asking
 package, then its dependencies, then the first) and a miss is fcm's `FcmError`
 (`NOT_FOUND`, `NO_MATCH`, `INVALID_REFERENCE`). The translations of the packages are kept
-across runs (`createContext({ translations })`); the FSH's own are dropped before each run
-(`dropTranslations`), so an edited profile is translated again and nothing else is.
+across runs, in one cache every run's context is given (`createContext({ translations })`);
+the FSH's own are dropped before each run (`await dropTranslations(cache, pkg)`), so an
+edited profile is translated again and nothing else is.
 The compiler asks the same fcm the same question as the validator: a base or a type is
 asked in the package of the schema that names it (the FSH's own package when the FSH names
 it), and its answers are kept by url, version and that package — a profile of a dependency

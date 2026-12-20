@@ -182,6 +182,12 @@ describe('what is computed from schema nodes is kept by the context', () => {
     // Another context has a cache of its own.
     const other = await context();
     expect(other.cache).not.toBe(ctx.cache);
-    expect(other.cache.stats()).toEqual([]);
+    expect(other.cache.stats().map((s) => s.size)).toEqual([0, 0]);
+    expect(
+      other.cache
+        .stats()
+        .map((s) => s.name)
+        .sort(),
+    ).toEqual(['fhirschema.schemas', 'fhirschema.translations']);
   });
 });

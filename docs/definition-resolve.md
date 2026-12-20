@@ -85,13 +85,19 @@ any other error:   thrown; validate fails with it, also when it happens inside a
                    invariant (the FHIRPath engine would have made it fs602)
 no definition:     an answer that is not a StructureDefinition, or does not translate —
                    undefined
-keeps:             answers in memory for the life of the context, by the exact question;
-                   a question being asked is shared — validations at once wait for one
-                   answer; misses and errors are not kept (the next validation asks again)
+keeps:             in ctx.cache, two namespaces — fhirschema.schemas: answers by the exact
+                   question; fhirschema.translations: schemas by the definition they are
+                   (package, url, version), so two questions for one definition get one
+                   object. A question being asked is shared — validations at once wait for
+                   one answer; misses and errors are not kept (the next validation asks again)
+revision:          every key carries ctx.fcm.revision() (0 for a manager that has none):
+                   what was kept before fcm changed does not answer after it
+forgets:           await ctx.cache.clear() — everything; dropTranslations(cache, pkg) — the
+                   translations of one package in a cache shared by several contexts
 in files too:      createContext({ fileCache: { dir, namespace } }) — one file per question;
                    namespace names the packages behind fcm and their revision (the same
                    question without a version means different things over R4 and R5)
-key:               [namespace, url, version, package, package version, CONVERTER_VERSION]
+key of a file:     [namespace, url, version, package, package version, CONVERTER_VERSION]
                    — a schema of another converter version is never read
 ```
 

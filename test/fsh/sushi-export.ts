@@ -7,9 +7,10 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import { loadPackages, sushiR5ForR4 } from '../../src/fsh/packages';
+import { createCache } from '@atomic-ehr/core/runtime';
 import { type Context, createContext } from '../../src/validator/context';
 import { resolveDeferred, validate } from '../../src/validator/index';
-import { dropTranslations, type Translations } from '../../src/validator/source';
+import { dropTranslations } from '../../src/validator/source';
 import type {
   ReferenceAnswer,
   TerminologyEvaluator,
@@ -126,7 +127,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   if (r5) packages.push(r5);
   // The translations of the packages are kept in memory and shared by every run; what SUSHI
   // made is translated again in each.
-  const translations: Translations = new Map();
+  const translations = createCache();
   const own = { name: 'sushi-output', version: '0.0.0' };
   const dependencies = Object.fromEntries(packages.map((p) => [p.name, p.version]));
   // SUSHI keeps its messages in module state: one run at a time.
@@ -162,7 +163,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const all: Sushi[] = pkg.instances;
     const ownResources = all.map((i) => i.toJSON(false) as Json);
     const referenceResolver = { resolve: resolverOver(ownResources) };
-    dropTranslations(translations, own);
+    await dropTranslations(translations, own);
     const ctx: Context = createContext({
       fcm: createMemoryManager({
         packages: [{ ...own, dependencies, resources: structureDefinitions }, ...packages],

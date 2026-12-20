@@ -27,6 +27,19 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   on the compiled settings *before* the check ran; it is now the state of the validation,
   marked after the check has passed.
 
+- **The definitions a context keeps are in `ctx.cache`, under the revision of fcm
+  (FHIR-112).** Before, the answers of `ctx.fhirschema.resolve` lived in two Maps closed
+  over by the resolver and the translations in a third: nothing could drop them, and a
+  manager that loaded a package later still got the schema translated before. Now they are
+  two namespaces of `ctx.cache` — `fhirschema.schemas` (by the question) and
+  `fhirschema.translations` (by the definition) — and every key carries
+  `ctx.fcm.revision()`; `await ctx.cache.clear()` forgets them. `PackageManager` gained the
+  optional `revision?(): number` (a manager without it counts as 0; an answer that is not a
+  number is an error). **`createContext({ translations })` takes a cache (`createCache()`),
+  not a `Map`** — a Map is an error that says so; the type `Translations` is gone.
+  **`dropTranslations(cache, pkg)` is async.** Each namespace keeps at most 100 000
+  definitions (`DEFINITIONS_KEPT`), the least recently used goes first.
+
 - **The context has a cache: `ctx.cache` (FHIR-112).** It is the cache of
   `@atomic-ehr/core/runtime` (a new dependency, `0.1.0`): `createContext` makes one for each
   context, or takes the one an application shares between the libraries
