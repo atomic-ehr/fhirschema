@@ -49,7 +49,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   not fit the code of that value was never asked. A trial now has its own.
 
 - **The context has a cache: `ctx.cache` (FHIR-112).** It is the cache of
-  `@atomic-ehr/core/runtime` (a new dependency, `0.1.0`): `createContext` makes one for each
+  `@atomic-ehr/core/runtime` (a new dependency, `0.2.0`): `createContext` makes one for each
   context, or takes the one an application shares between the libraries
   (`createContext({ cache })`). What can be computed again is kept there and nowhere else.
   **`createContext({ cache: { dir, namespace } })` is now `fileCache: { dir, namespace }`** —
