@@ -811,6 +811,13 @@ element without its place, the limits written on it, extension slices as slicing
 by the context, in `ctx.cache` (namespace `fhirschema.derived`), and taken once before the
 walk — the walk itself does not ask the cache. `ctx.cache.clear()` drops it.
 
+The compiled settings and the default FHIRPath engine are built for each validation and kept
+nowhere. Both are cheap (about 15 µs each; a validation of a US Core example takes about
+1.5 ms), and both hold the resolve of the validation that built them: kept, they would hand a
+failure of one validation to the next, or answer for settings that are gone. Which schemas
+have had their `replace` addresses checked is the state of the validation too, and a schema
+is marked when its check has passed, not before.
+
 `validate` is async end to end: the walk awaits definitions, the FHIRPath engine, the
 terminology check and the reference resolver, so each of them may do I/O. Issues are
 emitted in walk order (a node, then its children), not in the order the awaited calls
@@ -931,9 +938,9 @@ docs/canonical-versions.md.
   found". Without it such a `resolve()` answers nothing, and an invariant that
   depends on the target is decided without it — us-core `provenance-1`
   (`who.resolve() is Practitioner implies onBehalfOf.exists()`) passes whatever
-  `who` points to. The function belongs to one validation: the engine is shared
-  per schema resolver (its type model and caches), and each validation gets a
-  view of it with its own source of resources (`withReferences`). It is asked
+  `who` points to. The function belongs to one validation, and so does the
+  default engine: it is built for each validation with that validation's
+  resolve and its source of resources. It is asked
   once for each `resolve()` an expression gets to; nothing is remembered. In 17
   packages `resolve()` is in 17 distinct invariants.
 

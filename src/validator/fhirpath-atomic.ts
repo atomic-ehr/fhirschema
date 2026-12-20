@@ -15,7 +15,7 @@ import type { SchemaLookup } from './source.js';
 /** The default engine, and the same engine with another source of referenced resources. */
 export interface AtomicFhirpath extends FHIRPathEvaluator {
   /**
-   * The same engine — one type model, one set of caches — whose `resolve()` asks
+   * The same engine — one type model, one set of input types — whose `resolve()` asks
    * `resolveReference` for a target it does not find in the resource itself.
    */
   withReferences(resolveReference: ResolveReference | undefined): FHIRPathEvaluator;

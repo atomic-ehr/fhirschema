@@ -2,8 +2,8 @@
 //
 // Every check the validator makes is a *rule* with a type and an address — the
 // schema it is written in and the place inside that schema. The configuration
-// is two lists of such addresses (`skip`, `severity`), compiled once per
-// settings object into lookup tables. Reference: docs/validator-config.md.
+// is two lists of such addresses (`skip`, `severity`), compiled into lookup
+// tables for each validation. Reference: docs/validator-config.md.
 
 import type { FHIRSchema } from '../converter/types.js';
 import { FS } from './errors.js';
@@ -666,8 +666,6 @@ export interface CompiledConfig {
    * that schema is met (`checkReplacementsFor`), never asked for.
    */
   replaceAddresses: Map<string, ReplacementAddress[]>;
-  /** The schemas whose replacement addresses are checked already. */
-  replaceChecked: WeakSet<object>;
   extensionsWithoutDefinition: UrlMatch[];
   crossVersionExtensions: UrlMatch[];
   exampleExtensionUrls: UrlMatch[];
@@ -775,49 +773,23 @@ function list(value: unknown, where: string): string[] {
   return items as string[];
 }
 
-const byResolve = new WeakMap<SchemaLookup, WeakMap<object, Promise<CompiledConfig>>>();
-const defaults = new WeakMap<SchemaLookup, Promise<CompiledConfig>>();
-
 /**
- * Compile the settings. Cached per settings object and resolver: settings are part of the
- * immutable system context, so build a new object to change them.
+ * Compile the settings. Done for each validation and kept nowhere: it costs about 15 µs, a
+ * validation about 1.5 ms — and what is not kept cannot be stale, nor keep a failure.
  *
  * Throws on an unknown rule type, field or level, and on an address that names nothing:
  * an entry of `skip` / `severity` with `schema` is checked against that schema (does the
  * schema resolve, does the path exist, is such a rule written there). An entry of `replace`
  * is checked when the schema it names is met (`checkReplacementsFor`).
  */
-export function compileConfig(
+export async function compileConfig(
   settings: ValidatorConfig | undefined,
   resolve: SchemaLookup,
 ): Promise<CompiledConfig> {
-  if (!settings) {
-    let config = defaults.get(resolve);
-    if (!config) {
-      config = build(undefined, resolve);
-      defaults.set(resolve, config);
-      config.catch(() => defaults.delete(resolve));
-    }
-    return config;
+  for (const field of Object.keys(settings ?? {})) {
+    if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
   }
-  let perSettings = byResolve.get(resolve);
-  if (!perSettings) {
-    perSettings = new WeakMap();
-    byResolve.set(resolve, perSettings);
-  }
-  let config = perSettings.get(settings);
-  if (!config) {
-    const known = perSettings;
-    config = (async () => {
-      for (const field of Object.keys(settings)) {
-        if (!SETTINGS_KEYS.has(field)) bad(`unknown setting "${field}"`);
-      }
-      return build(settings, resolve);
-    })();
-    known.set(settings, config);
-    config.catch(() => known.delete(settings));
-  }
-  return config;
+  return build(settings, resolve);
 }
 
 async function build(
@@ -834,7 +806,6 @@ async function build(
     versions: compileVersions(s.versions),
     replace: compileReplacements(given(s.replace, DEFAULT_CONFIG.replace), replaceAddresses),
     replaceAddresses,
-    replaceChecked: new WeakSet(),
     extensionsWithoutDefinition: compileUrlMatches(
       given(s.extensionsWithoutDefinition, DEFAULT_CONFIG.extensionsWithoutDefinition),
       'extensionsWithoutDefinition',
@@ -1161,15 +1132,13 @@ function compileReplacements(
 
 /**
  * Checks the entries of `settings.replace` that name this schema (its url, and its version
- * when the entry names one): the invariant has to be written there. Once per schema; throws
- * like a wrong entry of `skip`.
+ * when the entry names one): the invariant has to be written there. Throws like a wrong
+ * entry of `skip`. Which schemas are checked already is kept by the validation that asks.
  */
 export async function checkReplacementsFor(
   config: CompiledConfig,
   schema: FHIRSchema,
 ): Promise<void> {
-  if (config.replaceChecked.has(schema)) return;
-  config.replaceChecked.add(schema);
   for (const a of config.replaceAddresses.get(schema.url) ?? []) {
     if (a.version !== undefined && a.version !== schema.version) continue;
     // Nothing is asked for the address of a replacement: the type on a path is not looked up

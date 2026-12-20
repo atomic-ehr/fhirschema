@@ -17,6 +17,16 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **The compiled settings and the default FHIRPath engine are built for each validation
+  (FHIR-112, FHIR-111 hack 38).** Before, both were kept in module-level maps keyed by the
+  resolver — which is a new function for every validation, so inside `validate` the maps
+  never answered: both were built each time anyway. Only a direct caller saw the cache:
+  `compileConfig(settings, resolve)` gave the same promise for the same two objects. Now
+  nothing is kept: `compileConfig` compiles on each
+  call (about 15 µs). Which schemas have had their `replace` addresses checked was written
+  on the compiled settings *before* the check ran; it is now the state of the validation,
+  marked after the check has passed.
+
 - **The context has a cache: `ctx.cache` (FHIR-112).** It is the cache of
   `@atomic-ehr/core/runtime` (a new dependency, `0.1.0`): `createContext` makes one for each
   context, or takes the one an application shares between the libraries

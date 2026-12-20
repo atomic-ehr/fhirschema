@@ -42,7 +42,6 @@ import {
   versionRangeText,
   withoutChoiceMark,
 } from './extension-context.js';
-import type { AtomicFhirpath } from './fhirpath-atomic.js';
 import type { Context } from './context.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
@@ -757,10 +756,15 @@ async function validateOnce(
   // error of the validation — also when it is raised inside the FHIRPath engine, which
   // reports what fails in an expression as fs602 and goes on.
   let failure: { error: unknown } | undefined;
+  // A schema is marked when its check has passed, not before: one that failed is not "done".
+  const replacementsChecked = new WeakSet<object>();
   const answered: SchemaLookup = async (ref, from) => {
     try {
       const schema = await asked(ref, from);
-      if (schema) await checkReplacementsFor(config, schema);
+      if (schema && !replacementsChecked.has(schema)) {
+        await checkReplacementsFor(config, schema);
+        replacementsChecked.add(schema);
+      }
       return schema;
     } catch (error) {
       failure ??= { error };
@@ -964,10 +968,9 @@ function notCheckedAt(target: ValidationResult, item: Deferred, reason: string):
   target.notChecked = list;
 }
 
-// The default engine is built once per schema resolver: its type model is that
-// resolver, so it can be shared by every validation that uses the same one.
-const defaultEngines = new WeakMap<SchemaLookup, Promise<AtomicFhirpath>>();
-
+// The default engine is built for each validation and kept nowhere: its type model asks the
+// resolve of this validation, so a failure of that resolve is the failure of this validation
+// and of no other. Building one costs about 15 µs (the package is imported once).
 async function fhirpathFor(
   resolve: SchemaLookup,
   ctx: Context,
@@ -975,14 +978,10 @@ async function fhirpathFor(
 ): Promise<FHIRPathEvaluator | undefined> {
   if (ctx.fhirpath === false) return undefined;
   if (ctx.fhirpath) return ctx.fhirpath;
-  let engine = defaultEngines.get(resolve);
-  if (!engine) {
-    engine = import('./fhirpath-atomic.js').then((m) => m.createAtomicFhirpath(resolve));
-    defaultEngines.set(resolve, engine);
-  }
-  // The source of referenced resources differs from one validation to the next: it is
-  // given to the shared engine, not built into it.
-  return (await engine).withReferences(resolveWithin(session, ctx.resolveReference));
+  const { createAtomicFhirpath } = await import('./fhirpath-atomic.js');
+  return createAtomicFhirpath(resolve, {
+    resolveReference: resolveWithin(session, ctx.resolveReference),
+  });
 }
 
 // What `resolve()` of an invariant finds beyond the resource itself. The engine looks in

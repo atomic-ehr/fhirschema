@@ -112,6 +112,60 @@ describe('a deferred check carries why its rule applied', () => {
   });
 });
 
+describe('the settings and the default FHIRPath engine are built for each validation', () => {
+  const INVARIANT = [
+    { key: 'thing-1', severity: 'error', human: 'no owner', expression: 'owner.empty()' },
+  ];
+  const withInvariant = [
+    ...DEFINITIONS.filter((d) => d.url !== THING),
+    resource('Thing', {
+      Thing: { constraint: INVARIANT },
+      'Thing.id': t('id'),
+      'Thing.owner': { min: 0, max: '1', type: [{ code: 'Reference', targetProfile: [THING] }] },
+    }),
+  ];
+
+  it('a failure of the source inside the engine is the failure of that validation only', async () => {
+    // Thing and Resource are asked by the walk; what else is asked, the engine asks while it
+    // evaluates the invariant.
+    const ctx = await testContext(withInvariant);
+    const real = ctx.fhirschema.resolve;
+    let down = true;
+    const flaky = {
+      ...ctx,
+      fhirschema: {
+        resolve: (async (url, options) => {
+          if (down && url !== THING && url !== `${U}Resource`) throw new Error('offline');
+          return real(url, options);
+        }) as typeof real,
+      },
+    };
+    const data = { resourceType: 'Thing', id: 'a' };
+    await expect(validate(flaky, data)).rejects.toThrow('offline');
+    down = false;
+    expect((await validate(flaky, data)).issues).toEqual([]);
+  });
+
+  it('a wrong entry of the settings is an error of every validation, not of the first', async () => {
+    const settings = {
+      replace: [{ rule: 'constraint', schema: THING, key: 'no-such', expression: 'true' }],
+    } as ValidateSettings;
+    const ctx = await testContext(withInvariant, { settings });
+    const data = { resourceType: 'Thing', id: 'a' };
+    await expect(validate(ctx, data)).rejects.toThrow('no-such');
+    await expect(validate(ctx, data)).rejects.toThrow('no-such');
+  });
+
+  it('nothing of it is kept by the module', async () => {
+    for (const file of ['index.ts', 'config.ts']) {
+      const source = await Bun.file(`${import.meta.dir}/../../src/validator/${file}`).text();
+      expect(
+        source.match(/^(export )?(const|let) \w+[^=\n]*= new Weak(Map|Set)\b.*$/gm),
+      ).toBeNull();
+    }
+  });
+});
+
 describe('what is computed from schema nodes is kept by the context', () => {
   it('in ctx.cache, one per cache; cleared, it is built again', async () => {
     const ctx = await context();

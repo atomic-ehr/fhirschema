@@ -944,13 +944,20 @@ describe('invalid configuration throws', () => {
 });
 
 describe('compilation', () => {
-  it('is done once per settings object and resolver', async () => {
+  it('is done for each call and kept nowhere: a failure is not the answer of the next call', async () => {
     const ctx = await testContext(definitions, { fhirpath: false });
-    const resolve: SchemaLookup = (ref) => ctx.fhirschema.resolve(ref);
-    const settings: ValidateSettings = { skip: [{ rule: 'constraint', key: 'thing-1' }] };
-    expect(compileConfig(settings, resolve)).toBe(compileConfig(settings, resolve));
-    expect(compileConfig(undefined, resolve)).toBe(compileConfig(undefined, resolve));
-    expect(compileConfig(settings, resolve)).not.toBe(compileConfig({ ...settings }, resolve));
+    let down = true;
+    const resolve: SchemaLookup = (ref) => {
+      if (down) throw new Error('the source is down');
+      return ctx.fhirschema.resolve(ref);
+    };
+    const settings: ValidateSettings = {
+      skip: [{ rule: 'constraint', schema: THING, key: 'thing-1' }],
+    };
+    await expect(compileConfig(settings, resolve)).rejects.toThrow('the source is down');
+    down = false;
+    const first = await compileConfig(settings, resolve);
+    expect(first).not.toBe(await compileConfig(settings, resolve));
   });
 });
 

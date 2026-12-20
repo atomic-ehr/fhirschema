@@ -63,9 +63,11 @@ const ctx = createContext({
 const result = await validate(ctx, resource);
 ```
 
-Settings are compiled once per settings object (and resolver) into lookup
-tables. They are part of the immutable system context: build a new object to
-change them, do not mutate the old one.
+Settings are compiled into lookup tables for each validation and kept nowhere
+(about 15 µs; a validation takes about 1.5 ms): a wrong entry is the error of
+every validation that meets it, and a failure of the source while an address is
+checked is not remembered. They are part of the immutable system context: build
+a new object to change them, do not mutate the old one.
 
 ## Rule address
 
