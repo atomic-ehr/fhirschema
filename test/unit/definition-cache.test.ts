@@ -4,6 +4,9 @@
 // the managers here are functions over a record.
 
 import { describe, expect, it } from 'bun:test';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { FcmError } from '@atomic-ehr/fhir-canonical-manager';
 import type { StructureDefinition } from '../../src/converter/types';
 import { createCache, createContext, dropTranslations, type PackageManager } from '../../src/index';
@@ -108,6 +111,124 @@ describe('the definitions a context keeps', () => {
     for (const wrong of ['2', Number.NaN, undefined, null]) {
       const ctx = createContext({ fcm: manager(both(), () => wrong).fcm });
       await expect(ctx.fhirschema.resolve(P)).rejects.toThrow('revision() answers a number');
+    }
+  });
+});
+
+// A manager whose content is its revision: the entry is stamped with the revision it was
+// found at, and the definition read from it requires gender from revision 2 on. `onRead`
+// runs while the definition is being read — the place a package arrives in the middle of a
+// question.
+function stamped(revision: () => number, onRead?: () => void, onFind?: () => void) {
+  const read: string[] = [];
+  const fcm: PackageManager = {
+    async resolveEntry(url) {
+      onFind?.();
+      return {
+        id: String(revision()),
+        resourceType: 'StructureDefinition',
+        package: MY,
+        url,
+      };
+    },
+    async read(entry) {
+      read.push(entry.id);
+      onRead?.();
+      return sd(P, Number(entry.id) - 1);
+    },
+    revision,
+  };
+  return { fcm, read };
+}
+
+describe('a manager that changes while a question is asked', () => {
+  it('the answer is given to who asked and not kept: the next question asks the manager again', async () => {
+    let revision = 1;
+    const { fcm, read } = stamped(() => revision);
+    const ctx = createContext({ fcm });
+    const asking = ctx.fhirschema.resolve(P); // the entry is found at revision 1
+    revision = 2;
+    expect((await asking)?.required).toBeUndefined();
+    const after = await ctx.fhirschema.resolve(P);
+    expect(after?.required).toEqual(['gender']);
+    expect(read).toEqual(['1', '2']);
+    // What is kept is the answer of revision 2 only.
+    expect(await ctx.fhirschema.resolve(P)).toBe(after);
+    expect(read).toEqual(['1', '2']);
+  });
+
+  it('a package that arrives while the definition is read: nothing is kept under either revision', async () => {
+    let revision = 1;
+    const { fcm, read } = stamped(
+      () => revision,
+      () => {
+        if (revision === 1) revision = 2;
+      },
+    );
+    const ctx = createContext({ fcm });
+    await ctx.fhirschema.resolve(P);
+    expect(ctx.cache.stats().map((s) => s.size)).toEqual([0, 0]);
+    expect((await ctx.fhirschema.resolve(P))?.required).toEqual(['gender']);
+    expect(read).toEqual(['1', '2']);
+  });
+
+  it('a package fetched to answer: the translation kept before it does not answer for the new entry', async () => {
+    let revision = 1;
+    let fetch = false;
+    const { fcm, read } = stamped(
+      () => revision,
+      undefined,
+      () => {
+        if (fetch) revision = 2; // the manager installs a package to answer
+      },
+    );
+    const ctx = createContext({ fcm });
+    expect((await ctx.fhirschema.resolve(P))?.required).toBeUndefined();
+    fetch = true;
+    // Another question for the same definition: its entry is of revision 2.
+    expect((await ctx.fhirschema.resolve(P, { version: '9' }))?.required).toEqual(['gender']);
+    expect(read).toEqual(['1', '2']);
+  });
+
+  it('files are of the packages of the first question: after a change they are neither read nor written', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fs-definition-cache-'));
+    try {
+      let revision = 1;
+      const { fcm, read } = stamped(() => revision);
+      const ctx = createContext({ fcm, fileCache: { dir, namespace: 'test' } });
+      expect((await ctx.fhirschema.resolve(P))?.required).toBeUndefined();
+      expect(readdirSync(dir).length).toBe(1);
+      revision = 2;
+      // The file says what revision 1 held; the manager is asked.
+      const after = await ctx.fhirschema.resolve(P);
+      expect(after?.required).toEqual(['gender']);
+      expect(read).toEqual(['1', '2']);
+      // Another question at revision 2 is not written either: the namespace names revision 1.
+      await ctx.fhirschema.resolve(P, { version: '9' });
+      expect(readdirSync(dir).length).toBe(1);
+      // A new context over the same folder reads the file of revision 1 only at its own
+      // first revision — the namespace is the caller's word for the set of packages.
+      expect(await ctx.fhirschema.resolve(P)).toBe(after);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('files: a set that changes while it answers is not written', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fs-definition-cache-'));
+    try {
+      let revision = 1;
+      const { fcm } = stamped(
+        () => revision,
+        () => {
+          revision = 2;
+        },
+      );
+      const ctx = createContext({ fcm, fileCache: { dir, namespace: 'test' } });
+      await ctx.fhirschema.resolve(P);
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -816,7 +816,18 @@ The definitions are kept there too: the answers of `ctx.fhirschema.resolve` by t
 Every key carries `ctx.fcm.revision()` — a number the manager changes when its answers may
 have changed (a package added, replaced, fetched); a manager that never changes has no
 `revision` and counts as 0. So a context over a manager that loads packages as it goes never
-answers with what it translated before the load.
+answers with what it translated before the load. The revision is read before the manager is
+asked, and an answer is kept only when the manager still says that revision once the answer
+is there: one the manager changed under — a package fetched to give it, a package replaced
+meanwhile — is given to who asked and not kept. The files of `fileCache` are of one set of
+packages, the one `namespace` names: once the revision moves they are neither read nor
+written.
+
+A trial walk — a candidate of a list of profiles, a resource tried against the profile of a
+slice — keeps what it learns about the values to itself (the values a binding judged, the
+nodes of each value): a candidate that does not fit leaves nothing behind. And one definition
+is one object for the whole validation: the answers of a call are joined by the definition
+they are (package, url, version), whatever the cache evicted between two questions.
 
 The compiled settings and the default FHIRPath engine are built for each validation and kept
 nowhere. Both are cheap (about 15 µs each; a validation of a US Core example takes about
@@ -3076,11 +3087,13 @@ keeps:             in ctx.cache, two namespaces — fhirschema.schemas: answers 
                    object. A question being asked is shared — validations at once wait for
                    one answer; misses and errors are not kept (the next validation asks again)
 revision:          every key carries ctx.fcm.revision() (0 for a manager that has none):
-                   what was kept before fcm changed does not answer after it
+                   what was kept before fcm changed does not answer after it. Read before
+                   fcm is asked; an answer fcm changed under is given and not kept
 forgets:           await ctx.cache.clear() — everything; dropTranslations(cache, pkg) — the
                    translations of one package in a cache shared by several contexts
 in files too:      createContext({ fileCache: { dir, namespace } }) — one file per question;
-                   namespace names the packages behind fcm and their revision
+                   namespace names the packages behind fcm. Once fcm's revision moves the
+                   files are neither read nor written: another set is another namespace
 key of a file:     [namespace, url, version, package, package version, CONVERTER_VERSION]
                    — a schema of another converter version is never read
 ```

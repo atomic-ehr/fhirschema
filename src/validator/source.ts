@@ -232,6 +232,13 @@ export function fromFcm(
   // reaches by more than one route by identity.
   const kept = translationsOf(translations);
   return async (url, options) => {
+    // The revision is read before the manager is asked, and a translation is kept under it
+    // only while the manager still says it. An answer the manager changed under — a package
+    // fetched to give it, a package replaced meanwhile — is given to who asked and not kept:
+    // under the revision of the question it is not what was there, under the new one nobody
+    // asked for it yet.
+    const revision = revisionOf(manager);
+    const unchanged = () => revisionOf(manager) === revision;
     let entry: PackageEntry;
     try {
       entry = await manager.resolveEntry(url, options);
@@ -239,12 +246,9 @@ export function fromFcm(
       if (isNotFound(e)) return undefined;
       throw e;
     }
-    // Read after the manager answered: a package it fetched to answer is a part of the
-    // revision the entry belongs to.
-    const revision = revisionOf(manager);
     // An entry that names its definition (fcm's does) finds a translation without reading
     // the resource again.
-    if (entry.url !== undefined) {
+    if (entry.url !== undefined && unchanged()) {
       const known = await kept.get(
         translationKey(entry.package, entry.url, entry.version, revision),
       );
@@ -272,9 +276,7 @@ export function fromFcm(
     const pkg = entry.package
       ? { package_name: entry.package.name, package_version: entry.package.version }
       : {};
-    const key = translationKey(entry.package, resource.url ?? url, resource.version, revision);
-    // Translated once, also for two questions at once; a failure is not kept.
-    return kept.getOrSet(key, () => {
+    const translated = (): FHIRSchema => {
       try {
         return translate({ ...resource, ...pkg } as StructureDefinition);
       } catch (e) {
@@ -286,7 +288,12 @@ export function fromFcm(
           { cause: e },
         );
       }
-    });
+    };
+    // Asked after the last await: nothing changes between this and what is kept.
+    if (!unchanged()) return translated();
+    const key = translationKey(entry.package, resource.url ?? url, resource.version, revision);
+    // Translated once, also for two questions at once; a failure is not kept.
+    return kept.getOrSet(key, translated);
   };
 }
 
@@ -305,7 +312,8 @@ export async function dropTranslations(translations: Cache, pkg: PackageRef): Pr
 /**
  * Keeps answers in memory — in `cache` — by the exact question and the revision of what
  * answers; a question being asked is shared, so validations running at once wait for one
- * answer. A miss and an error are not kept: the next question asks again.
+ * answer. A miss and an error are not kept: the next question asks again. Nor is an answer
+ * `revision` changed under: it is given to who asked.
  */
 export function withMemoryCache(
   resolve: DefinitionResolver,
@@ -314,17 +322,28 @@ export function withMemoryCache(
   const answers = answersOf(options.cache ?? createCache());
   const revision = options.revision ?? (() => 0);
   // async: a revision that throws is a rejection of the question, as every other error is.
-  return async (url, opts) =>
-    answers.getOrSet(JSON.stringify([revision(), definitionKey(url, opts)]), () =>
-      resolve(url, opts),
+  return async (url, opts) => {
+    // Read before the question is asked: the answer is kept under the revision it was asked
+    // at, and only when that is still the revision once it is there.
+    const asked = revision();
+    return answers.getOrSet(
+      JSON.stringify([asked, definitionKey(url, opts)]),
+      () => resolve(url, opts),
+      { ttl: () => (revision() === asked ? Number.POSITIVE_INFINITY : 0) },
     );
+  };
 }
 
 /**
  * Keeps answers in files — one file per question, the file name a hash of the key, the key
- * kept in the file. `namespace` names the set of packages behind `resolve` (and its
- * revision): the same question without a version means different things over R4 and R5.
- * A miss and an error are not written.
+ * kept in the file. `namespace` names the set of packages behind `resolve`: the same question
+ * without a version means different things over R4 and R5. A miss and an error are not
+ * written.
+ *
+ * The files are of one set of packages — the one `namespace` names, the one behind `resolve`
+ * when the first question is asked. Once `revision` says the set has changed (a package
+ * added, fetched, replaced), `namespace` no longer names it: from then on the files are
+ * neither read nor written, and `resolve` answers. Another set is another `namespace`.
  */
 export function withFileCache(
   resolve: DefinitionResolver,
@@ -338,7 +357,9 @@ export function withFileCache(
   // not get two copies of it.
   // The pool is the cache of translations when one is given (`createContext`): the same key.
   const pool = translationsOf(options.pool ?? createCache());
-  const pooled = (schema: FHIRSchema): Promise<FHIRSchema> =>
+  // `asked` is the revision the question was asked at — the one the files are of: what is
+  // joined and kept is kept under it, never under the revision of a later moment.
+  const pooled = (schema: FHIRSchema, asked: number): Promise<FHIRSchema> =>
     pool.getOrSet(
       translationKey(
         schema.package_name !== undefined && schema.package_version !== undefined
@@ -346,11 +367,16 @@ export function withFileCache(
           : undefined,
         schema.url ?? '',
         schema.version,
-        revision(),
+        asked,
       ),
       () => schema,
     );
+  // The revision of the set of packages the files are of: that of the first question.
+  let filed: number | undefined;
   return async (url, opts) => {
+    const asked = revision();
+    filed ??= asked;
+    if (asked !== filed) return resolve(url, opts);
     const key = definitionKey(url, opts, namespace);
     const file = `${dir}/${createHash('sha256').update(key).digest('hex')}.json`;
     const { mkdir, readFile, rename, writeFile } = await import('node:fs/promises');
@@ -371,16 +397,18 @@ export function withFileCache(
       } catch (e) {
         throw new Error(`fhirschema: the schema cache ${file} is not JSON`, { cause: e });
       }
-      if (saved.key === key && saved.schema) return pooled(saved.schema);
+      if (saved.key === key && saved.schema) return pooled(saved.schema, asked);
     }
     const answer = await resolve(url, opts);
     if (!answer) return answer;
+    // Answered by a set that changed while it answered: not what the files are of.
+    if (revision() !== asked) return answer;
     // Whole or not at all: a temp file beside it, then renamed.
     await mkdir(dir, { recursive: true });
     const temp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
     await writeFile(temp, JSON.stringify({ key, schema: answer }));
     await rename(temp, file);
-    return pooled(answer);
+    return pooled(answer, asked);
   };
 }
 

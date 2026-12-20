@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { type Deferred, resolveDeferred, type ValidateSettings, validate } from '../../src/index';
+import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import {
+  createCache,
+  createContext,
+  type Deferred,
+  resolveDeferred,
+  type ValidateSettings,
+  validate,
+} from '../../src/index';
 import { CORE, sd, testContext } from '../support/sd';
 
 // What one validation finds out about the data lives in that validation, not in the module:
@@ -189,5 +197,72 @@ describe('what is computed from schema nodes is kept by the context', () => {
         .map((s) => s.name)
         .sort(),
     ).toEqual(['fhirschema.schemas', 'fhirschema.translations']);
+  });
+});
+
+describe('a trial walk leaves nothing behind', () => {
+  // Thing.box is a Box by one of two profiles. WithBinding binds Box.coded and requires
+  // Box.flag — the value has no flag, so it does not fit; Plain fits. The walk goes on with
+  // Plain, where nothing binds the Coding: its code is asked of its own code system.
+  const BOX = `${U}Box`;
+  const WITH_BINDING = 'http://example.org/StructureDefinition/BoxWithBinding';
+  const PLAIN = 'http://example.org/StructureDefinition/BoxPlain';
+  const definitions = [
+    ...DEFINITIONS.filter((d) => d.url !== THING),
+    resource('Thing', {
+      'Thing.id': t('id'),
+      'Thing.box': { min: 0, max: '1', type: [{ code: 'Box', profile: [WITH_BINDING, PLAIN] }] },
+    }),
+    complex('Box', { 'Box.coded': t('Coding'), 'Box.flag': t('boolean') }),
+    sd({ type: 'boolean', url: `${U}boolean`, kind: 'primitive-type' }),
+    sd({ type: 'Box', url: WITH_BINDING, base: BOX }, {
+      'Box.coded': { binding: { strength: 'required', valueSet: 'urn:vs:codings' } },
+      'Box.flag': { min: 1 },
+    } as never),
+    sd({ type: 'Box', url: PLAIN, base: BOX }),
+  ];
+
+  it('a value a binding of a candidate judged is not "judged" for the walk', async () => {
+    const ctx = await testContext(definitions, { fhirpath: false });
+    const result = await validate(ctx, {
+      resourceType: 'Thing',
+      box: { coded: { system: 'urn:s', code: 'k' } },
+    });
+    expect(result.issues.map((i) => i.code)).toEqual([]);
+    expect(asked(result.deferred)).toEqual(['code box.coded']);
+  });
+});
+
+describe('one definition is one object for the whole validation', () => {
+  const THING_C = sd(
+    { type: 'Thing' },
+    {
+      Thing: {
+        constraint: [{ key: 'a', severity: 'error', human: 'bad', expression: 'false' }],
+      } as never,
+    },
+  );
+  const PROFILE = sd({ type: 'Thing', url: 'http://x/P', base: 'Thing' });
+
+  it('a source that answers two questions with two copies: the base is still met once', async () => {
+    const fcm = createMemoryManager([THING_C, PROFILE] as unknown as Record<string, unknown>[]);
+    await fcm.init();
+    const inner = createContext({ fcm });
+    // A context made by hand: every answer is a copy, as after an eviction between two
+    // questions for one definition.
+    const ctx = {
+      fcm,
+      cache: createCache(),
+      fhirschema: {
+        resolve: async (...args: Parameters<typeof inner.fhirschema.resolve>) => {
+          const schema = await inner.fhirschema.resolve(...args);
+          return schema && structuredClone(schema);
+        },
+      },
+    };
+    const result = await validate(ctx, { resourceType: 'Thing' }, { profiles: ['http://x/P'] });
+    expect(result.issues.map((i) => `${i.code} ${(i.schemaPaths ?? []).length}`)).toEqual([
+      'fs601 2',
+    ]);
   });
 });

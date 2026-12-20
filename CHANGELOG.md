@@ -38,7 +38,15 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   number is an error). **`createContext({ translations })` takes a cache (`createCache()`),
   not a `Map`** — a Map is an error that says so; the type `Translations` is gone.
   **`dropTranslations(cache, pkg)` is async.** Each namespace keeps at most 100 000
-  definitions (`DEFINITIONS_KEPT`), the least recently used goes first.
+  definitions (`DEFINITIONS_KEPT`), the least recently used goes first. The revision is read
+  before fcm is asked and an answer fcm changed under is given, not kept; the files of
+  `fileCache` are neither read nor written once the revision has moved. One definition is one
+  object for a whole validation, whatever the cache evicted in between.
+
+- **A trial walk leaves nothing behind (FHIR-112).** A candidate of a list of type profiles,
+  or a resource tried against the profile of a slice, marked the values its bindings judged
+  in the state of the walk around it; what it deferred was dropped, so when the candidate did
+  not fit the code of that value was never asked. A trial now has its own.
 
 - **The context has a cache: `ctx.cache` (FHIR-112).** It is the cache of
   `@atomic-ehr/core/runtime` (a new dependency, `0.1.0`): `createContext` makes one for each

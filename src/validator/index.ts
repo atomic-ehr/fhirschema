@@ -709,8 +709,28 @@ export async function validate(
 // needs it, and the answer is kept for the rest of the call under the exact question — the
 // reference as written, in the package it is written in (DESIGN.md §11.2). A question in
 // flight is shared. Nothing outlives the call: the cache of `ctx.fhirschema` does that.
+//
+// One definition is one object for the whole call: the walk joins what it reaches by more
+// than one route by identity (a base met through two profiles is one node). Two questions
+// may be answered with two objects for one definition — the cache of the context evicted
+// its translation between them, or the source answers with copies — so the answers of the
+// call are joined here by the definition they are: package, url, version.
 function callResolve(user: DefinitionResolver): SchemaLookup {
   const answers = new Map<string, Promise<FHIRSchema | undefined>>();
+  const definitions = new Map<string, FHIRSchema>();
+  const one = (schema: FHIRSchema | undefined): FHIRSchema | undefined => {
+    if (!schema || typeof schema.url !== 'string') return schema;
+    const id = JSON.stringify([
+      schema.package_name ?? null,
+      schema.package_version ?? null,
+      schema.url,
+      schema.version ?? null,
+    ]);
+    const known = definitions.get(id);
+    if (known) return known;
+    definitions.set(id, schema);
+    return schema;
+  };
   return (ref, from) => {
     if (typeof ref !== 'string') return Promise.resolve(undefined);
     const within = packageRefOf(from);
@@ -728,7 +748,7 @@ function callResolve(user: DefinitionResolver): SchemaLookup {
       answer = user(url, {
         ...(version ? { version } : {}),
         ...(within ? { sourceContext: { package: within } } : {}),
-      });
+      }).then(one);
       answers.set(key, answer);
     }
     return answer;
@@ -3455,6 +3475,32 @@ const issueKey = (issue: ValidationIssue): string =>
     issue.rule?.key ?? '',
   ].join('\u0000');
 
+// What a trial walk learns about the values it walks is its own. It reads what the walk
+// around it has written — the nodes of an ancestor of where it starts — and writes over it
+// without changing it: a candidate that does not fit leaves nothing behind.
+class Over<K extends object, V> extends WeakMap<K, V> {
+  private readonly under: WeakMap<K, V>;
+  constructor(under: WeakMap<K, V>) {
+    super();
+    this.under = under;
+  }
+  override get(key: K): V | undefined {
+    return super.has(key) ? super.get(key) : this.under.get(key);
+  }
+  override has(key: K): boolean {
+    return super.has(key) || this.under.has(key);
+  }
+}
+
+// The state a trial does not share with the walk around it. A value a binding of the trial
+// judged is not judged for the walk: what the trial deferred is dropped, so the walk would
+// leave the code unasked.
+const trialState = (ctx: Ctx) => ({
+  boundValues: new WeakSet<object>(),
+  nodesOf: new Over(ctx.nodesOf),
+  shadowOf: new Over(ctx.shadowOf),
+});
+
 async function trialErrors(
   ctx: Ctx,
   schemaSet: SchemaNode[],
@@ -3473,6 +3519,7 @@ async function trialErrors(
     targetsNotResolved: new Set(),
     elementProfilesNotResolved: new Set(),
     own: { refs: new Set() },
+    ...trialState(ctx),
   };
   await walkObject(trial, schemaSet, obj, path, atRoot, decided);
   // What the trial deferred (bindings, targets elsewhere) is not part of the verdict:
@@ -4476,6 +4523,7 @@ async function conformsTo(
     targetsNotResolved: new Set(),
     elementProfilesNotResolved: new Set(),
     own: { refs: new Set() },
+    ...trialState(ctx),
     resource,
     rootResource: container ?? resource,
     container,

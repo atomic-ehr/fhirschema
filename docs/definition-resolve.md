@@ -91,12 +91,15 @@ keeps:             in ctx.cache, two namespaces — fhirschema.schemas: answers 
                    object. A question being asked is shared — validations at once wait for
                    one answer; misses and errors are not kept (the next validation asks again)
 revision:          every key carries ctx.fcm.revision() (0 for a manager that has none):
-                   what was kept before fcm changed does not answer after it
+                   what was kept before fcm changed does not answer after it. Read before
+                   fcm is asked; an answer fcm changed under is given and not kept
 forgets:           await ctx.cache.clear() — everything; dropTranslations(cache, pkg) — the
                    translations of one package in a cache shared by several contexts
 in files too:      createContext({ fileCache: { dir, namespace } }) — one file per question;
-                   namespace names the packages behind fcm and their revision (the same
-                   question without a version means different things over R4 and R5)
+                   namespace names the packages behind fcm (the same question without a
+                   version means different things over R4 and R5). Once fcm's revision
+                   moves the files are neither read nor written: another set of packages
+                   is another namespace
 key of a file:     [namespace, url, version, package, package version, CONVERTER_VERSION]
                    — a schema of another converter version is never read
 ```
