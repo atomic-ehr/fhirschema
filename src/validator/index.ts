@@ -409,6 +409,61 @@ interface Ctx {
   shadowOf: WeakMap<object, SchemaNode[]>;
   // Narratives already read in this call, by their text: a trial walk reads none twice.
   narratives: Map<string, NarrativeReport>;
+  // What this validation found out about the data and about its own rules. Nothing of it
+  // is kept by the module: the same resource validated again, or changed in between, is
+  // read again. One for the whole validation — inner walks and trials share it.
+  //   ruleNodes       — the schema node(s) an address was taken from (`addressOf`)
+  //   boundValues     — the values a binding judges: a Coding, or a CodeableConcept
+  //   bundleIndexes   — the entries of a Bundle by fullUrl and by type and id
+  //   resolveIndexes  — the same, as `resolve()` of an invariant reads it
+  //   linkTargets     — what a link inside a narrative can point to, by resource
+  //   slicesWithoutUrl — extension slices without a url already reported, by issue list
+  ruleNodes: WeakMap<RuleAddress, SchemaNode[]>;
+  boundValues: WeakSet<object>;
+  bundleIndexes: WeakMap<object, BundleIndex>;
+  resolveIndexes: WeakMap<object, ResolveIndex>;
+  linkTargets: WeakMap<object, LinkTargets>;
+  slicesWithoutUrl: WeakMap<object, Set<string>>;
+  // What is computed from a schema node and is the same for every validation of the
+  // context: kept by the context (`ctx.cache`), taken once before the walk.
+  derived: Derived;
+}
+
+// Parts of schema nodes the walk builds once and then meets by identity. Each is a
+// function of its node alone; the nodes belong to the schemas the context answers, so the
+// context keeps them (`derivedOf`), not the module.
+type Derived = {
+  // `id` / `extension` of a primitive element: what the walk of `_field` sees.
+  shadowParts: WeakMap<object, FHIRSchemaElement | null>;
+  // `extension` / `modifierExtension` with their slices as ordinary slicing by `url`.
+  walkedExtensionSlots: WeakMap<object, FHIRSchemaElement>;
+  // An element without its place (`array`, `min`, `max`); the same without slicing; an
+  // element without the references that were followed.
+  contentOfTarget: WeakMap<object, FHIRSchemaElement>;
+  contentOfHeldTo: WeakMap<object, FHIRSchemaElement>;
+  ownOfReferrer: WeakMap<object, FHIRSchemaElement>;
+  // A profile's element without the children its type does not have.
+  withoutChildren: WeakMap<object, Map<string, FHIRSchemaElement>>;
+  // The value limits written on a node.
+  limitRules: WeakMap<object, LimitRule[]>;
+};
+
+const DERIVED_NAMESPACE = 'fhirschema.derived';
+const DERIVED_OPTIONS = { max: 1 } as const;
+
+async function derivedOf(ctx: Context): Promise<Derived> {
+  return ctx.cache.namespace<Derived>(DERIVED_NAMESPACE, DERIVED_OPTIONS).getOrSet(
+    'schema-nodes',
+    (): Derived => ({
+      shadowParts: new WeakMap(),
+      walkedExtensionSlots: new WeakMap(),
+      contentOfTarget: new WeakMap(),
+      contentOfHeldTo: new WeakMap(),
+      ownOfReferrer: new WeakMap(),
+      withoutChildren: new WeakMap(),
+      limitRules: new WeakMap(),
+    }),
+  );
 }
 
 type ResourceState = {
@@ -446,22 +501,24 @@ function addIssue(ctx: Ctx, issue: ValidationIssue): void {
     const level = levelFor(ctx.config, rule);
     if (level) issue.severity = level;
   }
-  const nodes = ruleNodes.get(rule);
+  const nodes = ctx.ruleNodes.get(rule);
   if (nodes) attachSchemaPaths(issue, nodes);
   ctx.issues.push(issue);
 }
 
-// The schema node(s) an address was taken from. An address is built right
-// where a rule is checked, from the node the rule is written on; remembering
-// that node lets addIssue report how the validation got there, without every
-// emit site passing it along.
-const ruleNodes = new WeakMap<RuleAddress, SchemaNode[]>();
+// The schema node(s) an address was taken from (`ctx.ruleNodes`). An address is built
+// right where a rule is checked, from the node the rule is written on; remembering that
+// node lets addIssue report how the validation got there, without every emit site
+// passing it along.
 
 const MAX_SCHEMA_PATHS = 8;
 // Deeper than any real schema graph; stops a malformed (cyclic) one.
 const MAX_SCHEMA_PATH_STEPS = 64;
 
-function attachSchemaPaths(issue: ValidationIssue, nodes: SchemaNode[]): void {
+function attachSchemaPaths(
+  issue: { schemaPaths?: SchemaPath[]; schemaPathsOmitted?: number },
+  nodes: SchemaNode[],
+): void {
   const paths: SchemaPath[] = [];
   let total = 0;
   const counts = new Map<SchemaNode, number>();
@@ -527,6 +584,7 @@ function count(
 // The address of a rule written on schema node `o` — or, with `child`, on the
 // child of that name (`required` / `excluded` / `choices` name their children).
 function addressOf(
+  ctx: Ctx,
   rule: RuleType,
   o: SchemaNode | undefined,
   child?: string,
@@ -539,7 +597,7 @@ function addressOf(
     if (path) address.path = path;
   }
   if (key !== undefined) address.key = key;
-  if (o) ruleNodes.set(address, [o]);
+  if (o) ctx.ruleNodes.set(address, [o]);
   return address;
 }
 
@@ -557,7 +615,7 @@ function activeAddress(
   let skipped: RuleAddress | undefined;
   const active: SchemaNode[] = [];
   for (const o of nodes.length > 0 ? nodes : [undefined]) {
-    const address = addressOf(rule, o, child, key);
+    const address = addressOf(ctx, rule, o, child, key);
     if (isSkipped(ctx.config, address)) {
       skipped ??= address;
       continue;
@@ -567,7 +625,7 @@ function activeAddress(
   }
   if (first) {
     // The issue is reported once, with the paths of every copy still in force.
-    if (active.length > 0) ruleNodes.set(first, active);
+    if (active.length > 0) ctx.ruleNodes.set(first, active);
     return first;
   }
   if (skipped) noteNotChecked(ctx, skipped);
@@ -737,10 +795,17 @@ async function validateOnce(
     nodesOf: new WeakMap(),
     shadowOf: new WeakMap(),
     narratives: new Map(),
+    ruleNodes: new WeakMap(),
+    boundValues: new WeakSet(),
+    bundleIndexes: new WeakMap(),
+    resolveIndexes: new WeakMap(),
+    linkTargets: new WeakMap(),
+    slicesWithoutUrl: new WeakMap(),
+    derived: await derivedOf(ctx),
   };
   if (!Number.isFinite(session.now))
     throw new Error('fhirschema validator: options.now is not a date');
-  session.fhirpath = await fhirpathFor(resolve, ctx, session.bundlesOf);
+  session.fhirpath = await fhirpathFor(resolve, ctx, session);
 
   try {
     await runValidation(session, options?.profiles ?? [], data);
@@ -790,9 +855,19 @@ function refuseRemovedOptions(options: ValidateOptions | undefined): void {
 // `skip` and `severity` were applied when the check was collected; what is left of
 // `addIssue` is why the rule applied here.
 function withSchemaPaths(issue: ValidationIssue, item: Deferred): ValidationIssue {
-  const nodes = ruleNodes.get(item.rule);
-  if (nodes) attachSchemaPaths(issue, nodes);
+  if (item.schemaPaths) {
+    issue.schemaPaths = item.schemaPaths.map((path) => path.map((step) => ({ ...step })));
+    if (item.schemaPathsOmitted !== undefined) issue.schemaPathsOmitted = item.schemaPathsOmitted;
+  }
   return issue;
+}
+
+// A check is answered later, maybe by another process, from the result alone: why its
+// rule applied is written on it when it is collected.
+function defer(ctx: Ctx, item: Deferred): void {
+  const nodes = ctx.ruleNodes.get(item.rule);
+  if (nodes) attachSchemaPaths(item, nodes);
+  ctx.deferred.push(item);
 }
 
 /**
@@ -896,7 +971,7 @@ const defaultEngines = new WeakMap<SchemaLookup, Promise<AtomicFhirpath>>();
 async function fhirpathFor(
   resolve: SchemaLookup,
   ctx: Context,
-  bundlesOf: WeakMap<object, object[]>,
+  session: Pick<Ctx, 'bundlesOf' | 'resolveIndexes'>,
 ): Promise<FHIRPathEvaluator | undefined> {
   if (ctx.fhirpath === false) return undefined;
   if (ctx.fhirpath) return ctx.fhirpath;
@@ -907,7 +982,7 @@ async function fhirpathFor(
   }
   // The source of referenced resources differs from one validation to the next: it is
   // given to the shared engine, not built into it.
-  return (await engine).withReferences(resolveWithin(bundlesOf, ctx.resolveReference));
+  return (await engine).withReferences(resolveWithin(session, ctx.resolveReference));
 }
 
 // What `resolve()` of an invariant finds beyond the resource itself. The engine looks in
@@ -915,15 +990,15 @@ async function fhirpathFor(
 // the rest. An entry of a Bundle is its own `%rootResource`, so the Bundles around it are
 // searched here, the nearest first; then the caller's `resolveReference`.
 function resolveWithin(
-  bundlesOf: WeakMap<object, object[]>,
+  session: Pick<Ctx, 'bundlesOf' | 'resolveIndexes'>,
   external: ResolveReference | undefined,
 ): ResolveReference {
   const around = (resource: unknown): object[] | undefined =>
-    resource !== null && typeof resource === 'object' ? bundlesOf.get(resource) : undefined;
+    resource !== null && typeof resource === 'object' ? session.bundlesOf.get(resource) : undefined;
   return (request) => {
     if (typeof request.reference === 'string') {
       for (const bundle of around(request.rootResource) ?? around(request.resource) ?? []) {
-        const found = entryForResolve(bundle, request.reference);
+        const found = entryForResolve(session.resolveIndexes, bundle, request.reference);
         if (found) return found;
       }
     }
@@ -936,10 +1011,13 @@ function resolveWithin(
 // base of its `fullUrl`. (A reference VALIDATED against a list of targets is stricter:
 // `bundleEntry`, §5.10. The Java validator has the same two readings.)
 type ResolveIndex = { byFullUrl: Map<string, object | null>; byTypeId: Map<string, object | null> };
-const resolveIndexes = new WeakMap<object, ResolveIndex>();
 const TYPE_AND_ID = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
 
-function entryForResolve(bundle: object, reference: string): object | undefined {
+function entryForResolve(
+  resolveIndexes: WeakMap<object, ResolveIndex>,
+  bundle: object,
+  reference: string,
+): object | undefined {
   let index = resolveIndexes.get(bundle);
   if (!index) {
     index = { byFullUrl: new Map(), byTypeId: new Map() };
@@ -1038,13 +1116,12 @@ function checkNarrativeText(ctx: Ctx, text: string, path: (string | number)[]): 
 // own, an element's, a contained resource's — and, in any narrative of it, the `id` of an
 // element or the `name` of an `<a>`.
 type LinkTargets = { ids: Set<string>; names: Set<string> };
-const linkTargets = new WeakMap<object, LinkTargets>();
 
-function linkTargetsOf(resource: object): LinkTargets {
-  let targets = linkTargets.get(resource);
+function linkTargetsOf(ctx: Ctx, resource: object): LinkTargets {
+  let targets = ctx.linkTargets.get(resource);
   if (targets) return targets;
   targets = { ids: new Set(), names: new Set() };
-  linkTargets.set(resource, targets);
+  ctx.linkTargets.set(resource, targets);
   const todo: unknown[] = [resource];
   while (todo.length > 0) {
     const value = todo.pop();
@@ -1082,7 +1159,7 @@ function narrativeLinkResolves(ctx: Ctx, name: string, image: boolean): boolean 
   }
   const within = (holder: unknown): boolean => {
     if (holder === null || typeof holder !== 'object') return false;
-    const targets = linkTargetsOf(holder);
+    const targets = linkTargetsOf(ctx, holder);
     return names.some((n) => targets.ids.has(n) || (!image && targets.names.has(n)));
   };
   if (within(ctx.resource) || within(ctx.container)) return true;
@@ -1430,7 +1507,7 @@ async function collectChain(
     const parent = await ctx.resolve(schema.base, schema);
     if (!parent) {
       const rule: RuleAddress = { rule: 'profile', key: schema.base };
-      ruleNodes.set(rule, [node]);
+      ctx.ruleNodes.set(rule, [node]);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
         path: [],
@@ -1474,12 +1551,17 @@ async function walk(
   const pair = input instanceof PrimitivePair ? input : undefined;
   const value = pair ? (pair.hasValue ? pair.value : undefined) : input;
   if (pair) {
-    const rule = addressOf('primitive-extension', self);
+    const rule = addressOf(ctx, 'primitive-extension', self);
     noteRulesUnderValue(ctx, resolvedSchemas, pair);
     if (pair.hasShadow) await walkShadow(ctx, pair, rule, resolvedSchemas);
     else if (pair.hasValue) {
       checkShadowRequired(ctx, resolvedSchemas, pair.shadowPath);
-      await checkAbsentSlices(ctx, shadowSchemas([], resolvedSchemas), {}, pair.shadowPath);
+      await checkAbsentSlices(
+        ctx,
+        shadowSchemas(ctx.derived, [], resolvedSchemas),
+        {},
+        pair.shadowPath,
+      );
     }
     if (!pair.hasValue) {
       if (pair.hasShadow) {
@@ -1504,7 +1586,7 @@ async function walk(
       addIssue(ctx, {
         code: FS.UNEXPECTED_NULL,
         path,
-        rule: addressOf('empty', self),
+        rule: addressOf(ctx, 'empty', self),
         expected: 'a value, or no property',
         got: 'null',
       });
@@ -1517,7 +1599,7 @@ async function walk(
       addIssue(ctx, {
         code: FS.EXPECTED_ARRAY,
         path,
-        rule: addressOf('type', self),
+        rule: addressOf(ctx, 'type', self),
         expected: 'scalar',
         got: 'array',
       });
@@ -1529,7 +1611,7 @@ async function walk(
       addIssue(ctx, {
         code: FS.UNEXPECTED_EMPTY_ARRAY,
         path,
-        rule: addressOf('empty', self),
+        rule: addressOf(ctx, 'empty', self),
         expected: 'non-empty array',
         got: 0,
       });
@@ -1544,7 +1626,7 @@ async function walk(
     addIssue(ctx, {
       code: FS.EXPECTED_ARRAY,
       path,
-      rule: addressOf('type', self),
+      rule: addressOf(ctx, 'type', self),
       expected: 'array',
       got: jsTypeOf(value),
     });
@@ -1577,7 +1659,7 @@ async function walk(
       addIssue(ctx, {
         code: FS.EXPECTED_PRIMITIVE,
         path,
-        rule: addressOf('type', self),
+        rule: addressOf(ctx, 'type', self),
         expected: type,
         got: jsTypeOf(value),
       });
@@ -1585,14 +1667,14 @@ async function walk(
     }
     noteInternalReference(ctx, type, value);
     // With the `format` rule skipped only the JSON type is checked.
-    const formatOff = ruleOff(ctx, addressOf('format', self));
+    const formatOff = ruleOff(ctx, addressOf(ctx, 'format', self));
     const format = formatOf(ctx, type, resolvedSchemas);
     const check = formatOff ? checkPrimitiveJsonType(type, value) : checkPrimitive(format, value);
     if (!check.ok && check.code) {
       addIssue(ctx, {
         code: check.code,
         path,
-        rule: addressOf(ruleOfCode(check.code), self),
+        rule: addressOf(ctx, ruleOfCode(check.code), self),
         expected: check.expected ?? type,
         got: jsTypeOf(value),
       });
@@ -1614,7 +1696,7 @@ async function walk(
     addIssue(ctx, {
       code: FS.UNEXPECTED_NULL,
       path,
-      rule: addressOf('empty', self),
+      rule: addressOf(ctx, 'empty', self),
       expected: 'an object, or no property',
       got: 'null',
     });
@@ -1625,7 +1707,7 @@ async function walk(
     addIssue(ctx, {
       code: FS.EXPECTED_OBJECT,
       path,
-      rule: addressOf('type', self),
+      rule: addressOf(ctx, 'type', self),
       expected: type ?? 'object',
       got: jsTypeOf(value),
     });
@@ -1651,7 +1733,7 @@ async function walkObject(
     addIssue(ctx, {
       code: FS.EXPECTED_OBJECT,
       path,
-      rule: addressOf('type', typeNode(schemaSet)),
+      rule: addressOf(ctx, 'type', typeNode(schemaSet)),
       expected: 'object',
       got: jsTypeOf(data),
     });
@@ -1711,7 +1793,7 @@ async function walkObject(
     addIssue(ctx, {
       code: FS.UNEXPECTED_EMPTY_OBJECT,
       path,
-      rule: addressOf('empty', typeNode(schemaSet)),
+      rule: addressOf(ctx, 'empty', typeNode(schemaSet)),
       expected: 'non-empty object',
     });
   }
@@ -1828,7 +1910,7 @@ async function walkObject(
       addIssue(ctx, {
         code: FS.INVALID_PRIMITIVE_EXTENSION,
         path: [...path, key],
-        rule: addressOf('primitive-extension', typeNode(childSchemas)),
+        rule: addressOf(ctx, 'primitive-extension', typeNode(childSchemas)),
         expected: 'primitive field',
         got: type,
       });
@@ -1845,7 +1927,7 @@ async function walkObject(
             code: FS.EXTENSION_ON_SYSTEM_VALUE,
             severity: 'warning',
             path: [...path, key],
-            rule: addressOf('system-value', bare),
+            rule: addressOf(ctx, 'system-value', bare),
             expected: 'no id or extension on a value of a system type',
             got: bare.el.type,
           });
@@ -2532,7 +2614,7 @@ async function walkPrimitiveField(
   // A repeating element is two arrays. A property that is not an array gets its own
   // shape error and takes no part in the pairs.
   const self = typeNode(schemaSet);
-  const rule = addressOf('primitive-extension', self);
+  const rule = addressOf(ctx, 'primitive-extension', self);
   if (hasValue && !Array.isArray(value)) {
     await walk(ctx, schemaSet, value, valuePath);
     if (hasShadow) await validateShadowPayload(ctx, shadow, shadowPath, rule, self?.owner);
@@ -2556,7 +2638,7 @@ async function walkPrimitiveField(
     addIssue(ctx, {
       code: FS.UNEXPECTED_EMPTY_ARRAY,
       path: emptyAt,
-      rule: addressOf('empty', self),
+      rule: addressOf(ctx, 'empty', self),
       expected: 'non-empty array',
       got: 0,
     });
@@ -2580,10 +2662,9 @@ async function walkPrimitiveField(
 // `id` and `extension`, and whether they are required or prohibited. The rules for the
 // value — type, pattern, binding, invariants — stay with the value.
 const SHADOW_CHILDREN = ['id', 'extension'] as const;
-const shadowParts = new WeakMap<object, FHIRSchemaElement | null>();
 
-function shadowPartOf(el: FHIRSchemaElement): FHIRSchemaElement | null {
-  const known = shadowParts.get(el);
+function shadowPartOf(derived: Derived, el: FHIRSchemaElement): FHIRSchemaElement | null {
+  const known = derived.shadowParts.get(el);
   if (known !== undefined) return known;
   const part: FHIRSchemaElement = {};
   for (const name of SHADOW_CHILDREN) {
@@ -2595,7 +2676,7 @@ function shadowPartOf(el: FHIRSchemaElement): FHIRSchemaElement | null {
   const excluded = el.excluded?.filter((name) => isShadowChild(name));
   if (excluded?.length) part.excluded = excluded;
   const result = part.elements || part.required || part.excluded ? part : null;
-  shadowParts.set(el, result);
+  derived.shadowParts.set(el, result);
   return result;
 }
 
@@ -2605,10 +2686,14 @@ function isShadowChild(name: string): boolean {
 
 // The nodes a `_field` payload is walked with: the Element (`element`) and the `id` /
 // `extension` part of every element of the set.
-function shadowSchemas(element: SchemaNode[], schemaSet: SchemaNode[]): SchemaNode[] {
+function shadowSchemas(
+  derived: Derived,
+  element: SchemaNode[],
+  schemaSet: SchemaNode[],
+): SchemaNode[] {
   const out: SchemaNode[] = [...element];
   for (const o of schemaSet) {
-    const part = shadowPartOf(o.el);
+    const part = shadowPartOf(derived, o.el);
     // The same element, so the same place in the schema: the address of a rule and the
     // path to it are those of the element.
     if (part) addNode(out, { ...o, el: part, def: part });
@@ -2630,19 +2715,20 @@ function noteRulesUnderValue(ctx: Ctx, schemaSet: SchemaNode[], pair: PrimitiveP
     const value = o.el.elements?.value;
     if (!value) continue;
     for (const name of SHADOW_CHILDREN) {
-      const slices = (asWalked(name, value.elements?.[name]) as { slicing?: Slicing } | undefined)
-        ?.slicing?.slices as Record<string, SliceDef> | undefined;
+      const slices = (
+        asWalked(ctx.derived, name, value.elements?.[name]) as { slicing?: Slicing } | undefined
+      )?.slicing?.slices as Record<string, SliceDef> | undefined;
       for (const [slice, def] of Object.entries(slices ?? {})) {
         if (slice === '@default') continue;
         if (pair.hasShadow || (def.min ?? 0) > 0) {
-          noteNotChecked(ctx, addressOf('slicing', o, `value.${name}`, slice));
+          noteNotChecked(ctx, addressOf(ctx, 'slicing', o, `value.${name}`, slice));
         }
       }
       if (value.required?.includes(name)) {
-        noteNotChecked(ctx, addressOf('required', o, `value.${name}`));
+        noteNotChecked(ctx, addressOf(ctx, 'required', o, `value.${name}`));
       }
       if (value.excluded?.includes(name)) {
-        noteNotChecked(ctx, addressOf('excluded', o, `value.${name}`));
+        noteNotChecked(ctx, addressOf(ctx, 'excluded', o, `value.${name}`));
       }
     }
   }
@@ -2684,7 +2770,13 @@ async function walkShadow(
   ctx.shadowOf.set(payload, schemaSet);
   const element = await elementNodes(ctx, typeNode(schemaSet)?.owner, rule);
   if (element) {
-    await walkObject(ctx, shadowSchemas(element, schemaSet), payload, pair.shadowPath, false);
+    await walkObject(
+      ctx,
+      shadowSchemas(ctx.derived, element, schemaSet),
+      payload,
+      pair.shadowPath,
+      false,
+    );
     return;
   }
   await walkOwnShadowRules(ctx, schemaSet, payload as Record<string, unknown>, pair.shadowPath);
@@ -2700,7 +2792,7 @@ async function walkOwnShadowRules(
   payload: Record<string, unknown>,
   path: (string | number)[],
 ): Promise<void> {
-  const parts = shadowSchemas([], schemaSet);
+  const parts = shadowSchemas(ctx.derived, [], schemaSet);
   if (parts.length === 0) return;
   const named = new Set<string>();
   for (const o of parts) {
@@ -2737,7 +2829,7 @@ async function checkExtensionOnly(
   for (const o of schemaSet) {
     const b = await effectiveBinding(ctx, schemaSet, o);
     if (b?.strength !== 'required' || !b.valueSet) continue;
-    const rule = addressOf('binding', o);
+    const rule = addressOf(ctx, 'binding', o);
     if (ruleOff(ctx, rule)) continue;
     const crossVersion = crossVersionExtensionOf(ctx, shadow);
     addIssue(ctx, {
@@ -2791,7 +2883,7 @@ function checkValueDemanded(
       code: FS.VALUE_ALTERNATIVE_MISSING,
       path,
       schema: o.source,
-      rule: addressOf('primitive-extension', o),
+      rule: addressOf(ctx, 'primitive-extension', o),
       expected: alternatives,
       got: [...present].filter((url): url is string => typeof url === 'string'),
     });
@@ -2904,17 +2996,17 @@ function collectStrings(
 // `extension` / `modifierExtension` write their slices by name with `url` as a field
 // (DESIGN.md §3.8); the walk sees them as ordinary slicing by `url`. Converted once per
 // element, so the node keeps one identity however often it is reached.
-const walkedExtensionSlots = new WeakMap<object, FHIRSchemaElement>();
 function asWalked(
+  derived: Derived,
   key: string,
   child: FHIRSchemaElement | undefined,
 ): FHIRSchemaElement | undefined {
   if (!child || (key !== 'extension' && key !== 'modifierExtension')) return child;
   if ((child as { slices?: unknown }).slices === undefined) return child;
-  let walked = walkedExtensionSlots.get(child);
+  let walked = derived.walkedExtensionSlots.get(child);
   if (!walked) {
     walked = extensionSlicesAsSlicing(child);
-    walkedExtensionSlots.set(child, walked);
+    derived.walkedExtensionSlots.set(child, walked);
   }
   return walked;
 }
@@ -2940,7 +3032,7 @@ async function findChildSchemas(
       owner: o.owner,
     });
   for (const o of schemaSet) {
-    const child = asWalked(key, o.el.elements?.[key]);
+    const child = asWalked(ctx.derived, key, o.el.elements?.[key]);
     if (!child) continue;
     // Skip virtual choice parents (e.g. `deceased`, `value`): they exist in
     // the IR only to organize `value[x]` variants, but the literal key is
@@ -2985,7 +3077,7 @@ function addSharedChoiceRules(
   for (const o of holders) {
     const child = o.el.elements?.[shared] as FHIRSchemaElement;
     if (single) add(o, shared, child);
-    else noteNotChecked(ctx, addressOf('choice', o, shared));
+    else noteNotChecked(ctx, addressOf(ctx, 'choice', o, shared));
   }
 }
 
@@ -2999,8 +3091,6 @@ function addSharedChoiceRules(
 //     its own address.
 //
 // The content comes first: it is the node the type of the value is read from.
-const contentOfTarget = new WeakMap<object, FHIRSchemaElement>();
-const ownOfReferrer = new WeakMap<object, FHIRSchemaElement>();
 
 type Referring = FHIRSchemaElement & { elementReference?: FHIRSchemaElementReference };
 
@@ -3025,12 +3115,12 @@ function placeOf(path: string | undefined): string[] | undefined {
 }
 
 // What an element holds, without its place: no `array`, `min`, `max`.
-function contentOf(target: object): FHIRSchemaElement {
-  let content = contentOfTarget.get(target);
+function contentOf(derived: Derived, target: object): FHIRSchemaElement {
+  let content = derived.contentOfTarget.get(target);
   if (!content) {
     const { array: _array, min: _min, max: _max, ...rest } = target as FHIRSchemaElement;
     content = rest as FHIRSchemaElement;
-    contentOfTarget.set(target, content);
+    derived.contentOfTarget.set(target, content);
   }
   return content;
 }
@@ -3038,24 +3128,22 @@ function contentOf(target: object): FHIRSchemaElement {
 // The same of an element of a profile a value is held to. Its slicing stays behind too:
 // slices divide the list at the element's own place, and the value is one item of
 // another list. (A reference that names a slice — `…#X.y:slice` — gets that slice.)
-const contentOfHeldTo = new WeakMap<object, FHIRSchemaElement>();
-
-function contentWithoutSlicing(target: object): FHIRSchemaElement {
-  let content = contentOfHeldTo.get(target);
+function contentWithoutSlicing(derived: Derived, target: object): FHIRSchemaElement {
+  let content = derived.contentOfHeldTo.get(target);
   if (!content) {
-    content = stripArrayAndSlicing(contentOf(target));
-    contentOfHeldTo.set(target, content);
+    content = stripArrayAndSlicing(contentOf(derived, target));
+    derived.contentOfHeldTo.set(target, content);
   }
   return content;
 }
 
 // What an element states itself, without the references that were followed.
-function ownOf(el: FHIRSchemaElement): FHIRSchemaElement {
-  let own = ownOfReferrer.get(el);
+function ownOf(derived: Derived, el: FHIRSchemaElement): FHIRSchemaElement {
+  let own = derived.ownOfReferrer.get(el);
   if (!own) {
     const { elementReference: _reference, ...rest } = el as Referring;
     own = rest as FHIRSchemaElement;
-    ownOfReferrer.set(el, own);
+    derived.ownOfReferrer.set(el, own);
   }
   return own;
 }
@@ -3080,7 +3168,7 @@ async function resolveElementReferences(
       addNode(out, o);
       return;
     }
-    const own = { ...o, el: ownOf(o.el) };
+    const own = { ...o, el: ownOf(ctx.derived, o.el) };
     if (followed.has(o.def)) {
       addNode(out, own);
       return;
@@ -3105,11 +3193,11 @@ async function elementReferenceTarget(ctx: Ctx, o: SchemaNode): Promise<SchemaNo
   if (!segments || segments.length === 0) return undefined;
   const schema = await ctx.resolve(ref.schema, o.owner);
   if (!schema) return undefined;
-  const target = elementById(schema, segments);
+  const target = elementById(ctx.derived, schema, segments);
   if (!target) return undefined;
   const at = segments.join('.');
   return {
-    el: contentOf(target),
+    el: contentOf(ctx.derived, target),
     def: target,
     origins: [
       {
@@ -3125,12 +3213,12 @@ async function elementReferenceTarget(ctx: Ctx, o: SchemaNode): Promise<SchemaNo
 }
 
 // The element at this place (`section.section`, `component:Flow.code`) in one schema: `undefined` when the schema says nothing about it.
-function elementById(schema: FHIRSchema, segments: string[]): object | undefined {
+function elementById(derived: Derived, schema: FHIRSchema, segments: string[]): object | undefined {
   let cursor: FHIRSchemaElement | undefined = schema as unknown as FHIRSchemaElement;
   for (const segment of segments) {
     const colon = segment.indexOf(':');
     const name = colon < 0 ? segment : segment.slice(0, colon);
-    const child: FHIRSchemaElement | undefined = asWalked(name, cursor.elements?.[name]);
+    const child: FHIRSchemaElement | undefined = asWalked(derived, name, cursor.elements?.[name]);
     if (!child || typeof child !== 'object') return undefined;
     cursor = child;
     if (colon >= 0) {
@@ -3161,7 +3249,7 @@ async function elementProfileTargets(
   const key = refKey(ref);
   // Addressed like every rule \`profile\`: by key — \`<schema>#<path>\`.
   const rule: RuleAddress = { rule: 'profile', key };
-  ruleNodes.set(rule, [o]);
+  ctx.ruleNodes.set(rule, [o]);
   if (isSkipped(ctx.config, rule)) {
     if (path) noteNotChecked(ctx, rule);
     return [];
@@ -3222,10 +3310,10 @@ async function nodesOfProfileElement(
   const at = segments.join('.');
   const nodes: SchemaNode[] = [];
   for (const schema of chain) {
-    const target = elementById(schema, segments);
+    const target = elementById(ctx.derived, schema, segments);
     if (!target) continue;
     nodes.push({
-      el: contentWithoutSlicing(target),
+      el: contentWithoutSlicing(ctx.derived, target),
       def: target,
       origins: [{ parent: o, step: { step, schema: schema.url ?? profile.url ?? '', path: at } }],
       source: o.source,
@@ -3251,7 +3339,7 @@ async function expandTypeSchemas(
     const sch = await ctx.resolve(type, o.owner);
     if (!sch) {
       const rule: RuleAddress = { rule: 'profile', key: type };
-      ruleNodes.set(rule, [o]);
+      ctx.ruleNodes.set(rule, [o]);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
         path,
@@ -3284,7 +3372,6 @@ async function expandTypeSchemas(
 // still define its elements), the key of the rows shared by a choice (`value[x]`), and a
 // variant under a parent the type does have — that is how a profile states the types of
 // a choice or of a resource slot.
-const withoutChildren = new WeakMap<object, Map<string, FHIRSchemaElement>>();
 
 const narrows = (o: SchemaNode): boolean =>
   o.owner?.derivation === 'constraint' && o.owner.kind !== 'logical';
@@ -3317,13 +3404,13 @@ function withoutUndefinedChildren(ctx: Ctx, schemaSet: SchemaNode[]): SchemaNode
     // The row is not applied, and the result says so for the rule that would have
     // spoken about data without the child.
     for (const name of unknown) {
-      if (required?.includes(name)) noteNotChecked(ctx, addressOf('required', o, name));
+      if (required?.includes(name)) noteNotChecked(ctx, addressOf(ctx, 'required', o, name));
     }
     const key = unknown.join('\u0000');
-    let known = withoutChildren.get(o.el);
+    let known = ctx.derived.withoutChildren.get(o.el);
     if (!known) {
       known = new Map();
-      withoutChildren.set(o.el, known);
+      ctx.derived.withoutChildren.set(o.el, known);
     }
     let el = known.get(key);
     if (!el) {
@@ -3410,7 +3497,7 @@ async function chooseTypeProfiles(
   let without: Set<string> | undefined;
 
   for (const o of lists) {
-    const rule = addressOf('profile', o);
+    const rule = addressOf(ctx, 'profile', o);
     // Skipped: no candidate is applied, and addTypeProfiles lists them as not checked.
     if (isSkipped(ctx.config, rule)) continue;
 
@@ -3433,7 +3520,7 @@ async function chooseTypeProfiles(
       }
       // Like a single profile that is not found: a missing part of the schemas.
       unresolved = true;
-      ruleNodes.set(missing, [o]);
+      ctx.ruleNodes.set(missing, [o]);
       const what = await notFound(ctx, url, o.owner);
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
@@ -3559,7 +3646,7 @@ async function addTypeProfile(
     // The node is still validated against its type. A missing profile is a missing
     // part of the schemas, not a fault of the data: a warning unless `strict`.
     const rule: RuleAddress = { rule: 'profile', key: url };
-    ruleNodes.set(rule, [o]);
+    ctx.ruleNodes.set(rule, [o]);
     const what = await notFound(ctx, url, o.owner);
     addIssue(ctx, {
       code: FS.PROFILE_NOT_FOUND,
@@ -3596,7 +3683,7 @@ async function addTypeProfile(
     if (ctx.elementProfilesNotResolved.has(seen)) return;
     ctx.elementProfilesNotResolved.add(seen);
     const rule: RuleAddress = { rule: 'profile', key };
-    ruleNodes.set(rule, [o]);
+    ctx.ruleNodes.set(rule, [o]);
     addIssue(ctx, {
       code: FS.ELEMENT_PROFILE_NOT_RESOLVED,
       path,
@@ -3640,7 +3727,7 @@ function collectChoiceGroups(ctx: Ctx, schemaSet: SchemaNode[]): Map<string, str
       if (Array.isArray(el.choices)) {
         known.add(name);
         // A skipped `choice` rule does not narrow the allowed variants.
-        if (ruleOff(ctx, addressOf('choice', o, name))) continue;
+        if (ruleOff(ctx, addressOf(ctx, 'choice', o, name))) continue;
         const cur = out.get(name);
         if (cur === undefined) {
           out.set(name, [...el.choices]);
@@ -3751,7 +3838,7 @@ function checkNarrowedResourceSlots(
       if (typeof got !== 'string') return;
       // What a variant says beyond the type (a profile for that type) is not applied.
       for (const m of more) {
-        if (m.type === got) noteNotChecked(ctx, addressOf('choice', m.node, m.variant));
+        if (m.type === got) noteNotChecked(ctx, addressOf(ctx, 'choice', m.node, m.variant));
       }
       if (!rule || types.includes(got)) return;
       addIssue(ctx, {
@@ -3920,7 +4007,7 @@ async function mergeSlicing(ctx: Ctx, schemaSet: SchemaNode[]): Promise<Slicing 
         // Two slices that only share a name: profiles that are not related, each telling
         // its slice apart by something else. One table of slices holds one of them; the
         // other is listed as not checked.
-        noteNotChecked(ctx, addressOf('slicing', merged.origins?.get(name), undefined, name));
+        noteNotChecked(ctx, addressOf(ctx, 'slicing', merged.origins?.get(name), undefined, name));
         target[name] = { ...def, layers: [layer], minBy: o, maxBy: o };
       }
       merged.origins?.set(name, o);
@@ -4500,7 +4587,6 @@ function effectiveMatch(
 // say which extension it is. The slice is still matched by its name (the old convention),
 // and the fault of the profile is reported once per slice and validation: fs1106, rule
 // `extension-slice`, skipped by default. DESIGN.md §3.8.
-const slicesWithoutUrlReported = new WeakMap<object, Set<string>>();
 function reportSliceWithoutUrl(
   ctx: Ctx,
   def: SliceDef,
@@ -4513,9 +4599,9 @@ function reportSliceWithoutUrl(
     if (sliceUrlOf(layer.schema) !== undefined) return;
   }
   const origin = slicing.origins?.get(name);
-  const seen = slicesWithoutUrlReported.get(ctx.issues) ?? new Set<string>();
-  slicesWithoutUrlReported.set(ctx.issues, seen);
-  const rule = addressOf('extension-slice', origin, undefined, name);
+  const seen = ctx.slicesWithoutUrl.get(ctx.issues) ?? new Set<string>();
+  ctx.slicesWithoutUrl.set(ctx.issues, seen);
+  const rule = addressOf(ctx, 'extension-slice', origin, undefined, name);
   const id = `${rule.schema ?? ''}\u0000${rule.path ?? ''}\u0000${name}`;
   if (seen.has(id)) return;
   seen.add(id);
@@ -4574,7 +4660,7 @@ async function walkArrayItems(
   for (const [name, def] of Object.entries(slicing.slices ?? {})) {
     if (name !== '@default' && !isRecognisable(def, name, ofExtensions)) {
       unrecognisable.add(name);
-      noteNotChecked(ctx, addressOf('slicing', slicing.origins?.get(name), undefined, name));
+      noteNotChecked(ctx, addressOf(ctx, 'slicing', slicing.origins?.get(name), undefined, name));
     }
     if (ofExtensions && name !== '@default') reportSliceWithoutUrl(ctx, def, name, slicing, path);
   }
@@ -4606,7 +4692,7 @@ async function walkArrayItems(
     // said about it, and the minimum of those slices is not checked (below).
     for (const name of maybe) {
       if (!undecided.has(name)) {
-        noteNotChecked(ctx, addressOf('slicing', slicing.origins?.get(name), undefined, name));
+        noteNotChecked(ctx, addressOf(ctx, 'slicing', slicing.origins?.get(name), undefined, name));
       }
       undecided.add(name);
     }
@@ -4615,7 +4701,7 @@ async function walkArrayItems(
       addIssue(ctx, {
         code: FS.SLICE_NOT_MATCHED,
         path: [...path, i],
-        rule: addressOf('slicing', slicing.declaredBy),
+        rule: addressOf(ctx, 'slicing', slicing.declaredBy),
         expected: 'one matching slice',
         got: matched,
       });
@@ -4664,7 +4750,7 @@ async function walkArrayItems(
         addIssue(ctx, {
           code: FS.SLICE_NOT_MATCHED,
           path: [...path, i],
-          rule: addressOf('slicing', slicing.declaredBy),
+          rule: addressOf(ctx, 'slicing', slicing.declaredBy),
           expected: Object.keys(slicing.slices ?? {}),
         });
       }
@@ -4679,7 +4765,7 @@ async function walkArrayItems(
     counts.set(name, (counts.get(name) ?? 0) + 1);
     const slice = (slicing.slices as Record<string, SliceDef>)[name];
     const origin = slicing.origins?.get(name);
-    const sliceRule = addressOf('slicing', origin, undefined, name);
+    const sliceRule = addressOf(ctx, 'slicing', origin, undefined, name);
 
     // openAtEnd: a matched item appearing AFTER any unmatched one → fs904.
     if (slicing.rules === 'openAtEnd' && sawUnmatched) {
@@ -4723,7 +4809,7 @@ async function walkArrayItems(
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,
-        rule: addressOf('slicing', slice.minBy ?? origin, undefined, name),
+        rule: addressOf(ctx, 'slicing', slice.minBy ?? origin, undefined, name),
         expected: { slice: name, min: slice.min },
         got: count,
       });
@@ -4732,7 +4818,7 @@ async function walkArrayItems(
       addIssue(ctx, {
         code: FS.SLICE_CARDINALITY,
         path,
-        rule: addressOf('slicing', slice.maxBy ?? origin, undefined, name),
+        rule: addressOf(ctx, 'slicing', slice.maxBy ?? origin, undefined, name),
         expected: { slice: name, max: slice.max },
         got: count,
       });
@@ -4758,7 +4844,8 @@ async function checkAbsentSlices(
     for (const [key, child] of Object.entries(o.el.elements ?? {})) {
       if (done.has(key) || key in obj || `_${key}` in obj) continue;
       // `extension` / `modifierExtension` write their slices as `slices` (DESIGN.md §3.8).
-      if (!(asWalked(key, child) as { slicing?: unknown } | undefined)?.slicing) continue;
+      if (!(asWalked(ctx.derived, key, child) as { slicing?: unknown } | undefined)?.slicing)
+        continue;
       // A variant of a choice is absent whenever another variant is chosen.
       if (typeof child.choiceOf === 'string') continue;
       done.add(key);
@@ -4781,7 +4868,13 @@ async function checkAbsentSlices(
         addIssue(ctx, {
           code: FS.SLICE_CARDINALITY,
           path: [...path, key],
-          rule: addressOf('slicing', slice.minBy ?? slicing?.origins?.get(name), undefined, name),
+          rule: addressOf(
+            ctx,
+            'slicing',
+            slice.minBy ?? slicing?.origins?.get(name),
+            undefined,
+            name,
+          ),
           expected: { slice: name, min: slice.min },
           got: 0,
         });
@@ -4870,7 +4963,7 @@ function checkBundleIntegrity(
     }
   }
 
-  const index = indexOfBundle(obj);
+  const index = indexOfBundle(ctx, obj);
   const numbers = (list: BundleEntry[]) => list.map((e) => e.index).join(', ');
   for (let i = 0; i < entries.length; i++) {
     const resource = resourceIn(entries[i]);
@@ -4958,7 +5051,7 @@ async function checkConstraints(
       if (suppressed.has(key)) continue;
       if (!c?.expression) continue;
       // `ele-1` / `txt-1` / `txt-2` are skipped by DEFAULT_CONFIG (config.ts).
-      const rule = addressOf('constraint', o, undefined, key);
+      const rule = addressOf(ctx, 'constraint', o, undefined, key);
       if (ruleOff(ctx, rule)) continue;
       // `settings.replace`: another expression for this invariant of this version of
       // the schema it is written in.
@@ -5104,10 +5197,10 @@ async function checkReferenceTarget(
   // A skipped copy takes no part; with every copy skipped the resolver is not
   // asked either.
   const declaring = schemaSet.filter((o) => (o.el.refers ?? []).length > 0);
-  const active = declaring.filter((o) => !ruleOff(ctx, addressOf('reference', o)));
+  const active = declaring.filter((o) => !ruleOff(ctx, addressOf(ctx, 'reference', o)));
   if (declaring.length > 0 && active.length === 0) return;
-  const rule = addressOf('reference', active[0]);
-  if (active.length > 1) ruleNodes.set(rule, active);
+  const rule = addressOf(ctx, 'reference', active[0]);
+  if (active.length > 1) ctx.ruleNodes.set(rule, active);
   if (active.length === 0 && ruleOff(ctx, rule)) return;
 
   const refPath = [...path, 'reference'];
@@ -5133,7 +5226,7 @@ async function checkReferenceTarget(
   if (required.length > 0) item.targetProfiles = required;
   const level = levelFor(ctx.config, rule);
   if (level) item.severity = level;
-  ctx.deferred.push(item);
+  defer(ctx, item);
 }
 
 // The entries of a Bundle, and which of them a reference means. An entry is found by its
@@ -5158,11 +5251,9 @@ type BundleIndex = {
   fullUrlOf: WeakMap<object, string>;
 };
 
-const bundleIndexes = new WeakMap<object, BundleIndex>();
-
-function indexOfBundle(bundle: unknown): BundleIndex {
+function indexOfBundle(ctx: Ctx, bundle: unknown): BundleIndex {
   const root = bundle as { resourceType?: unknown; entry?: unknown } | null;
-  const known = root !== null && typeof root === 'object' ? bundleIndexes.get(root) : undefined;
+  const known = root !== null && typeof root === 'object' ? ctx.bundleIndexes.get(root) : undefined;
   if (known) return known;
   const index: BundleIndex = {
     byFullUrl: new Map(),
@@ -5170,7 +5261,7 @@ function indexOfBundle(bundle: unknown): BundleIndex {
     fullUrlOf: new WeakMap(),
   };
   if (root === null || typeof root !== 'object' || root.resourceType !== 'Bundle') return index;
-  bundleIndexes.set(root, index);
+  ctx.bundleIndexes.set(root, index);
   const put = (map: Map<string, BundleEntry[]>, key: string, entry: BundleEntry) => {
     const list = map.get(key);
     if (list) list.push(entry);
@@ -5200,7 +5291,7 @@ function indexOfBundle(bundle: unknown): BundleIndex {
 
 // What the Bundle being validated carries.
 function bundleIndex(ctx: Ctx): BundleIndex {
-  return indexOfBundle(ctx.bundleTargets.root);
+  return indexOfBundle(ctx, ctx.bundleTargets.root);
 }
 
 // `http://e.org/fhir/Observation/7` -> `http://e.org/fhir/`. A `fullUrl` that is itself
@@ -5335,7 +5426,7 @@ async function checkTargetList(
   addIssue(ctx, {
     code: FS.INVALID_REFERENCE_TYPE,
     path,
-    rule: addressOf('reference', o),
+    rule: addressOf(ctx, 'reference', o),
     expected: [...allowed],
     got: targetType,
   });
@@ -5351,7 +5442,7 @@ function reportTargetsNotResolved(
   targetType: string,
   path: (string | number)[],
 ): void {
-  const rule = addressOf('reference-target', o);
+  const rule = addressOf(ctx, 'reference-target', o);
   if (ruleOff(ctx, rule)) return;
   const unreported = unresolved.filter((target) => !ctx.targetsNotResolved.has(target));
   if (unreported.length === 0) return;
@@ -5386,7 +5477,7 @@ async function checkTargetProfiles(
   addIssue(ctx, {
     code: FS.REFERENCE_TARGET_PROFILE,
     path,
-    rule: addressOf('reference', o),
+    rule: addressOf(ctx, 'reference', o),
     expected: through.canonicals,
     got: ref,
   });
@@ -5446,7 +5537,7 @@ async function deferBindings(
     if (b.strength !== 'required' && b.strength !== 'extensible' && b.strength !== 'preferred') {
       continue;
     }
-    const rule = addressOf('binding', o);
+    const rule = addressOf(ctx, 'binding', o);
     if (ruleOff(ctx, rule)) continue;
     if (await bindingExcepted(ctx, o, b.valueSet, value)) continue;
     const item: Deferred = {
@@ -5463,13 +5554,10 @@ async function deferBindings(
     if (o.source) item.schema = o.source;
     const level = levelFor(ctx.config, rule);
     if (level) item.severity = level;
-    ctx.deferred.push(item);
-    if (value && typeof value === 'object') boundValues.add(value);
+    defer(ctx, item);
+    if (value && typeof value === 'object') ctx.boundValues.add(value);
   }
 }
-
-// The values a binding judges — a Coding, or a CodeableConcept and so its codings.
-const boundValues = new WeakSet<object>();
 
 // A Coding no binding judges — none, or an example one — is checked against its own code
 // system: the code is there, the display is one the system has for it. As the Java
@@ -5512,11 +5600,11 @@ function deferCode(
     display?: unknown;
   };
   if (typeof coding.system !== 'string' || typeof coding.code !== 'string') return;
-  if (boundValues.has(value)) return;
+  if (ctx.boundValues.has(value)) return;
   // A coding of a CodeableConcept a binding judges.
   if (path.length >= 2 && path[path.length - 2] === 'coding') {
     const concept = valueAt(ctx.resource, path.slice(0, -2));
-    if (concept && typeof concept === 'object' && boundValues.has(concept)) return;
+    if (concept && typeof concept === 'object' && ctx.boundValues.has(concept)) return;
   }
   const rule: RuleAddress = { rule: 'code' };
   if (ruleOff(ctx, rule)) return;
@@ -5526,7 +5614,7 @@ function deferCode(
   const item: DeferredCode = { type: 'code', path, value: asked, rule };
   const level = levelFor(ctx.config, rule);
   if (level) item.severity = level;
-  ctx.deferred.push(item);
+  defer(ctx, item);
 }
 
 // A value an entry of bindingExceptions (DEFAULT_CONFIG) says is not asked of this value
@@ -5559,11 +5647,10 @@ async function bindingExcepted(
 type LimitRule = { key: string; side: LimitSide; type: string };
 
 // The limits written on a schema node. Most nodes have none: looked up once per node.
-const limitRules = new WeakMap<object, LimitRule[]>();
 const NO_LIMITS: LimitRule[] = [];
 
-function limitsOf(el: object): LimitRule[] {
-  let rules = limitRules.get(el);
+function limitsOf(derived: Derived, el: object): LimitRule[] {
+  let rules = derived.limitRules.get(el);
   if (rules) return rules;
   rules = NO_LIMITS;
   for (const key of Object.keys(el)) {
@@ -5572,7 +5659,7 @@ function limitsOf(el: object): LimitRule[] {
     if (rules === NO_LIMITS) rules = [];
     rules.push({ key, ...limit });
   }
-  limitRules.set(el, rules);
+  derived.limitRules.set(el, rules);
   return rules;
 }
 
@@ -5594,7 +5681,7 @@ function checkValueConstraints(
         code: FS.STRING_TOO_LONG,
         path,
         schema: o.source,
-        rule: addressOf('value-limit', o),
+        rule: addressOf(ctx, 'value-limit', o),
         expected: el.maxLength,
         got: value.length,
       });
@@ -5604,7 +5691,7 @@ function checkValueConstraints(
     // string, a boolean and an integer are written one way; a decimal is not (`1.50` is
     // 1.5 once JSON is read), so there the rule is not applied, and the result says so.
     if (typeof el.minLength === 'number' && value !== null && value !== undefined) {
-      const rule = addressOf('value-limit', o);
+      const rule = addressOf(ctx, 'value-limit', o);
       const written =
         typeof value === 'string'
           ? value
@@ -5627,21 +5714,21 @@ function checkValueConstraints(
     }
 
     if (value === null || value === undefined) continue;
-    for (const limit of limitsOf(el)) {
+    for (const limit of limitsOf(ctx.derived, el)) {
       const result = checkLimit(limit.side, limit.type, el[limit.key], value, ctx.now);
       if (result.outcome === 'broken') {
         addIssue(ctx, {
           code: limit.side === 'min' ? FS.VALUE_BELOW_MINIMUM : FS.VALUE_ABOVE_MAXIMUM,
           path,
           schema: o.source,
-          rule: addressOf('value-limit', o),
+          rule: addressOf(ctx, 'value-limit', o),
           expected: result.expected,
           got: result.got,
         });
       } else if (result.outcome === 'unknown') {
         // The limit is there and nothing can be said: a year against a day of that
         // year, a unit that cannot be converted.
-        noteNotChecked(ctx, addressOf('value-limit', o));
+        noteNotChecked(ctx, addressOf(ctx, 'value-limit', o));
       }
     }
   }
@@ -5658,7 +5745,7 @@ function checkFixed(
   for (const o of schemaSet) {
     const f = (o.el as { fixed?: { type: string; value: unknown } }).fixed;
     if (!f) continue;
-    const rule = addressOf('fixed', o);
+    const rule = addressOf(ctx, 'fixed', o);
     if (ruleOff(ctx, rule)) continue;
     if (!deepEqual(f.value, value)) {
       addIssue(ctx, {
@@ -5704,7 +5791,7 @@ function checkPatterns(
   for (const o of schemaSet) {
     const p = o.el.pattern;
     if (!p) continue;
-    const rule = addressOf('pattern', o);
+    const rule = addressOf(ctx, 'pattern', o);
     if (ruleOff(ctx, rule)) continue;
     if (!matchPattern(p.value, value)) {
       addIssue(ctx, {
@@ -5768,7 +5855,7 @@ function checkArrayCardinality(
     const hasMax = typeof o.el.max === 'number';
     if (!hasMin && !hasMax) continue;
     // A skipped bound does not take part in "tightest".
-    if (ruleOff(ctx, addressOf('cardinality', o))) continue;
+    if (ruleOff(ctx, addressOf(ctx, 'cardinality', o))) continue;
     if (hasMin && (o.el.min as number) > min) {
       min = o.el.min as number;
       minBy = o;
@@ -5782,7 +5869,7 @@ function checkArrayCardinality(
     addIssue(ctx, {
       code: FS.TOO_FEW,
       path,
-      rule: addressOf('cardinality', minBy),
+      rule: addressOf(ctx, 'cardinality', minBy),
       expected: min,
       got: arr.length,
     });
@@ -5791,7 +5878,7 @@ function checkArrayCardinality(
     addIssue(ctx, {
       code: FS.TOO_MANY,
       path,
-      rule: addressOf('cardinality', maxBy),
+      rule: addressOf(ctx, 'cardinality', maxBy),
       expected: max,
       got: arr.length,
     });

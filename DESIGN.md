@@ -760,7 +760,8 @@ only the data of the call:
 ```ts
 const ctx = createContext({
   fcm,                         // the package manager: every definition comes from it (§11.2)
-  cache?,                      // translated schemas in files too: { dir, namespace }
+  cache?,                      // the cache of the context (createCache()); default — one of its own
+  fileCache?,                  // translated schemas in files too: { dir, namespace }
   fhirpath?,                   // an engine of your own, or false; default — ours, over ctx.fhirschema
   terminology?,                // answers the terminology checks of resolveDeferred
   referenceResolver?,          // answers the reference checks of resolveDeferred
@@ -783,6 +784,7 @@ async function resolveDeferred(ctx: Context, result: ValidationResult): Promise<
 interface Context {
   fcm: PackageManager;                          // resolveEntry + read(entry), e.g. fcm's CanonicalManager
   fhirschema: { resolve: DefinitionResolver };  // a StructureDefinition of fcm → a schema, cached
+  cache: Cache;                                 // @atomic-ehr/core/runtime: what can be computed again
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
@@ -799,6 +801,15 @@ other source of schemas (`createRegistry`, `fromSchemas`, `firstOf`, the caches 
 StructureDefinitions live in a package manager in memory (fcm `createMemoryManager`). The
 context does not change while a validation runs; what belongs to one call (its findings,
 the questions it asked) lives in that call, so validations on one context may run at once.
+
+Nothing is kept by a module. What a validation finds out about the data — which values a
+binding judges, the entries of a Bundle by `fullUrl`, what a link in a narrative can point
+to, the node a rule address was taken from — is the state of that validation and is gone
+with it: the same object validated again, with other settings or changed in between, is
+read again. What is computed from a schema node and is the same for every validation (an
+element without its place, the limits written on it, extension slices as slicing) is kept
+by the context, in `ctx.cache` (namespace `fhirschema.derived`), and taken once before the
+walk — the walk itself does not ask the cache. `ctx.cache.clear()` drops it.
 
 `validate` is async end to end: the walk awaits definitions, the FHIRPath engine, the
 terminology check and the reference resolver, so each of them may do I/O. Issues are
@@ -1326,8 +1337,10 @@ Decisions:
 - **Alike rules are not merged.** A profile that restates a base binding has its
   own rule with its own address; both report.
 - **The emit sites do not pass nodes around.** An address (`RuleAddress`) is
-  built from the node its rule is written on; a WeakMap remembers that node, and
-  the single emission point (`addIssue`) reads it back.
+  built from the node its rule is written on; the validation remembers that node,
+  and the single emission point (`addIssue`) reads it back. A deferred check (§12)
+  is answered later, maybe from a stored result: its paths are written on the check
+  when it is collected, and its finding gets them from there.
 - At most 8 paths are listed; `schemaPathsOmitted` counts the rest.
 - `skip` / `severity` do not look at paths: an entry addresses where a rule is
   written, not the route to it.
@@ -3116,9 +3129,9 @@ only **collects** them:
 ```ts
 type Deferred =
   | { type: 'terminology'; path; value; valueType?; valueSet; strength;
-      schema?; rule: RuleAddress; severity? }
+      schema?; rule: RuleAddress; severity?; schemaPaths?; schemaPathsOmitted? }
   | { type: 'reference'; path; reference; targetProfiles?: string[][];
-      rule: RuleAddress; severity? }
+      rule: RuleAddress; severity?; schemaPaths?; schemaPathsOmitted? }
 ```
 
 `validate` returns them; `resolveDeferred` answers them (`settle`,
@@ -3157,6 +3170,9 @@ Rules of the answering:
   version counts when both sides state one — and `fs1007` is the finding. A
   bare verdict leaves the profile unchecked.
 - A contained resource and a Bundle entry defer with paths from the root.
+- **A check is self-contained.** Why its rule applied (`schemaPaths`, §5.8) is
+  written on it at collection, so a result stored as JSON and answered later — by
+  another process, another context — gives findings with the same `schemaPaths`.
 - A trial validation (a slice by profile on a resource slot, §10.1) answers its
   own deferred checks with the engines of the call.
 

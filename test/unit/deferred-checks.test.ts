@@ -155,6 +155,13 @@ describe('with no engines: the walk collects, the result lists', () => {
         strength: 'required',
         schema: THING,
         rule: { rule: 'binding', schema: THING, path: 'code' },
+        // Why the rule applied here, as on an issue (test/unit/validation-state.test.ts).
+        schemaPaths: [
+          [
+            { step: 'root', schema: THING, via: 'resourceType' },
+            { step: 'element', name: 'code' },
+          ],
+        ],
       },
       {
         type: 'reference',
@@ -163,6 +170,12 @@ describe('with no engines: the walk collects, the result lists', () => {
         // No `targetProfiles`: the element allows the type `Thing` itself, so any Thing
         // will do (test/unit/reference-target-profiles.test.ts has the other case).
         rule: { rule: 'reference', schema: THING, path: 'owner' },
+        schemaPaths: [
+          [
+            { step: 'root', schema: THING, via: 'resourceType' },
+            { step: 'element', name: 'owner' },
+          ],
+        ],
       },
     ]);
   });

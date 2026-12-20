@@ -25,6 +25,19 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   the old shape under `cache` is an error that says so. A context written by hand
   (`{ fcm, fhirschema }`) needs `cache: createCache()` (exported).
 
+- **Nothing is kept by a module: the state of a validation is its own (FHIR-112).** Before,
+  the validator kept in module-level maps what it found out about the objects it was given.
+  A `Coding` a binding judged once stayed "judged" for every later validation of the same
+  object: with that binding skipped, its code was not asked of its code system (`rule: code`,
+  §5.21) — observed in `validator-config.test.ts`, whose answer depended on the tests run
+  before it. A Bundle validated, changed and validated again was read by its old index. Now
+  this state lives in one validation. What is computed from schema nodes is kept in
+  `ctx.cache` (namespace `fhirschema.derived`) and is dropped by `ctx.cache.clear()`.
+  **A deferred check has `schemaPaths`** (and `schemaPathsOmitted`): why its rule applied is
+  written on the check when it is collected. Before, `resolveDeferred` read it from a
+  module-level map by the identity of `rule`, so a result stored as JSON and read back gave
+  findings without `schemaPaths`; now it gives the same ones.
+
 - **Cross-version extensions are checked by their definitions (FHIR-83).** Before, an
   extension `http://hl7.org/fhir/<X.Y>/StructureDefinition/extension-…` without a definition
   went to `notChecked` (`crossVersionExtensions`) and was never `fs1101`. Now the definitions

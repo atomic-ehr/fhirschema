@@ -996,6 +996,8 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
       ...(settings ? { settings } : {}),
       terminology: {
         validateCode(valueSet, value) {
+          // A Coding no binding judges is asked of its code system: this engine has none.
+          if (valueSet === undefined) return 'unknown';
           asked.push(valueSet);
           const set = SETS[valueSet.replace(/\|.*$/, '')];
           if (!set) return 'unknown';
@@ -1081,6 +1083,13 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
       'fs501 error gender <- binding Patient gender',
     ]);
     expect(r.asked).toHaveLength(2);
+    // The binding of maritalStatus is skipped, so no binding judges its Coding: the code is
+    // asked of its code system (§5.21) — whatever was validated before with these objects.
+    expect(r.notChecked).toContainEqual({
+      rule: 'code',
+      count: 1,
+      reason: 'the terminology engine cannot tell',
+    });
   });
 
   it('every JSON example in docs/validator-config.md is a valid configuration for these schemas', () => {

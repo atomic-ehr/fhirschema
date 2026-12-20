@@ -94,6 +94,7 @@ an engine that takes a batch is called once.
 | `targetProfiles` | the profiles required of the target: one list per rule that allows its type **only through profiles** (`us-core-patient`, not `Patient`), and the target needs one profile of every list. Absent — any resource of the type will do |
 | `rule` | the address of the rule, the same as on an issue |
 | `severity` | present when `settings.severity` changed the level of the rule |
+| `schemaPaths`, `schemaPathsOmitted` | why the rule applied here, as on an issue ([validator-schema-paths.md](validator-schema-paths.md)); the finding of the check gets them from here, so a result stored as JSON and answered later keeps them |
 
 ## What is and is not deferred
 

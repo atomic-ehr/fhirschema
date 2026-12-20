@@ -7,6 +7,7 @@
 
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
+import type { SchemaPath } from './schema-path.js';
 import { type DefinitionResolver, refOfQuestion } from './source.js';
 import type {
   IssueSeverity,
@@ -34,6 +35,9 @@ export interface DeferredBinding {
   rule: RuleAddress;
   /** The level `settings.severity` gives the rule; absent — the default of the finding. */
   severity?: IssueSeverity;
+  /** Why the rule applied here, as on an issue: written when the check is collected. */
+  schemaPaths?: SchemaPath[];
+  schemaPathsOmitted?: number;
 }
 
 /**
@@ -49,6 +53,9 @@ export interface DeferredCode {
   value: { system: string; code: string; version?: string; display?: string };
   rule: RuleAddress;
   severity?: IssueSeverity;
+  /** Why the rule applied here, as on an issue: written when the check is collected. */
+  schemaPaths?: SchemaPath[];
+  schemaPathsOmitted?: number;
 }
 
 /** A reference to another resource: does the target exist, and with the right profile? */
@@ -65,6 +72,9 @@ export interface DeferredReference {
   targetProfiles?: string[][];
   rule: RuleAddress;
   severity?: IssueSeverity;
+  /** Why the rule applied here, as on an issue: written when the check is collected. */
+  schemaPaths?: SchemaPath[];
+  schemaPathsOmitted?: number;
 }
 
 export type Deferred = DeferredBinding | DeferredCode | DeferredReference;
