@@ -122,6 +122,49 @@ describe('default engine: the value has a type', () => {
   });
 });
 
+describe('default engine: its type model is the schemas of the validation', () => {
+  const context = { resource: {}, rootResource: {}, context: {} };
+  // `Tree.part.part` has no type of its own: it is `Tree.part` again (contentReference).
+  const tree = sd({ type: 'Tree' }, {
+    'Tree.part': { ...many, type: t('BackboneElement') },
+    'Tree.part.count': { ...one, type: t('integer') },
+    'Tree.part.part': { ...many, contentReference: '#Tree.part' },
+  } as SdRows);
+  const trees = testContext([backbone, tree]);
+  const asked: string[] = [];
+  const lookup = async (ref: string) => {
+    asked.push(ref);
+    return lookupOf(await trees)(ref);
+  };
+
+  it('an element defined by reference to another is typed as that element, at any depth', async () => {
+    const engine = await createAtomicFhirpath(lookup);
+    const part = { count: 2 };
+    for (const path of ['part', 'part.part', 'part.part.part']) {
+      expect(
+        await engine.evaluate('count is integer', part, context, { type: 'Tree', path }),
+      ).toEqual([true]);
+    }
+  });
+
+  it('the engine asks for a reference as it is written, and for nothing else', async () => {
+    asked.length = 0;
+    const engine = await createAtomicFhirpath(lookup);
+    await engine.evaluate('count', { count: 2 }, context, { type: 'Tree', path: 'part.part' });
+    // The type by its name, the base of an element by its name, the target of the
+    // reference by the url the schema writes — never the name of an element.
+    expect([...new Set(asked)].sort()).toEqual(['BackboneElement', 'Tree', `${CORE}Tree`]);
+  });
+
+  it('a function of a resource knows a resource by its schema: getResourceKey()', async () => {
+    const engine = await createAtomicFhirpath(lookup);
+    const resource = { resourceType: 'Tree', id: 't1' };
+    expect(await engine.evaluate('getResourceKey()', resource, context, { type: 'Tree' })).toEqual([
+      't1',
+    ]);
+  });
+});
+
 describe('default engine: a resolver that throws', () => {
   it('the error is thrown, not evaluated untyped; the failure is not kept', async () => {
     let down = true;

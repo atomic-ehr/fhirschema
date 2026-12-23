@@ -17,6 +17,21 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **The default FHIRPath engine is `@atomic-ehr/fhirpath` 0.3.0 (canary
+  `0.3.0-canary.20261223133346.fdc80a5`, pinned exactly), and it reads the schemas of the
+  validation directly (FHIR-107).** Before, fhirschema subclassed the engine's model provider
+  and overrode `getSchema`; the engine read `elementReference` in its old form (an array), so
+  an element defined by reference to another (`Questionnaire.item.item`) had no type for it,
+  and with an empty list of resource types a typed `getResourceKey()` was refused. Now the
+  provider is given `{ schemas: { resolve } }`: it asks for a reference as a schema writes it
+  and gets the schema the walk gets. What changes in results: an invariant evaluated on such
+  an element, or below it, sees FHIR types (`count is integer` on `item.item` is true, was
+  false). Measured: the 586 examples of US Core 6.1.0 / 8.0.0-ballot and mCODE 4.0.0 give the
+  same issues; of the 1548 runs of the official suite one changes — `v2-structure` (R5) no
+  longer reports three `fs601` of `Structure-profile-2` the Java validator does not report
+  either (the suite: 1133 runs agree, was 1132). The engine still lists
+  `@atomic-ehr/fhirschema` ^0.0.15 and `@atomic-ehr/fhir-canonical-manager` ^0.0.32 as its
+  dependencies; with `schemas` it calls neither.
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.0: which definition answers a url without a
   version is the rule of the HL7 guidance on canonical versions.** fhirschema asks fcm and
   takes its answer, so the rule is fcm's: the package the reference is written in, else every

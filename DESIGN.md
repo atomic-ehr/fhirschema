@@ -929,8 +929,14 @@ docs/canonical-versions.md.
   The default engine turns the node into its own input type
   (`getNodeType(type, path)`), one value at a time whatever the element's
   cardinality. A place its model does not know is evaluated untyped. The
-  engine reads the validator's schemas through `getSchema`, so there is one
-  model, not two.
+  engine is given the schemas of the validation as its `schemas` source
+  (`new FHIRModelProvider({ schemas: { resolve } })`): it asks for a reference
+  as a schema writes it — a type name, a url, `url|version`, the `schema` of an
+  `elementReference` — and gets the schema the walk gets. So there is one model,
+  not two: the engine translates nothing and has no package manager of its own.
+  `undefined` is "no such type"; an error of the lookup is the error of the
+  validation. The provider is built for each validation and keeps its types
+  itself, for that validation only.
 
   An expression is evaluated once, with the type. What the engine refuses is
   `fs602` (a warning: nothing is known about the data) — it is not evaluated a

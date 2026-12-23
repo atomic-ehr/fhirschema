@@ -1,14 +1,13 @@
-// Default FHIRPath engine for invariant evaluation: @atomic-ehr/fhirpath, with
-// its type model served from the SAME schema resolver the validator walks with
-// (`ValidateContext.resolve`). No package download, no second copy of the model:
-// `is(Composition)`, `ofType(canonical)`, `children()` see exactly the schemas
-// the validation runs against.
+// Default FHIRPath engine for invariant evaluation: @atomic-ehr/fhirpath, with its type
+// model served from the SAME schema lookup the validation walks with — given to the engine
+// as its `schemas` source. No package download, no second copy of the model, nothing
+// translated by the engine: `is(Composition)`, `ofType(canonical)`, `children()` see exactly
+// the schemas the validation runs against.
 //
 // The package is imported lazily, so a caller that passes its own engine (or
 // `fhirpath: false`) never loads it.
 
-import type { TypeInfo } from '@atomic-ehr/fhirpath';
-import type { FHIRSchema } from '../converter/types.js';
+import type { SchemaSource, TypeInfo } from '@atomic-ehr/fhirpath';
 import type { FHIRPathEvaluator, FHIRPathNode, FHIRPathTrace, ResolveReference } from './index.js';
 import type { SchemaLookup } from './source.js';
 
@@ -27,38 +26,18 @@ export async function createAtomicFhirpath(
 ): Promise<AtomicFhirpath> {
   const fp = await import('@atomic-ehr/fhirpath');
 
-  // The engine prints every `trace()` call to stdout (dom-3 has one) unless it is given
-  // somewhere else to send them. A validator must not write to stdout, so the calls go to
-  // the sink the caller gave, and nowhere without one. Nothing of the process decides it:
-  // the engine is always given a sink, so its own reading of FHIRPATH_TRACE is not reached.
+  // `trace()` of an invariant (dom-3 has one) goes to the sink the caller gave, and nowhere
+  // without one: a validator does not write to stdout, and nothing of the process decides it.
   const onTrace: FHIRPathTrace = options?.onTrace ?? (() => {});
 
-  // FHIRModelProvider loads schemas through `getSchema`; overriding that one method is
-  // enough to feed it ours.
-  // biome-ignore lint/suspicious/noExplicitAny: subclassing across the package's node/browser constructors
-  const Base = fp.FHIRModelProvider as any;
-  class SchemaModelProvider extends Base {
-    constructor() {
-      // Satisfies both entry points: node takes `packages`, browser `resolve`/`search`.
-      super({ packages: [], resolve: async () => null, search: async () => [] });
-    }
-    async prepare(): Promise<void> {}
-    async resolve(): Promise<null> {
-      return null;
-    }
-    async search(): Promise<never[]> {
-      return [];
-    }
-    async getSchema(typeName: string): Promise<FHIRSchema | undefined> {
-      // The engine asks for the type of an element that has none of its own
-      // (`Questionnaire.item.item` is an `elementReference`) with `undefined`.
-      if (typeof typeName !== 'string') return undefined;
-      return resolve(typeName);
-    }
-  }
-
-  // biome-ignore lint/suspicious/noExplicitAny: instance of the dynamically subclassed provider
-  const modelProvider: any = new SchemaModelProvider();
+  // The type model of the engine is the schemas of this validation: the engine asks for a
+  // reference as a schema writes it (a name, a url, `url|version`) and gets the schema the
+  // walk gets. It translates nothing and has no package manager of its own. `undefined` is
+  // "no such type"; an error of the lookup leaves `evaluate` as it is.
+  const schemas: SchemaSource = {
+    resolve: (ref) => resolve(ref) as ReturnType<SchemaSource['resolve']>,
+  };
+  const modelProvider = new fp.FHIRModelProvider({ schemas });
   await modelProvider.initialize();
 
   // The engine's description of the value an invariant runs on. Without it the
