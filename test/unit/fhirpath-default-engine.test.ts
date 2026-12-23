@@ -147,6 +147,19 @@ describe('default engine: its type model is the schemas of the validation', () =
     }
   });
 
+  it('an expression that walks through such a reference is typed on the way too', async () => {
+    const engine = await createAtomicFhirpath(lookup);
+    const root = {
+      resourceType: 'Tree',
+      part: [{ count: 1, part: [{ count: 2, part: [{ count: 3 }] }] }],
+    };
+    for (const path of ['part.count', 'part.part.count', 'part.part.part.count']) {
+      expect(await engine.evaluate(`${path} is integer`, root, context, { type: 'Tree' })).toEqual([
+        true,
+      ]);
+    }
+  });
+
   it('the engine asks for a reference as it is written, and for nothing else', async () => {
     asked.length = 0;
     const engine = await createAtomicFhirpath(lookup);
