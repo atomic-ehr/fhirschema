@@ -81,7 +81,10 @@ export interface ValidatorPort extends Validator {
  * `ctx.validator`: `validate` and `resolveDeferred` in one call — the answer is final. It
  * reads the ports given before it: `fcm`, `fhirschema`, `cache`, and when they are there
  * `fhirpath` (without one the default engine is built for each validation) and
- * `terminology`. So it is the last step: an engine given after it, it does not see.
+ * `terminology`. So it is the last step: an engine or a terminology given after it, it does
+ * not see — and the compiler cannot say so, both are optional for it.
+ * `onTrace` is the sink of the engine the validator builds itself: with an engine in the
+ * context it is an error — give it to `provideFhirpath`.
  * The rest is what only the validator asks of the application — the options of
  * `createContext` of the same names; `fhirpath: false` — invariants are not evaluated.
  */
@@ -103,7 +106,16 @@ export function provideValidator(
   return (ctx) => {
     const own: Context = { fcm: ctx.fcm, fhirschema: ctx.fhirschema, cache: ctx.cache };
     if (options?.fhirpath === false) own.fhirpath = false;
-    else if (ctx.fhirpath) own.fhirpath = ctx.fhirpath;
+    else if (ctx.fhirpath) {
+      // The sink of `trace()` belongs to who builds the engine: an engine of the context
+      // was built without this one, and would drop the calls without a word.
+      if (options?.onTrace) {
+        throw new Error(
+          'fhirschema: provideValidator({ onTrace }) is the sink of the engine the validator builds itself; the context has an engine (ctx.fhirpath) — give onTrace to the step that builds it (provideFhirpath({ onTrace }))',
+        );
+      }
+      own.fhirpath = ctx.fhirpath;
+    }
     if (ctx.terminology) own.terminology = ctx.terminology;
     if (options?.referenceResolver) own.referenceResolver = options.referenceResolver;
     if (options?.resolveReference) own.resolveReference = options.resolveReference;

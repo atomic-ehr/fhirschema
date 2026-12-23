@@ -435,7 +435,8 @@ Version 11 and the validator change that came with it remove the last of this ki
   `resolveDeferred` in one call. `createContext` stays and builds its schemas in the same place
   (`schemasOver`). README "One context for several libraries", DESIGN.md §5.1.
 - **`ctx.fhirschema.resolve` answers a reference as a schema writes it**: a url, `url|version`,
-  or the name of a type (`resolve('Patient')` is its core url — it was `undefined`). A
+  or the name of a type (`resolve('Patient')` is its core url — it was `undefined`;
+  `resolve('Patient|4.0.1')` is that type in that version). A
   reference that names one version asked with another (`resolve('…|1.0.0', { version: '2.0.0' })`)
   is an error, not a choice.
 - **An engine given to the context gets what belongs to the validation with each call**:
@@ -446,6 +447,12 @@ Version 11 and the validator change that came with it remove the last of this ki
   `createAtomicFhirpath(resolve, { revision })` — an engine kept across validations builds its
   type model again when the revision moves.
 
+- After review (cgnq): a host of `resolve()` that throws no longer ends the search — with an
+  engine of the system, `call.resolveReference` that threw kept the engine's own host from
+  being asked, and an invariant that depends on the target passed; the validator calls
+  `ctx.fhirschema.resolve` as a method (a schemas port of an application that reads `this`
+  failed in the walk and in the deferred checks); `provideValidator({ onTrace })` with an
+  engine in the context is an error instead of a sink nothing reaches.
 - **One context, passed first.** `createContext({ fcm, cache?, fhirpath?, terminology?, referenceResolver?,
   resolveReference?, settings })` builds what every call needs once: `ctx.fcm` — the package manager, the only
   source of definitions; `ctx.fhirschema` — the translation of what fcm answers, kept in memory (and in files

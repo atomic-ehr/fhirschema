@@ -3,11 +3,13 @@ import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import type { StructureDefinition } from '../../src/converter/types';
 import {
   createCache,
+  createContext,
   type PackageManager,
   provideFhirpath,
   provideSchemas,
   provideValidator,
   type ResolveReference,
+  type SchemasPort,
   system,
   type ValidateSettings,
 } from '../../src/index';
@@ -133,6 +135,9 @@ describe('system(): fhirschema adds its ports to the context of an application',
     expect((await resolve(THING))?.url).toBe(THING);
     expect((await resolve('Thing'))?.url).toBe(THING);
     expect((await resolve(`${THING}|1.0.0`))?.version).toBe('1.0.0');
+    // A type name with a version is the type, in that version.
+    expect((await resolve('Thing|1.0.0'))?.url).toBe(THING);
+    expect(await resolve('Thing|9.9.9')).toBeUndefined();
     expect((await resolve(THING, { version: '1.0.0' }))?.version).toBe('1.0.0');
     expect(await resolve(`${THING}|9.9.9`)).toBeUndefined();
     expect(await resolve('NoSuchType')).toBeUndefined();
@@ -197,6 +202,36 @@ describe('provideValidator', () => {
     expect((result.deferred ?? []).map((d) => d.type)).toEqual(['terminology']);
   });
 
+  it('onTrace with an engine in the context is an error: the sink belongs to who builds the engine', async () => {
+    const fcm = await memory();
+    const built = system()
+      .use(() => ({ cache: createCache(), fcm }))
+      .use(provideSchemas())
+      .use(provideFhirpath())
+      .use(provideValidator({ onTrace: () => {} }))
+      .start();
+    await expect(built).rejects.toThrow('provideFhirpath({ onTrace })');
+    // Without an engine in the context the validator builds its own, with this sink.
+    const got: unknown[] = [];
+    const traced = [
+      DEFINITIONS[0] as StructureDefinition,
+      sd({ type: 'Thing', base: 'Resource' }, {
+        'Thing.name': {
+          ...one,
+          type: t('string'),
+          constraint: [rule('t-1', "trace('n').exists()")],
+        },
+      } as SdRows),
+    ];
+    const tracing = await system()
+      .use(async () => ({ cache: createCache(), fcm: await memory(traced) }))
+      .use(provideSchemas())
+      .use(provideValidator({ onTrace: (event) => got.push(event.values) }))
+      .start();
+    await tracing.ctx.validator.validate({ resourceType: 'Thing', name: 'abc' });
+    expect(got).toEqual([['abc']]);
+  });
+
   it('settings are the settings of the validator', async () => {
     const settings = {
       skip: [{ rule: 'constraint', schema: THING, key: 'name-1' }],
@@ -205,6 +240,54 @@ describe('provideValidator', () => {
     expect(brief(await ctx.validator.validate({ resourceType: 'Thing', name: 'abcd' }))).toEqual(
       [],
     );
+  });
+});
+
+describe('the ports are called as methods', () => {
+  // An application may give its own `fhirschema`: an object that reads `this`.
+  const NAMED = 'http://example.org/StructureDefinition/named-thing';
+  const DERIVED = 'http://example.org/StructureDefinition/derived-thing';
+  const LINKED: StructureDefinition[] = [
+    DEFINITIONS[0] as StructureDefinition,
+    DEFINITIONS[1] as StructureDefinition,
+    // The owner is allowed only through a profile: what the target claims is checked later.
+    sd({ type: 'Thing', base: 'Resource' }, {
+      'Thing.owner': { ...one, type: [{ code: 'Reference', targetProfile: [NAMED] }] },
+    } as SdRows),
+    sd({ type: 'Thing', url: NAMED, base: 'Thing' }, {} as SdRows),
+    sd({ type: 'Thing', url: DERIVED, base: NAMED }, {} as SdRows),
+  ];
+  const linked = async (profiles: string[]) => {
+    const fcm = await memory(LINKED);
+    return system()
+      .use(() => ({ cache: createCache(), fcm }))
+      .use((ctx) => ({
+        fhirschema: {
+          source: createContext({ fcm: ctx.fcm, cache: ctx.cache }).fhirschema as SchemasPort,
+          resolve(ref: string, options?: Parameters<SchemasPort['resolve']>[1]) {
+            return this.source.resolve(ref, options);
+          },
+        },
+      }))
+      .use(
+        provideValidator({
+          fhirpath: false,
+          referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles }) },
+        }),
+      )
+      .start();
+  };
+  const data = { resourceType: 'Thing', owner: { reference: 'Thing/1' } };
+
+  it('a schemas port that reads this answers the walk and the deferred checks', async () => {
+    // The walk asks for Thing; the deferred check of the reference asks for the base of the
+    // profile its target claims (is the derived profile the named one?).
+    const { ctx } = await linked([DERIVED]);
+    expect(brief(await ctx.validator.validate(data))).toEqual([]);
+    const other = await linked(['urn:other']);
+    expect(brief(await other.ctx.validator.validate(data))).toEqual([
+      'fs1007 error owner.reference',
+    ]);
   });
 });
 
@@ -223,6 +306,29 @@ describe('provideFhirpath: one engine for the system', () => {
     expect(await check({ validator: () => undefined, engine: organization })).toEqual([
       'fs601 error owner',
     ]);
+  });
+
+  it('a host that throws has not found the target: the other one is still asked', async () => {
+    const organization = () => ({ resourceType: 'Organization' });
+    const offline = () => {
+      throw new Error('offline');
+    };
+    const rejecting = () => Promise.reject(new Error('offline'));
+    const check = async (options: Parameters<typeof whole>[0]) =>
+      brief(await (await whole(options)).ctx.validator.validate(owned));
+    let asked = 0;
+    const counted = () => {
+      asked++;
+      return organization();
+    };
+    expect(await check({ validator: offline, engine: counted })).toEqual(['fs601 error owner']);
+    expect(asked).toBeGreaterThan(0);
+    expect(await check({ validator: rejecting, engine: organization })).toEqual([
+      'fs601 error owner',
+    ]);
+    // Neither finds it: "not found", as one host that throws is (DESIGN.md, `resolve()`).
+    expect(await check({ validator: offline, engine: () => undefined })).toEqual([]);
+    expect(await check({ validator: offline, engine: offline })).toEqual([]);
   });
 
   it('a failure of the definitions inside the engine is the failure of that validation only', async () => {

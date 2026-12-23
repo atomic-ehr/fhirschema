@@ -110,14 +110,28 @@ export async function createAtomicFhirpath(
   // `resolve()` finds a contained resource and an entry of the Bundle by itself; any
   // other target it asks the host for. Without a host it answers nothing. A call names
   // where to look for this call (the Bundles around the resource of a validation); what it
-  // does not find is asked of the engine's own host.
+  // does not find is asked of the engine's own host. A host that throws has not found it
+  // (DESIGN.md, `resolve()`): the other one is still asked, and when neither answers the
+  // error is thrown on — to the engine, which reads it as "not found".
   const hostOf = (
     own: ResolveReference | undefined,
     call: FHIRPathCall | undefined,
   ): ResolveReference | undefined => {
     const ofCall = call?.resolveReference;
     if (!ofCall || !own) return ofCall ?? own;
-    return async (request) => (await ofCall(request)) ?? own(request);
+    return async (request) => {
+      let failed: { error: unknown } | undefined;
+      let found: unknown;
+      try {
+        found = await ofCall(request);
+      } catch (error) {
+        failed = { error };
+      }
+      if (found !== undefined && found !== null) return found;
+      const ofOwn = await own(request);
+      if (failed && (ofOwn === undefined || ofOwn === null)) throw failed.error;
+      return ofOwn;
+    };
   };
 
   const engineWith = (resolveReference: ResolveReference | undefined): FHIRPathEvaluator => ({

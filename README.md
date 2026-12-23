@@ -138,7 +138,9 @@ schemas `ctx.fhirschema` answers. `createContext({ fhirpath: false })` skips inv
 (`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`) and `call` brings what belongs to
 this validation — `call.resolveReference` (where `resolve()` looks: the Bundles around the
 resource, then your `resolveReference`) and `call.schemas` (the lookup of this validation).
-An engine may ignore `call`. `%rootResource` is the
+An engine may ignore `call`. The default engine asks `call.resolveReference` first, then its
+own host; one that throws has not found the target, and the other is still asked.
+`%rootResource` is the
 resource that contains `%resource` — the same one unless it is in `contained`; a Bundle is
 not the root of its entries. `resolve()` in an invariant finds contained resources and
 entries of the same Bundle; `createContext({ resolveReference: ({ reference }) => resource })`
@@ -288,7 +290,12 @@ const result = await ctx.validator.validate(resource, { profiles: [usCorePatient
 - **`provideValidator({ settings?, referenceResolver?, resolveReference?, onTrace?, fhirpath?: false })`**
   — `ctx.validator.validate(resource, options)`: `validate` and `resolveDeferred` in one call,
   so the answer is final. It reads the ports given before it (`fhirpath` and `terminology`
-  when they are there), so it is the last step.
+  when they are there), so it is the last step: an engine or a terminology given after it, it
+  does not see, and the compiler cannot say so — both are optional for it. `onTrace` is the
+  sink of the engine the validator builds itself; with an engine in the context it is an
+  error — give it to `provideFhirpath({ onTrace })`.
+- A port is called as a method (`ctx.fhirschema.resolve(ref, options)`): a `fhirschema` of
+  your own may be an object that reads `this`.
 - The context a system builds is a `Context` of fhirschema: `validate(ctx, resource)` and
   `resolveDeferred(ctx, result)` take it as it is.
 

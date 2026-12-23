@@ -447,9 +447,9 @@ export function questionOf(
 }
 
 export function refOfQuestion(ref: string): { url: string; version?: string } {
-  const canonical = isTypeName(ref) ? coreUrl(ref) : ref;
-  const at = canonical.indexOf('|');
-  if (at < 0) return { url: canonical };
-  const version = canonical.slice(at + 1);
-  return { url: canonical.slice(0, at), ...(version ? { version } : {}) };
+  // The version is cut off first: `Patient|4.0.1` names the type Patient, as `Patient` does.
+  const at = ref.indexOf('|');
+  const named = at < 0 ? ref : ref.slice(0, at);
+  const version = at < 0 ? '' : ref.slice(at + 1);
+  return { url: isTypeName(named) ? coreUrl(named) : named, ...(version ? { version } : {}) };
 }

@@ -869,7 +869,12 @@ await ctx.validator.validate(resource, { profiles });
 - `provideValidator` is `validate` + `resolveDeferred` in one call over a `Context` made of
   the ports given before it — so it is the last step, and its answer is final (a binding is
   deferred only when the context has no terminology). `fhirpath: false` switches invariants
-  off whatever engine the context has.
+  off whatever engine the context has. The compiler checks the ports a step needs, not the
+  ones it would use if they were there: an engine or a terminology given after the
+  validator is not seen, without an error. `onTrace` given to the validator while the
+  context has an engine is an error — the sink belongs to the step that builds the engine.
+- A port is called as a method — `ctx.fhirschema.resolve(ref, options)`, never the function
+  taken off the object: a port given by an application may read `this`.
 - The context a system builds is a `Context`: `validate(ctx, …)` takes it as it is.
 - Not there, on purpose: steps that create the package manager or the terminology (the
   application's choices, one call each), and a mode where fcm validates what it loads.
@@ -959,7 +964,9 @@ docs/canonical-versions.md.
     this validation (it joins the answers of the run and notes its first
     error). An engine may ignore `call`; the default engine given this way
     (`provideFhirpath`, below) types the value by `call.schemas` and asks
-    `call.resolveReference` first, then its own host.
+    `call.resolveReference` first, then its own host. A host that throws has
+    not found the target (as below): the other one is still asked, and only
+    when neither answers is the reference "not found".
 
   The engine is told what the value is: the fourth argument of `evaluate` is a
   `FHIRPathNode`, `{ type, path? }`. An element of a named type is that type

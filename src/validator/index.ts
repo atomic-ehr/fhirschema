@@ -791,7 +791,9 @@ async function validateOnce(
   // and `severity` are checked here, through `resolve`; the addresses of `replace` when the
   // schema they name is answered (a replacement for US Core 3.1.0 does not make the
   // package manager install US Core 3.1.0).
-  const asked = callResolve(ctx.fhirschema.resolve);
+  // Called as a method of the port: a `fhirschema` given by an application may be an object
+  // that reads `this`.
+  const asked = callResolve((url, asked) => ctx.fhirschema.resolve(url, asked));
   const config = await compileConfig(ctx.settings, (ref) => asked(ref));
   // The first error of `resolve` (or of a wrong `replace` entry met on an answer) is the
   // error of the validation — also when it is raised inside the FHIRPath engine, which
@@ -940,7 +942,7 @@ export async function resolveDeferred(
   const engines: DeferredEngines = {
     ...(ctx.terminology ? { terminology: ctx.terminology } : {}),
     ...(ctx.referenceResolver ? { referenceResolver: ctx.referenceResolver } : {}),
-    resolve: ctx.fhirschema.resolve,
+    resolve: (url, asked) => ctx.fhirschema.resolve(url, asked),
   };
   const results = Array.isArray(input) ? input : [input];
   // One check may be in several results (the same result given twice): each owner gets
