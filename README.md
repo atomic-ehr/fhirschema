@@ -312,10 +312,12 @@ bun install
 ```
 
 The FHIRPath engine is the npm package `@atomic-ehr/fhirpath`
-(`0.3.0-canary.20261223135437.3e6d305` — a canary build, pinned exactly, until 0.3.0 is
+(`0.3.0-canary.20261223183932.e7262a6` — a canary build, pinned exactly, until 0.3.0 is
 released), the same one an installed `@atomic-ehr/fhirschema` uses. Its type model is the
 schemas of the validation, given to it as its `schemas` source: it translates nothing and
-has no package manager of its own.
+has no package manager of its own — the engine names `@atomic-ehr/fhirschema` and
+`@atomic-ehr/fhir-canonical-manager` as optional peers it loads only on its other way in
+(a list of packages), so nothing of an older fhirschema or fcm is installed beside this one.
 
 ```bash
 bun run test            # prepare fixtures (see below), then run all tests

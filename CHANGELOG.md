@@ -18,8 +18,12 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 ### Breaking: validator
 
 - **The default FHIRPath engine is `@atomic-ehr/fhirpath` 0.3.0 (canary
-  `0.3.0-canary.20261223135437.3e6d305`, pinned exactly), and it reads the schemas of the
-  validation directly (FHIR-107).** Before, fhirschema subclassed the engine's model provider
+  `0.3.0-canary.20261223183932.e7262a6`, pinned exactly), and it reads the schemas of the
+  validation directly (FHIR-107).** From this build on the engine no longer depends on
+  `@atomic-ehr/fhirschema` (`^0.0.15`) and `@atomic-ehr/fhir-canonical-manager` (`^0.0.32`):
+  they are its optional peers, loaded only when it is given a list of packages instead of
+  schemas — an install of fhirschema no longer brings an older fhirschema and an older fcm
+  with it. Before, fhirschema subclassed the engine's model provider
   and overrode `getSchema`; the engine read `elementReference` in its old form (an array), so
   an element defined by reference to another (`Questionnaire.item.item`) had no type for it,
   and with an empty list of resource types a typed `getResourceKey()` was refused. Now the

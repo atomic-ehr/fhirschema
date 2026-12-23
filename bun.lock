@@ -7,7 +7,7 @@
       "dependencies": {
         "@atomic-ehr/core": "0.2.0",
         "@atomic-ehr/fhir-canonical-manager": "0.1.1",
-        "@atomic-ehr/fhirpath": "0.3.0-canary.20261223135437.3e6d305",
+        "@atomic-ehr/fhirpath": "0.3.0-canary.20261223183932.e7262a6",
         "@atomic-ehr/ucum": "^0.2.5",
       },
       "devDependencies": {
@@ -34,9 +34,7 @@
 
     "@atomic-ehr/fhir-canonical-manager": ["@atomic-ehr/fhir-canonical-manager@0.1.1", "", { "dependencies": { "@atomic-ehr/core": "0.2.0" }, "peerDependencies": { "typescript": "^5" }, "bin": { "fcm": "dist/cli/index.js" } }, "sha512-fHsoURP4XiOluyHn1UnrN93OtIGPUI2KCnv5e95TaEYCe0HiQKuTr1K62FH7tCATVznbLz5oipJ72gpOKZrBXg=="],
 
-    "@atomic-ehr/fhirpath": ["@atomic-ehr/fhirpath@0.3.0-canary.20261223135437.3e6d305", "", { "dependencies": { "@atomic-ehr/fhir-canonical-manager": "^0.0.32", "@atomic-ehr/fhirschema": "^0.0.15", "@atomic-ehr/ucum": "^0.2.5", "fast-xml-parser": "~5.5.8" }, "peerDependencies": { "typescript": "^5" } }, "sha512-7fnziwdMeZ5d4p4SVJ7hpmA91e19iaZTeCYxEbREyUe8TlgIzx3gZ7AbkYr0c+fKv5Ma4cC/JfaX07SQehWP7w=="],
-
-    "@atomic-ehr/fhirschema": ["@atomic-ehr/fhirschema@0.0.15", "", { "peerDependencies": { "typescript": "^5" } }, "sha512-5vS/QlQ9vb1GLxToV3JX1WTdwUGueg8EBfPxcd65nvdnaGm+2CAqncvvuQj/W0Dr3yybEGcmHUExsMSAnJ8Vkw=="],
+    "@atomic-ehr/fhirpath": ["@atomic-ehr/fhirpath@0.3.0-canary.20261223183932.e7262a6", "", { "dependencies": { "@atomic-ehr/ucum": "^0.2.5", "fast-xml-parser": "~5.5.8" }, "peerDependencies": { "@atomic-ehr/fhir-canonical-manager": ">=0.0.32", "@atomic-ehr/fhirschema": "*", "typescript": "^5" }, "optionalPeers": ["@atomic-ehr/fhir-canonical-manager", "@atomic-ehr/fhirschema"] }, "sha512-41fqstj4kMvN5xTJNPWTtvBr2Tn1LutqU0FRG0/uSIjj2MCrDOImSIO9oaqz1nRV4LMujajof9+mLLWDS1VjRA=="],
 
     "@atomic-ehr/ucum": ["@atomic-ehr/ucum@0.2.5", "", { "peerDependencies": { "typescript": "^5" } }, "sha512-AJG6RiSubIzQ1zcJosDQOJ8hXZVIWff09q8JN9Yvsi+1npPeRCLAREOOR16SNJLaGzXEDtYc8N8jhEWRA3BtXA=="],
 
@@ -363,8 +361,6 @@
     "yallist": ["yallist@5.0.0", "", {}, "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw=="],
 
     "yaml": ["yaml@1.10.3", "", {}, "sha512-vIYeF1u3CjlhAFekPPAk2h/Kv4T3mAkMox5OymRiJQB0spDP10LHvt+K7G9Ny6NuuMAb25/6n1qyUjAcGNf/AA=="],
-
-    "@atomic-ehr/fhirpath/@atomic-ehr/fhir-canonical-manager": ["@atomic-ehr/fhir-canonical-manager@0.0.32", "", { "peerDependencies": { "typescript": "^5" }, "bin": { "fcm": "dist/cli/index.js" } }, "sha512-a1358bh+iU+1WNDiIAwhqjTGu+V5W6uADfljmcHgkeHuNBlpS43Qyp0tD+H1gXqy8IBsNd7U4x/4A4jtZnm6Rw=="],
 
     "@atomic-ehr/fhirpath/fast-xml-parser": ["fast-xml-parser@5.5.12", "", { "dependencies": { "fast-xml-builder": "^1.1.4", "path-expression-matcher": "^1.5.0", "strnum": "^2.2.3" }, "bin": { "fxparser": "src/cli/cli.js" } }, "sha512-nUR0q8PPfoA/svPM43Gup7vLOZWppaNrYgGmrVqrAVJa7cOH4hMG6FX9M4mQ8dZA1/ObGZHzES7Ed88hxEBSJg=="],
 
