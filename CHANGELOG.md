@@ -868,6 +868,17 @@ Version 11 and the validator change that came with it remove the last of this ki
   drops the inherited ones), a binding without a value set keeps the inherited one, a
   slice with an empty `match` gets it computed from the discriminator in effect. The inputs are not modified; an unresolved base throws.
 
+### Fixed: the package loads in Node
+
+- `import '@atomic-ehr/fhirschema'` failed in Node with `ERR_MODULE_NOT_FOUND`
+  (`dist/converter/extension-slices` imported from `dist/converter/merge.js`):
+  `src/converter/merge.ts` imported three files without the `.js` extension, and `tsc` does not
+  rewrite import paths. Bun and the bundler resolution of the typecheck accept such an import,
+  so nothing here saw it. Now every relative import in `src` names its file, and
+  `test/unit/esm-imports.test.ts` keeps it so. Checked by hand: `bun run build`, `npm pack`,
+  `npm install <tgz>` in an empty project, `node -e "import('@atomic-ehr/fhirschema')"` and the
+  same for `@atomic-ehr/fhirschema/fsh` (Node 26).
+
 ### Measured
 
 Six packages (`hl7.fhir.r4.core` 4.0.1, `us.core` 8.0.0-ballot and 6.1.0, `us.mcode`

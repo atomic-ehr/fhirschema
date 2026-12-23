@@ -1,6 +1,6 @@
-import { extensionSlicesAsSlicing } from './extension-slices';
-import { buildSliceMatch, isEmptyMatch } from './slice-match';
-import type { FHIRSchema, FHIRSchemaElement, FHIRSchemaElementReference } from './types';
+import { extensionSlicesAsSlicing } from './extension-slices.js';
+import { buildSliceMatch, isEmptyMatch } from './slice-match.js';
+import type { FHIRSchema, FHIRSchemaElement, FHIRSchemaElementReference } from './types.js';
 
 export interface FHIRSchemaMergeOptions {
   // `required` / `excluded` are unioned: a requirement or prohibition of the base holds
