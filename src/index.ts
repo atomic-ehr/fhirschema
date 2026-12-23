@@ -78,6 +78,7 @@ export {
 export type {
   FHIRPathEvaluator,
   FHIRPathNode,
+  FHIRPathTrace,
   ConstraintReplacement,
   NotChecked,
   Replaced,

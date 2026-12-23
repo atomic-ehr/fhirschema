@@ -24,11 +24,17 @@ const Thing = sd(
   },
 );
 
-const ctx = await testContext([Thing]);
+// PROBE_SINK=1: the context is given a sink (`onTrace`), and what it got is reported.
+const got: { name?: string; values: unknown[] }[] = [];
+const ctx = await testContext(
+  [Thing],
+  process.env.PROBE_SINK ? { onTrace: (event) => got.push(event) } : {},
+);
 const result = await validate(ctx, { resourceType: 'Thing', name: 'abcd' });
 process.stdout.write(
   `RESULT ${JSON.stringify({
     issues: result.issues.map((i) => `${i.code} ${i.rule?.key}`),
     setting: process.env.FHIRPATH_TRACE ?? null,
+    got,
   })}\n`,
 );

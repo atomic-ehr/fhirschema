@@ -6,6 +6,7 @@
 import { type Cache, createCache } from '@atomic-ehr/core/runtime';
 import type {
   FHIRPathEvaluator,
+  FHIRPathTrace,
   ReferenceResolver,
   ResolveReference,
   TerminologyEvaluator,
@@ -44,6 +45,11 @@ export interface Context {
   referenceResolver?: ReferenceResolver;
   /** What `resolve()` of an invariant finds beyond the resource and its Bundles. */
   resolveReference?: ResolveReference;
+  /**
+   * Where the `trace()` calls of the invariants go, for the default engine. Omitted — they
+   * are dropped: the validator prints nothing, whatever the environment of the process says.
+   */
+  onTrace?: FHIRPathTrace;
   settings?: ValidateSettings;
 }
 
@@ -71,6 +77,7 @@ export interface CreateContextOptions {
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
   resolveReference?: ResolveReference;
+  onTrace?: FHIRPathTrace;
   settings?: ValidateSettings;
 }
 
@@ -85,6 +92,7 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set<keyof CreateContextOptions>([
   'terminology',
   'referenceResolver',
   'resolveReference',
+  'onTrace',
   'settings',
 ]);
 
@@ -110,6 +118,7 @@ export function createContext(options: CreateContextOptions): Context {
     terminology,
     referenceResolver,
     resolveReference,
+    onTrace,
     settings,
   } = options;
   if (!fcm) throw new Error('fhirschema: createContext needs fcm — every definition comes from it');
@@ -143,6 +152,7 @@ export function createContext(options: CreateContextOptions): Context {
   if (terminology !== undefined) ctx.terminology = terminology;
   if (referenceResolver !== undefined) ctx.referenceResolver = referenceResolver;
   if (resolveReference !== undefined) ctx.resolveReference = resolveReference;
+  if (onTrace !== undefined) ctx.onTrace = onTrace;
   if (settings !== undefined) ctx.settings = settings;
   return ctx;
 }

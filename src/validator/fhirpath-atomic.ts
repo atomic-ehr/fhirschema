@@ -9,7 +9,7 @@
 
 import type { TypeInfo } from '@atomic-ehr/fhirpath';
 import type { FHIRSchema } from '../converter/types.js';
-import type { FHIRPathEvaluator, FHIRPathNode, ResolveReference } from './index.js';
+import type { FHIRPathEvaluator, FHIRPathNode, FHIRPathTrace, ResolveReference } from './index.js';
 import type { SchemaLookup } from './source.js';
 
 /** The default engine, and the same engine with another source of referenced resources. */
@@ -23,15 +23,15 @@ export interface AtomicFhirpath extends FHIRPathEvaluator {
 
 export async function createAtomicFhirpath(
   resolve: SchemaLookup,
-  options?: { resolveReference?: ResolveReference },
+  options?: { resolveReference?: ResolveReference; onTrace?: FHIRPathTrace },
 ): Promise<AtomicFhirpath> {
   const fp = await import('@atomic-ehr/fhirpath');
 
   // The engine prints every `trace()` call to stdout (dom-3 has one) unless it is given
-  // somewhere else to send them. A validator must not write to stdout, so the calls go
-  // nowhere — unless the caller asked for the printing with FHIRPATH_TRACE.
-  const asked = typeof process !== 'undefined' ? process.env.FHIRPATH_TRACE : undefined;
-  const onTrace = asked === undefined || asked === 'false' ? () => {} : undefined;
+  // somewhere else to send them. A validator must not write to stdout, so the calls go to
+  // the sink the caller gave, and nowhere without one. Nothing of the process decides it:
+  // the engine is always given a sink, so its own reading of FHIRPATH_TRACE is not reached.
+  const onTrace: FHIRPathTrace = options?.onTrace ?? (() => {});
 
   // FHIRModelProvider loads schemas through `getSchema`; overriding that one method is
   // enough to feed it ours.

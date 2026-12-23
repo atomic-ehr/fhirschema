@@ -33,6 +33,13 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   error (`name@`, `name#version`, a range), and a `registry` named and empty is an error.
   See [definition-resolve](docs/definition-resolve.md), "Versions and packages".
 
+- **`trace()` of an invariant is an option of the context, not a variable of the process
+  (FHIR-107, FHIR-111 hack 42).** `FHIRPATH_TRACE` is no longer read: before, setting it to
+  anything but `false` made the validator print every `trace()` call of every invariant to
+  stdout — a variable set for another tool broke a CLI that prints JSON. Now the calls are
+  dropped unless the context has a sink: `createContext({ onTrace: (event) => … })`, called
+  with `{ name?, values, projection? }`; `createAtomicFhirpath(resolve, { onTrace })` takes
+  the same option. To print as before: `onTrace: (e) => console.log(e.name, e.values)`.
 - **The compiled settings and the default FHIRPath engine are built for each validation
   (FHIR-112, FHIR-111 hack 38).** Before, both were kept in module-level maps keyed by the
   resolver — which is a new function for every validation, so inside `validate` the maps

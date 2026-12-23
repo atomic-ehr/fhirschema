@@ -142,6 +142,10 @@ entries of the same Bundle; `createContext({ resolveReference: ({ reference }) =
 gives it anything else. An invariant written on an element of a primitive type is
 evaluated on the value itself (`{ type: 'dateTime' }`).
 
+`trace()` in an invariant prints nothing. `createContext({ onTrace: (event) => … })` gives
+the calls a sink — `{ name?, values, projection? }` for each call; without one they are
+dropped. The environment of the process decides nothing (`FHIRPATH_TRACE` is not read).
+
 A binding (is the code in the value set?) and a reference (does the target exist?) are not
 checked by `validate`: it collects them in `result.deferred`. `resolveDeferred(ctx, …)`
 answers them with `ctx.terminology` and `ctx.referenceResolver` — for one result, or for a

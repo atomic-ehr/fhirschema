@@ -766,6 +766,7 @@ const ctx = createContext({
   terminology?,                // answers the terminology checks of resolveDeferred
   referenceResolver?,          // answers the reference checks of resolveDeferred
   resolveReference?,           // what resolve() in an invariant finds beyond the resource
+  onTrace?,                    // where trace() of an invariant goes; default — nowhere
   settings?,                   // switches, §5.7
 });
 
@@ -789,6 +790,7 @@ interface Context {
   terminology?: TerminologyEvaluator;
   referenceResolver?: ReferenceResolver;
   resolveReference?: ResolveReference;
+  onTrace?: FHIRPathTrace;
   settings: ValidateSettings;
 }
 ```
@@ -944,9 +946,13 @@ docs/canonical-versions.md.
   `true` whatever the data, and both are now among the default replacements
   (§5.7) with the text of R5.
 
-  `trace()` prints nothing: the engine is given a sink that drops the calls
-  (`onTrace`). `FHIRPATH_TRACE` set by the caller to anything but `false`
-  turns the engine's own printing on. The environment is not written to.
+  `trace()` prints nothing: the engine is always given a sink (`onTrace`) —
+  the one of the context (`createContext({ onTrace })`, called with
+  `{ name?, values, projection? }` for each call), else one that drops the
+  calls. The environment of the process is neither read nor written: the
+  engine's own switch (`FHIRPATH_TRACE`) is not reached, because a sink is
+  given on every call. A behaviour of the validator is an option of the
+  context, never a variable of the process.
 
   `resolve()` finds a contained resource (`#id`), the container (`#`) and an
   entry of a Bundle around the resource (§5.13). For any other reference
@@ -1021,6 +1027,8 @@ docs/canonical-versions.md.
   for `resolve()` in invariants (default engine only). Unlike
   `referenceResolver`, which says whether a target exists (fs1002), this one
   returns the target.
+- `ctx.onTrace?: FHIRPathTrace` — where the `trace()` calls of invariants go
+  (default engine only). Omitted — they are dropped.
 
 `ValidationResult`:
 

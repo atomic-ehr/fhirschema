@@ -187,30 +187,55 @@ describe('default engine: an expression it refuses', () => {
 // The engine itself prints nothing under `bun test`, so this runs in a process of its own
 // (test/support/trace-probe.ts).
 describe('default engine: trace()', () => {
-  const traced = (setting: string | undefined) => {
+  const traced = (setting: string | undefined, sink = false) => {
     const env: Record<string, string | undefined> = { ...process.env, NODE_ENV: 'production' };
     if (setting === undefined) delete env.FHIRPATH_TRACE;
     else env.FHIRPATH_TRACE = setting;
+    if (sink) env.PROBE_SINK = '1';
+    else delete env.PROBE_SINK;
     const probe = join(import.meta.dir, '..', 'support', 'trace-probe.ts');
     const run = Bun.spawnSync([process.execPath, probe], { env });
     const lines = run.stdout.toString().split('\n');
     const result = lines.find((line) => line.startsWith('RESULT '));
     return {
-      ...(JSON.parse(result?.slice(7) ?? '{}') as { issues?: string[]; setting?: string | null }),
+      ...(JSON.parse(result?.slice(7) ?? '{}') as {
+        issues?: string[];
+        setting?: string | null;
+        got?: unknown[];
+      }),
       printed: lines.filter((line) => line.includes('[FHIRPath trace]')).length,
     };
   };
+  const SILENT = { issues: ['fs601 name-1'], got: [], printed: 0 };
 
   it('prints nothing, and the invariant is evaluated all the same', () => {
-    expect(traced(undefined)).toEqual({ issues: ['fs601 name-1'], setting: null, printed: 0 });
+    expect(traced(undefined)).toEqual({ ...SILENT, setting: null });
   });
 
-  it('FHIRPATH_TRACE=false: nothing either', () => {
-    expect(traced('false')).toEqual({ issues: ['fs601 name-1'], setting: 'false', printed: 0 });
+  it('the environment of the process decides nothing: FHIRPATH_TRACE prints nothing', () => {
+    expect(traced('false')).toEqual({ ...SILENT, setting: 'false' });
+    expect(traced('true')).toEqual({ ...SILENT, setting: 'true' });
+    expect(traced('1')).toEqual({ ...SILENT, setting: '1' });
   });
 
-  it('FHIRPATH_TRACE set by the caller turns the printing on', () => {
-    expect(traced('true')).toEqual({ issues: ['fs601 name-1'], setting: 'true', printed: 1 });
+  it('createContext({ onTrace }): the calls go to the sink, and still nothing is printed', () => {
+    expect(traced(undefined, true)).toEqual({
+      issues: ['fs601 name-1'],
+      setting: null,
+      got: [{ name: 'name', values: ['abcd'] }],
+      printed: 0,
+    });
+  });
+
+  it('createAtomicFhirpath takes the sink as an option', async () => {
+    const got: unknown[] = [];
+    const engine = await createAtomicFhirpath(async () => undefined, {
+      onTrace: (event) => got.push(event),
+    });
+    expect(await engine.evaluate("trace('n').length()", 'abc')).toEqual([3]);
+    expect(got).toEqual([{ name: 'n', values: ['abc'] }]);
+    const silent = await createAtomicFhirpath(async () => undefined);
+    expect(await silent.evaluate("trace('n').length()", 'abc')).toEqual([3]);
   });
 });
 

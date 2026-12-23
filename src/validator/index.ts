@@ -267,6 +267,17 @@ export interface FHIRPathEvaluator {
 }
 
 /**
+ * Where the `trace()` calls of an invariant go (`createContext({ onTrace })`): the name
+ * given to `trace()`, its input collection and, when it has a projection, the projection
+ * of each item. Without a sink the calls are dropped — the validator prints nothing.
+ */
+export type FHIRPathTrace = (event: {
+  name?: string;
+  values: unknown[];
+  projection?: unknown[];
+}) => void;
+
+/**
  * The type of the value an invariant is evaluated on: a type name (`Period`,
  * `Patient`) and, for a nested element that has no type name of its own, the
  * path to it inside that type (`Bundle` + `entry.request`).
@@ -1001,6 +1012,7 @@ async function fhirpathFor(
   const { createAtomicFhirpath } = await import('./fhirpath-atomic.js');
   return createAtomicFhirpath(resolve, {
     resolveReference: resolveWithin(session, ctx.resolveReference),
+    ...(ctx.onTrace ? { onTrace: ctx.onTrace } : {}),
   });
 }
 
