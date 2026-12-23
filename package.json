@@ -25,7 +25,7 @@
     "prepare-fixtures": "bun run scripts/prepare-fixtures.ts",
     "discrepancies": "bun run scripts/discrepancies.ts",
     "official-suite": "bun run scripts/official-suite.ts",
-    "typecheck": "bunx tsc --noEmit && bunx tsc -p tsconfig.scripts.json",
+    "typecheck": "bunx tsc --noEmit && bunx tsc -p tsconfig.scripts.json && bunx tsc -p tsconfig.types.json",
     "build": "bun run build:clean && bun run build:types",
     "build:clean": "rm -rf dist",
     "build:types": "bunx tsc -p tsconfig.build.json",

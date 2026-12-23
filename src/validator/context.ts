@@ -16,6 +16,7 @@ import {
   type DefinitionResolver,
   fromFcm,
   type PackageManager,
+  questionOf,
   revisionOf,
   withFileCache,
   withMemoryCache,
@@ -24,7 +25,10 @@ import {
 export interface Context {
   /** Where every definition comes from: fcm (`CanonicalManager`), or any manager like it. */
   fcm: PackageManager;
-  /** What fhirschema adds over fcm: a definition translated into a schema, and kept. */
+  /**
+   * What fhirschema adds over fcm: a definition translated into a schema, and kept. Asked by
+   * a canonical url, by `url|version`, or by the name of a type (`Patient`).
+   */
   fhirschema: { resolve: DefinitionResolver };
   /**
    * What can be computed again is kept here, and nowhere else (`@atomic-ehr/core/runtime`):
@@ -96,6 +100,38 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set<keyof CreateContextOptions>([
   'settings',
 ]);
 
+/**
+ * What fhirschema adds over a package manager: `resolve` — a definition of `fcm` translated
+ * into a schema and kept in `cache`. Asked by a canonical url, by `url|version`, or by the
+ * name a schema uses for a type (`Patient`, `string`: the core url of that name). The one
+ * place the schemas of a context are built — `createContext` and `provideSchemas` both call it.
+ */
+export function schemasOver(options: {
+  fcm: PackageManager;
+  cache: Cache;
+  fileCache?: { dir: string; namespace: string } | undefined;
+  translations?: Cache | undefined;
+}): { resolve: DefinitionResolver } {
+  const { fcm, cache, fileCache, translations } = options;
+  const store = translations ?? cache;
+  // Every key carries the revision of fcm: what was kept before fcm changed does not answer
+  // after it.
+  const revision = () => revisionOf(fcm);
+  const translated = fromFcm(fcm, store);
+  const kept = withMemoryCache(
+    fileCache ? withFileCache(translated, { ...fileCache, pool: store, revision }) : translated,
+    { cache, revision },
+  );
+  return {
+    // A reference as a schema writes it: the name of a type is its core url, `|version` is
+    // the version asked for.
+    resolve: async (ref, asked) => {
+      const { url, options } = questionOf(ref, asked);
+      return kept(url, options);
+    },
+  };
+}
+
 export function createContext(options: CreateContextOptions): Context {
   for (const field of Object.keys(options)) {
     if (field === 'fhirschema') {
@@ -138,16 +174,11 @@ export function createContext(options: CreateContextOptions): Context {
     );
   }
   const cache = given ?? createCache();
-  const store = translations ?? cache;
-  // Every key carries the revision of fcm: what was kept before fcm changed does not answer
-  // after it.
-  const revision = () => revisionOf(fcm);
-  const translated = fromFcm(fcm, store);
-  const resolve = withMemoryCache(
-    fileCache ? withFileCache(translated, { ...fileCache, pool: store, revision }) : translated,
-    { cache, revision },
-  );
-  const ctx: Context = { fcm, fhirschema: { resolve }, cache };
+  const ctx: Context = {
+    fcm,
+    fhirschema: schemasOver({ fcm, cache, fileCache, translations }),
+    cache,
+  };
   if (fhirpath !== undefined) ctx.fhirpath = fhirpath;
   if (terminology !== undefined) ctx.terminology = terminology;
   if (referenceResolver !== undefined) ctx.referenceResolver = referenceResolver;

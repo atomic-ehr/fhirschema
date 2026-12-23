@@ -784,7 +784,8 @@ async function resolveDeferred(ctx: Context, result: ValidationResult): Promise<
 ```ts
 interface Context {
   fcm: PackageManager;                          // resolveEntry + read(entry), e.g. fcm's CanonicalManager
-  fhirschema: { resolve: DefinitionResolver };  // a StructureDefinition of fcm → a schema, cached
+  fhirschema: { resolve: DefinitionResolver };  // a StructureDefinition of fcm → a schema, cached;
+                                                // asked by a url, url|version or a type name
   cache: Cache;                                 // @atomic-ehr/core/runtime: what can be computed again
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
@@ -837,6 +838,41 @@ nowhere. Both are cheap (about 15 µs each; a validation of a US Core example ta
 failure of one validation to the next, or answer for settings that are gone. Which schemas
 have had their `replace` addresses checked is the state of the validation too, and a schema
 is marked when its check has passed, not before.
+
+**One context for several libraries.** `createContext` is the short way. An application that
+shares a context between libraries builds it with `system()` of `@atomic-ehr/core/runtime`
+(re-exported), and fhirschema adds its ports as steps (`src/validator/system.ts`):
+
+```ts
+const { ctx } = await system()
+  .use(() => ({ cache: createCache() }))
+  .use(() => ({ fcm }))            // the application's: any Canonicals — resolveEntry, read, revision?
+  .use(provideSchemas())           // { fhirschema } — needs fcm, cache
+  .use(provideFhirpath())          // { fhirpath }   — needs fhirschema (reads fcm.revision when there)
+  .use(provideValidator())         // { validator }  — needs fcm, fhirschema, cache; reads fhirpath, terminology
+  .start();
+await ctx.validator.validate(resource, { profiles });
+```
+
+- The ports are the ports of the core (`Canonicals`, `Schemas`, `FHIRPath`, `Terminology`,
+  `Validator`): a library names the slice of the context it needs in the type of its first
+  argument, so fcm, fhirpath and fhirschema depend on the core, not on each other. The order
+  of the steps is checked by the compiler (`test/types/system.types.ts`, part of
+  `bun run typecheck`).
+- `provideSchemas` and `createContext` build the schemas in one place (`schemasOver`):
+  the same caches, the same keys, the same revision rule.
+- `provideFhirpath` builds the default engine once. Its own type model is of one revision of
+  `ctx.fcm` and is built again when the revision moves. Called by the validator it gets
+  `call.schemas` — the lookup of that validation — and types the value by it, with a model
+  that lives as long as that validation: a failure of the definitions inside the engine is
+  the failure of that validation, not something the engine keeps.
+- `provideValidator` is `validate` + `resolveDeferred` in one call over a `Context` made of
+  the ports given before it — so it is the last step, and its answer is final (a binding is
+  deferred only when the context has no terminology). `fhirpath: false` switches invariants
+  off whatever engine the context has.
+- The context a system builds is a `Context`: `validate(ctx, …)` takes it as it is.
+- Not there, on purpose: steps that create the package manager or the terminology (the
+  application's choices, one call each), and a mode where fcm validates what it loads.
 
 `validate` is async end to end: the walk awaits definitions, the FHIRPath engine, the
 terminology check and the reference resolver, so each of them may do I/O. Issues are
@@ -912,10 +948,18 @@ docs/canonical-versions.md.
     ([src/validator/fhirpath-atomic.ts](src/validator/fhirpath-atomic.ts)).
     Its type model is the schemas the walk uses (what `ctx.fhirschema` answered) — so
     `is(Composition)`, `ofType(canonical)` and `children()` need no package
-    download. One engine is built per lookup and reused across calls;
-    the package is imported lazily.
+    download. The engine is built for each validation (below); the package is
+    imported lazily.
   - **an evaluator** — any other engine; `evaluate` may return the result
-    collection or a Promise of it.
+    collection or a Promise of it. It is built once and serves every
+    validation, so what belongs to one validation comes with each call: the
+    fifth argument, `call` (`FHIRPathCall` of `@atomic-ehr/core/runtime`) —
+    `call.resolveReference`, where `resolve()` looks (the Bundles around the
+    resource, then `ctx.resolveReference`), and `call.schemas`, the lookup of
+    this validation (it joins the answers of the run and notes its first
+    error). An engine may ignore `call`; the default engine given this way
+    (`provideFhirpath`, below) types the value by `call.schemas` and asks
+    `call.resolveReference` first, then its own host.
 
   The engine is told what the value is: the fourth argument of `evaluate` is a
   `FHIRPathNode`, `{ type, path? }`. An element of a named type is that type

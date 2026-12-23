@@ -42,6 +42,7 @@ import {
   versionRangeText,
   withoutChoiceMark,
 } from './extension-context.js';
+import type { FHIRPathCall } from '@atomic-ehr/core/runtime';
 import type { Context } from './context.js';
 import { checkLimit, type LimitSide, limitKey } from './limits.js';
 import {
@@ -56,6 +57,7 @@ import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.
 import {
   type DefinitionResolver,
   type PackageRef,
+  questionOf,
   refOfQuestion,
   type SchemaLookup,
 } from './source.js';
@@ -263,8 +265,16 @@ export interface FHIRPathEvaluator {
     context?: Record<string, unknown>,
     /** What `root` is. Without it an engine cannot tell a date from a string. */
     node?: FHIRPathNode,
+    /**
+     * What belongs to this call, not to the engine (`FHIRPathCall` of
+     * `@atomic-ehr/core/runtime`): where `resolve()` looks, and the schemas of the run.
+     * `validate` gives both to an engine of the context; an engine may ignore them.
+     */
+    call?: FHIRPathCall,
   ): unknown[] | Promise<unknown[]>;
 }
+
+export type { FHIRPathCall };
 
 /**
  * Where the `trace()` calls of an invariant go (`createContext({ onTrace })`): the name
@@ -1008,10 +1018,35 @@ async function fhirpathFor(
   session: Pick<Ctx, 'bundlesOf' | 'resolveIndexes'>,
 ): Promise<FHIRPathEvaluator | undefined> {
   if (ctx.fhirpath === false) return undefined;
-  if (ctx.fhirpath) return ctx.fhirpath;
+  const resolveReference = resolveWithin(session, ctx.resolveReference);
+  // An engine of the context is built once and serves every validation: what belongs to
+  // this one — the Bundles `resolve()` looks in, the lookup that notes the first error of
+  // this validation — is given to it with each call.
+  if (ctx.fhirpath) {
+    const given = ctx.fhirpath;
+    const call: FHIRPathCall = {
+      resolveReference,
+      schemas: {
+        resolve: (ref, asked) => {
+          const { url, options } = questionOf(ref, asked);
+          const within = options?.sourceContext?.package;
+          return resolve(
+            options?.version ? `${url}|${options.version}` : url,
+            within
+              ? ({ package_name: within.name, package_version: within.version } as FHIRSchema)
+              : undefined,
+          );
+        },
+      },
+    };
+    return {
+      evaluate: (expression, root, variables, node) =>
+        given.evaluate(expression, root, variables, node, call),
+    };
+  }
   const { createAtomicFhirpath } = await import('./fhirpath-atomic.js');
   return createAtomicFhirpath(resolve, {
-    resolveReference: resolveWithin(session, ctx.resolveReference),
+    resolveReference,
     ...(ctx.onTrace ? { onTrace: ctx.onTrace } : {}),
   });
 }

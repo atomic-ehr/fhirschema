@@ -427,6 +427,25 @@ export function firstOf(...resolvers: DefinitionResolver[]): DefinitionResolver 
  * A reference as the walk writes it, turned into the question `resolve` is asked: a type
  * name (`Patient`) is the core url of that name; `url|version` is the url and the version.
  */
+/**
+ * One question out of a reference as written (`Patient`, `url`, `url|version`) and what is
+ * asked besides it: the url, and the options with the version of the reference in them. A
+ * reference that names one version asked with another is not chosen between — an error.
+ */
+export function questionOf(
+  ref: string,
+  asked?: ResolveOptions,
+): { url: string; options?: ResolveOptions } {
+  const { url, version } = refOfQuestion(ref);
+  if (version === undefined) return asked ? { url, options: asked } : { url };
+  if (asked?.version !== undefined && asked.version !== version) {
+    throw new Error(
+      `fhirschema: ${ref} is asked with another version too (${asked.version}) — name one`,
+    );
+  }
+  return { url, options: { ...asked, version } };
+}
+
 export function refOfQuestion(ref: string): { url: string; version?: string } {
   const canonical = isTypeName(ref) ? coreUrl(ref) : ref;
   const at = canonical.indexOf('|');

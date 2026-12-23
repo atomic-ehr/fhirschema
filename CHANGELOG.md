@@ -427,6 +427,25 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **One context for several libraries: `provideSchemas`, `provideFhirpath`, `provideValidator`
+  (FHIR-112).** The steps of fhirschema for `system()` of `@atomic-ehr/core/runtime` (`system`
+  and `derive` are re-exported): an application builds one context — one cache, one package
+  manager — and fhirschema adds `ctx.fhirschema`, `ctx.fhirpath` and `ctx.validator` to it, in
+  an order the compiler checks. `ctx.validator.validate(resource, options)` is `validate` and
+  `resolveDeferred` in one call. `createContext` stays and builds its schemas in the same place
+  (`schemasOver`). README "One context for several libraries", DESIGN.md §5.1.
+- **`ctx.fhirschema.resolve` answers a reference as a schema writes it**: a url, `url|version`,
+  or the name of a type (`resolve('Patient')` is its core url — it was `undefined`). A
+  reference that names one version asked with another (`resolve('…|1.0.0', { version: '2.0.0' })`)
+  is an error, not a choice.
+- **An engine given to the context gets what belongs to the validation with each call**:
+  `FHIRPathEvaluator.evaluate(expression, value, variables, node, call)` — the fifth argument,
+  `call: { resolveReference?, schemas? }` (`FHIRPathCall` of the core). Before, only the default
+  engine, built for each validation, saw the Bundles around the resource and
+  `ctx.resolveReference`; an engine of the context saw neither. An engine may ignore `call`.
+  `createAtomicFhirpath(resolve, { revision })` — an engine kept across validations builds its
+  type model again when the revision moves.
+
 - **One context, passed first.** `createContext({ fcm, cache?, fhirpath?, terminology?, referenceResolver?,
   resolveReference?, settings })` builds what every call needs once: `ctx.fcm` — the package manager, the only
   source of definitions; `ctx.fhirschema` — the translation of what fcm answers, kept in memory (and in files

@@ -121,6 +121,10 @@ export { createContext } from './validator/context.js';
 // The cache of a context (`ctx.cache`): for a context made by hand.
 export type { Cache } from '@atomic-ehr/core/runtime';
 export { createCache } from '@atomic-ehr/core/runtime';
+// One context for several libraries: the steps of fhirschema for `system()` of the core.
+export type { SchemasPort, ValidatorPort } from './validator/system.js';
+export { provideFhirpath, provideSchemas, provideValidator } from './validator/system.js';
+export { derive, system } from '@atomic-ehr/core/runtime';
 // Validator (single-pass, data-driven, snapshot-less)
 export {
   crossVersionPackageOf,

@@ -134,8 +134,11 @@ FHIRPath invariants are evaluated by default with
 [`@atomic-ehr/fhirpath`](https://github.com/atomic-ehr/fhirpath); its type model is the
 schemas `ctx.fhirschema` answers. `createContext({ fhirpath: false })` skips invariants,
 `createContext({ fhirpath: myEngine })` uses another engine: it is called as
-`evaluate(expression, value, variables, node)`, where `node` says what the value is
-(`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`). `%rootResource` is the
+`evaluate(expression, value, variables, node, call)`, where `node` says what the value is
+(`{ type: 'Period' }`, `{ type: 'Bundle', path: 'entry' }`) and `call` brings what belongs to
+this validation — `call.resolveReference` (where `resolve()` looks: the Bundles around the
+resource, then your `resolveReference`) and `call.schemas` (the lookup of this validation).
+An engine may ignore `call`. `%rootResource` is the
 resource that contains `%resource` — the same one unless it is in `contained`; a Bundle is
 not the root of its entries. `resolve()` in an invariant finds contained resources and
 entries of the same Bundle; `createContext({ resolveReference: ({ reference }) => resource })`
@@ -238,6 +241,59 @@ name → type HumanName → use`. See
 
 The validator iterates over **data**, not schema; inheritance and type
 references resolve at runtime through `ctx.fhirschema`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
+
+### One context for several libraries: `system()`
+
+`createContext` builds the context of fhirschema in one call. An application that shares one
+context — one cache, one package manager — between libraries builds it with `system()` of
+[`@atomic-ehr/core`](https://github.com/atomic-ehr/core) (re-exported here), and fhirschema
+adds its ports in three steps:
+
+```ts
+import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import {
+  createCache,
+  provideFhirpath,
+  provideSchemas,
+  provideValidator,
+  system,
+} from '@atomic-ehr/fhirschema';
+
+const { ctx, destroy } = await system()
+  .use(() => ({ cache: createCache() }))
+  .use(async (ctx) => {
+    const fcm = CanonicalManager({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir', cache: ctx.cache });
+    await fcm.init();
+    return { fcm };
+  }, { destroy: ({ fcm }) => fcm.destroy() })
+  .use(() => ({ terminology }))   // optional: any Terminology, e.g. createTerminology(...)
+  .use(provideSchemas())          // ctx.fhirschema — needs fcm and cache
+  .use(provideFhirpath())         // ctx.fhirpath   — needs fhirschema
+  .use(provideValidator())        // ctx.validator  — needs fcm, fhirschema, cache
+  .start();
+
+const result = await ctx.validator.validate(resource, { profiles: [usCorePatientUrl] });
+```
+
+- **The order is checked by the compiler**: a step that needs a port not given yet does not
+  compile (`provideSchemas()` before `fcm`). `ctx` is frozen; `destroy()` closes the steps in
+  reverse.
+- **`provideSchemas({ fileCache?, translations? })`** — `ctx.fhirschema.resolve(ref)`: a url,
+  `url|version`, or the name of a type (`Patient` is its core url). Translations are kept in
+  `ctx.cache`, under the revision of `ctx.fcm`.
+- **`provideFhirpath({ onTrace?, resolveReference? })`** — `ctx.fhirpath`: the default engine,
+  built once for the system. Its type model is `ctx.fhirschema` and is built again when
+  `ctx.fcm.revision()` moves. Optional: without this step the validator builds the default
+  engine for each validation.
+- **`provideValidator({ settings?, referenceResolver?, resolveReference?, onTrace?, fhirpath?: false })`**
+  — `ctx.validator.validate(resource, options)`: `validate` and `resolveDeferred` in one call,
+  so the answer is final. It reads the ports given before it (`fhirpath` and `terminology`
+  when they are there), so it is the last step.
+- The context a system builds is a `Context` of fhirschema: `validate(ctx, resource)` and
+  `resolveDeferred(ctx, result)` take it as it is.
+
+What is deliberately not there: no step creates the package manager or the terminology (the
+application does — they are its choices), and fcm does not validate what it loads.
 
 ## Development
 
