@@ -7,7 +7,12 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FcmError } from '@atomic-ehr/fhir-canonical-manager';
+import {
+  chainManagers,
+  createMemoryManager,
+  createXverResolver,
+  FcmError,
+} from '@atomic-ehr/fhir-canonical-manager';
 import type { StructureDefinition } from '../../src/converter/types';
 import { createCache, createContext, dropTranslations, type PackageManager } from '../../src/index';
 
@@ -281,5 +286,40 @@ describe('one cache of translations for contexts over the same packages', () => 
     expect(() =>
       createContext({ fcm: manager(both()).fcm, translations: new Map() as never }),
     ).toThrow('translations }) takes a cache');
+  });
+});
+
+describe('one cache for the package manager and fhirschema (fcm 0.1.1)', () => {
+  it('fcm keeps what it computes and fhirschema keeps its schemas in the cache given to both, each under its own names', async () => {
+    const cache = createCache();
+    const thing = {
+      ...sd('http://example.org/fhir/StructureDefinition/Thing', 0),
+      id: 'Thing',
+      version: '1.0.0',
+    };
+    const EXT = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-Patient.test';
+    const fcm = chainManagers(
+      createMemoryManager({ packages: [{ ...MY, resources: [thing] }] }),
+      createXverResolver({
+        tables: { '5.0': { 'Patient.test': { types: ['string'] } } },
+        fhirVersion: '4.0.1',
+        targetTypes: () => 'type',
+        cache,
+      }),
+    );
+    await fcm.init();
+    const ctx = createContext({ fcm, cache });
+    expect(ctx.cache).toBe(cache);
+    expect((await ctx.fhirschema.resolve(thing.url as string))?.url).toBe(thing.url);
+    expect((await ctx.fhirschema.resolve(EXT))?.url).toBe(EXT);
+
+    const kept = Object.fromEntries(cache.stats().map((s) => [s.name, s.size]));
+    expect(kept['fhirschema.schemas']).toBe(2);
+    expect(kept['fhirschema.translations']).toBe(2);
+    expect(kept['fcm.xver.definitions']).toBe(1);
+    // Emptying the cache changes no answer: what is in it can be computed again.
+    await cache.clear();
+    expect((await ctx.fhirschema.resolve(EXT))?.url).toBe(EXT);
+    await fcm.destroy();
   });
 });

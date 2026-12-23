@@ -36,6 +36,16 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   the argument is the element's, it was looked for on the string). The engine still lists
   `@atomic-ehr/fhirschema` ^0.0.15 and `@atomic-ehr/fhir-canonical-manager` ^0.0.32 as its
   dependencies; with `schemas` it calls neither.
+- **`@atomic-ehr/fhir-canonical-manager` 0.1.1: one cache for the package manager and
+  fhirschema.** fcm keeps what it can compute again (its lists of search parameters, what
+  `createXverResolver` reads and builds) in a cache of `@atomic-ehr/core` — the one given to
+  it (`Config.cache`, `createXverResolver({ cache })`) or one of its own. Give fcm and
+  `createContext({ fcm, cache })` the same `createCache()` and an application has one cache:
+  fcm under `fcm.*`, fhirschema under `fhirschema.*`; emptying it changes no answer. Nothing
+  to change for a caller that gives no cache. Also from fcm 0.1.1: `resolve`, `search` and the
+  list of search parameters answer from one index, whole — a package replaced while a question
+  is asked no longer mixes into the answer. Measured: the unit tests, the 586 examples and the
+  1548 runs of the official suite give the same issues as on fcm 0.1.0.
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.0: which definition answers a url without a
   version is the rule of the HL7 guidance on canonical versions.** fhirschema asks fcm and
   takes its answer, so the rule is fcm's: the package the reference is written in, else every
