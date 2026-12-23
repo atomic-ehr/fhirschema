@@ -247,7 +247,7 @@ It does not:
 - **Missing profiles: fetched only with `--fetch-canonicals`.** A case with
   `"fetch-canonicals": true` (one: `patient-auto-profile`) names a profile that is in none of
   its files; Java downloads it. With `--fetch-canonicals [<dir>]` the runner does the same
-  through the package manager: `@atomic-ehr/fhir-canonical-manager` 0.0.31 with
+  through the package manager: `@atomic-ehr/fhir-canonical-manager` with
   `resolveMissing` (catalog `https://packages2.fhir.org/packages`, one manager per FHIR
   version, working directory `<dir>/<version>`) installs what the catalog names; for that case the runner's source of definitions is
   the case's own packages, then fcm, and the validator asks it where the walk needs a definition (DESIGN.md §11.2). The case then

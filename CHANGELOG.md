@@ -17,6 +17,22 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **`@atomic-ehr/fhir-canonical-manager` 0.1.0: which definition answers a url without a
+  version is the rule of the HL7 guidance on canonical versions.** fhirschema asks fcm and
+  takes its answer, so the rule is fcm's: the package the reference is written in, else every
+  package it depends on (transitively — before, the nearest dependency that had the url), else
+  everything loaded (before, the first entry of the index, in the order of the disk); among
+  those the most recent version of the definition, not the first one met. With the core
+  package and the extensions pack both loaded, an extension both define is now the one of the
+  extensions pack whenever the question has no package. Measured on what we run: the 586
+  examples of US Core 6.1.0 / 8.0.0-ballot and mCODE 4.0.0 and the 1548 runs of the official
+  suite give the same issues as on fcm 0.0.38, and the unit tests need no change — their
+  questions carry the package they are written in. A resource read from fcm now has its own
+  `id` (it used to be the id of the index entry); fhirschema never read it. Also from fcm
+  0.1.0: a package reference that is not `name`, `name@version`, an address or a path is an
+  error (`name@`, `name#version`, a range), and a `registry` named and empty is an error.
+  See [definition-resolve](docs/definition-resolve.md), "Versions and packages".
+
 - **The compiled settings and the default FHIRPath engine are built for each validation
   (FHIR-112, FHIR-111 hack 38).** Before, both were kept in module-level maps keyed by the
   resolver — which is a new function for every validation, so inside `validate` the maps

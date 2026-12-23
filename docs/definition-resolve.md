@@ -124,9 +124,18 @@ production, and it does not break when the inner form of a schema changes.
 - **`P|2.0.0`** is asked as `(P, { version: '2.0.0' })`, and only that version is used. If
   another version is loaded instead, the validator reports `fs701` and does not apply it.
 - **`P` without a version, written in a package**, is asked with `sourceContext: { package }`.
-  fcm 0.0.33 prefers the entry of that package itself, otherwise the first entry it has for
-  the url; it does not follow dependencies. Within one validation an answer is kept under that
-  exact question, so `P|2` never answers `P`.
+  Which definition answers is the rule of fcm (0.1.0, its README "Which entry answers"; the
+  HL7 guidance on canonical versions it follows is kept there as `docs/pinning.md`): the
+  package the reference is written in, else every package it depends on — all the way down —
+  else everything loaded; among those, the most recent version of the *definition* (its own
+  `version`, or the version of its package). The same url and version in two packages is
+  answered by the first package of the list the manager was given, and said in
+  `ctx.fcm.report()`. fhirschema adds nothing to this rule and has no setting for it: a
+  stricter answer (an error for a url outside the dependencies, or for several candidates) is
+  `choice` in the configuration of the manager. Within one validation an answer is kept under
+  the exact question, so `P|2` never answers `P`.
+- **`P` without a version, written in data** (`meta.profile`, `resourceType`) has no package:
+  it is answered from everything loaded, by the same order of versions.
 - The references inside an answer (its `base`, extensions and type profiles) are asked in the
   **package of the answer**.
 
