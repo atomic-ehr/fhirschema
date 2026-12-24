@@ -1353,12 +1353,12 @@ function bundlesAround(ctx: Ctx): object[] {
 async function isResourceType(ctx: Ctx, type: string, from?: FHIRSchema): Promise<boolean> {
   if (type === 'Resource' || type === 'DomainResource') return true;
   let cur: FHIRSchema | undefined = await ctx.resolve(type, from);
-  const seen = new Set<string>();
+  // By the definition itself: two versions of one url are two definitions.
+  const seen = new Set<FHIRSchema>();
   while (cur) {
     if (cur.kind === 'resource') return true;
-    const key = cur.url ?? cur.name ?? '';
-    if (!key || seen.has(key)) break;
-    seen.add(key);
+    if (seen.has(cur)) break;
+    seen.add(cur);
     cur = cur.base ? await ctx.resolve(cur.base, cur) : undefined;
   }
   return false;
@@ -2224,28 +2224,40 @@ async function handleExtension(
   const rule: RuleAddress = { rule: 'extension', key: obj.url };
   if (ruleOff(ctx, rule)) return expanded;
   // `Extension.url` is a uri, not a canonical: the data does not say which version of the
-  // definition it means. The profile may: the slice the item is in names the extension as
-  // `url|version` (`type.profile`), and then that version is the one asked for — nothing
-  // else is put in its place. Without it the manifest (`settings.versions`) may say. Asked
-  // through `ctx.resolve` either way: what comes back is checked against what was asked.
+  // definition it means. The profiles may: a slice the item is in names the extension as
+  // `url|version` (`type.profile`), and then that version is asked for — nothing else is put
+  // in its place. Every version so named is asked for and applied: two profiles that pin
+  // two versions both hold, whatever their order. Without a pin the manifest
+  // (`settings.versions`) may say. Asked through `ctx.resolve` either way: what comes back
+  // is checked against what was asked.
   const manifest = ctx.config.versions.get(obj.url);
-  const pinnedRef =
-    versionOfSlice(expanded, obj.url) ??
-    (manifest === undefined ? undefined : `${obj.url}|${manifest}`);
-  const extSchema = await ctx.resolve(pinnedRef ?? obj.url);
-  if (!extSchema && pinnedRef !== undefined) {
-    const what = await notFound(ctx, pinnedRef);
-    if (what.got !== undefined) {
-      addIssue(ctx, {
-        code: FS.PROFILE_NOT_FOUND,
-        path,
-        rule: { rule: 'profile', key: obj.url },
-        ...what,
-      });
-      return expanded;
+  const pins = versionsOfSlices(expanded, obj.url);
+  const asked = pins.length
+    ? pins
+    : [manifest === undefined ? obj.url : `${obj.url}|${manifest}`];
+  const definitions: FHIRSchema[] = [];
+  let unknown = false;
+  for (const ref of asked) {
+    const extSchema = await ctx.resolve(ref);
+    if (extSchema) {
+      definitions.push(extSchema);
+      continue;
     }
+    if (ref !== obj.url) {
+      const what = await notFound(ctx, ref);
+      if (what.got !== undefined) {
+        addIssue(ctx, {
+          code: FS.PROFILE_NOT_FOUND,
+          path,
+          rule: { rule: 'profile', key: obj.url },
+          ...what,
+        });
+        continue;
+      }
+    }
+    unknown = true;
   }
-  if (!extSchema) {
+  if (unknown) {
     // Opportunistic: definition not available → warn (not error) and leave the
     // content unvalidated. (Bare sub-extension names are excluded above.)
     const severity =
@@ -2253,25 +2265,30 @@ async function handleExtension(
         ? 'error'
         : 'warning';
     addIssue(ctx, { code: FS.UNKNOWN_EXTENSION, severity, path, rule, got: obj.url });
-    return expanded;
   }
-  await checkExtensionModifier(ctx, extSchema, obj.url, path, rule);
-  await checkExtensionContext(ctx, extSchema, obj, path, rule);
+  if (definitions.length === 0) return expanded;
   const out = [...expanded];
-  await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
+  for (const extSchema of definitions) {
+    await checkExtensionModifier(ctx, extSchema, obj.url, path, rule);
+    await checkExtensionContext(ctx, extSchema, obj, path, rule);
+    await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
+  }
   return out;
 }
 
-// The extension as the slice the item is in names it, when that pins a version: the
-// nearest statement of the slice that does (a profile over a profile may restate it).
-function versionOfSlice(nodes: SchemaNode[], url: string): string | undefined {
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const stated = (nodes[i]?.el as { url?: unknown } | undefined)?.url;
+// The extension as the slices the item is in name it, where they pin a version: every
+// distinct `url|version` stated, in the order of the statements.
+function versionsOfSlices(nodes: SchemaNode[], url: string): string[] {
+  const pins: string[] = [];
+  for (const node of nodes) {
+    const stated = (node.el as { url?: unknown }).url;
     if (typeof stated !== 'string') continue;
     const named = splitCanonical(stated);
-    if (named.url === url && named.version !== undefined) return stated;
+    if (named.url === url && named.version !== undefined && !pins.includes(stated)) {
+      pins.push(stated);
+    }
   }
-  return undefined;
+  return pins;
 }
 
 // A modifier extension stands in `modifierExtension`, any other in `extension` (fs1108, as
@@ -4149,16 +4166,20 @@ async function sameSlice(
 }
 
 // Is the rule at node `o` written in the schema of `other`, or in one that derives from it?
+// By the schemas themselves, not by their url: two versions of one url are two schemas, and
+// neither derives from the other unless its `base` says so.
 async function derivesFrom(ctx: Ctx, o: SchemaNode, other: SchemaNode): Promise<boolean> {
-  if (other.declared === undefined) return false;
-  if (o.declared === other.declared) return true;
+  const target = other.owner;
+  if (target === undefined) return false;
+  if (o.owner === target) return true;
   let from = o.owner;
   let url = from?.base;
   for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
     const schema = await ctx.resolve(url, from);
-    if ((schema?.url ?? url) === other.declared) return true;
+    if (schema === undefined) return false;
+    if (schema === target) return true;
     from = schema;
-    url = schema?.base;
+    url = schema.base;
   }
   return false;
 }

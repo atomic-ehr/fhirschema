@@ -942,13 +942,17 @@ reference can be switched off: `skip: [{ rule: 'profile', key: '…/p|1.0.0' }]`
 version of the definition an extension in the data means is said by the profile, when it
 says so: the slice the item is in names the extension as `url|version` (`type.profile`),
 and then that version is asked for — a version that is not loaded is `fs701` at the
-extension, not the version the url alone answers. Without a pinned slice the manifest
-(`settings.versions`) may say; without either the url is asked as it is.
+extension, not the version the url alone answers. Profiles that do not derive from one
+another may pin different versions: every version so pinned is asked for and applied, in
+any order of the profiles. Without a pinned slice the manifest (`settings.versions`) may
+say; without either the url is asked as it is.
 
 Two versions of one url are two definitions everywhere a definition is remembered during a
 validation: a profile whose base is another version of its own url (`P|2.0.0` over
-`P|1.0.0`) has that base applied, and whether a resource conforms to a profile (slices by
-the profile of a reference target) is known per definition, not per url.
+`P|1.0.0`) has that base applied, whether a resource conforms to a profile (slices by
+the profile of a reference target) is known per definition, not per url, and a slice stated
+again is a further statement of the first only when its schema derives from that schema —
+two versions of one url do not derive from one another unless `base` says so.
 
 **A reference without a version** first gets the version the manifest names —
 `settings.versions`, a list of `url|version` — and from there on is a pinned

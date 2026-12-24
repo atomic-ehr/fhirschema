@@ -304,6 +304,43 @@ describe('what an item of a re-stated slice is recognised by', () => {
     expect(notChecked).toContain('slicing A tags:main');
   });
 
+  it('two versions of one profile url are two unrelated profiles too', async () => {
+    const versioned = (version: string, system: string) =>
+      sd(
+        { type: 'Thing', url: `${T}A`, base: 'Thing', version },
+        sliced({ main: { match: { system }, min: 1 } }),
+      );
+    const both = [versioned('1.0.0', 'a'), versioned('2.0.0', 'b')];
+    const data = { tags: [{ system: 'b' }] };
+    // As for two urls: the slice of the profile named later is the one judged, the earlier
+    // one is said not to be checked — neither version is taken for a base of the other.
+    const later2 = await run(both, ['A|1.0.0', 'A|2.0.0'], data);
+    expect(later2.issues).toEqual([]);
+    expect(later2.notChecked).toContain('slicing A tags:main');
+    const later1 = await run(both, ['A|2.0.0', 'A|1.0.0'], data);
+    expect(later1.issues).toEqual(['fs902 tags @A']);
+    expect(later1.notChecked).toContain('slicing A tags:main');
+  });
+
+  it('a profile over one version of a url does not derive from another version of it', async () => {
+    // A|1.0.0 says nothing of the slices; A|2.0.0 and Leaf (over A|1.0.0) each state `main`.
+    const plain = sd({ type: 'Thing', url: `${T}A`, base: 'Thing', version: '1.0.0' }, {});
+    const other = sd(
+      { type: 'Thing', url: `${T}A`, base: 'Thing', version: '2.0.0' },
+      sliced({ main: { match: { system: 'b' }, min: 1 } }),
+    );
+    const Leaf = sd(
+      { type: 'Thing', url: `${T}Leaf`, base: `${T}A|1.0.0` },
+      sliced({ main: { match: { system: 'c' }, min: 1 } }),
+    );
+    const { issues, notChecked } = await run([plain, other, Leaf], ['A|2.0.0', 'Leaf'], {
+      tags: [{ system: 'b' }],
+    });
+    // Unrelated: the slice of Leaf is the one judged, that of A|2.0.0 is said not to be.
+    expect(issues).toEqual(['fs902 tags @Leaf']);
+    expect(notChecked).toContain('slicing A tags:main');
+  });
+
   it('a slice the base tells apart by a binding is recognised once a profile states the value', async () => {
     const twoParts = [
       { type: 'value', path: 'system' },

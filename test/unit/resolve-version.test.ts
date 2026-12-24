@@ -338,6 +338,48 @@ describe('the other places a definition is looked up', () => {
         `fs701 error extension.0 ${U}marked|2.0.0 got ${U}marked|1.0.0`,
       ]);
     });
+
+    // Two profiles that do not derive from one another, each with its own pin.
+    const pinning = (name: string, version: string) =>
+      sd({ type: 'Thing', url: `${U}${name}`, base: 'Thing' }, {
+        'Thing.extension:p': {
+          path: 'Thing.extension',
+          sliceName: 'p',
+          type: [{ code: 'Extension', profile: [`${U}marked|${version}`] }],
+        },
+      } as never);
+    const under = (profiles: string[], extension: Record<string, unknown>) => ({
+      resourceType: 'Thing',
+      meta: { profile: profiles.map((name) => `${U}${name}`) },
+      extension: [{ url: `${U}marked`, ...extension }],
+    });
+
+    it('every version the profiles pin is asked for: one that is not loaded is an error in any order', async () => {
+      const { ctx } = await loaded([...MODEL, pinning('One', '1.0.0'), pinning('Two', '2.0.0')]);
+      const missing = [`fs701 error extension.0 ${U}marked|2.0.0 got ${U}marked|1.0.0`];
+      const item = { valueString: 'v' };
+      expect(brief(await validate(ctx, under(['One', 'Two'], item)))).toEqual(missing);
+      expect(brief(await validate(ctx, under(['Two', 'One'], item)))).toEqual(missing);
+    });
+
+    it('… and every one that is loaded is applied', async () => {
+      const { ctx, asked } = await loaded([
+        ...MODEL,
+        MarkedV2,
+        pinning('One', '1.0.0'),
+        pinning('Two', '2.0.0'),
+      ]);
+      // 1.0.0 requires valueString, 2.0.0 nothing: the item answers to both.
+      const required = ['fs301 error extension.0.valueString valueString'];
+      expect(brief(await validate(ctx, under(['One', 'Two'], {})))).toEqual(required);
+      expect(brief(await validate(ctx, under(['Two', 'One'], {})))).toEqual(required);
+      expect(
+        asked
+          .filter((a) => a.url === `${U}marked`)
+          .map((a) => a.version)
+          .sort(),
+      ).toEqual(['1.0.0', '2.0.0']);
+    });
   });
 
   // `Extension.url` is a uri: FHIR does not let it carry a version.

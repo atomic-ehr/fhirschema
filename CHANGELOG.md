@@ -42,6 +42,15 @@ of `d2cbc78` and of `871ef78`. Reference docs:
     slices by two versions of one profile got one verdict, whichever was asked first;
   - a base chain was walked by url: a profile whose base is another version of its own url
     lost the rules of that base.
+  After the second review, two more:
+  - two profiles that do not derive from one another and pin two versions of one extension:
+    only one pin was asked for, by the order of the profiles — the other was dropped without
+    a word. Every version the slices pin is asked for and applied; one that is not loaded is
+    `fs701` in any order;
+  - whether a slice stated again belongs to a profile that derives from the one that stated
+    it first was judged by url: two versions of one profile url were taken for a base and its
+    derived profile, and their slices folded into one. Judged by the definitions themselves
+    now — as for two urls, the earlier slice is said not to be checked.
 - **`jsonTerminologyCache` saves under a lock file, and nothing is kept by a module**
   (FHIR-112). The queue of saves was a `Map` of the module and held for one process only; now
   a save takes `<file>.lock` beside the file (created exclusively, removed when done), so
