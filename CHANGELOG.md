@@ -974,6 +974,14 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **The R5 definitions an R4 FSH project gets from SUSHI are an option.**
+  `createFshValidator` added the package `sushi-r5forR4` to every R4 / R4B project and there
+  was no way to say no. Now it is `r5DefinitionsForR4`, `true` by default
+  (`DEFAULT_FSH_OPTIONS`, exported from `@atomic-ehr/fhirschema/fsh`) — what SUSHI does;
+  `false` loads only the packages that were asked for, and a logical model without a parent
+  of its own is then an error in R4 as it is in R5 (`Parent Base is not found`). A value
+  that is neither is an error. The package is one of those the key of the translations kept
+  in files is made of, so the two settings do not answer for each other (FHIR-109, hack 29).
 - **What is taken from SUSHI is checked when SUSHI is loaded.** `sushiR5ForR4` had an import
   of its own whose every failure was told as "install the optional dependency `fsh-sushi`",
   and read `fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4` without looking: a SUSHI that renames it

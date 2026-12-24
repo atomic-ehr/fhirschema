@@ -81,6 +81,7 @@ timings: { parse: 2, compile: 0.5, validate: 6, total: 9 }
 | `dependencies` | `[]` | `name#version` of the packages the FSH builds on; their own dependencies follow |
 | `packagesDir` | `~/.fhir/packages` | unpacked packages, `<name>#<version>/package` |
 | `cacheDir` | `~/.fhir/fhirschema-cache` | the file cache of `createContext` for the translations of the packages' definitions; its namespace is a hash of the package list, their directories, the dependencies of every package and the FSH's own (the roots), in their order, and the size and time of every definition file (an edited `#current` or local package is translated again); `false` — none |
+| `r5DefinitionsForR4` | `true` | for R4 and R4B: the definitions SUSHI takes from R5 (`Base` of a logical model and six more) are loaded as the package `sushi-r5forR4`, after every other one; `false` — only the packages asked for |
 | `settings` | | the validator settings (docs/validator-config.md) |
 | `terminology` | | asked after the FSH's own value sets — e.g. `createTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] })` for tx.fhir.org |
 
@@ -163,6 +164,12 @@ a package as well, `sushi-r5forR4#1.0.0` from `fsh-sushi`, last in the order —
 `sushiR5ForR4(fhirVersion)`. A logical model's default parent `Base` comes from there; for a
 version without it a parent that is not found is a compile error
 (`MyModel: Parent Base is not found`).
+
+That package is an option, `r5DefinitionsForR4` — `true` by default (`DEFAULT_FSH_OPTIONS`),
+which is what SUSHI does. With `false` only the packages that were asked for are loaded: an
+R4 project then has no `Base` either, and names it itself or gets the compile error. The
+translations kept in files (`cacheDir`) are keyed by the packages that were loaded, so a
+validator with the package and one without it do not read each other's.
 
 SUSHI is loaded in one place (`loadSushi`), and what is taken from it is named there: the
 parser, its logger and `applyInsertRules`. None of these names is promised by SUSHI, so

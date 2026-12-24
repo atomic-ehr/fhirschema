@@ -57,6 +57,12 @@ export {
 } from './packages.js';
 export { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile, type FshParser } from './parse.js';
 
+/**
+ * What a FSH validator does when its options do not say: read from here, nowhere else.
+ * `r5DefinitionsForR4` — an R4 / R4B project gets the definitions SUSHI takes from R5.
+ */
+export const DEFAULT_FSH_OPTIONS = { r5DefinitionsForR4: true } as const;
+
 export interface FshValidatorOptions {
   /** Canonical of the definitions in the FSH. Default `DEFAULT_FSH_CANONICAL` (`http://example.org`). */
   canonical?: string;
@@ -72,6 +78,13 @@ export interface FshValidatorOptions {
    * only.
    */
   cacheDir?: string | false;
+  /**
+   * For FHIR R4 and R4B: the definitions SUSHI takes from R5 (`Base` of a logical model and
+   * six more) as a package, `sushi-r5forR4`, after every other one. Default `true`
+   * (`DEFAULT_FSH_OPTIONS`) — what SUSHI does; `false` — only the packages that were asked
+   * for, and a logical model without a parent of its own is then an error in R4.
+   */
+  r5DefinitionsForR4?: boolean;
   /** `settings` of the validator (docs/validator-config.md). */
   settings?: ValidateSettings;
   /**
@@ -156,8 +169,16 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     core,
     options.packagesDir ?? join(homedir(), '.fhir', 'packages'),
   );
-  // What SUSHI gives an R4 project from R5 (`Base` of a Logical): after every other package.
-  const r5 = await sushiR5ForR4(fhirVersion);
+  // What SUSHI gives an R4 project from R5 (`Base` of a Logical): after every other package,
+  // and only when the options say so. It is one of `packages`, so the key of the file cache
+  // (`packagesKey`) is another one without it.
+  const withR5 = options.r5DefinitionsForR4 ?? DEFAULT_FSH_OPTIONS.r5DefinitionsForR4;
+  if (typeof withR5 !== 'boolean') {
+    throw new Error(
+      `fhirschema: createFshValidator({ r5DefinitionsForR4 }) is true or false, got ${JSON.stringify(withR5)}`,
+    );
+  }
+  const r5 = withR5 ? await sushiR5ForR4(fhirVersion) : undefined;
   if (r5) packages.push(r5);
   const cacheDir =
     options.cacheDir === false

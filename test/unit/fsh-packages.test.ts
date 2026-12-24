@@ -1,11 +1,19 @@
 // The dependency packages of FSH, read from an unpacked package directory as packages fcm
 // takes in memory; the key of the translation cache follows their files.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
-import { createFshValidator } from '../../src/fsh/index';
+import { createFshValidator, DEFAULT_FSH_OPTIONS } from '../../src/fsh/index';
 import { loadPackages, packageNames, packagesKey, sushiR5ForR4 } from '../../src/fsh/packages';
 
 const sd = (url: string, name = 'A') => ({
@@ -236,5 +244,57 @@ describe('FSH: definitions come from fcm', () => {
     expect((await (await validator('5.0.0')).validate(fsh)).errors).toEqual([
       { message: 'MyModel: Parent Base is not found', file: 'input.fsh', line: 1 },
     ]);
+  });
+
+  test('the R5 definitions of SUSHI are an option: on by default, off — only the packages asked for', async () => {
+    const fsh = 'Logical: MyModel\n* name 0..1 string "Name"\n';
+    const over = (r5DefinitionsForR4?: unknown) =>
+      createFshValidator({
+        packagesDir: home,
+        cacheDir: false,
+        fhirVersion: '4.0.1',
+        settings: { defaultPackages: { '4.0': ['core.local#1.0.0'] } },
+        ...(r5DefinitionsForR4 === undefined
+          ? {}
+          : { r5DefinitionsForR4: r5DefinitionsForR4 as boolean }),
+      });
+    expect(DEFAULT_FSH_OPTIONS).toEqual({ r5DefinitionsForR4: true });
+    expect((await (await over()).validate(fsh)).errors).toEqual([]);
+    expect((await (await over(true)).validate(fsh)).errors).toEqual([]);
+    // Without them an R4 project has no `Base`, as an R5 project over these packages has none.
+    expect((await (await over(false)).validate(fsh)).errors).toEqual([
+      { message: 'MyModel: Parent Base is not found', file: 'input.fsh', line: 1 },
+    ]);
+    // Not a guess for a value that is neither.
+    await expect(over('no')).rejects.toThrow('r5DefinitionsForR4 }) is true or false, got "no"');
+    await expect(over(0)).rejects.toThrow('is true or false, got 0');
+  });
+
+  test('translations kept in files are of the packages that were loaded: with and without the R5 definitions', async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'fsh-r5-cache-'));
+    const fsh = 'Profile: MyThing\nParent: X\n';
+    const over = (r5DefinitionsForR4: boolean) =>
+      createFshValidator({
+        packagesDir: home,
+        cacheDir,
+        fhirVersion: '4.0.1',
+        dependencies: ['lib.a#1.0.0'],
+        settings: { defaultPackages: { '4.0': ['core.local#1.0.0'] } },
+        r5DefinitionsForR4,
+      });
+    const keys = () =>
+      new Set(
+        readdirSync(cacheDir)
+          .filter((f) => f.endsWith('.json'))
+          .map((f) => (JSON.parse(readFileSync(join(cacheDir, f), 'utf8')) as { key: string }).key)
+          .map((key) => (JSON.parse(key) as unknown[])[0]),
+      );
+    await (await over(true)).validate(fsh);
+    const withR5 = keys();
+    expect(withR5.size).toBe(1);
+    await (await over(false)).validate(fsh);
+    // Another set of packages is another namespace: nothing of one answers for the other.
+    expect(keys().size).toBe(2);
+    rmSync(cacheDir, { recursive: true, force: true });
   });
 });
