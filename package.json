@@ -29,6 +29,7 @@
     "build": "bun run build:clean && bun run build:types",
     "build:clean": "rm -rf dist",
     "build:types": "bunx tsc -p tsconfig.build.json",
+    "pack-check": "bun run scripts/pack-check.ts",
     "prepublishOnly": "bun run build",
     "lint": "biome check --write",
     "lint:unsafe": "biome lint --write --unsafe src test",

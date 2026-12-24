@@ -34,6 +34,17 @@ jobs:
       
     - name: Run tests
       run: bun test
+
+    # The package as it will be published: built, packed, installed into an empty project and
+    # imported in Node (scripts/pack-check.ts). Bun and the tests read the sources and forgive
+    # what Node does not.
+    - name: Setup Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Check the package (build, pack, install, import in Node)
+      run: bun run pack-check
       
   test-matrix:
     name: Test on ${{ matrix.os }}

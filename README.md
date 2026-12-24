@@ -343,6 +343,7 @@ bun run test            # prepare fixtures (see below), then run all tests
 bun test                # run all tests on the fixtures already on disk
 bunx tsc --noEmit       # typecheck src/ (test/ and scripts/ are not typechecked)
 bun run build           # build dist/
+bun run pack-check      # the package as published: build, npm pack, install, import in Node
 bunx biome lint src test               # lint, without rewriting anything
 bunx biome format <files you changed>  # formatting check; add --write to fix them
 ```
@@ -350,6 +351,21 @@ bunx biome format <files you changed>  # formatting check; add --write to fix th
 CI runs `bun run format` and `bun run lint`, which **rewrite** files instead of failing
 on formatting; on a clean checkout they touch files nobody changed. Do not commit their
 output wholesale: format the files you changed.
+
+### The package as it is published
+
+`bun run pack-check` (`scripts/pack-check.ts`) checks the tarball, not the sources: it builds
+`dist/`, runs `npm pack`, installs the tarball into an empty project in a temp folder and
+imports every entry of `exports` (`@atomic-ehr/fhirschema`, `@atomic-ehr/fhirschema/fsh`) in
+Node. Bun and the tests read `src` and forgive what Node does not — an import without its
+`.js` extension, a file left out of `files`, an entry of `exports` that points nowhere — so
+this is the one place where what a user installs is loaded. It also runs `npm ls` and fails
+when the package or one of its `@atomic-ehr/*` dependencies is installed in more than one
+version: two copies of one of them would not share a context.
+
+It needs `npm`, `node` and the network (the dependencies come from the registry). CI runs it
+after the tests, and the release workflow runs it before `npm publish` — a package that does
+not load is not published.
 
 ### Test fixtures
 

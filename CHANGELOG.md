@@ -911,6 +911,11 @@ Version 11 and the validator change that came with it remove the last of this ki
   `test/unit/esm-imports.test.ts` keeps it so. Checked by hand: `bun run build`, `npm pack`,
   `npm install <tgz>` in an empty project, `node -e "import('@atomic-ehr/fhirschema')"` and the
   same for `@atomic-ehr/fhirschema/fsh` (Node 26).
+- That check is now a script, `bun run pack-check` (`scripts/pack-check.ts`, FHIR-115): build,
+  `npm pack`, install the tarball into an empty project, import every entry of `exports` in
+  Node, `npm ls` with one version of the package and of each `@atomic-ehr/*` dependency. CI runs
+  it after the tests; the release workflow runs it before `npm publish`, for a canary too
+  (README, "The package as it is published").
 
 ### Measured
 

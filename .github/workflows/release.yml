@@ -66,6 +66,9 @@ jobs:
       - name: Update npm
         run: npm install -g npm@latest
 
+      - name: Check the package (build, pack, install, import in Node)
+        run: bun run pack-check
+
       - name: Publish canary release
         run: npm publish --tag canary --access public
 
@@ -103,6 +106,9 @@ jobs:
 
       - name: Update npm
         run: npm install -g npm@latest
+
+      - name: Check the package (build, pack, install, import in Node)
+        run: bun run pack-check
 
       - name: Publish release
         run: npm publish --tag latest --access public
