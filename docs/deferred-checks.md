@@ -220,7 +220,8 @@ whether it is dead is for a person to say: remove the file when nothing is savin
 answers stay and are saved by the next `save()`. On Windows a lock its holder is removing
 at that moment answers `EPERM` / `EACCES` instead of "exists": there those codes are waited
 for like a held lock, so a folder that cannot be written is said after `lockWaitMs`, not at
-once.
+once — and the error then says both: another save holds the lock, or the folder cannot be
+written to (check its permissions).
 
 ## Findings
 

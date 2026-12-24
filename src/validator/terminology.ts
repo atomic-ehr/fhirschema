@@ -567,6 +567,18 @@ export function lockIsHeld(error: unknown, platform: string = process.platform):
   return platform === 'win32' && (code === 'EPERM' || code === 'EACCES');
 }
 
+/**
+ * What to do about a lock that was waited for too long. EEXIST is a lock file that is there.
+ * Anything else that was waited for (Windows: EPERM, EACCES) may also be a folder that cannot
+ * be written to at all — the hint says so.
+ */
+export function lockedHint(error: unknown, lock: string): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'EEXIST'
+    ? `another save holds ${lock}, or one died and left it: remove the lock file when nothing is saving`
+    : `${lock} could not be created (${String(code)}): another save holds it, or the folder cannot be written to — check its permissions`;
+}
+
 async function withFileLock(
   file: string,
   waitMs: number,
@@ -590,7 +602,7 @@ async function withFileLock(
       }
       if (Date.now() - started >= waitMs) {
         throw new Error(
-          `fhirschema: the terminology cache ${file} is locked for more than ${waitMs} ms — another save holds ${lock}, or one died and left it: remove the lock file when nothing is saving`,
+          `fhirschema: the terminology cache ${file} is locked for more than ${waitMs} ms — ${lockedHint(e, lock)}`,
           { cause: e },
         );
       }

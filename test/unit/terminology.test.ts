@@ -18,7 +18,7 @@ import {
   validate,
   validateCodeParameters,
 } from '../../src/index';
-import { lockIsHeld } from '../../src/validator/terminology';
+import { lockIsHeld, lockedHint } from '../../src/validator/terminology';
 
 // The terminology engine that asks servers (`ValueSet/$validate-code`), like the Java
 // validator's `-tx` / `-txCache`. No network here: `fetch` is a stand-in that answers the way
@@ -1421,6 +1421,19 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     // Elsewhere the same codes say the folder cannot be written: an error at once.
     expect(lockIsHeld(coded('EPERM'), 'linux')).toBe(false);
     expect(lockIsHeld(coded('EACCES'), 'darwin')).toBe(false);
+  });
+
+  it('a lock waited for too long: a lock file that is there, or a folder that cannot be written', () => {
+    const coded = (code: string) => Object.assign(new Error(code), { code });
+    expect(lockedHint(coded('EEXIST'), 'a.lock')).toBe(
+      'another save holds a.lock, or one died and left it: remove the lock file when nothing is saving',
+    );
+    for (const code of ['EPERM', 'EACCES']) {
+      const hint = lockedHint(coded(code), 'a.lock');
+      expect(hint).toContain(`a.lock could not be created (${code})`);
+      expect(hint).toContain('check its permissions');
+      expect(hint).not.toContain('remove the lock file');
+    }
   });
 
   it('a burst of answers is one write; save waits for it', async () => {
