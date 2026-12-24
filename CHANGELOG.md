@@ -928,6 +928,13 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **The FSH validator asks the engines in every run** (FHIR-109). `createFshValidator` keeps
+  what it found for an Instance between runs while nothing the Instance depends on changed —
+  and it kept the result *after* the deferred checks were answered. A terminology server that
+  was down in one run left `notChecked` there for good: the next run of the same validator
+  (a watch mode) took the kept result and never asked the server again. Now the walk is kept
+  and its deferred checks — codes, references — are answered in every run, for every
+  Instance. `revalidated` counts the Instances that were walked (docs/fsh-validate.md).
 - **The rules of a resource type are waited for** (FHIR-111). The rule of `Bundle` asks for
   definitions (is the last segment of a `fullUrl` a resource type?), and it was started
   without being awaited: with a source that answers later than at once — a package manager

@@ -112,8 +112,9 @@ export interface FshResult {
   /** Milliseconds per step of this run. */
   timings: { parse: number; compile: number; validate: number; total: number };
   /**
-   * How many Instances were validated in this run; the others kept their verdict from the
-   * previous run of the same validator, as nothing they depend on changed.
+   * How many Instances were walked in this run; for the others the walk of the previous run
+   * of the same validator is taken, as nothing they depend on changed. The checks a walk
+   * leaves for an engine (codes, references) are answered in every run for every Instance.
    */
   revalidated: number;
 }
@@ -219,9 +220,11 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     }
   };
 
-  // The verdict of an Instance from the previous run, kept while nothing it depends on
-  // changed (see fingerprints).
-  let results = new Map<string, { key: string; result: ValidationResult }>();
+  // What the walk of an Instance found in the previous run, kept while nothing it depends on
+  // changed (see fingerprints) — the result BEFORE its deferred checks are answered. What a
+  // terminology server or the references answer is no part of the key and is asked in every
+  // run: an answer "not checked" (the server was down) must not be kept for the next run.
+  let walked = new Map<string, { key: string; result: ValidationResult }>();
   const run = async (fsh: string | FshFile[]): Promise<FshResult> => {
     const started = performance.now();
     const files = typeof fsh === 'string' ? [{ path: 'input.fsh', content: fsh }] : fsh;
@@ -252,24 +255,27 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     });
 
     const keyOf = fingerprints(compiled.structureDefinitions, compiled.terminology, own);
-    const nextResults = new Map<string, { key: string; result: ValidationResult }>();
+    const nextWalked = new Map<string, { key: string; result: ValidationResult }>();
     let reused = 0;
     const instances: FshInstanceResult[] = [];
     for (const instance of own) {
       const { resource } = instance;
       const key = keyOf(instance);
       const id = `${instance.file}\u0000${instance.name}`;
-      const before = results.get(id);
-      let result: ValidationResult;
+      const before = walked.get(id);
+      let structural: ValidationResult;
       if (before?.key === key) {
-        result = before.result;
+        structural = before.result;
         reused++;
       } else {
         const profiles = instance.instanceOf ? [instance.instanceOf] : undefined;
-        result = await validate(ctx, resource, profiles ? { profiles } : {});
-        if (result.deferred?.length) result = await resolveDeferred(ctx, result);
+        structural = await validate(ctx, resource, profiles ? { profiles } : {});
       }
-      nextResults.set(id, { key, result });
+      nextWalked.set(id, { key, result: structural });
+      // `resolveDeferred` answers into a copy: what is kept stays as the walk left it.
+      const result = structural.deferred?.length
+        ? await resolveDeferred(ctx, structural)
+        : structural;
       instances.push({
         id: resource.resourceType ? `${resource.resourceType}/${resource.id}` : instance.name,
         name: instance.name,
@@ -281,7 +287,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
         result,
       });
     }
-    results = nextResults;
+    walked = nextWalked;
     const end = performance.now();
     const errors = [...parsed.errors, ...compiled.errors];
     return {

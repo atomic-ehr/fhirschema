@@ -100,11 +100,14 @@ Packages are not downloaded: a package that is not in `packagesDir` is an error 
 - `structureDefinitions` — the profiles, extensions, logical models and resources of the
   FSH as StructureDefinitions (differential only); `terminology` — its ValueSets and
   CodeSystems.
-- `revalidated` — how many Instances were validated in this run. The validator keeps the
-  verdict of every Instance and validates it again only when something it depends on
-  changed: its own resource, any StructureDefinition, value set or code system of the FSH reachable from
-  it by url (parents, extensions, bindings, profiles of references), or what the Instances
-  it refers to claim in `meta.profile`. The verdict is the same as of a fresh validator.
+- `revalidated` — how many Instances were walked in this run. The validator keeps the walk
+  of every Instance and walks it again only when something it depends on changed: its own
+  resource, any StructureDefinition, value set or code system of the FSH reachable from it by
+  url (parents, extensions, bindings, profiles of references), or what the Instances it
+  refers to claim in `meta.profile`. What a walk leaves for an engine — the codes a
+  terminology server judges, the references — is not kept: it is answered in every run, for
+  every Instance, so a server that was down in one run (`notChecked`) is asked again in the
+  next. The verdict is the same as of a fresh validator.
 
 What is checked:
 
