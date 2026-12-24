@@ -164,6 +164,14 @@ a package as well, `sushi-r5forR4#1.0.0` from `fsh-sushi`, last in the order —
 version without it a parent that is not found is a compile error
 (`MyModel: Parent Base is not found`).
 
+SUSHI is loaded in one place (`loadSushi`), and what is taken from it is named there: the
+parser, its logger and `applyInsertRules`. None of these names is promised by SUSHI, so
+they are checked when it is loaded. `fsh-sushi` not installed is told as that; installed but
+failing to load — as that failure; loaded without one of the names — by the name and the
+version of SUSHI (`SUSHI 3.21.1 has no utils.switchToSecretLogger in fsh-sushi`). The R5
+definitions (`fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4`) are asked for only for R4 and R4B, and a
+SUSHI that has none there is an error, not an R4 project without `Base`.
+
 ## Speed
 
 mCODE (57 files, 53 profiles, 192 instances, us.core 6.1.0 + genomics-reporting 2.0.0), an

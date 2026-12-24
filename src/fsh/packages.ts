@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { coreUrl, isAbsoluteUri } from '../converter/core-url.js';
+import { loadSushi, type SushiLoader, sushiName } from './parse.js';
 
 type Json = Record<string, unknown>;
 
@@ -69,19 +70,24 @@ export function loadPackages(roots: string[], core: string, dir: string): FshPac
  * `sushi-r5forR4#1.0.0`, put after every other package. Taken from SUSHI itself
  * (`fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4`), for the FHIR versions SUSHI gives them to.
  */
-export async function sushiR5ForR4(fhirVersion: string): Promise<FshPackage | undefined> {
-  // biome-ignore lint/suspicious/noExplicitAny: SUSHI is untyped at this boundary
-  let sushi: any;
-  try {
-    sushi = await import('fsh-sushi');
-  } catch (e) {
-    throw new Error('Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`', {
-      cause: e,
-    });
-  }
+export async function sushiR5ForR4(
+  fhirVersion: string,
+  load?: SushiLoader,
+): Promise<FshPackage | undefined> {
+  // One way to SUSHI (`loadSushi`): "not installed" is told as that, any other failure as
+  // itself.
+  const [sushi] = await loadSushi(load);
   const name = sushi.utils.getFHIRVersionInfo(fhirVersion)?.name;
   if (name !== 'R4' && name !== 'R4B') return undefined;
-  const resources = (sushi.fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4 as Json[]).map((sd) => {
+  // Asked for only when it is needed, and never taken for granted: a SUSHI that names these
+  // definitions otherwise, or has none, would leave an R4 project without `Base`.
+  const given = sushiName(sushi, 'fsh-sushi', 'fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4');
+  if (!Array.isArray(given) || given.length === 0) {
+    throw new Error(
+      'Reading FSH: fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4 of SUSHI is not a list of definitions — fhirschema cannot read FSH with this version of SUSHI',
+    );
+  }
+  const resources = (given as Json[]).map((sd) => {
     const { _timeTraveler: _, ...definition } = sd;
     return definition;
   });

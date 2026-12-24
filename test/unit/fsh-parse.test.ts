@@ -1,6 +1,7 @@
 // The parser of FSH: a syntax error is reported on every run, also when the file is taken
 // from the parse cache; SUSHI's own classes and logger are left as they were.
 import { beforeAll, describe, expect, test } from 'bun:test';
+import { sushiR5ForR4 } from '../../src/fsh/packages';
 import { createFshParser, type FshParser, loadSushi } from '../../src/fsh/parse';
 
 const BROKEN = 'Profile: P\nParent: Patient\n* name 0..1 ???\n\nInstance: I\nInstanceOf: P\n';
@@ -118,5 +119,80 @@ describe('loading SUSHI', () => {
     const [sushi, common] = await loadSushi();
     expect(sushi).toHaveProperty('utils');
     expect(common).toBeDefined();
+  });
+
+  // What this code takes from SUSHI is not promised by SUSHI: a version without one of the
+  // names is told by that name when SUSHI is loaded (FHIR-111, hack 43).
+  describe('a SUSHI without a name this code takes from it', () => {
+    // biome-ignore lint/suspicious/noExplicitAny: SUSHI is untyped at this boundary on purpose
+    type Mod = any;
+    let main: Mod;
+    let common: Mod;
+    beforeAll(async () => {
+      main = await import('fsh-sushi');
+      common = await import('fsh-sushi/dist/fhirtypes/common.js');
+    });
+    const loader =
+      (change: { main?: (m: Mod) => Mod; common?: (m: Mod) => Mod }) => async (s: string) =>
+        s === 'fsh-sushi'
+          ? (change.main?.({ ...main }) ?? main)
+          : (change.common?.({ ...common }) ?? common);
+    const message = (act: Promise<unknown>) =>
+      act.then(
+        () => 'no error',
+        (e: Error) => e.message,
+      );
+
+    test('a name of the main module: the error names it and the version of SUSHI', async () => {
+      const without = loader({
+        main: (m) => ({ ...m, utils: { ...m.utils, switchToSecretLogger: undefined } }),
+      });
+      expect(await message(loadSushi(without))).toBe(
+        `Reading FSH: SUSHI ${main.utils.getLocalSushiVersion()} has no utils.switchToSecretLogger in fsh-sushi — fhirschema cannot read FSH with this version of SUSHI`,
+      );
+    });
+
+    test('a name of fhirtypes/common, and a SUSHI that does not say its version', async () => {
+      const without = loader({
+        main: (m) => ({ ...m, utils: { ...m.utils, getLocalSushiVersion: undefined } }),
+        common: (m) => ({ ...m, applyInsertRules: undefined }),
+      });
+      expect(await message(loadSushi(without))).toBe(
+        'Reading FSH: SUSHI of an unknown version has no applyInsertRules in fsh-sushi/dist/fhirtypes/common.js — fhirschema cannot read FSH with this version of SUSHI',
+      );
+    });
+
+    test('the R5 definitions for R4 are asked for only when they are needed, and never taken for granted', async () => {
+      const none = loader({ main: (m) => ({ ...m, fhirdefs: {} }) });
+      // An R5 project does not need them: a SUSHI without them reads it.
+      expect(await sushiR5ForR4('5.0.0', none)).toBeUndefined();
+      expect(await message(sushiR5ForR4('4.0.1', none))).toContain(
+        'has no fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4 in fsh-sushi',
+      );
+      for (const given of [[], 'Base']) {
+        const odd = loader({
+          main: (m) => ({ ...m, fhirdefs: { R5_DEFINITIONS_NEEDED_IN_R4: given } }),
+        });
+        expect(await message(sushiR5ForR4('4.0.1', odd))).toContain(
+          'fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4 of SUSHI is not a list of definitions',
+        );
+      }
+    });
+
+    test('the R5 definitions come the one way SUSHI is loaded: a failure is told as itself', async () => {
+      const broken = new SyntaxError('Unexpected token in fsh-sushi/dist/index.js');
+      const failing = async () => {
+        throw broken;
+      };
+      const text = await message(sushiR5ForR4('4.0.1', failing));
+      expect(text).toContain('SUSHI is installed, but fsh-sushi failed to load');
+      expect(text).not.toContain('install the optional dependency');
+      const absent = async (s: string) => {
+        throw missing(s);
+      };
+      expect(await message(sushiR5ForR4('4.0.1', absent))).toBe(
+        'Reading FSH needs SUSHI: install the optional dependency `fsh-sushi`',
+      );
+    });
   });
 });

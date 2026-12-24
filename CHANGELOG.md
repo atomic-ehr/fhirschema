@@ -974,6 +974,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **What is taken from SUSHI is checked when SUSHI is loaded.** `sushiR5ForR4` had an import
+  of its own whose every failure was told as "install the optional dependency `fsh-sushi`",
+  and read `fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4` without looking: a SUSHI that renames it
+  would be a `TypeError`, one that gives an empty list — an R4 project that silently has no
+  `Base`. Now there is one way to SUSHI (`loadSushi`): not installed, failing to load, and
+  loaded without a name this code takes from it (the parser, the logger,
+  `applyInsertRules`) are three different errors, the last one naming the name and the
+  version of SUSHI. The R5 definitions are asked for only for R4 and R4B, and must be a list
+  that is not empty (FHIR-111, hack 43).
 - **Where any extension may stand and which types are interfaces are settings.** Both were
   lists in the code (`ElementDefinition.example.value` / `.pattern` / `.fixed`;
   `CanonicalResource`, `MetadataResource`): an interface of a newer FHIR version, or of a

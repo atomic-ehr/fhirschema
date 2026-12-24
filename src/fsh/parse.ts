@@ -44,6 +44,49 @@ export type SushiLoader = (specifier: string) => Promise<unknown>;
 
 const SUSHI_MODULES = ['fsh-sushi', 'fsh-sushi/dist/fhirtypes/common.js'] as const;
 
+// What this code takes from SUSHI when it parses, module by module. SUSHI promises none of
+// these names: a version without one of them is told by that name when SUSHI is loaded, not
+// met as a TypeError in the middle of a parse.
+const SUSHI_NAMES: Record<(typeof SUSHI_MODULES)[number], readonly string[]> = {
+  'fsh-sushi': [
+    'utils.errorsAndWarnings',
+    'utils.switchToSecretLogger',
+    'utils.restoreMainLogger',
+    'utils.getFHIRVersionInfo',
+    'sushiImport.FSHImporter',
+    'sushiImport.RawFSH',
+    'sushiImport.FSHTank',
+  ],
+  'fsh-sushi/dist/fhirtypes/common.js': ['applyInsertRules'],
+};
+
+// The version SUSHI says it is, for an error about it; a SUSHI that does not say is "of an
+// unknown version".
+const sushiVersion = (sushi: Sushi): string => {
+  try {
+    const version = sushi?.utils?.getLocalSushiVersion?.();
+    if (typeof version === 'string' && version) return version;
+  } catch {
+    // What is being told is the missing name; a SUSHI that cannot say its version has none to add.
+  }
+  return 'of an unknown version';
+};
+
+/**
+ * A name of a SUSHI module (`utils.getFHIRVersionInfo`), or an error that says which name
+ * this SUSHI does not have.
+ */
+export function sushiName(sushi: Sushi, specifier: string, path: string, main: Sushi = sushi) {
+  let value: Sushi = sushi;
+  for (const key of path.split('.')) value = value?.[key];
+  if (value === undefined || value === null) {
+    throw new Error(
+      `Reading FSH: SUSHI ${sushiVersion(main)} has no ${path} in ${specifier} — fhirschema cannot read FSH with this version of SUSHI`,
+    );
+  }
+  return value;
+}
+
 // The import failed because this very module is not installed — not a module SUSHI itself
 // imports, and not an error while SUSHI loads. Bun names the module in `specifier`, Node
 // in the message.
@@ -56,7 +99,8 @@ const notInstalled = (error: unknown, specifier: string): boolean => {
 
 /**
  * SUSHI's main module and `fhirtypes/common`. Not installed — the error says to install it;
- * installed but failing to load — an error that says so, with the failure as the cause.
+ * installed but failing to load — an error that says so, with the failure as the cause;
+ * loaded without a name this code takes from it — an error that says which.
  */
 export async function loadSushi(
   load: SushiLoader = (specifier) => import(specifier),
@@ -77,6 +121,9 @@ export async function loadSushi(
       );
     }
   }
+  SUSHI_MODULES.forEach((specifier, i) => {
+    for (const path of SUSHI_NAMES[specifier]) sushiName(loaded[i], specifier, path, loaded[0]);
+  });
   return [loaded[0], loaded[1]];
 }
 
