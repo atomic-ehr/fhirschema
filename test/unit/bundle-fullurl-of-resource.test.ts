@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import type { StructureDefinition } from '../../src/converter/types';
-import { type Context, toOperationOutcome, type ValidateSettings, validate } from '../../src/index';
+import {
+  type Context,
+  createContext,
+  toOperationOutcome,
+  type ValidateSettings,
+  validate,
+} from '../../src/index';
 import {
   sd as def,
   packageAvailable,
@@ -94,6 +100,45 @@ const r4like = model(false);
 const run = runner((settings) => testContext(r4like, withSettings(settings)));
 const found = async (fullUrl: string, res: unknown) => (await run(bundle([fullUrl, res]))).issues;
 const AT = 'error entry.0.fullUrl';
+
+// The name in the address is asked of the definitions, and only this rule asks for it here
+// (the entry holds a Patient, the address names an Organization): the validation waits for
+// the answer, and an error of the source is the error of the validation.
+describe('the rule waits for the definitions it asks for', () => {
+  const ORGANIZATION = `${_H}Organization`;
+  const over = async (resolveEntry: (inner: Context['fcm'], url: string) => Promise<unknown>) => {
+    const inner = (await testContext(r4like)).fcm;
+    const fcm: Context['fcm'] = {
+      ...inner,
+      resolveEntry: (url, options) =>
+        url === ORGANIZATION
+          ? (resolveEntry(inner, url) as ReturnType<Context['fcm']['resolveEntry']>)
+          : inner.resolveEntry(url, options),
+      read: (entry) => inner.read(entry),
+    };
+    return createContext({ fcm, fhirpath: false });
+  };
+  const data = bundle(['http://acme.com/Organization/pat1', patient('pat1')]);
+
+  it('an answer that comes late is still an answer of this validation', async () => {
+    const ctx = await over(async (inner, url) => {
+      await Bun.sleep(30);
+      return inner.resolveEntry(url);
+    });
+    const result = await validate(ctx, data);
+    expect(result.issues.map((i) => `${i.code} ${i.path.join('.')} ${i.expected}`)).toEqual([
+      'fs1008 entry.0.fullUrl Patient/pat1',
+    ]);
+  });
+
+  it('an error of the source, late too, is the error of the validation', async () => {
+    const ctx = await over(async () => {
+      await Bun.sleep(30);
+      throw new Error('the disk is gone');
+    });
+    await expect(validate(ctx, data)).rejects.toThrow('the disk is gone');
+  });
+});
 
 describe('fullUrl that reads as the address of a resource on a server', () => {
   it('the address of the resource in the entry is fine', async () => {

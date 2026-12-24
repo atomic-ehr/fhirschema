@@ -901,6 +901,15 @@ Version 11 and the validator change that came with it remove the last of this ki
   drops the inherited ones), a binding without a value set keeps the inherited one, a
   slice with an empty `match` gets it computed from the discriminator in effect. The inputs are not modified; an unresolved base throws.
 
+### Fixed: validator
+
+- **The rules of a resource type are waited for** (FHIR-111). The rule of `Bundle` asks for
+  definitions (is the last segment of a `fullUrl` a resource type?), and it was started
+  without being awaited: with a source that answers later than at once — a package manager
+  reading files, a network — `validate` could return before the rule had finished, so its
+  `fs1008` was missing from the result, and an error of the source became an unhandled
+  rejection instead of the error of that `validate`. Now the walk waits for it.
+
 ### Fixed: the package loads in Node
 
 - `import '@atomic-ehr/fhirschema'` failed in Node with `ERR_MODULE_NOT_FOUND`

@@ -1815,8 +1815,10 @@ async function walkObject(
 
   // Corner-case dispatch by current resource type (e.g. Bundle integrity +
   // entry.fullUrl), at the resource root. Keeps walkObject generic.
+  // Awaited: a handler asks for definitions (the Bundle one does), and what it finds — or
+  // the error of the source — belongs to this validation, not to a moment after it returned.
   if (atRoot && ctx.currentResourceType) {
-    RESOURCE_HANDLERS[ctx.currentResourceType]?.(ctx, obj, path);
+    await RESOURCE_HANDLERS[ctx.currentResourceType]?.(ctx, obj, path);
   }
 
   // Expand schemaSet through `type` references: e.g. element typed `HumanName`
@@ -2018,7 +2020,7 @@ async function walkObject(
 
 const RESOURCE_HANDLERS: Record<
   string,
-  (ctx: Ctx, obj: Record<string, unknown>, path: (string | number)[]) => void
+  (ctx: Ctx, obj: Record<string, unknown>, path: (string | number)[]) => Promise<void>
 > = {
   Bundle: handleBundle,
 };
