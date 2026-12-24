@@ -8,6 +8,7 @@ import type {
   StructureDefinitionElement,
 } from './types.js';
 import { coreUrl, versionOfDefinition } from './core-url.js';
+import { suffixOfType } from './type-suffix.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -51,29 +52,6 @@ export interface SnapshotGenerationOptions {
 
 const SD_IMPLEMENTS_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-implements';
 const SD_INTERFACE_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefinition-interface';
-
-const TYPE_TO_SUFFIX: Record<string, string> = {
-  base64Binary: 'Base64Binary',
-  boolean: 'Boolean',
-  canonical: 'Canonical',
-  code: 'Code',
-  date: 'Date',
-  dateTime: 'DateTime',
-  decimal: 'Decimal',
-  id: 'Id',
-  instant: 'Instant',
-  integer: 'Integer',
-  integer64: 'Integer64',
-  markdown: 'Markdown',
-  oid: 'Oid',
-  positiveInt: 'PositiveInt',
-  string: 'String',
-  time: 'Time',
-  unsignedInt: 'UnsignedInt',
-  uri: 'Uri',
-  url: 'Url',
-  uuid: 'Uuid',
-};
 
 function splitCanonicalVersion(value: string): { canonical: string; version?: string } {
   const [canonical, version] = value.split('|');
@@ -547,7 +525,7 @@ async function expandInheritedTypeElements(
 }
 
 function toChoiceSuffix(typeCode: string): string {
-  return TYPE_TO_SUFFIX[typeCode] || `${typeCode[0].toUpperCase()}${typeCode.slice(1)}`;
+  return suffixOfType(typeCode);
 }
 
 function buildChoiceTypedPrefixMappings(

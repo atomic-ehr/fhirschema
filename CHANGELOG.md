@@ -59,7 +59,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   (FHIR-112). The queue of saves was a `Map` of the module and held for one process only; now
   a save takes `<file>.lock` beside the file (created exclusively, removed when done), so
   several processes recording into one file lose nothing (on Windows a lock that is being
-  removed answers `EPERM` — it is waited for like a held one, not an error). New option `lockWaitMs` (default
+  removed answers `EPERM` — it is waited for like a held one, not an error; when the wait
+  runs out on such a code the error says the folder may not be writable, not only "remove the
+  lock file"). New option `lockWaitMs` (default
   `TERMINOLOGY_FILE_LOCK_WAIT_MS`, 10 s, exported): a lock that stays longer is an error that
   names it — remove the file when nothing is saving; the answers are saved by the next
   `save()`. The error of a write nobody waited for is thrown by the next `set` or `save()`
@@ -939,6 +941,19 @@ Version 11 and the validator change that came with it remove the last of this ki
   `match`, `profiles` follows `type` (a layer that restates the type without profiles
   drops the inherited ones), a binding without a value set keeps the inherited one, a
   slice with an empty `match` gets it computed from the discriminator in effect. The inputs are not modified; an unresolved base throws.
+
+### Fixed: converter
+
+- **The name of a type inside the name of an element is one rule, written once** (FHIR-111).
+  `valueDateTime`, `patternInteger64`, `fixedCode`: the suffix is the type name with its first
+  letter in upper case, and back a suffix that is a primitive type is that primitive
+  (`src/converter/type-suffix.ts`: `PRIMITIVE_TYPE_NAMES`, `suffixOfType`, `typeOfSuffix`).
+  It was four tables in four files, and they had drifted: `patternInteger64` and
+  `fixedInteger64` were translated with the type `Integer64` (no such type), and the table of
+  `toStructureDefinition()` did not know `integer64` either. The list of complex types that
+  table carried is gone — a complex type is written the same both ways, so a new one needs no
+  entry. The primitives of the converter are the primitives of the validator (a test holds
+  the two lists together).
 
 ### Fixed: validator
 

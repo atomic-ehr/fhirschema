@@ -16,6 +16,7 @@ import type {
   StructureDefinitionExtension,
 } from './types.js';
 import { typeUrl } from './core-url.js';
+import { typeOfSuffix } from './type-suffix.js';
 
 const DEFAULT_TYPE_EXT = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-defaulttype';
 // `<profile url>#<element id>`: the element is validated against that element of that
@@ -74,40 +75,15 @@ function getExtension(
   return extensions.find((ext) => ext.url === url);
 }
 
-function patternTypeNormalize(typeName: string): string {
-  const typeMap: Record<string, string> = {
-    Instant: 'instant',
-    Time: 'time',
-    Date: 'date',
-    DateTime: 'dateTime',
-    Decimal: 'decimal',
-    Boolean: 'boolean',
-    Integer: 'integer',
-    String: 'string',
-    Uri: 'uri',
-    Base64Binary: 'base64Binary',
-    Code: 'code',
-    Id: 'id',
-    Oid: 'oid',
-    UnsignedInt: 'unsignedInt',
-    PositiveInt: 'positiveInt',
-    Markdown: 'markdown',
-    Url: 'url',
-    Canonical: 'canonical',
-    Uuid: 'uuid',
-  };
-  return typeMap[typeName] || typeName;
-}
-
 function processPatterns(element: ProcessingElement): ProcessingElement {
   const result: ProcessingElement = {};
 
   for (const [key, value] of Object.entries(element)) {
     if (typeof key === 'string' && key.startsWith('pattern')) {
-      const type = patternTypeNormalize(key.replace(/^pattern/, ''));
+      const type = typeOfSuffix(key.replace(/^pattern/, ''));
       result.pattern = { type, value };
     } else if (typeof key === 'string' && key.startsWith('fixed')) {
-      const type = patternTypeNormalize(key.replace(/^fixed/, ''));
+      const type = typeOfSuffix(key.replace(/^fixed/, ''));
       result.fixed = { type, value };
     } else {
       result[key] = value;

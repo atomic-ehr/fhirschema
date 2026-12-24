@@ -18,6 +18,7 @@ import {
   SYSTEM_TYPE_NAMESPACE,
 } from './system-types.js';
 import { typeMustSupportExtension } from './type-must-support.js';
+import { suffixOfType, typeOfSuffix } from './type-suffix.js';
 import type {
   FHIRSchema,
   FHIRSchemaElementRef,
@@ -43,90 +44,11 @@ interface ReverseConversionOptions {
   fhirVersion?: string;
 }
 
-const TYPE_TO_SUFFIX: Record<string, string> = {
-  base64Binary: 'Base64Binary',
-  boolean: 'Boolean',
-  canonical: 'Canonical',
-  code: 'Code',
-  date: 'Date',
-  dateTime: 'DateTime',
-  decimal: 'Decimal',
-  id: 'Id',
-  instant: 'Instant',
-  integer: 'Integer',
-  markdown: 'Markdown',
-  oid: 'Oid',
-  positiveInt: 'PositiveInt',
-  string: 'String',
-  time: 'Time',
-  unsignedInt: 'UnsignedInt',
-  uri: 'Uri',
-  url: 'Url',
-  uuid: 'Uuid',
-};
-
-const SUFFIX_TO_TYPE: Record<string, string> = {
-  Base64Binary: 'base64Binary',
-  Boolean: 'boolean',
-  Canonical: 'canonical',
-  Code: 'code',
-  Date: 'date',
-  DateTime: 'dateTime',
-  Decimal: 'decimal',
-  Id: 'id',
-  Instant: 'instant',
-  Integer: 'integer',
-  Integer64: 'integer64',
-  Markdown: 'markdown',
-  Oid: 'oid',
-  PositiveInt: 'positiveInt',
-  String: 'string',
-  Time: 'time',
-  UnsignedInt: 'unsignedInt',
-  Uri: 'uri',
-  Url: 'url',
-  Uuid: 'uuid',
-  Address: 'Address',
-  Age: 'Age',
-  Annotation: 'Annotation',
-  Attachment: 'Attachment',
-  CodeableConcept: 'CodeableConcept',
-  CodeableReference: 'CodeableReference',
-  Coding: 'Coding',
-  ContactPoint: 'ContactPoint',
-  Count: 'Count',
-  Distance: 'Distance',
-  Duration: 'Duration',
-  HumanName: 'HumanName',
-  Identifier: 'Identifier',
-  Money: 'Money',
-  Period: 'Period',
-  Quantity: 'Quantity',
-  Range: 'Range',
-  Ratio: 'Ratio',
-  RatioRange: 'RatioRange',
-  Reference: 'Reference',
-  SampledData: 'SampledData',
-  Signature: 'Signature',
-  Timing: 'Timing',
-  ContactDetail: 'ContactDetail',
-  DataRequirement: 'DataRequirement',
-  Expression: 'Expression',
-  ParameterDefinition: 'ParameterDefinition',
-  RelatedArtifact: 'RelatedArtifact',
-  TriggerDefinition: 'TriggerDefinition',
-  UsageContext: 'UsageContext',
-  Availability: 'Availability',
-  ExtendedContactDetail: 'ExtendedContactDetail',
-  Dosage: 'Dosage',
-  Meta: 'Meta',
-};
-
 function toFHIRTypeSuffix(typeName?: string): string | undefined {
   if (!typeName || typeName.length === 0) {
     return undefined;
   }
-  return TYPE_TO_SUFFIX[typeName] || `${typeName[0].toUpperCase()}${typeName.slice(1)}`;
+  return suffixOfType(typeName);
 }
 
 function inferPatternType(value: unknown): string | undefined {
@@ -141,7 +63,7 @@ function choiceVariantToType(baseName: string, choiceName: string): string {
   if (!suffix) {
     return 'string';
   }
-  return SUFFIX_TO_TYPE[suffix] || suffix;
+  return typeOfSuffix(suffix);
 }
 
 function buildPatternFields(

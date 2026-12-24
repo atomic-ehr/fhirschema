@@ -1,4 +1,5 @@
 import { typeMustSupportExtension, typeMustSupportOf } from './type-must-support.js';
+import { suffixOfType } from './type-suffix.js';
 import type { StructureDefinitionElement } from './types.js';
 
 type TypeEntry = NonNullable<StructureDefinitionElement['type']>[number];
@@ -43,11 +44,6 @@ export const BINDABLE_TYPES = new Set([
   'string',
   'uri',
 ]);
-
-function capitalize(str: string): string {
-  if (!str) return str;
-  return str.charAt(0).toUpperCase() + str.slice(1);
-}
 
 function lastUrlSegment(url: string): string {
   const parts = url.split('/');
@@ -117,7 +113,7 @@ export function collapseChoiceTypeSlicing(
     const { slicing, type, ...rootRest } =
       start === 'root' ? element : ({} as StructureDefinitionElement);
 
-    const choices = (type || []).map((t) => fieldName + capitalize(lastUrlSegment(t.code)));
+    const choices = (type || []).map((t) => fieldName + suffixOfType(lastUrlSegment(t.code)));
     const slicedVariants = new Set<string>();
     const collapsed: StructureDefinitionElement[] = [];
     let variantPath: string | undefined;
@@ -126,7 +122,7 @@ export function collapseChoiceTypeSlicing(
     for (; j < elements.length && elements[j].path.startsWith(rootPath); j++) {
       const el = elements[j];
       if (el.path === rootPath && el.sliceName && el.type?.length === 1) {
-        const typeName = capitalize(lastUrlSegment(el.type[0].code));
+        const typeName = suffixOfType(lastUrlSegment(el.type[0].code));
         variantPath = basePath + typeName;
         slicedVariants.add(fieldName + typeName);
         const { sliceName, ...sliceRest } = el;
@@ -156,7 +152,7 @@ export function collapseChoiceTypeSlicing(
     // Explicit root types without a matching slice keep plain variant elements,
     // mirroring expandChoiceElement for unsliced choice elements.
     for (const t of type || []) {
-      const typeName = capitalize(lastUrlSegment(t.code));
+      const typeName = suffixOfType(lastUrlSegment(t.code));
       if (slicedVariants.has(fieldName + typeName)) continue;
       const { binding, ...variantRest } = rootRest;
       result.push({ ...variantRest, path: basePath + typeName, type: [t], choiceOf: fieldName });
@@ -187,7 +183,7 @@ export function expandChoiceElement(
   const expanded: StructureDefinitionElement[] = [];
 
   // Create the parent choice element
-  const choices = element.type.map((t) => fieldName + capitalize(lastUrlSegment(t.code)));
+  const choices = element.type.map((t) => fieldName + suffixOfType(lastUrlSegment(t.code)));
   const { type, binding, ...restElement } = element;
   // A fixed[x]/pattern[x] value is typed, so it constrains the variants, not the declaration
   const declarationRest = Object.fromEntries(
@@ -202,7 +198,7 @@ export function expandChoiceElement(
 
   // Create typed elements
   for (const type of element.type) {
-    const typeName = capitalize(lastUrlSegment(type.code));
+    const typeName = suffixOfType(lastUrlSegment(type.code));
     const typedElement: StructureDefinitionElement = {
       ...element,
       path: basePath + typeName,

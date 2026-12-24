@@ -6,6 +6,7 @@ import { bindingToFhir } from '../converter/binding.js';
 import { contextToFhir } from '../converter/extension-context.js';
 import { isAbsoluteUri } from '../converter/core-url.js';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
+import { suffixOfType } from '../converter/type-suffix.js';
 import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
 
 type Json = Record<string, unknown>;
@@ -339,7 +340,7 @@ function fields(node: Node, row: Json, w: Writer): void {
   }
   for (const kind of ['fixed', 'pattern'] as const) {
     const v = node[kind] as { type?: string; value: unknown } | undefined;
-    if (v) row[`${kind}${capitalize(v.type ?? String(node.type ?? 'string'))}`] = v.value;
+    if (v) row[`${kind}${suffixOfType(v.type ?? String(node.type ?? 'string'))}`] = v.value;
   }
   if (node.binding) row.binding = bindingToFhir(node.binding, fhirVersion);
   const constraints = constraintRows(node.constraint, source);
@@ -373,5 +374,3 @@ function constraintRows(
     source,
   }));
 }
-
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
