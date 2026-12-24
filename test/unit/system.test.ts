@@ -251,8 +251,19 @@ describe('the package manager as a step too (fcm 0.1.2: provideCanonicals)', () 
         .use(provideFhirpath())
         .use(provideValidator())
         .start();
+      // A package added after the system has started is seen by every step: the revision of
+      // the manager moves, and the schemas and the engine of the system answer by the new one.
+      const when = { resourceType: 'Thing', when: '2024-01-01' };
+      const typed = () => ctx.fhirpath.evaluate('when is dateTime', when, {}, { type: 'Thing' });
+      const before = ctx.fcm.revision();
+      expect(await ctx.fhirschema.resolve(THING)).toBeUndefined();
+      expect(await typed()).toEqual([false]);
+
       await ctx.fcm.addLocalPackage({ name: 'my.defs', version: '1.0.0', path: folder });
 
+      expect(ctx.fcm.revision()).toBeGreaterThan(before);
+      expect((await ctx.fhirschema.resolve(THING))?.url).toBe(THING);
+      expect(await typed()).toEqual([true]);
       expect(
         brief(await ctx.validator.validate({ resourceType: 'Thing', name: 'abcd', code: 'z' })),
       ).toEqual(['fs601 error name', 'fs501 error code']);

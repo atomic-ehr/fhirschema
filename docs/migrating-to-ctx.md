@@ -122,6 +122,15 @@ for several libraries"):
 
 ```ts
 // now
+import { closeCanonicals, provideCanonicals } from '@atomic-ehr/fhir-canonical-manager';
+import {
+  createCache,
+  provideFhirpath,
+  provideSchemas,
+  provideValidator,
+  system,
+} from '@atomic-ehr/fhirschema';
+
 const { ctx, destroy } = await system()
   .use(() => ({ cache: createCache() }))
   // fcm 0.1.2: the manager as a step — made over ctx.cache, initialized, closed with the system
@@ -133,6 +142,8 @@ const { ctx, destroy } = await system()
 
 // One call: the walk, then the deferred checks. A check whose engine is not in the system
 // (no `terminology` step, no `referenceResolver`) stays in `outcome.deferred`.
+// `profileUrl` names a definition of a package the manager holds — one that no package has is
+// fs701, not a check.
 const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] });
 ```
 

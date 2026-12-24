@@ -271,14 +271,21 @@ import {
 const { ctx, destroy } = await system()
   .use(() => ({ cache: createCache() }))
   // ctx.fcm — made over ctx.cache, initialized; closed when the system is closed
-  .use(provideCanonicals({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir' }), closeCanonicals)
+  .use(
+    provideCanonicals({ packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.us.core@6.1.0'], workingDir: '.fhir' }),
+    closeCanonicals,
+  )
   .use(provideTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] })) // optional: ctx.terminology — needs cache
   .use(provideSchemas())          // ctx.fhirschema — needs fcm and cache
   .use(provideFhirpath())         // ctx.fhirpath   — needs fhirschema
   .use(provideValidator())        // ctx.validator  — needs fcm, fhirschema, cache
   .start();
 
-const result = await ctx.validator.validate(resource, { profiles: [usCorePatientUrl] });
+// The profile is a definition of a package the manager holds (US Core, above): a profile no
+// package has is fs701, not a check.
+const result = await ctx.validator.validate(resource, {
+  profiles: ['http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient'],
+});
 ```
 
 - **`provideTerminology(options)`** is `createTerminology` over `ctx.cache`: the answers it
