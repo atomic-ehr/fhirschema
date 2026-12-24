@@ -142,8 +142,12 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   const canonical = options.canonical ?? DEFAULT_FSH_CANONICAL;
   const parser = await createFshParser({ canonical });
   const fhirVersion = options.fhirVersion ?? '4.0.1';
+  // The settings as they are now, for every run: what a walk found is kept between runs and
+  // the settings are no part of its key, so a caller that changes its object afterwards
+  // must not get runs judged half by the old settings and half by the new.
+  const settings = options.settings ? structuredClone(options.settings) : undefined;
   // The core and what is loaded with it: `defaultPackages` of the configuration.
-  const defaults = defaultPackagesFor(fhirVersion, options.settings);
+  const defaults = defaultPackagesFor(fhirVersion, settings);
   const core = defaults[0]?.split('#')[0];
   if (!core) throw new Error(`No default packages for FHIR ${fhirVersion} in the configuration`);
   const roots = [...defaults, ...(options.dependencies ?? [])];
@@ -251,7 +255,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       translations,
       terminology,
       referenceResolver,
-      ...(options.settings ? { settings: options.settings } : {}),
+      ...(settings ? { settings } : {}),
     });
 
     const keyOf = fingerprints(compiled.structureDefinitions, compiled.terminology, own);

@@ -382,6 +382,49 @@ describe('the other places a definition is looked up', () => {
     });
   });
 
+  describe('two pinned versions of one extension that say the same of a place', () => {
+    const marked = (version: string, expression: string) =>
+      sd({
+        type: 'Extension',
+        kind: 'complex-type',
+        url: `${U}marked`,
+        base: 'Extension',
+        version,
+        extra: { context: [{ type: 'extension', expression }] },
+      });
+    const pinning = (name: string, version: string) =>
+      sd({ type: 'Thing', url: `${U}${name}`, base: 'Thing' }, {
+        'Thing.extension:p': {
+          path: 'Thing.extension',
+          sliceName: 'p',
+          type: [{ code: 'Extension', profile: [`${U}marked|${version}`] }],
+        },
+      } as never);
+    const data = {
+      resourceType: 'Thing',
+      meta: { profile: [`${U}One`, `${U}Two`] },
+      extension: [{ url: `${U}marked` }],
+    };
+    const base = [Thing, Meta, Money, Extension, pinning('One', '1.0.0'), pinning('Two', '2.0.0')];
+    const places = async (first: string, second: string) => {
+      const { ctx } = await loaded([...base, marked('1.0.0', first), marked('2.0.0', second)]);
+      return (await validate(ctx, data)).issues
+        .filter((i) => i.code === 'fs1103')
+        .map((i) => JSON.stringify(i.expected));
+    };
+
+    it('the same finding of both is said once', async () => {
+      expect(await places('http://a', 'http://a')).toEqual(['["extension http://a"]']);
+    });
+
+    it('findings that differ are both said', async () => {
+      expect(await places('http://a', 'http://b')).toEqual([
+        '["extension http://a"]',
+        '["extension http://b"]',
+      ]);
+    });
+  });
+
   // `Extension.url` is a uri: FHIR does not let it carry a version.
   // The version in the url is the version asked for (`settings.versions` does not rewrite
   // it): a version that is not loaded is not answered by another one.

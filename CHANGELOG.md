@@ -51,6 +51,10 @@ of `d2cbc78` and of `871ef78`. Reference docs:
     it first was judged by url: two versions of one profile url were taken for a base and its
     derived profile, and their slices folded into one. Judged by the definitions themselves
     now — as for two urls, the earlier slice is said not to be checked.
+
+  After the third: two pinned versions of one extension that find the same thing of a place
+  (the same contexts — `fs1103`) said it twice; a finding both versions make is said once,
+  findings that differ are both said.
 - **`jsonTerminologyCache` saves under a lock file, and nothing is kept by a module**
   (FHIR-112). The queue of saves was a `Map` of the module and held for one process only; now
   a save takes `<file>.lock` beside the file (created exclusively, removed when done), so
@@ -944,6 +948,9 @@ Version 11 and the validator change that came with it remove the last of this ki
   (a watch mode) took the kept result and never asked the server again. Now the walk is kept
   and its deferred checks — codes, references — are answered in every run, for every
   Instance. `revalidated` counts the Instances that were walked (docs/fsh-validate.md).
+  The settings are those the validator was created with (a copy): a walk kept between runs
+  is not keyed by them, so changing the object afterwards changed some Instances of a run
+  and not others.
 - **The rules of a resource type are waited for** (FHIR-111). The rule of `Bundle` asks for
   definitions (is the last segment of a `fullUrl` a resource type?), and it was started
   without being awaited: with a source that answers later than at once — a package manager

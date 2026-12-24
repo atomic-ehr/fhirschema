@@ -944,8 +944,10 @@ says so: the slice the item is in names the extension as `url|version` (`type.pr
 and then that version is asked for — a version that is not loaded is `fs701` at the
 extension, not the version the url alone answers. Profiles that do not derive from one
 another may pin different versions: every version so pinned is asked for and applied, in
-any order of the profiles. Without a pinned slice the manifest (`settings.versions`) may
-say; without either the url is asked as it is.
+any order of the profiles. A finding that two of those versions make in the same words (the
+same contexts for this place) is said once; findings that differ are each said. Without a
+pinned slice the manifest (`settings.versions`) may say; without either the url is asked as
+it is.
 
 Two versions of one url are two definitions everywhere a definition is remembered during a
 validation: a profile whose base is another version of its own url (`P|2.0.0` over

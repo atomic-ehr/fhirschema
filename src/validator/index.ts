@@ -2268,10 +2268,24 @@ async function handleExtension(
   }
   if (definitions.length === 0) return expanded;
   const out = [...expanded];
+  // Every version is judged. Two versions that say the same of this place (the same
+  // contexts, the same slot) find the same thing: it is said once. What differs — another
+  // list of contexts — is another finding and stays.
+  const before = ctx.issues.length;
   for (const extSchema of definitions) {
     await checkExtensionModifier(ctx, extSchema, obj.url, path, rule);
     await checkExtensionContext(ctx, extSchema, obj, path, rule);
     await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
+  }
+  if (definitions.length > 1) {
+    const said = new Set<string>();
+    const found = ctx.issues.splice(before).filter((issue) => {
+      const text = JSON.stringify(issue);
+      if (said.has(text)) return false;
+      said.add(text);
+      return true;
+    });
+    ctx.issues.push(...found);
   }
   return out;
 }

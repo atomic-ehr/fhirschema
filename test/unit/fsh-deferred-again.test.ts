@@ -99,6 +99,31 @@ describe('FSH: the checks left for an engine are answered in every run', () => {
     expect(third.revalidated).toBe(0);
   });
 
+  test('the settings are those the validator was created with: changing the object later changes no run', async () => {
+    const settings = { defaultPackages: { '4.0': ['core.local#1.0.0'] } } as Record<
+      string,
+      unknown
+    >;
+    const v = await createFshValidator({
+      packagesDir: home,
+      cacheDir: false,
+      fhirVersion: '4.0.1',
+      terminology: { validateCode: async () => 'not-in' as never },
+      settings: settings as never,
+    });
+    const codes = (r: Awaited<ReturnType<typeof v.validate>>) =>
+      r.instances.map((i) => `${i.name} ${i.result.issues.map((x) => x.code).join(',')}`);
+    expect(codes(await v.validate(FSH))).toEqual(['t fs501']);
+
+    // The caller switches the rule off in its own object, and adds a copy of the Instance:
+    // one walk is kept, one is new — both are judged by the same settings.
+    settings.skip = [{ rule: 'binding' }];
+    const both = `${FSH}\nInstance: u\nInstanceOf: http://lib/Thing\n* color = #red\n`;
+    const second = await v.validate(both);
+    expect(codes(second)).toEqual(['t fs501', 'u fs501']);
+    expect(second.revalidated).toBe(1);
+  });
+
   test('the walk that is kept is not changed by the answers: a fresh validator says the same', async () => {
     let asked = 0;
     const answers: unknown[] = ['not-in', 'in'];

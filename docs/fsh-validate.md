@@ -107,7 +107,9 @@ Packages are not downloaded: a package that is not in `packagesDir` is an error 
   refers to claim in `meta.profile`. What a walk leaves for an engine — the codes a
   terminology server judges, the references — is not kept: it is answered in every run, for
   every Instance, so a server that was down in one run (`notChecked`) is asked again in the
-  next. The verdict is the same as of a fresh validator.
+  next. The verdict is the same as of a fresh validator. The `settings` are read once, when
+  the validator is created: a change of that object later changes no run — create another
+  validator for other settings.
 
 What is checked:
 
