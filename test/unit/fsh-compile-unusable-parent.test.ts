@@ -43,6 +43,11 @@ const SCHEMAS: FHIRSchema[] = [
           other: { type: 'string' },
         },
       },
+      // Fixes a value on `name` and does not say whether it repeats.
+      fixed: {
+        type: 'Part',
+        elements: { name: { type: 'string', pattern: { type: 'string', value: 'abc' } } },
+      },
       note: { type: 'string' },
     },
   } as FHIRSchema,
@@ -225,6 +230,21 @@ describe('FSH: a Parent that cannot be built on', () => {
       many: { name: ['abc'], one: 'o' },
       note: 'n',
     });
+  });
+
+  test('a list a rule made is a list: the value the profile fixes on it asks no type', () => {
+    const fsh = 'Instance: I\nInstanceOf: Holder\n* fixed.name[0] = "abc"\n';
+    expect(messages(fsh)).toEqual([]);
+    expect(resourceOf(fsh)).toEqual({ resourceType: 'Holder', id: 'I', fixed: { name: ['abc'] } });
+    // Each item of the list is checked against the fixed value, not the list as one value.
+    const two =
+      'Instance: I\nInstanceOf: Holder\n* fixed.name[0] = "abc"\n* fixed.name[1] = "abc"\n';
+    expect(messages(two)).toEqual([]);
+    expect(resourceOf(two)?.fixed).toEqual({ name: ['abc', 'abc'] });
+    // Without an index the rule itself needs the type, and is told on its line.
+    expect(messages('Instance: I\nInstanceOf: Holder\n* fixed.name = "abc"\n')).toEqual([
+      `3 fixed.name: Part cannot be used: ${gone}`,
+    ]);
   });
 
   test('a definition that was needed and no rule told about is an error of its own, once', () => {

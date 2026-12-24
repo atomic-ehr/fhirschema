@@ -1438,9 +1438,12 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       const required = node.required?.includes(name);
       const assigned = (element.fixed ?? element.pattern)?.value;
       // A slice or a profile restates an element without `array`: the type still says it.
-      // Asked only where the answer is used: an element nothing is filled in needs no type.
+      // Asked only where the answer is used: an element nothing is filled in needs no type,
+      // nor does one a rule already made a list of.
       const isArray = () =>
-        element.array ?? (node.type ? filled(node.type)?.elements?.[name]?.array : undefined);
+        element.array ??
+        (Array.isArray(json[name]) ||
+          (node.type ? filled(node.type)?.elements?.[name]?.array : undefined));
       if (assigned !== undefined && (required || json[name] !== undefined)) {
         if (isArray()) {
           json[name] = json[name] ?? [];

@@ -556,7 +556,8 @@ Version 11 and the validator change that came with it remove the last of this ki
   chain detected at <url>`, …). A rule whose path stops under an element of such a type is
   told `<path>: <Type> cannot be used: <reason>` on its line instead of "The element or path
   you referenced does not exist"; a rule that does not go into the type is told nothing, and
-  the type is asked only for what is used. A rule of an Instance that sets an element whose
+  the type is asked only for what is used (not for an element nothing is filled into, nor for
+  one a rule with an index already made a list of). A rule of an Instance that sets an element whose
   type alone says whether it repeats is told the same on its line and sets nothing. A
   structure of the same FSH that has errors is compiled, and its errors are told, once: what
   names it gets `Parent Bad cannot be built on: it did not compile` (before: the errors of

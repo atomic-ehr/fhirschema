@@ -153,7 +153,8 @@ is told with the reason, on the line of the rule that needs it:
 
 A rule that does not go into the type (`* part 1..1`) asks nothing of it and has no error, and
 neither has a path the parent restates itself. The type is asked only for what is used: an
-element beside the one a rule sets, which nothing is filled into, asks nothing. A definition
+element beside the one a rule sets, which nothing is filled into, asks nothing, and neither
+does an element a rule with an index already made a list of. A definition
 that was needed and that no rule could be told about — the type that says whether an element
 repeats, for a value the profile fixes and the Instance gets with no rule of its own — is one
 error at the end, without a line: `Part cannot be used: <reason>`.
