@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type CachedAnswer,
+  createCache,
   createTerminology,
   DEFAULT_TERMINOLOGY_SERVER,
   fileTerminologyCache,
   jsonTerminologyCache,
   readValidateCode,
+  TERMINOLOGY_ANSWERS_KEPT,
   type TerminologyCache,
   terminologyKey,
   type ValidateSettings,
@@ -511,14 +513,82 @@ describe('createTerminology: answers kept', () => {
     expect(s.calls).toHaveLength(2);
   });
 
-  it('a cache of your own: asked first, written with the server that answered', async () => {
+  it('the answers kept in memory are in the cache given — the one of a context', async () => {
+    const cache = createCache();
+    const s = server(() => parameters(result(true)));
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    await ask(engine, 'male', 'code');
+    await ask(engine, 'male', 'code');
+    expect(s.calls).toHaveLength(1);
+    expect(cache.stats().map((n) => [n.name, n.size])).toEqual([['fhirschema.terminology', 1]]);
+    // What is in a cache can be asked again: cleared, the question goes to the server.
+    await cache.clear();
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(2);
+    // The size of the namespace is a named constant: taken with it, it is the same namespace.
+    expect(() =>
+      cache.namespace('fhirschema.terminology', { max: TERMINOLOGY_ANSWERS_KEPT }),
+    ).not.toThrow();
+    expect(() =>
+      cache.namespace('fhirschema.terminology', { max: TERMINOLOGY_ANSWERS_KEPT + 1 }),
+    ).toThrow('other options');
+  });
+
+  it('two engines over one cache do not answer for each other', async () => {
+    const cache = createCache();
+    const yes = server(() => parameters(result(true)));
+    const no = server(() => parameters(result(false)));
+    const one = createTerminology({ servers: [{ url: 'https://a' }], fetch: yes.fetch, cache });
+    const two = createTerminology({ servers: [{ url: 'https://b' }], fetch: no.fetch, cache });
+    expect(await ask(one, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(await ask(two, 'male', 'code')).toEqual({ verdict: 'not-in' });
+    expect(await ask(one, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect([yes.calls.length, no.calls.length]).toEqual([1, 1]);
+    expect(cache.stats().map((n) => [n.name, n.size])).toEqual([['fhirschema.terminology', 2]]);
+  });
+
+  it('a store of files under `cache`, and files with nothing kept, are errors that say what to write', async () => {
+    const kept = new Map<string, CachedAnswer>();
+    const files: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
+    expect(() =>
+      createTerminology({ servers: [{ url: 'https://tx' }], cache: files as never }),
+    ).toThrow('fileCache: fileTerminologyCache(dir)');
+    expect(() =>
+      createTerminology({ servers: [{ url: 'https://tx' }], cache: false, fileCache: files }),
+    ).toThrow('leave one of them out');
+  });
+
+  it('an answer read from the files is kept in memory: the files are read once', async () => {
+    const kept = new Map<string, CachedAnswer>([
+      [terminologyKey(VS, 'code', 'male'), { verdict: 'in', by: 'https://tx' }],
+    ]);
+    let reads = 0;
+    const files: TerminologyCache = {
+      get: (k) => {
+        reads++;
+        return kept.get(k);
+      },
+      set: (k, a) => void kept.set(k, a),
+    };
+    const s = server(() => parameters(result(false)));
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      fileCache: files,
+    });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
+    expect([reads, s.calls.length]).toEqual([1, 0]);
+  });
+
+  it('a store of your own: asked first, written with the server that answered', async () => {
     const kept = new Map<string, CachedAnswer>();
     const cache: TerminologyCache = { get: (k) => kept.get(k), set: (k, a) => void kept.set(k, a) };
     const s = server(() => parameters(result(true)));
     const engine = createTerminology({
       servers: [{ url: 'https://tx' }],
       fetch: s.fetch,
-      cache,
+      fileCache: cache,
       now: () => 1000,
     });
     await ask(engine, 'male', 'code');
@@ -528,7 +598,7 @@ describe('createTerminology: answers kept', () => {
       at: 1000,
     });
     // Another engine with the same cache: no question to the server.
-    const again = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    const again = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, fileCache: cache });
     expect(await ask(again, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(s.calls).toHaveLength(1);
   });
@@ -542,7 +612,7 @@ describe('createTerminology: answers kept', () => {
         displayMismatch: { provided: 'a', canonical: 'b' },
       }),
     };
-    await ask(createTerminology({ servers: [own], cache, now: () => 7 }), 'x', 'code');
+    await ask(createTerminology({ servers: [own], fileCache: cache, now: () => 7 }), 'x', 'code');
     expect([...kept.values()]).toEqual([
       { verdict: 'in', displayMismatch: { provided: 'a', canonical: 'b' }, by: 'engine', at: 7 },
     ]);
@@ -576,7 +646,7 @@ describe('fileTerminologyCache: on disk, between runs', () => {
     const first = createTerminology({
       servers: [{ url: 'https://tx' }],
       fetch: s.fetch,
-      cache: fileTerminologyCache(dir),
+      fileCache: fileTerminologyCache(dir),
     });
     await ask(first, 'male', 'code');
     await ask(first, 'female', 'code');
@@ -585,7 +655,7 @@ describe('fileTerminologyCache: on disk, between runs', () => {
     const second = createTerminology({
       servers: [{ url: 'https://tx' }],
       fetch: offline.fetch,
-      cache: fileTerminologyCache(dir),
+      fileCache: fileTerminologyCache(dir),
     });
     expect(await ask(second, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(offline.calls).toHaveLength(0);
@@ -601,7 +671,7 @@ describe('fileTerminologyCache: on disk, between runs', () => {
       set: async () => {},
     };
     const s = server(() => parameters(result(true)));
-    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, fileCache: cache });
     expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(reads).toBe(1);
@@ -891,7 +961,7 @@ describe('createTerminology: questions in batches', () => {
     const engine = createTerminology({
       servers: [{ url: 'https://tx' }],
       fetch: s.fetch,
-      cache,
+      fileCache: cache,
       now: () => 5,
     });
     await engine.validateCodes?.(requests('male', 'foo', 'nope'));
@@ -1010,7 +1080,7 @@ describe('createTerminology: ttlMs', () => {
     const engine = createTerminology({
       servers: [{ url: 'https://tx', batchSize: 1 }],
       fetch: s.fetch,
-      cache,
+      fileCache: cache,
       ttlMs: 100,
       now: () => clock,
     });
@@ -1038,7 +1108,7 @@ describe('createTerminology: ttlMs', () => {
     const withTtl = createTerminology({
       servers: [{ url: 'https://tx', batchSize: 1 }],
       fetch: s.fetch,
-      cache,
+      fileCache: cache,
       ttlMs: 1000,
       now: () => 50,
     });
@@ -1048,7 +1118,7 @@ describe('createTerminology: ttlMs', () => {
     const without = createTerminology({
       servers: [{ url: 'https://tx', batchSize: 1 }],
       fetch: s.fetch,
-      cache,
+      fileCache: cache,
     });
     expect(await ask(without, 'female', 'code')).toEqual({ verdict: 'not-in' });
     expect(s.calls).toHaveLength(1);
@@ -1073,7 +1143,7 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     const first = createTerminology({
       servers: [{ url: 'https://tx' }],
       fetch: s.fetch,
-      cache: recording,
+      fileCache: recording,
     });
     await ask(first, 'male', 'code');
     await ask(first, 'female', 'code');
@@ -1085,7 +1155,7 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     const second = createTerminology({
       servers: [{ url: 'https://tx' }],
       fetch: offline.fetch,
-      cache: jsonTerminologyCache(file),
+      fileCache: jsonTerminologyCache(file),
     });
     expect(await ask(second, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(await ask(second, 'female', 'code')).toEqual({ verdict: 'in' });
@@ -1097,7 +1167,7 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     const file = join(dir, 'answers.json');
     const s = server(() => parameters(result(true)));
     const cache = jsonTerminologyCache(file);
-    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, cache });
+    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, fileCache: cache });
     await ask(engine, 'male', 'code');
     await cache.save();
     expect(await readdir(dir)).toEqual([]);

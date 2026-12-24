@@ -63,7 +63,7 @@ const txAnswers = jsonTerminologyCache(
 );
 const txAdapter = createTerminology({
   servers: [{ url: 'https://tx.health-samurai.io/fhir' }],
-  cache: txAnswers,
+  fileCache: txAnswers,
 });
 afterAll(() => txAnswers.save());
 

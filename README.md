@@ -162,12 +162,13 @@ const done = await resolveDeferred(ctx, results);
 ```
 
 The terminology engine asks terminology servers, as the Java validator does — a chain of
-them, with an answer cache in memory and, when you turn it on, on disk:
+them. Its answers are kept in memory in a cache of `@atomic-ehr/core` (`cache` — the one of
+your context, or one of its own) and, when you turn it on, in files (`fileCache`):
 
 ```ts
 const terminology = createTerminology({
   servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }], // tx.fhir.org/r4 — named, never assumed
-  cache: fileTerminologyCache('.cache/tx'),
+  fileCache: fileTerminologyCache('.cache/tx'),   // optional: answers kept between runs
 });
 ```
 
@@ -268,7 +269,7 @@ const { ctx, destroy } = await system()
     await fcm.init();
     return { fcm };
   }, { destroy: ({ fcm }) => fcm.destroy() })
-  .use(() => ({ terminology }))   // optional: any Terminology, e.g. createTerminology(...)
+  .use(provideTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] })) // optional: ctx.terminology — needs cache
   .use(provideSchemas())          // ctx.fhirschema — needs fcm and cache
   .use(provideFhirpath())         // ctx.fhirpath   — needs fhirschema
   .use(provideValidator())        // ctx.validator  — needs fcm, fhirschema, cache
@@ -277,6 +278,10 @@ const { ctx, destroy } = await system()
 const result = await ctx.validator.validate(resource, { profiles: [usCorePatientUrl] });
 ```
 
+- **`provideTerminology(options)`** is `createTerminology` over `ctx.cache`: the answers it
+  keeps in memory live in the cache of the context (`fhirschema.terminology`), with the
+  schemas and everything else that can be asked again. Any other `Terminology` may be given
+  instead — `.use(() => ({ terminology }))`.
 - **The order is checked by the compiler**: a step that needs a port not given yet does not
   compile (`provideSchemas()` before `fcm`). `ctx` is frozen; `destroy()` closes the steps in
   reverse.

@@ -168,9 +168,10 @@ instead (DESIGN.md §5.10).
 the questions the cache cannot answer go out in batches (`ValueSet/$batch-validate-code`,
 `batchSize` per request), one at a time (`ValueSet/$validate-code`) to a server without
 that operation. Servers are a chain: the first definite answer counts; a server that
-cannot tell passes the question on. Answers are kept in memory, and on disk with
-`fileTerminologyCache` — a later run needs no network; `ttlMs` makes an older answer be
-asked again. DESIGN.md §5.20.
+cannot tell passes the question on. Answers are kept in memory — in a cache of
+`@atomic-ehr/core` (`cache`: the one of your context, or one of the engine's own; `false` —
+nothing is kept) — and in files with `fileCache: fileTerminologyCache(dir)` — a later run
+needs no network; `ttlMs` makes an older answer be asked again. DESIGN.md §5.20.
 
 ```ts
 import {
@@ -185,7 +186,7 @@ const terminology = createTerminology({
     { url: 'https://tx.my.org/fhir', systems: ['http://my.org/cs'], batchSize: 1 },
     { url: DEFAULT_TERMINOLOGY_SERVER },              // tx.fhir.org/r4 — named, never assumed
   ],
-  cache: fileTerminologyCache('.cache/tx'),           // optional
+  fileCache: fileTerminologyCache('.cache/tx'),       // optional: answers kept between runs
   ttlMs: 24 * 60 * 60 * 1000,                         // optional: ask again after a day
 });
 const done = await resolveDeferred(createContext({ fcm, terminology }), results);

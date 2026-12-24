@@ -848,6 +848,7 @@ const { ctx } = await system()
   .use(() => ({ cache: createCache() }))
   .use(() => ({ fcm }))            // the application's: any Canonicals — resolveEntry, read, revision?
   .use(provideSchemas())           // { fhirschema } — needs fcm, cache
+  .use(provideTerminology({ servers }))  // { terminology } — optional; needs cache
   .use(provideFhirpath())          // { fhirpath }   — needs fhirschema (reads fcm.revision when there)
   .use(provideValidator())         // { validator }  — needs fcm, fhirschema, cache; reads fhirpath, terminology
   .start();
@@ -861,6 +862,9 @@ await ctx.validator.validate(resource, { profiles });
   `bun run typecheck`).
 - `provideSchemas` and `createContext` build the schemas in one place (`schemasOver`):
   the same caches, the same keys, the same revision rule.
+- `provideTerminology(options)` is `createTerminology` (§5.20) over `ctx.cache`: the answers
+  it keeps in memory are in the cache of the context. It takes no `cache` of its own — the
+  option is an error, not dropped. Any other `Terminology` may stand in its place.
 - `provideFhirpath` builds the default engine once. Its own type model is of one revision of
   `ctx.fcm` and is built again when the revision moves. Called by the validator it gets
   `call.schemas` — the lookup of that validation — and types the value by it, with a model
@@ -2279,7 +2283,9 @@ servers:                         # the chain, asked in order
     batchSize: 100               # default 100; 1 — one question per request
     headers: { Authorization: Bearer … }
   - url: https://tx.fhir.org/r4  # DEFAULT_TERMINOLOGY_SERVER — asked only when named
-cache: fileTerminologyCache('.cache/tx')   # optional; in memory always, `false` — none
+cache: ctx.cache                 # optional: the cache the answers are kept in, in memory —
+                                 #   default one of the engine's own; `false` — nothing is kept
+fileCache: fileTerminologyCache('.cache/tx')   # optional: answers kept between runs
 ttlMs: 86400000                  # optional: an answer older than this is asked again
 concurrency: 8
 ```
@@ -2314,7 +2320,12 @@ concurrency: 8
   passed silently.
 - **The cache.** A definite answer is kept by value set + type + value, with the server
   that gave it and the time it was given; every answer of a batch is kept on its own. In
-  memory for the life of the engine; `fileTerminologyCache(dir)` keeps a file per
+  memory they are in a cache of `@atomic-ehr/core/runtime` (`cache`: the one given — the
+  cache of the context, `provideTerminology` gives it — or one of the engine's own),
+  namespace `fhirschema.terminology`, at most `TERMINOLOGY_ANSWERS_KEPT` of them, under a
+  key of the engine: two engines over one cache ask different servers and do not answer for
+  each other. Nothing is kept by the module. `fileCache` keeps them between runs:
+  `fileTerminologyCache(dir)` keeps a file per
   question and a new engine reads it — runs without the network;
   `jsonTerminologyCache(file, { record })` keeps them all in one JSON file, read into
   memory on the first question and, with `record`, written back sorted — the recorded

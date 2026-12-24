@@ -65,6 +65,7 @@ export { createAtomicFhirpath } from './validator/fhirpath-atomic.js';
 export {
   type CachedAnswer,
   createTerminology,
+  TERMINOLOGY_ANSWERS_KEPT,
   DEFAULT_TERMINOLOGY_SERVER,
   fileTerminologyCache,
   jsonTerminologyCache,
@@ -123,7 +124,12 @@ export type { Cache } from '@atomic-ehr/core/runtime';
 export { createCache } from '@atomic-ehr/core/runtime';
 // One context for several libraries: the steps of fhirschema for `system()` of the core.
 export type { SchemasPort, ValidatorPort } from './validator/system.js';
-export { provideFhirpath, provideSchemas, provideValidator } from './validator/system.js';
+export {
+  provideFhirpath,
+  provideSchemas,
+  provideTerminology,
+  provideValidator,
+} from './validator/system.js';
 export { derive, system } from '@atomic-ehr/core/runtime';
 // Validator (single-pass, data-driven, snapshot-less)
 export {

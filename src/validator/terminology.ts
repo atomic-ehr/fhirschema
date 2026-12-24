@@ -4,6 +4,7 @@
 // and, when it is turned on, on disk, with a time to live.
 // It answers what `validate` deferred — through `resolveDeferred`. DESIGN.md §5.20.
 
+import { type Cache, createCache } from '@atomic-ehr/core/runtime';
 import type { TerminologyEvaluator, TerminologyResult, TerminologyVerdict } from './index.js';
 
 /** One terminology server of the chain. */
@@ -45,7 +46,7 @@ export interface CachedAnswer {
   at?: number;
 }
 
-/** Where answers are kept between questions — and, on disk, between runs. */
+/** Where answers are kept between runs: files (`fileTerminologyCache`, `jsonTerminologyCache`) or a store of your own. */
 export interface TerminologyCache {
   get(key: string): CachedAnswer | undefined | Promise<CachedAnswer | undefined>;
   set(key: string, answer: CachedAnswer): void | Promise<void>;
@@ -61,13 +62,21 @@ export interface TerminologyOptions {
    */
   servers: Array<TerminologyServer | TerminologyEvaluator>;
   /**
-   * Answers kept: in memory always; pass `fileTerminologyCache(dir)` to keep them on disk,
-   * or a cache of your own. `false` — nothing is kept, every question goes to the chain.
+   * Where the answers are kept in memory: a cache of `@atomic-ehr/core/runtime` — the one of
+   * the context (`ctx.cache`; `provideTerminology` gives it), or one of the engine's own when
+   * none is given. Each engine keeps its own answers there: two engines over one cache ask
+   * different servers and do not answer for each other. `false` — nothing is kept, every
+   * question goes to the chain.
    */
-  cache?: TerminologyCache | false;
+  cache?: Cache | false;
   /**
-   * How long a kept answer holds, in milliseconds — in memory and in `cache` alike. An older
-   * one is asked again and replaced. Default: an answer holds until the cache is cleared.
+   * Answers kept between runs too: `fileTerminologyCache(dir)`, `jsonTerminologyCache(file)`
+   * or a store of your own. Asked when the memory has no answer; written with every answer.
+   */
+  fileCache?: TerminologyCache;
+  /**
+   * How long a kept answer holds, in milliseconds — in memory and in `fileCache` alike. An
+   * older one is asked again and replaced. Default: an answer holds until it is cleared.
    */
   ttlMs?: number;
   /** How many requests are in flight at once. Default 8. */
@@ -79,6 +88,9 @@ export interface TerminologyOptions {
 }
 
 export const DEFAULT_TERMINOLOGY_SERVER = 'https://tx.fhir.org/r4';
+/** How many answers the engines of one cache keep in memory; the least recently used goes first. */
+export const TERMINOLOGY_ANSWERS_KEPT = 100_000;
+const ANSWERS_NAMESPACE = 'fhirschema.terminology';
 const DEFAULT_BATCH_SIZE = 100;
 
 type CodeRequest = { valueSet?: string; value: unknown; type?: string; strength: string };
@@ -110,8 +122,33 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
     );
   }
   const chain = options.servers;
-  const memory = new Map<string, CachedAnswer>();
-  const store = options.cache === false ? undefined : options.cache;
+  const given = options.cache;
+  // `cache` used to be the store of the files: taken for a cache it would fail at the first
+  // question, far from here.
+  if (
+    given !== undefined &&
+    given !== false &&
+    typeof (given as Partial<Cache>).namespace !== 'function'
+  ) {
+    throw new Error(
+      'fhirschema: createTerminology({ cache }) takes a cache (createCache(), ctx.cache) or false; answers kept in files are fileCache: fileTerminologyCache(dir)',
+    );
+  }
+  if (given === false && options.fileCache !== undefined) {
+    throw new Error(
+      'fhirschema: createTerminology({ cache: false, fileCache }) — nothing is kept, so there is nothing to keep in files: leave one of them out',
+    );
+  }
+  // The answers of this engine among those of the others in the cache: a key of its own.
+  const answers =
+    given === false
+      ? undefined
+      : (given ?? createCache()).namespace<CachedAnswer>(ANSWERS_NAMESPACE, {
+          max: TERMINOLOGY_ANSWERS_KEPT,
+        });
+  const engineId = crypto.randomUUID();
+  const mine = (key: string) => `${engineId}:${key}`;
+  const store = options.fileCache;
   const doFetch = options.fetch ?? globalThis.fetch;
   const limit = Math.max(1, options.concurrency ?? 8);
   const now = options.now ?? Date.now;
@@ -127,10 +164,11 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
 
   async function lookup(key: string): Promise<CachedAnswer | undefined> {
     // With `cache: false` nothing is ever kept, so there is nothing to find here.
-    const inMemory = fresh(memory.get(key));
+    if (!answers) return undefined;
+    const inMemory = fresh(await answers.get(mine(key)));
     if (inMemory) return inMemory;
     const onDisk = fresh(await store?.get(key));
-    if (onDisk) memory.set(key, onDisk);
+    if (onDisk) await answers.set(mine(key), onDisk);
     return onDisk;
   }
 
@@ -141,8 +179,8 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
   ) {
     // Only a definite answer is kept: an engine that could not tell today may tomorrow.
     const kept: CachedAnswer = { ...result, by, at: now() };
-    if (options.cache !== false) {
-      memory.set(key, kept);
+    if (answers) {
+      await answers.set(mine(key), kept);
       await store?.set(key, kept);
     }
     return kept;

@@ -17,6 +17,17 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **The answers of the terminology engine are in the cache of the context** (FHIR-112).
+  `createTerminology({ cache })` now takes a cache of `@atomic-ehr/core/runtime`
+  (`createCache()`, `ctx.cache`) or `false`; the store of files moved to `fileCache`:
+  `cache: fileTerminologyCache(dir)` → `fileCache: fileTerminologyCache(dir)` (the old form
+  is an error that says so; `cache: false` with `fileCache` is an error too). The engine kept
+  its answers in a `Map` of its own; now they are in the namespace `fhirschema.terminology`
+  (at most `TERMINOLOGY_ANSWERS_KEPT`, exported), under a key of the engine — two engines over
+  one cache do not answer for each other — and `cache.clear()` of the application forgets
+  them with everything else that can be asked again. New step `provideTerminology(options)`
+  for `system()`: `createTerminology` over `ctx.cache`.
+
 - **The default FHIRPath engine is `@atomic-ehr/fhirpath` 0.3.0 (canary
   `0.3.0-canary.20261223183932.e7262a6`, pinned exactly), and it reads the schemas of the
   validation directly (FHIR-107).** From this build on the engine no longer depends on

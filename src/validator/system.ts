@@ -6,6 +6,7 @@
 //     .use(() => ({ cache: createCache() }))
 //     .use(() => ({ fcm }))
 //     .use(provideSchemas())     // ctx.fhirschema — needs fcm and cache
+//     .use(provideTerminology({ servers }))   // ctx.terminology — optional; needs cache
 //     .use(provideFhirpath())    // ctx.fhirpath   — needs fhirschema
 //     .use(provideValidator())   // ctx.validator  — needs fcm, fhirschema, cache
 //     .start();
@@ -26,7 +27,14 @@ import type {
 import type { FHIRSchema } from '../converter/types.js';
 import { type Context, type CreateContextOptions, schemasOver } from './context.js';
 import { createAtomicFhirpath } from './fhirpath-atomic.js';
-import { resolveDeferred, type ValidateOptions, type ValidationResult, validate } from './index.js';
+import {
+  resolveDeferred,
+  type TerminologyEvaluator,
+  type ValidateOptions,
+  type ValidationResult,
+  validate,
+} from './index.js';
+import { createTerminology, type TerminologyOptions } from './terminology.js';
 
 /** The schemas of fhirschema, as a port: `resolve(ref)` — a url, `url|version` or a type name. */
 export type SchemasPort = Schemas<FHIRSchema>;
@@ -70,6 +78,23 @@ export function provideFhirpath(
       }),
     };
   };
+}
+
+/**
+ * `ctx.terminology`: `createTerminology` over the cache of the context — the answers it keeps
+ * in memory are in `ctx.cache` (`fhirschema.terminology`), with everything else that can be
+ * asked again. The options are those of `createTerminology`, without `cache`.
+ */
+export function provideTerminology(
+  options: Omit<TerminologyOptions, 'cache'>,
+): Provider<{ cache: Cache }, { terminology: TerminologyEvaluator }> {
+  // `cache` is the one of the context: an option of that name would be dropped without a word.
+  if ((options as { cache?: unknown } | undefined)?.cache !== undefined) {
+    throw new Error(
+      'fhirschema: provideTerminology keeps its answers in the cache of the context (ctx.cache) and takes no cache of its own; an engine that keeps nothing is createTerminology({ cache: false })',
+    );
+  }
+  return (ctx) => ({ terminology: createTerminology({ ...options, cache: ctx.cache }) });
 }
 
 /** What the validator of a system answers: the outcome every caller reads, and what fhirschema adds. */

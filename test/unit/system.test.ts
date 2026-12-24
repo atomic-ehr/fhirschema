@@ -7,6 +7,7 @@ import {
   type PackageManager,
   provideFhirpath,
   provideSchemas,
+  provideTerminology,
   provideValidator,
   type ResolveReference,
   type SchemasPort,
@@ -93,6 +94,48 @@ const whole = async (
     )
     .start();
 };
+
+describe('provideTerminology: the terminology engine of the context', () => {
+  const VS = 'http://example.org/ValueSet/letters';
+  const answering = () => {
+    const asked: unknown[] = [];
+    const own = {
+      validateCode: (_valueSet: string | undefined, value: unknown) => {
+        asked.push(value);
+        return ['a', 'b'].includes(String(value)) ? ('in' as const) : ('not-in' as const);
+      },
+    };
+    return { asked, own };
+  };
+
+  it('keeps its answers in the cache of the context, and the validator reads it', async () => {
+    const { asked, own } = answering();
+    const fcm = await memory();
+    const { ctx } = await system()
+      .use(() => ({ cache: createCache() }))
+      .use(() => ({ fcm }))
+      .use(provideSchemas())
+      .use(provideTerminology({ servers: [own] }))
+      .use(provideValidator())
+      .start();
+    const ask = () => ctx.terminology.validateCode(VS, 'a', { type: 'code', strength: 'required' });
+    expect(await ask()).toEqual({ verdict: 'in' });
+    expect(await ask()).toEqual({ verdict: 'in' });
+    expect(asked).toEqual(['a']);
+    expect(ctx.cache.stats().find((n) => n.name === 'fhirschema.terminology')?.size).toBe(1);
+    // The binding of Thing.code is answered by it: the result is final, nothing deferred.
+    const result = await ctx.validator.validate({ resourceType: 'Thing', name: 'abcd', code: 'z' });
+    expect(result.deferred).toBeUndefined();
+    expect(brief(result)).toContain('fs501 error code');
+  });
+
+  it('takes no cache of its own: the option would be dropped without a word', () => {
+    const { own } = answering();
+    expect(() => provideTerminology({ servers: [own], cache: createCache() } as never)).toThrow(
+      'the cache of the context',
+    );
+  });
+});
 
 describe('system(): fhirschema adds its ports to the context of an application', () => {
   it('one chain builds the context, and its validator answers finally', async () => {

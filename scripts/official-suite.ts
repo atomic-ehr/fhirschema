@@ -144,7 +144,7 @@ function txFor(version: string): TerminologyEvaluator | undefined {
     engine = createTerminology({
       servers: [{ url: `${TX.replace(/\/$/, '')}/${TX_PATH[version] ?? 'r4'}`, timeoutMs: 30_000 }],
       // A .json path is one file read into memory (and written back); a folder — a file per answer.
-      cache: TX_CACHE.endsWith('.json')
+      fileCache: TX_CACHE.endsWith('.json')
         ? txFile(TX_CACHE.replace(/\.json$/, `-${TX_PATH[version] ?? 'r4'}.json`))
         : fileTerminologyCache(join(TX_CACHE, TX_PATH[version] ?? 'r4')),
     });
