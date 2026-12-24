@@ -29,9 +29,11 @@ type Listed = { version?: string; dependencies?: Record<string, Listed> };
 const root = resolve(import.meta.dir, '..');
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Manifest;
 
+// A failure is thrown, not an exit: the folder the check works in is removed on the way out
+// (`finally` below), whatever failed.
+class CheckFailed extends Error {}
 const fail = (reason: string): never => {
-  console.error(`pack-check: ${reason}`);
-  process.exit(1);
+  throw new CheckFailed(reason);
 };
 
 /** Runs a command; a command that fails is the failure of the check, with its output. */
@@ -100,6 +102,10 @@ try {
     console.log(`pack-check: ${name} ${[...found][0]}`);
   }
   console.log(`pack-check: ${manifest.name}@${manifest.version} packs, installs and loads in Node`);
+} catch (error) {
+  if (!(error instanceof CheckFailed)) throw error;
+  console.error(`pack-check: ${error.message}`);
+  process.exitCode = 1;
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
