@@ -110,6 +110,13 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   the chain (README, "One context for several libraries"; `docs/migrating-to-ctx.md`). Nothing
   to change for code that builds the manager itself. Measured: the unit tests, the 586 examples
   and the 1548 runs of the official suite give the same issues as on fcm 0.1.1.
+- **`@atomic-ehr/fhir-canonical-manager` 0.2.0.** The manager has `prune()`, which removes from
+  its working directory what it no longer names (fcm `docs/cache.md`, "What stays on disk, and
+  `prune()`"); nothing prunes by itself. `prune()` is a required member of `CanonicalManager`,
+  so a manager written by hand has to add it — one made by `CanonicalManager(config)`,
+  `createMemoryManager`, `chainManagers` or a resolver already has it. fhirschema calls nothing
+  new and nothing changes for its users. Measured: the unit tests, the 586 examples and the 1548
+  runs of the official suite give the same issues as on fcm 0.1.2.
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.1: one cache for the package manager and
   fhirschema.** fcm keeps what it can compute again (its lists of search parameters, what
   `createXverResolver` reads and builds) in a cache of `@atomic-ehr/core` — the one given to
