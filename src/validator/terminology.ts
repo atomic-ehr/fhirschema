@@ -180,8 +180,10 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
     // Only a definite answer is kept: an engine that could not tell today may tomorrow.
     const kept: CachedAnswer = { ...result, by, at: now() };
     if (answers) {
-      await answers.set(mine(key), kept);
+      // The files first: an answer they refused (a save that failed) is not kept in memory
+      // either, so the question is asked again and its answer gets to the files then.
       await store?.set(key, kept);
+      await answers.set(mine(key), kept);
     }
     return kept;
   }
@@ -700,9 +702,12 @@ export function jsonTerminologyCache(
       return (await load()).get(key);
     },
     async set(key, answer) {
-      (await load()).set(key, answer);
+      const held = await load();
+      // Before anything is kept: an answer whose `set` throws is in neither place — kept in
+      // memory and not marked to be written, it would never reach the file.
+      if (options.record) thrown();
+      held.set(key, answer);
       if (!options.record) return;
-      thrown();
       dirty.set(key, answer);
       // One write for a burst of answers: the batch of a run, say.
       if (!pending) {

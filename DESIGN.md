@@ -871,8 +871,9 @@ await ctx.validator.validate(resource, { profiles });
   that lives as long as that validation: a failure of the definitions inside the engine is
   the failure of that validation, not something the engine keeps.
 - `provideValidator` is `validate` + `resolveDeferred` in one call over a `Context` made of
-  the ports given before it — so it is the last step, and its answer is final (a binding is
-  deferred only when the context has no terminology). `fhirpath: false` switches invariants
+  the ports given before it — so it is the last step, and its answer is final when the engines are
+  there (a binding stays deferred when the context has no terminology, a reference when it
+  has no `referenceResolver`). `fhirpath: false` switches invariants
   off whatever engine the context has. The compiler checks the ports a step needs, not the
   ones it would use if they were there: an engine or a terminology given after the
   validator is not seen, without an error. `onTrace` given to the validator while the

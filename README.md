@@ -296,8 +296,9 @@ const result = await ctx.validator.validate(resource, { profiles: [usCorePatient
   `ctx.fcm.revision()` moves. Optional: without this step the validator builds the default
   engine for each validation.
 - **`provideValidator({ settings?, referenceResolver?, resolveReference?, onTrace?, fhirpath?: false })`**
-  — `ctx.validator.validate(resource, options)`: `validate` and `resolveDeferred` in one call,
-  so the answer is final. It reads the ports given before it (`fhirpath` and `terminology`
+  — `ctx.validator.validate(resource, options)`: `validate` and `resolveDeferred` in one call.
+  A check whose engine is not in the system (no `terminology`, no `referenceResolver`) stays
+  in `deferred`; with them the answer is final. It reads the ports given before it (`fhirpath` and `terminology`
   when they are there), so it is the last step: an engine or a terminology given after it, it
   does not see, and the compiler cannot say so — both are optional for it. `onTrace` is the
   sink of the engine the validator builds itself; with an engine in the context it is an

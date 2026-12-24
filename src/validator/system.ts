@@ -103,7 +103,9 @@ export interface ValidatorPort extends Validator {
 }
 
 /**
- * `ctx.validator`: `validate` and `resolveDeferred` in one call — the answer is final. It
+ * `ctx.validator`: `validate` and `resolveDeferred` in one call. A check whose engine is not
+ * in the system (no `terminology`, no `referenceResolver`) stays in `deferred`; with them the
+ * answer is final. It
  * reads the ports given before it: `fcm`, `fhirschema`, `cache`, and when they are there
  * `fhirpath` (without one the default engine is built for each validation) and
  * `terminology`. So it is the last step: an engine or a terminology given after it, it does

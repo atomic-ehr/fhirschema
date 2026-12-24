@@ -78,17 +78,20 @@ const result = await validate(ctx, resource);
 | a FHIRPath engine of your own: `evaluate(expression, root, variables, node)` | the same, plus a fifth argument `call: { resolveReference?, schemas? }` — where `resolve()` looks in this validation and the schemas of this validation. An engine may ignore it |
 | `settings.crossVersionExtensions` to let cross-version extensions through | give fcm the definitions: `createXverResolver` over the package `crossVersionPackageOf(settings)` (docs/validator-config.md) |
 | a manager of your own behind `ctx.fcm` (`resolveEntry`, `read`) | still enough. Add `revision(): number` when what it answers can change: the keys of `ctx.cache` carry it, so a package replaced is translated again |
-| module-level caches you cleared between tests (or could not) | nothing to clear: a new context has a new cache. To forget in place: `await ctx.cache.clear()` |
+| module-level caches you cleared between tests (or could not) | nothing to clear: a new context has a new cache. To forget in place: `await ctx.cache.clear()` — it forgets what was kept in that cache, so give the terminology engine the same one (below) when one call should forget both |
 
 ```ts
 // now: everything a validation uses is on the context
-const terminologyCache = createCache();
+// One cache for the context and its terminology engine: `cache.clear()` forgets both. A cache
+// belongs to one set of definitions — one `fcm`; another `fcm` takes another cache.
+const cache = createCache();
 const ctx = createContext({
   fcm,
+  cache,
   fileCache: { dir: '.fhir/fhirschema-cache', namespace: 'r4' },
   terminology: createTerminology({
     servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }],
-    cache: terminologyCache,
+    cache,
     fileCache: fileTerminologyCache('.fhir/tx'),
   }),
   onTrace: (event) => console.log(event.name, event.values),
@@ -131,7 +134,9 @@ const { ctx, destroy } = await system()
   .use(provideValidator())
   .start();
 
-const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] }); // final: deferred checks answered
+// One call: the walk, then the deferred checks. A check whose engine is not in the system
+// (no `terminology` step, no `referenceResolver`) stays in `outcome.deferred`.
+const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] });
 ```
 
 What it builds is a `Context`: `validate(ctx, resource)` takes it as it is, so code can move

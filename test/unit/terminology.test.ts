@@ -1302,6 +1302,37 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a', 'b']);
   });
 
+  it('an answer whose write was refused is asked again and reaches the file', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const s = server(() => parameters(result(true)));
+    const fileCache = jsonTerminologyCache(file, { record: true, lockWaitMs: 0 });
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      fileCache,
+    });
+    await writeFile(`${file}.lock`, 'dead');
+    await ask(engine, 'male', 'code');
+    await new Promise((done) => setTimeout(done, 100));
+    // The write of the first answer failed behind the lock: the next answer is told so.
+    await expect(ask(engine, 'female', 'code')).rejects.toThrow('is locked');
+    await rm(`${file}.lock`);
+    // Not kept anywhere: the question goes to the server again, and both are saved.
+    expect(await ask(engine, 'female', 'code')).toEqual({ verdict: 'in' });
+    expect(s.calls).toHaveLength(3);
+    await fileCache.save();
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toHaveLength(2);
+    // And the cache itself: a set that throws keeps nothing.
+    const cache = jsonTerminologyCache(join(dir, 'other.json'), { record: true, lockWaitMs: 0 });
+    const answer = { verdict: 'in', by: 'https://tx', at: 1 } as never;
+    await writeFile(`${join(dir, 'other.json')}.lock`, 'dead');
+    await cache.set('a', answer);
+    await new Promise((done) => setTimeout(done, 100));
+    await expect(cache.set('b', answer)).rejects.toThrow('is locked');
+    expect(await cache.get('b')).toBeUndefined();
+  });
+
   it('the lock is gone after a save, also one that failed; a wrong lockWaitMs is an error', async () => {
     const dir = await folder();
     const file = join(dir, 'answers.json');

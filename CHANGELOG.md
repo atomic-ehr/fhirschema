@@ -28,7 +28,9 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   `TERMINOLOGY_FILE_LOCK_WAIT_MS`, 10 s, exported): a lock that stays longer is an error that
   names it — remove the file when nothing is saving; the answers are saved by the next
   `save()`. The error of a write nobody waited for is thrown by the next `set` or `save()`
-  (it was an unhandled rejection). The snapshot generator keeps its set of narrowed choice
+  (it was an unhandled rejection) — and the answer of that `set` is kept nowhere, neither by
+  the file cache nor by the engine, so the question is asked again and its answer reaches the
+  file (after review, cgnq: it stayed in memory and was never written). The snapshot generator keeps its set of narrowed choice
   rows per call, not in the module. A test reads the sources: no module of `src` starts an
   empty `Map` / `Set` at its top.
 - **The answers of the terminology engine are in the cache of the context** (FHIR-112).

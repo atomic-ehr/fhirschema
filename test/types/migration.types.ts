@@ -53,13 +53,14 @@ export async function fromZeroZero(): Promise<void> {
 }
 
 export async function fromEarlierV2(fcm: Context['fcm']): Promise<void> {
-  const terminologyCache = createCache();
+  const cache = createCache();
   const ctx = createContext({
     fcm,
+    cache,
     fileCache: { dir: '.fhir/fhirschema-cache', namespace: 'r4' },
     terminology: createTerminology({
       servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }],
-      cache: terminologyCache,
+      cache,
       fileCache: fileTerminologyCache('.fhir/tx'),
     }),
     // biome-ignore lint/suspicious/noConsole: the example of the guide, as it is written there
@@ -126,7 +127,7 @@ export async function oneContextForSeveralLibraries(): Promise<void> {
     .use(provideValidator())
     .start();
 
-  const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] }); // final: deferred checks answered
+  const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] });
   await validate(ctx, resource);
   await destroy();
   void outcome;
