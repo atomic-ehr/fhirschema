@@ -172,6 +172,21 @@ describe('the settings and the default FHIRPath engine are built for each valida
       ).toBeNull();
     }
   });
+
+  it('no module of the validator or the converter keeps a map or a set that grows', async () => {
+    // A constant table is written with its values (`new Set([...])`); what starts empty at
+    // the top of a module is state of the module.
+    const src = `${import.meta.dir}/../../src`;
+    const kept: string[] = [];
+    for await (const file of new Bun.Glob('**/*.ts').scan(src)) {
+      const source = await Bun.file(`${src}/${file}`).text();
+      const found = source.match(
+        /^(export )?(const|let) \w+[^=\n]*= new (Weak)?(Map|Set)\b(<[^\n]*>)?\(\)/gm,
+      );
+      for (const line of found ?? []) kept.push(`${file}: ${line}`);
+    }
+    expect(kept).toEqual([]);
+  });
 });
 
 describe('what is computed from schema nodes is kept by the context', () => {

@@ -2334,9 +2334,12 @@ concurrency: 8
   not kept. A file that is not there is an empty cache; one that cannot be read or is
   not JSON is an error with its cause — a broken cache is not read as no cache. A save
   writes only what this cache answered since its last save, over what is on disk then, one
-  save per file at a time in the process — two caches over one file lose nothing, and an
-  older answer never overwrites a newer one. Between processes there is no lock: one file
-  per recording process. With `ttlMs` an answer older than that is asked again and replaced; without
+  save per file at a time — caches over one file lose nothing, in one process or in several,
+  and an older answer never overwrites a newer one. The lock is a file beside it
+  (`<file>.lock`), created exclusively and removed when the save is done; nothing is kept by
+  the module. A save waits for it `lockWaitMs` (default `TERMINOLOGY_FILE_LOCK_WAIT_MS`); a
+  lock that stays longer is an error that names it, and the answers are saved by the next
+  `save()`. With `ttlMs` an answer older than that is asked again and replaced; without
   it an answer is kept for good.
 - **`CapabilityStatement.format`.** Up to R5 it may say `xml`, `json` or `ttl`, yet it is
   bound to `mimetypes`, which holds none of them. Those three are not asked about there,

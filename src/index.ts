@@ -66,6 +66,7 @@ export {
   type CachedAnswer,
   createTerminology,
   TERMINOLOGY_ANSWERS_KEPT,
+  TERMINOLOGY_FILE_LOCK_WAIT_MS,
   DEFAULT_TERMINOLOGY_SERVER,
   fileTerminologyCache,
   jsonTerminologyCache,

@@ -598,7 +598,11 @@ describe('createTerminology: answers kept', () => {
       at: 1000,
     });
     // Another engine with the same cache: no question to the server.
-    const again = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, fileCache: cache });
+    const again = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      fileCache: cache,
+    });
     expect(await ask(again, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(s.calls).toHaveLength(1);
   });
@@ -671,7 +675,11 @@ describe('fileTerminologyCache: on disk, between runs', () => {
       set: async () => {},
     };
     const s = server(() => parameters(result(true)));
-    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, fileCache: cache });
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      fileCache: cache,
+    });
     expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(await ask(engine, 'male', 'code')).toEqual({ verdict: 'in' });
     expect(reads).toBe(1);
@@ -1167,7 +1175,11 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     const file = join(dir, 'answers.json');
     const s = server(() => parameters(result(true)));
     const cache = jsonTerminologyCache(file);
-    const engine = createTerminology({ servers: [{ url: 'https://tx' }], fetch: s.fetch, fileCache: cache });
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx' }],
+      fetch: s.fetch,
+      fileCache: cache,
+    });
     await ask(engine, 'male', 'code');
     await cache.save();
     expect(await readdir(dir)).toEqual([]);
@@ -1228,6 +1240,80 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     await expect(jsonTerminologyCache(join(dir, 'bad.json')).get('k')).rejects.toThrow();
     // A file that is there and cannot be read (a folder in its place) is an error too.
     await expect(jsonTerminologyCache(dir).get('k')).rejects.toThrow('cannot be read');
+  });
+
+  it('several processes recording into one file at once lose nothing', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const probe = join(import.meta.dir, '../support/save-probe.ts');
+    const each = 15;
+    const exits = await Promise.all(
+      ['a', 'b', 'c', 'd'].map(
+        (prefix) =>
+          Bun.spawn(['bun', probe, file, prefix, String(each)], { stderr: 'inherit' }).exited,
+      ),
+    );
+    expect(exits).toEqual([0, 0, 0, 0]);
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8'))).length).toBe(4 * each);
+    expect(await readdir(dir)).toEqual(['answers.json']);
+  }, 60_000);
+
+  it('a save waits for the lock of the file; a lock that stays is an error that names it, and nothing is lost', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const lock = `${file}.lock`;
+    const answer = { verdict: 'in', by: 'https://tx', at: 1 } as never;
+
+    // Another save holds the file and lets it go: this one waits and then writes.
+    await writeFile(lock, 'other');
+    const waiting = jsonTerminologyCache(file, { record: true, lockWaitMs: 5_000 });
+    await waiting.set('a', answer);
+    setTimeout(() => void rm(lock), 60);
+    await waiting.save();
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a']);
+
+    // A lock nobody removes: an error, by its file — also for the write nobody waited for.
+    await writeFile(lock, 'dead');
+    const stuck = jsonTerminologyCache(file, { record: true, lockWaitMs: 30 });
+    await stuck.set('b', answer);
+    await expect(stuck.save()).rejects.toThrow(
+      `is locked for more than 30 ms — another save holds ${lock}`,
+    );
+    expect(await readFile(lock, 'utf8')).toBe('dead');
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a']);
+    // The lock gone, the same answers are saved: nothing was dropped with the error.
+    await rm(lock);
+    await stuck.save();
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a', 'b']);
+  });
+
+  it('the error of a write nobody waited for is the error of the next set', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    await writeFile(`${file}.lock`, 'dead');
+    const cache = jsonTerminologyCache(file, { record: true, lockWaitMs: 0 });
+    const answer = { verdict: 'in', by: 'https://tx', at: 1 } as never;
+    await cache.set('a', answer);
+    await new Promise((done) => setTimeout(done, 50));
+    await expect(cache.set('b', answer)).rejects.toThrow('is locked');
+    await rm(`${file}.lock`);
+    await cache.set('b', answer);
+    await cache.save();
+    expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toEqual(['a', 'b']);
+  });
+
+  it('the lock is gone after a save, also one that failed; a wrong lockWaitMs is an error', async () => {
+    const dir = await folder();
+    const file = join(dir, 'answers.json');
+    const cache = jsonTerminologyCache(file, { record: true });
+    await cache.get('x');
+    await writeFile(file, '{ not json');
+    await cache.set('a', { verdict: 'in', by: 'https://tx', at: 1 } as never);
+    await expect(cache.save()).rejects.toThrow('is not JSON');
+    expect(await readdir(dir)).toEqual(['answers.json']);
+    for (const lockWaitMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => jsonTerminologyCache(file, { lockWaitMs })).toThrow('lockWaitMs');
+    }
   });
 
   it('a burst of answers is one write; save waits for it', async () => {

@@ -495,23 +495,52 @@ async function writeWhole(file: string, text: string): Promise<void> {
   await fs.rename(temp, file);
 }
 
-// One read → merge → write at a time per file, in this process: two caches over one file
-// do not lose each other's answers. Between processes there is no lock — give each process
-// its own file, or record in one process only.
-const fileQueues = new Map<string, Promise<void>>();
-async function inFileQueue(file: string, step: () => Promise<void>): Promise<void> {
+/** How long a save waits for the lock of its file, when `lockWaitMs` is not given. */
+export const TERMINOLOGY_FILE_LOCK_WAIT_MS = 10_000;
+// How often a save that waits looks at the lock again.
+const FILE_LOCK_RETRY_MS = 20;
+
+// One read → merge → write at a time per file: two caches over one file do not lose each
+// other's answers — in one process or in several. The lock is a file beside it (`<file>.lock`),
+// created exclusively and removed when the step is done; nothing is kept by the module. A
+// lock that stays longer than `waitMs` is an error that names it: a process that died while
+// saving leaves its lock, and whether it is dead is for a person to say.
+async function withFileLock(
+  file: string,
+  waitMs: number,
+  step: () => Promise<void>,
+): Promise<void> {
+  const fs = await import('node:fs/promises');
   const path = await import('node:path');
-  const key = path.resolve(file);
-  const run = (fileQueues.get(key) ?? Promise.resolve()).then(step);
-  const tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  fileQueues.set(key, tail);
+  const lock = `${file}.lock`;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const started = Date.now();
+  let held: Awaited<ReturnType<typeof fs.open>>;
+  for (;;) {
+    try {
+      held = await fs.open(lock, 'wx');
+      break;
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code !== 'EEXIST') {
+        throw new Error(`fhirschema: the terminology cache ${file} cannot be locked (${lock})`, {
+          cause: e,
+        });
+      }
+      if (Date.now() - started >= waitMs) {
+        throw new Error(
+          `fhirschema: the terminology cache ${file} is locked for more than ${waitMs} ms — another save holds ${lock}, or one died and left it: remove the lock file when nothing is saving`,
+          { cause: e },
+        );
+      }
+      await new Promise<void>((done) => setTimeout(done, FILE_LOCK_RETRY_MS));
+    }
+  }
   try {
-    await run;
+    await held.writeFile(`${process.pid}\n`);
+    await step();
   } finally {
-    if (fileQueues.get(key) === tail) fileQueues.delete(key);
+    await held.close();
+    await fs.rm(lock, { force: true });
   }
 }
 
@@ -607,11 +636,24 @@ export function readValidateCode(
  * back (sorted by question, so that a diff reads) after answers were added; `save()`
  * waits for that. Without `record` the file is only read: a question it does not hold
  * goes to the server, and the answer is kept in memory only.
+ *
+ * A save reads the file, merges its answers in and writes it back under a lock — the file
+ * `<file>.lock` beside it — so caches over one file, in one process or in several, lose
+ * nothing. `lockWaitMs` is how long a save waits for the lock (default
+ * `TERMINOLOGY_FILE_LOCK_WAIT_MS`); after that it is an error, and the answers stay to be
+ * saved by the next `save()`. The error of a write nobody waited for is thrown by the next
+ * `set` or `save()`.
  */
 export function jsonTerminologyCache(
   file: string,
-  options: { record?: boolean } = {},
+  options: { record?: boolean; lockWaitMs?: number } = {},
 ): TerminologyCache & { save(): Promise<void> } {
+  const lockWaitMs = options.lockWaitMs ?? TERMINOLOGY_FILE_LOCK_WAIT_MS;
+  if (!Number.isFinite(lockWaitMs) || lockWaitMs < 0) {
+    throw new Error(
+      `fhirschema: jsonTerminologyCache({ lockWaitMs }) is milliseconds, 0 or more — got ${String(options.lockWaitMs)}`,
+    );
+  }
   let loaded: Promise<Map<string, CachedAnswer>> | undefined;
   let pending: Promise<void> | undefined;
   // The answers set since the last write: only these are written over what is on disk, so
@@ -623,7 +665,7 @@ export function jsonTerminologyCache(
   };
   const write = async () => {
     const snapshot = new Map(dirty);
-    await inFileQueue(file, async () => {
+    await withFileLock(file, lockWaitMs, async () => {
       const answers = await readAnswers(file);
       for (const [key, answer] of snapshot) answers.set(key, answer);
       const sorted = Object.fromEntries(
@@ -634,14 +676,23 @@ export function jsonTerminologyCache(
     // Written: what was not set again meanwhile is clean.
     for (const [key, answer] of snapshot) if (dirty.get(key) === answer) dirty.delete(key);
   };
+  // The error of a write nobody waited for (the one a burst of answers starts): it is the
+  // error of the next `set` or `save()`, never dropped and never an unhandled rejection.
+  let failed: { error: unknown } | undefined;
+  const thrown = () => {
+    if (!failed) return;
+    const { error } = failed;
+    failed = undefined;
+    throw error;
+  };
   const save = async () => {
-    while (dirty.size > 0 || pending) {
+    for (;;) {
       if (pending) await pending;
-      else {
-        pending = write().finally(() => {
-          pending = undefined;
-        });
-      }
+      thrown();
+      if (dirty.size === 0) return;
+      pending = write().finally(() => {
+        pending = undefined;
+      });
     }
   };
   return {
@@ -651,13 +702,18 @@ export function jsonTerminologyCache(
     async set(key, answer) {
       (await load()).set(key, answer);
       if (!options.record) return;
+      thrown();
       dirty.set(key, answer);
       // One write for a burst of answers: the batch of a run, say.
       if (!pending) {
-        pending = new Promise<void>((done) => setTimeout(done, 0)).then(async () => {
-          pending = undefined;
-          await save();
-        });
+        pending = new Promise<void>((done) => setTimeout(done, 0))
+          .then(async () => {
+            pending = undefined;
+            await save();
+          })
+          .catch((error) => {
+            failed = { error };
+          });
       }
     },
     save,

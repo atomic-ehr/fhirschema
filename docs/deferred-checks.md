@@ -198,8 +198,12 @@ For tests, `jsonTerminologyCache(file, { record })` keeps the answers in one JSO
 that is read into memory on the first question: commit the file and the tests run
 without the network; with `record: true` new answers are written back, sorted. Only the
 answers set since the last save are written, merged into what is on disk, one save per file
-at a time: two caches over one file in a process lose nothing. Record from one process per
-file — there is no lock between processes.
+at a time: caches over one file lose nothing, in one process or in several. The lock is a
+file beside it, `<file>.lock`, created exclusively and removed when the save is done. A save
+waits for it `lockWaitMs` (default `TERMINOLOGY_FILE_LOCK_WAIT_MS`, 10 s); a lock that stays
+longer is an error that names it — a process that died while saving leaves its lock, and
+whether it is dead is for a person to say: remove the file when nothing is saving. The
+answers stay and are saved by the next `save()`.
 
 ## Findings
 

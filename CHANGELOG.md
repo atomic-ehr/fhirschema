@@ -17,6 +17,16 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **`jsonTerminologyCache` saves under a lock file, and nothing is kept by a module**
+  (FHIR-112). The queue of saves was a `Map` of the module and held for one process only; now
+  a save takes `<file>.lock` beside the file (created exclusively, removed when done), so
+  several processes recording into one file lose nothing. New option `lockWaitMs` (default
+  `TERMINOLOGY_FILE_LOCK_WAIT_MS`, 10 s, exported): a lock that stays longer is an error that
+  names it — remove the file when nothing is saving; the answers are saved by the next
+  `save()`. The error of a write nobody waited for is thrown by the next `set` or `save()`
+  (it was an unhandled rejection). The snapshot generator keeps its set of narrowed choice
+  rows per call, not in the module. A test reads the sources: no module of `src` starts an
+  empty `Map` / `Set` at its top.
 - **The answers of the terminology engine are in the cache of the context** (FHIR-112).
   `createTerminology({ cache })` now takes a cache of `@atomic-ehr/core/runtime`
   (`createCache()`, `ctx.cache`) or `false`; the store of files moved to `fileCache`:
