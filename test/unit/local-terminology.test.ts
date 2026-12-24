@@ -124,6 +124,31 @@ describe('localTerminology', () => {
     expect(localTerminology([two] as never).validateCode(`${VS}v`, value, options)).toBe('in');
   });
 
+  it('an empty version names nothing: `url|` is `url`', () => {
+    const one = valueSet('one', { include: [{ system: A, concept: [{ code: 'x' }] }] });
+    const engine = localTerminology([one] as never);
+    const at = (ref: string) =>
+      engine.validateCode(ref, { system: A, code: 'x' }, { strength: 'required' });
+    expect(at(`${VS}one`)).toBe('in');
+    expect(at(`${VS}one|`)).toBe('in');
+    // A coding that writes an empty version names none: the include of version 1 judges it.
+    const pinned = valueSet('pinned', {
+      include: [{ system: A, version: '1', concept: [{ code: 'x' }] }],
+    });
+    expect(ask([pinned], 'pinned', { system: A, version: '', code: 'x' })).toBe('in');
+    expect(ask([pinned], 'pinned', { system: A, version: '2', code: 'x' })).toBe('unknown');
+    // An include that writes an empty version names none: the code system given is its system.
+    const codeSystem = {
+      resourceType: 'CodeSystem',
+      url: A,
+      content: 'complete',
+      concept: [{ code: 'x' }],
+    };
+    const empty = valueSet('empty', { include: [{ system: A, version: '' }] });
+    expect(ask([empty, codeSystem], 'empty', { system: A, code: 'x' })).toBe('in');
+    expect(ask([empty, codeSystem], 'empty', { system: A, code: 'y' })).toBe('not-in');
+  });
+
   it('the same url in the same version given twice is the first given', () => {
     const own = valueSet('v', { include: [{ system: A }] }, '1.0.0');
     const packaged = valueSet('v', { include: [{ system: B }] }, '1.0.0');
@@ -198,6 +223,35 @@ describe('localTerminology', () => {
       // No version known on the side of the include: the coding is judged as it was.
       const bare = valueSet('bare', { include: [{ system: B }] });
       expect(ask([bare], 'bare', { system: B, version: '7', code: 'x' })).toBe('in');
+    });
+
+    it('a coding that names a version is not judged by the concepts of a code system that states none', () => {
+      const unversioned = {
+        resourceType: 'CodeSystem',
+        url: A,
+        content: 'complete',
+        concept: [{ code: 'x' }],
+      };
+      const given = [valueSet('whole', { include: [{ system: A }] }), unversioned];
+      expect(ask(given, 'whole', { system: A, version: '2', code: 'x' })).toBe('unknown');
+      expect(ask(given, 'whole', { system: A, version: '2', code: 'y' })).toBe('unknown');
+      // No version named: the list given is the list.
+      expect(ask(given, 'whole', { system: A, code: 'x' })).toBe('in');
+      expect(ask(given, 'whole', { system: A, code: 'y' })).toBe('not-in');
+      // A list the value set writes itself is its own, whatever version the coding names.
+      const own = [
+        valueSet('listed', { include: [{ system: A, concept: [{ code: 'x' }] }] }),
+        unversioned,
+      ];
+      expect(ask(own, 'listed', { system: A, version: '2', code: 'x' })).toBe('in');
+      expect(ask(own, 'listed', { system: A, version: '2', code: 'y' })).toBe('not-in');
+      // A whole system added to such a list: the sum is of the code system again.
+      const both = [
+        valueSet('both', { include: [{ system: A, concept: [{ code: 'z' }] }, { system: A }] }),
+        unversioned,
+      ];
+      expect(ask(both, 'both', { system: A, version: '2', code: 'z' })).toBe('unknown');
+      expect(ask(both, 'both', { system: A, code: 'z' })).toBe('in');
     });
 
     it('two includes of one system in two versions do not add up', () => {

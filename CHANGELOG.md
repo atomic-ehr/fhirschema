@@ -952,6 +952,10 @@ Version 11 and the validator change that came with it remove the last of this ki
   another version of the system than the include is of is `unknown`. The same url in the same
   version given twice is still the first given — a caller lays its own resources first.
   The official suite and the 586 examples answer as before.
+  After review (cgnq): a coding that names a version is not judged by the concepts of a
+  CodeSystem that states none (it was "in" / "not in" by a list of an unknown version; a list
+  the value set writes itself still judges it); an empty version names nothing — `url|` is
+  `url`, and so for `include.version` and `Coding.version`.
 - **An answer of a terminology server is read by the tx-issue-type codes only, and by the
   message ids of that server** (FHIR-109). `readValidateCode` took any `details.coding`
   code as the type of an issue, whatever its system: a server's own coding

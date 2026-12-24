@@ -15,7 +15,10 @@
 //    meant is not this engine's to pick;
 //  - `include.version` is that version of the code system; without it a code system given in
 //    several versions makes the value set undecided;
-//  - a coding that names a version other than the one the include is of is `unknown`.
+//  - a coding that names a version other than the one the include is of is `unknown`; so is
+//    one that names a version when the codes are the concepts of a CodeSystem that states
+//    none (a list the value set writes itself is its own, whatever the version);
+//  - an empty version names nothing: `url|` is `url`.
 //
 // The same url in the same version given twice is one resource: the first given. A caller
 // that lays its own resources over those of packages gives its own first.
@@ -25,13 +28,20 @@
 import type { TerminologyEvaluator, TerminologyVerdict } from './index.js';
 
 type Json = Record<string, unknown>;
-/** The codes of one system in a value set, and the version of the system they are of. */
-type Codes = { codes: 'any' | Set<string>; fold: boolean; version?: string };
+/**
+ * The codes of one system in a value set, and the version of the system they are of.
+ * `ofSystem`: the list is the concepts of the CodeSystem given, not a list the value set
+ * writes itself.
+ */
+type Codes = { codes: 'any' | Set<string>; fold: boolean; version?: string; ofSystem?: boolean };
 /** Every resource given under one url, in the order given. */
 type Held = Map<string, Json[]>;
 
-const versionOf = (resource: Json): string | undefined =>
-  typeof resource.version === 'string' ? resource.version : undefined;
+// A version that is named: an empty one names nothing (`url|` is `url`).
+const named = (version: unknown): string | undefined =>
+  typeof version === 'string' && version !== '' ? version : undefined;
+
+const versionOf = (resource: Json): string | undefined => named(resource.version);
 
 // The resource a reference names: that version when one is named; else the only version
 // given. `several` — more than one version and none named.
@@ -67,7 +77,7 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
   for (const include of Array.isArray(compose.include) ? (compose.include as Json[]) : []) {
     if (include.valueSet !== undefined || include.filter !== undefined) return undefined;
     if (typeof include.system !== 'string') return undefined;
-    const pinned = typeof include.version === 'string' ? include.version : undefined;
+    const pinned = named(include.version);
     const found = held(codeSystems, include.system, pinned);
     // Several versions of the system and none named: which codes are meant is not known.
     if (found === 'several') return undefined;
@@ -75,18 +85,26 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
     const version = pinned ?? (codeSystem ? versionOf(codeSystem) : undefined);
     const folded = codeSystem?.caseSensitive === false;
     let codes: Codes['codes'] = 'any';
+    let ofSystem = false;
     if (Array.isArray(include.concept)) {
       codes = new Set((include.concept as Json[]).map((c) => fold(String(c.code), folded)));
     } else if (codeSystem?.content === 'complete') {
       codes = new Set(conceptsOf(codeSystem).map((c) => fold(c, folded)));
+      ofSystem = true;
     }
     const had = systems.get(include.system);
     if (had === undefined) {
-      systems.set(include.system, { codes, fold: folded, ...(version ? { version } : {}) });
+      systems.set(include.system, {
+        codes,
+        fold: folded,
+        ...(version ? { version } : {}),
+        ...(ofSystem ? { ofSystem } : {}),
+      });
       continue;
     }
     // Two includes of one system add up — when they are of one version of it.
     if (had.version !== version) return undefined;
+    if (ofSystem) had.ofSystem = true;
     if (had.codes === 'any' || codes === 'any') had.codes = 'any';
     else for (const code of codes) had.codes.add(code);
   }
@@ -98,12 +116,13 @@ function coding(systems: Map<string, Codes>, value: Json): TerminologyVerdict {
   const included = systems.get(value.system);
   if (included === undefined) return 'not-in';
   // A coding of another version of the system than the include is of is not judged by it.
-  if (
-    typeof value.version === 'string' &&
-    included.version !== undefined &&
-    value.version !== included.version
-  ) {
-    return 'unknown';
+  // Nor is one that names a version judged by the concepts of a CodeSystem that states
+  // none: whether that list is the list of the version named is not known. A list the value
+  // set writes itself is its own, whatever the version.
+  const asked = named(value.version);
+  if (asked !== undefined) {
+    if (included.version !== undefined && asked !== included.version) return 'unknown';
+    if (included.version === undefined && included.ofSystem) return 'unknown';
   }
   if (included.codes === 'any') return 'in';
   return included.codes.has(fold(value.code, included.fold)) ? 'in' : 'not-in';
@@ -158,7 +177,7 @@ export function localTerminology(resources: Json[]): TerminologyEvaluator {
       if (valueSet === undefined) return 'unknown';
       const bar = valueSet.indexOf('|');
       const url = bar < 0 ? valueSet : valueSet.slice(0, bar);
-      const version = bar < 0 ? undefined : valueSet.slice(bar + 1);
+      const version = bar < 0 ? undefined : named(valueSet.slice(bar + 1));
       // A named version is that version or nothing; no version named and several given —
       // not this engine's to pick.
       const found = held(valueSets, url, version);
