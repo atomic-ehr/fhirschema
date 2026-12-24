@@ -6,7 +6,7 @@
       "name": "@atomic-ehr/fhirschema",
       "dependencies": {
         "@atomic-ehr/core": "0.2.0",
-        "@atomic-ehr/fhir-canonical-manager": "0.2.0",
+        "@atomic-ehr/fhir-canonical-manager": "0.2.1",
         "@atomic-ehr/fhirpath": "0.3.0-canary.20261223183932.e7262a6",
         "@atomic-ehr/ucum": "^0.2.5",
       },
@@ -32,7 +32,7 @@
   "packages": {
     "@atomic-ehr/core": ["@atomic-ehr/core@0.2.0", "", { "peerDependencies": { "typescript": "^5" }, "optionalPeers": ["typescript"] }, "sha512-SBxTiFyT1uQ/oBHqb9+aNV1CJwnJMU/8V6f9HQRXn+EA/7ajJWFbL4/pQy3HJfpTP8meUPxxts+XV8Evq/eERA=="],
 
-    "@atomic-ehr/fhir-canonical-manager": ["@atomic-ehr/fhir-canonical-manager@0.2.0", "", { "dependencies": { "@atomic-ehr/core": "0.2.0" }, "peerDependencies": { "typescript": "^5" }, "bin": { "fcm": "dist/cli/index.js" } }, "sha512-ijBVfUBZgH+inkghLwqltDcaROBuSmHCYrfpzerTKquUACfaeUUkHBWA9az5VR/vSW/wmar82+sTTSNds7EXZQ=="],
+    "@atomic-ehr/fhir-canonical-manager": ["@atomic-ehr/fhir-canonical-manager@0.2.1", "", { "dependencies": { "@atomic-ehr/core": "0.2.0" }, "peerDependencies": { "typescript": "^5" }, "bin": { "fcm": "dist/cli/index.js" } }, "sha512-aQeL1NBJHOxzTFaV0VUM/mYpBXYioF3rW1CyZs3BYiol1R5ciRXs3OaRAJDaMH55+nsA7YOrUVYqLllBQy8E3g=="],
 
     "@atomic-ehr/fhirpath": ["@atomic-ehr/fhirpath@0.3.0-canary.20261223183932.e7262a6", "", { "dependencies": { "@atomic-ehr/ucum": "^0.2.5", "fast-xml-parser": "~5.5.8" }, "peerDependencies": { "@atomic-ehr/fhir-canonical-manager": ">=0.0.32", "@atomic-ehr/fhirschema": "*", "typescript": "^5" }, "optionalPeers": ["@atomic-ehr/fhir-canonical-manager", "@atomic-ehr/fhirschema"] }, "sha512-41fqstj4kMvN5xTJNPWTtvBr2Tn1LutqU0FRG0/uSIjj2MCrDOImSIO9oaqz1nRV4LMujajof9+mLLWDS1VjRA=="],
 

@@ -117,6 +117,13 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   `createMemoryManager`, `chainManagers` or a resolver already has it. fhirschema calls nothing
   new and nothing changes for its users. Measured: the unit tests, the 586 examples and the 1548
   runs of the official suite give the same issues as on fcm 0.1.2.
+- **`@atomic-ehr/fhir-canonical-manager` 0.2.1.** A package named by an address (`https://…`) or
+  by a tag of the registry (`name`, `name@latest`) is in the manager's cache key by what it is,
+  not by how it is named: the manager asks once, writes the answer down and asks again only when
+  told to (fcm `docs/cache.md`, "An address and a tag are asked once"). Errors of the manager no
+  longer hold the user name, the password or the query of an address. No changes to fhirschema
+  calls are needed. Measured: the unit tests, the 586 examples and the 1548 runs of the official
+  suite give the same issues as on fcm 0.2.0.
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.1: one cache for the package manager and
   fhirschema.** fcm keeps what it can compute again (its lists of search parameters, what
   `createXverResolver` reads and builds) in a cache of `@atomic-ehr/core` — the one given to
