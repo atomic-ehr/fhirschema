@@ -21,6 +21,19 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **`localTerminology` no longer takes any code of a system it has no codes of** (FHIR-109,
+  hack 26). A value set that includes a whole system (`include: [{ system }]`) was "any code of
+  that system" unless the CodeSystem was given with content `complete`: `NOT-A-CODE` of
+  `http://loinc.org` was `in`, and in a chain `[localTerminology, server]` the server was never
+  asked — the made-up code passed silently. Now such a coding is `unknown`, with the reason
+  `the codes of <system> are not known here: no CodeSystem of it with content complete was
+  given`; the next engine of the chain is asked, and with none the binding is in
+  `result.notChecked` with that reason. A code the value set lists itself is still `in`, a
+  coding of a system the value set does not include is still `not-in`, and a list plus the
+  whole of one system is the list (`in`) and "not known" for the rest. What to do: give the
+  CodeSystem complete, or put a terminology server after `localTerminology`
+  (`createTerminology({ servers: [local, server] })`; `terminology` of `createFshValidator`).
+  The official suite and the 586 examples give the same issues as before.
 - **A pinned reference is asked once, and only a definition of that version answers it**
   (FHIR-111, hack 39). `url|version` used to be asked as written and then, on a miss, for the
   url alone; whatever came back was taken when its version matched *or when it stated none*.

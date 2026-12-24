@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
+import {
+  createTerminology,
+  resolveDeferred,
+  type TerminologyEvaluator,
+  validate,
+} from '../../src/index';
 import { localTerminology } from '../../src/validator/local-terminology';
+import { CORE, sd, testContext } from '../support/sd';
 
 // The terminology engine the official-suite runner uses: it knows the value sets a case
 // brings, and says "in" / "not in" only when the value set leaves no doubt.
@@ -17,6 +24,11 @@ const ask = (resources: unknown[], name: string, value: unknown) =>
   localTerminology(resources as never).validateCode(`${VS}${name}`, value, {
     strength: 'required',
   });
+// The answer about a code of a system whose codes were not given: not a guess, and why.
+const notKnown = (system: string) => ({
+  verdict: 'unknown',
+  reason: `the codes of ${system} are not known here: no CodeSystem of it with content complete was given`,
+});
 
 describe('localTerminology', () => {
   const whole = valueSet('whole', { include: [{ system: A }] });
@@ -24,9 +36,14 @@ describe('localTerminology', () => {
     include: [{ system: A, concept: [{ code: 'x' }, { code: 'y' }] }],
   });
 
-  it('a whole system: its codings are in, a coding of another system is not', () => {
-    expect(ask([whole], 'whole', { system: A, code: 'anything' })).toBe('in');
+  it('a whole system whose codes were not given: a coding of it is not judged, and why', () => {
+    expect(ask([whole], 'whole', { system: A, code: 'anything' })).toEqual(notKnown(A));
     expect(ask([whole], 'whole', { system: B, code: 'x' })).toBe('not-in');
+    // LOINC is on a server, not in a package: a made-up code of it is not accepted.
+    const loinc = valueSet('loinc', { include: [{ system: 'http://loinc.org' }] });
+    expect(ask([loinc], 'loinc', { system: 'http://loinc.org', code: 'NOT-A-CODE' })).toEqual(
+      notKnown('http://loinc.org'),
+    );
   });
 
   it('a list of concepts: in the list or not', () => {
@@ -44,9 +61,11 @@ describe('localTerminology', () => {
     };
     expect(ask([whole, codeSystem], 'whole', { system: A, code: 'child' })).toBe('in');
     expect(ask([whole, codeSystem], 'whole', { system: A, code: 'nope' })).toBe('not-in');
-    // Not complete: any code of the system, as without it.
+    // Not complete: the codes of the system are not known, as without it — not even the
+    // ones the fragment has, for a fragment is not what the value set takes.
     const fragment = { ...codeSystem, content: 'fragment' };
-    expect(ask([whole, fragment], 'whole', { system: A, code: 'nope' })).toBe('in');
+    expect(ask([whole, fragment], 'whole', { system: A, code: 'nope' })).toEqual(notKnown(A));
+    expect(ask([whole, fragment], 'whole', { system: A, code: 'child' })).toEqual(notKnown(A));
   });
 
   it('a code system that is not case sensitive is compared without case', () => {
@@ -58,8 +77,13 @@ describe('localTerminology', () => {
   it('a bare code: in a list — in; every system a list and none has it — not in', () => {
     expect(ask([listed], 'listed', 'x')).toBe('in');
     expect(ask([listed], 'listed', 'z')).toBe('not-in');
-    // A whole system could hold any code.
-    expect(ask([whole], 'whole', 'z')).toBe('unknown');
+    // A whole system could hold any code: the first such system is the reason.
+    expect(ask([whole], 'whole', 'z')).toEqual(notKnown(A));
+    const two = valueSet('two', {
+      include: [{ system: B, concept: [{ code: 'x' }] }, { system: A }, { system: `${A}2` }],
+    });
+    expect(ask([two], 'two', 'x')).toBe('in');
+    expect(ask([two], 'two', 'z')).toEqual(notKnown(A));
   });
 
   it('a CodeableConcept is in when one coding is, out when all are out', () => {
@@ -74,6 +98,22 @@ describe('localTerminology', () => {
     expect(ask([listed], 'listed', { text: 'words only' })).toBe('unknown');
     // A coding that names no system cannot be judged.
     expect(ask([listed], 'listed', cc({ code: 'z' }))).toBe('unknown');
+    // A coding of a system whose codes were not given leaves the whole undecided, for its
+    // reason; one that is proven in still decides; all out is out.
+    const mixed = valueSet('mixed', {
+      include: [{ system: A, concept: [{ code: 'x' }] }, { system: B }],
+    });
+    expect(ask([mixed], 'mixed', cc({ system: A, code: 'z' }, { system: B, code: 'q' }))).toEqual(
+      notKnown(B),
+    );
+    expect(ask([mixed], 'mixed', cc({ system: B, code: 'q' }, { system: A, code: 'x' }))).toBe(
+      'in',
+    );
+    expect(
+      ask([mixed], 'mixed', cc({ system: A, code: 'z' }, { system: `${A}2`, code: 'q' })),
+    ).toBe('not-in');
+    // No reason among the undecided: plain unknown.
+    expect(ask([mixed], 'mixed', cc({ system: A, code: 'z' }, { code: 'q' }))).toBe('unknown');
   });
 
   it('what it cannot decide is unknown: a filter, an import, an exclude, no compose', () => {
@@ -101,12 +141,25 @@ describe('localTerminology', () => {
     });
     expect(ask([both], 'both', { system: A, code: 'y' })).toBe('in');
     expect(ask([both], 'both', { system: A, code: 'z' })).toBe('not-in');
-    expect(ask([both], 'both', { system: B, code: 'z' })).toBe('in');
+    expect(ask([both], 'both', { system: B, code: 'z' })).toEqual(notKnown(B));
+  });
+
+  it('a list and the whole of one system: a listed code is in, any other is not judged', () => {
+    for (const include of [
+      [{ system: A, concept: [{ code: 'x' }] }, { system: A }],
+      [{ system: A }, { system: A, concept: [{ code: 'x' }] }],
+    ]) {
+      const sum = valueSet('sum', { include });
+      expect(ask([sum], 'sum', { system: A, code: 'x' })).toBe('in');
+      expect(ask([sum], 'sum', { system: A, code: 'z' })).toEqual(notKnown(A));
+      expect(ask([sum], 'sum', 'x')).toBe('in');
+      expect(ask([sum], 'sum', 'z')).toEqual(notKnown(A));
+    }
   });
 
   it('a value set in several versions: a named version is that one, a bare url is not picked', () => {
-    const one = valueSet('v', { include: [{ system: A }] }, '1.0.0');
-    const two = valueSet('v', { include: [{ system: B }] }, '2.0.0');
+    const one = valueSet('v', { include: [{ system: A, concept: [{ code: 'x' }] }] }, '1.0.0');
+    const two = valueSet('v', { include: [{ system: B, concept: [{ code: 'x' }] }] }, '2.0.0');
     const value = { system: B, code: 'x' };
     const options = { strength: 'required' };
     // The order the resources are given in decides nothing.
@@ -150,8 +203,8 @@ describe('localTerminology', () => {
   });
 
   it('the same url in the same version given twice is the first given', () => {
-    const own = valueSet('v', { include: [{ system: A }] }, '1.0.0');
-    const packaged = valueSet('v', { include: [{ system: B }] }, '1.0.0');
+    const own = valueSet('v', { include: [{ system: A, concept: [{ code: 'x' }] }] }, '1.0.0');
+    const packaged = valueSet('v', { include: [{ system: B, concept: [{ code: 'x' }] }] }, '1.0.0');
     expect(ask([own, packaged], 'v', { system: A, code: 'x' })).toBe('in');
     expect(ask([packaged, own], 'v', { system: A, code: 'x' })).toBe('not-in');
   });
@@ -192,7 +245,7 @@ describe('localTerminology', () => {
       expect(ask([open, v2], 'open', { system: A, code: 'old' })).toBe('not-in');
     });
 
-    it('a version named and not given: the listed codes are judged, the whole system is any code', () => {
+    it('a version named and not given: the listed codes are judged, the whole system is not known', () => {
       const listed = valueSet('listed3', {
         include: [{ system: A, version: '3', concept: [{ code: 'x' }] }],
       });
@@ -200,8 +253,8 @@ describe('localTerminology', () => {
       expect(ask([listed, v1], 'listed3', { system: A, code: 'old' })).toBe('not-in');
       // The codes of version 1 are not the codes of version 3.
       const whole = valueSet('whole3', { include: [{ system: A, version: '3' }] });
-      expect(ask([whole, v1], 'whole3', { system: A, code: 'old' })).toBe('in');
-      expect(ask([whole, v1], 'whole3', { system: A, code: 'never' })).toBe('in');
+      expect(ask([whole, v1], 'whole3', { system: A, code: 'old' })).toEqual(notKnown(A));
+      expect(ask([whole, v1], 'whole3', { system: A, code: 'never' })).toEqual(notKnown(A));
     });
 
     it('a coding that names another version of the system is not judged by the include', () => {
@@ -221,8 +274,9 @@ describe('localTerminology', () => {
       // The include is of the only version given: a coding of another version is not judged.
       expect(ask([open, v2], 'open', { system: A, version: '1', code: 'new' })).toBe('unknown');
       // No version known on the side of the include: the coding is judged as it was.
-      const bare = valueSet('bare', { include: [{ system: B }] });
+      const bare = valueSet('bare', { include: [{ system: B, concept: [{ code: 'x' }] }] });
       expect(ask([bare], 'bare', { system: B, version: '7', code: 'x' })).toBe('in');
+      expect(ask([bare], 'bare', { system: B, version: '7', code: 'y' })).toBe('not-in');
     });
 
     it('a coding that names a version is not judged by the concepts of a code system that states none', () => {
@@ -263,5 +317,76 @@ describe('localTerminology', () => {
       });
       expect(ask([mixed, v1, v2], 'mixed', { system: A, code: 'old' })).toBe('unknown');
     });
+  });
+});
+
+// The whole way: a resource whose element is bound to a value set that takes all of LOINC,
+// and no CodeSystem of LOINC — it is on a server, not in a package.
+describe('a binding to a value set over a system whose codes were not given', () => {
+  const LOINC = 'http://loinc.org';
+  const t = (code: string) => ({ min: 0, max: '1', type: [{ code }] });
+  const Thing = sd(
+    {
+      type: 'Thing',
+      url: 'http://example.org/StructureDefinition/Thing',
+      derivation: 'specialization',
+    },
+    {
+      'Thing.id': t('id'),
+      'Thing.bound': { ...t('Coding'), binding: { strength: 'required', valueSet: `${VS}loinc` } },
+    },
+  );
+  const Coding = sd(
+    { type: 'Coding', url: `${CORE}Coding`, kind: 'complex-type' },
+    { 'Coding.system': t('uri'), 'Coding.code': t('code') },
+  );
+  const loinc = valueSet('loinc', { include: [{ system: LOINC }] });
+  const resource = { resourceType: 'Thing', bound: { system: LOINC, code: 'NOT-A-CODE' } };
+  const why = notKnown(LOINC).reason;
+  const run = async (terminology: TerminologyEvaluator) => {
+    const ctx = await testContext([Thing, Coding], { fhirpath: false, terminology });
+    return resolveDeferred(ctx, await validate(ctx, resource, { profiles: [Thing.url] }));
+  };
+  const server = (answer: 'in' | 'not-in' | 'unknown', asked: unknown[] = []) => ({
+    asked,
+    engine: {
+      validateCode(_valueSet: string | undefined, value: unknown) {
+        asked.push(value);
+        return answer;
+      },
+    } satisfies TerminologyEvaluator,
+  });
+
+  it('alone: not checked, and the reason names the system — never a silent pass', async () => {
+    const r = await run(localTerminology([loinc] as never));
+    expect(r.issues).toEqual([]);
+    expect(r.notChecked?.map((n) => [n.rule, n.count, n.reason])).toEqual([['binding', 1, why]]);
+  });
+
+  it('with a server after it: the server is asked once and its answer is the verdict', async () => {
+    const said = server('not-in');
+    const r = await run(
+      createTerminology({
+        servers: [localTerminology([loinc] as never), said.engine],
+        cache: false,
+      }),
+    );
+    expect(said.asked).toEqual([resource.bound]);
+    expect(r.valid).toBe(false);
+    expect(r.issues.map((i) => i.path.join('.'))).toEqual(['bound']);
+    expect(r.notChecked).toBeUndefined();
+  });
+
+  it('with a server that cannot tell either: not checked, both reasons kept', async () => {
+    const said = server('unknown');
+    const r = await run(
+      createTerminology({
+        servers: [localTerminology([loinc] as never), said.engine],
+        cache: false,
+      }),
+    );
+    expect(said.asked).toEqual([resource.bound]);
+    expect(r.issues).toEqual([]);
+    expect(r.notChecked?.map((n) => n.reason)).toEqual([`${why}; engine: cannot tell`]);
   });
 });

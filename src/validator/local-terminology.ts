@@ -3,8 +3,11 @@
 //
 //  - a value set whose `compose` is `include` by system alone (`{ system }`) or by a list
 //    of concepts (`{ system, concept: [...] }`), with no `exclude`, `filter` or import;
-//  - a whole system is its concepts when the CodeSystem is given with content `complete`,
-//    otherwise "any code of that system";
+//  - a whole system is its concepts when the CodeSystem is given with content `complete`;
+//    without one its codes are not known here — a coding of it is `unknown`, with the system
+//    named as the reason, and the next engine of the chain is asked. A system the engine has
+//    no list of (LOINC, SNOMED CT) accepts no code on its word alone. A code the value set
+//    lists itself is in it all the same;
 //  - a coding of a system that is not included is NOT in the value set; a code missing
 //    from a list is not in it; everything else is `unknown`, never a guess.
 //
@@ -25,15 +28,22 @@
 //
 // Displays are not looked at. Used by scripts/official-suite.ts and the FSH validator through
 // `resolveDeferred`.
-import type { TerminologyEvaluator, TerminologyVerdict } from './index.js';
+import type { TerminologyEvaluator, TerminologyResult, TerminologyVerdict } from './index.js';
 
 type Json = Record<string, unknown>;
 /**
  * The codes of one system in a value set, and the version of the system they are of.
- * `ofSystem`: the list is the concepts of the CodeSystem given, not a list the value set
- * writes itself.
+ * `whole`: the value set takes the whole system and its CodeSystem was not given complete —
+ * a code that is not in `codes` may still be a code of it. `ofSystem`: the list is the
+ * concepts of the CodeSystem given, not a list the value set writes itself.
  */
-type Codes = { codes: 'any' | Set<string>; fold: boolean; version?: string; ofSystem?: boolean };
+type Codes = {
+  codes: Set<string>;
+  whole: boolean;
+  fold: boolean;
+  version?: string;
+  ofSystem?: boolean;
+};
 /** Every resource given under one url, in the order given. */
 type Held = Map<string, Json[]>;
 
@@ -84,18 +94,20 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
     const codeSystem = found === 'none' ? undefined : found;
     const version = pinned ?? (codeSystem ? versionOf(codeSystem) : undefined);
     const folded = codeSystem?.caseSensitive === false;
-    let codes: Codes['codes'] = 'any';
+    let codes = new Set<string>();
+    let whole = false;
     let ofSystem = false;
     if (Array.isArray(include.concept)) {
       codes = new Set((include.concept as Json[]).map((c) => fold(String(c.code), folded)));
     } else if (codeSystem?.content === 'complete') {
       codes = new Set(conceptsOf(codeSystem).map((c) => fold(c, folded)));
       ofSystem = true;
-    }
+    } else whole = true;
     const had = systems.get(include.system);
     if (had === undefined) {
       systems.set(include.system, {
         codes,
+        whole,
         fold: folded,
         ...(version ? { version } : {}),
         ...(ofSystem ? { ofSystem } : {}),
@@ -105,13 +117,21 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
     // Two includes of one system add up — when they are of one version of it.
     if (had.version !== version) return undefined;
     if (ofSystem) had.ofSystem = true;
-    if (had.codes === 'any' || codes === 'any') had.codes = 'any';
-    else for (const code of codes) had.codes.add(code);
+    if (whole) had.whole = true;
+    for (const code of codes) had.codes.add(code);
   }
   return systems.size > 0 ? systems : undefined;
 }
 
-function coding(systems: Map<string, Codes>, value: Json): TerminologyVerdict {
+const notKnown = (system: string): TerminologyResult => ({
+  verdict: 'unknown',
+  reason: `the codes of ${system} are not known here: no CodeSystem of it with content complete was given`,
+});
+
+const verdictOf = (result: TerminologyResult): TerminologyVerdict =>
+  typeof result === 'string' ? result : result.verdict;
+
+function coding(systems: Map<string, Codes>, value: Json): TerminologyResult {
   if (typeof value.system !== 'string' || typeof value.code !== 'string') return 'unknown';
   const included = systems.get(value.system);
   if (included === undefined) return 'not-in';
@@ -124,30 +144,32 @@ function coding(systems: Map<string, Codes>, value: Json): TerminologyVerdict {
     if (included.version !== undefined && asked !== included.version) return 'unknown';
     if (included.version === undefined && included.ofSystem) return 'unknown';
   }
-  if (included.codes === 'any') return 'in';
-  return included.codes.has(fold(value.code, included.fold)) ? 'in' : 'not-in';
+  if (included.codes.has(fold(value.code, included.fold))) return 'in';
+  return included.whole ? notKnown(value.system) : 'not-in';
 }
 
 // A bare code names no system: it is in when a list has it, out when every system is a
 // list and none has it.
-function code(systems: Map<string, Codes>, value: string): TerminologyVerdict {
-  let open = false;
-  for (const included of systems.values()) {
-    if (included.codes === 'any') open = true;
-    else if (included.codes.has(fold(value, included.fold))) return 'in';
+function code(systems: Map<string, Codes>, value: string): TerminologyResult {
+  let open: string | undefined;
+  for (const [system, included] of systems) {
+    if (included.codes.has(fold(value, included.fold))) return 'in';
+    if (included.whole) open ??= system;
   }
-  return open ? 'unknown' : 'not-in';
+  return open === undefined ? 'not-in' : notKnown(open);
 }
 
-function verdict(systems: Map<string, Codes>, value: unknown): TerminologyVerdict {
+function verdict(systems: Map<string, Codes>, value: unknown): TerminologyResult {
   if (typeof value === 'string') return code(systems, value);
   if (value === null || typeof value !== 'object') return 'unknown';
   const object = value as Json;
   if (!Array.isArray(object.coding)) return coding(systems, object);
-  // A CodeableConcept is in when one of its codings is.
+  // A CodeableConcept is in when one of its codings is, out when every one is out; a coding
+  // that cannot be judged leaves the whole undecided, for the reason it gives.
   const each = (object.coding as Json[]).map((c) => coding(systems, c));
-  if (each.includes('in')) return 'in';
-  return each.length > 0 && each.every((v) => v === 'not-in') ? 'not-in' : 'unknown';
+  if (each.some((r) => verdictOf(r) === 'in')) return 'in';
+  if (each.length > 0 && each.every((r) => verdictOf(r) === 'not-in')) return 'not-in';
+  return each.find((r) => typeof r !== 'string' && r.reason !== undefined) ?? 'unknown';
 }
 
 /**

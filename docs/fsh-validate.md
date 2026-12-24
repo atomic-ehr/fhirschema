@@ -117,8 +117,12 @@ What is checked:
 - the Instance against its `InstanceOf` — cardinality, types, slices, fixed and pattern
   values, invariants, everything the validator checks;
 - bindings to the ValueSets and CodeSystems of the FSH — locally, by the rules of
-  `localTerminology` (an `include` by system or by a list of codes; a filter or an
-  `exclude` stays undecided). Versions are part of the question: a value set or a code
+  `localTerminology` (an `include` by a list of codes, or by a system whose CodeSystem is
+  given with content `complete`; a filter or an `exclude` stays undecided). A whole system
+  whose codes were not given — LOINC, SNOMED CT: they are on a server, not in a package —
+  accepts no code on its word alone: the binding is in `result.notChecked` with the system
+  named as the reason, unless `terminology` is given and answers. Versions are part of the
+  question: a value set or a code
   system given in several versions is that version when the reference names one, and
   undecided when it names none — the order of the definitions decides nothing. A coding
   that names a version is not judged by the concepts of a CodeSystem that states none. A
