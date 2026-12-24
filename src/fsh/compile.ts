@@ -184,8 +184,8 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   // A definition that is there but cannot be used, and why: a base of it is not found, is
   // of another version, or its bases go in a circle. The rule that names it, or whose path
   // stops at it, says so. One that was needed and that no rule told about (the definition
-  // of an extension, the type that says whether an element repeats) is an error of its own
-  // at the end, since what was read through it was read without it.
+  // of an extension, the type that says whether an element the profile fills in repeats) is
+  // an error of its own at the end, since what was read through it was read without it.
   const unusable = new Map<string, string>();
   const needed = new Set<string>();
   const told = new Set<string>();
@@ -1206,12 +1206,18 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
         error(missing(rule.path, element ? undefined : owner), rule);
         return;
       }
+      const isArray = element.array || part.index !== undefined || part.slice !== undefined;
+      // An element its owner only restates is said to repeat by the type of the owner: with
+      // a type that cannot be used that is not known, and the rule that sets it is told.
+      if (!isArray && element.array === undefined && owner?.type && unusable.has(owner.type)) {
+        error(missing(rule.path, owner), rule);
+        return;
+      }
       const value = isLast ? instanceValue(rule, element.type, element) : undefined;
       if (isLast && value === undefined) return;
       // Under a primitive (`supportedProfile[0].extension`) the children live in `_name`.
       const primitive = !isLast && isPrimitiveType(element.type);
       const name = primitive ? `_${part.name}` : part.name;
-      const isArray = element.array || part.index !== undefined || part.slice !== undefined;
       if (!isArray) {
         if (isLast) cursor[name] = mergeValue(cursor[name], value);
         else {
@@ -1432,10 +1438,11 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       const required = node.required?.includes(name);
       const assigned = (element.fixed ?? element.pattern)?.value;
       // A slice or a profile restates an element without `array`: the type still says it.
-      const isArray =
+      // Asked only where the answer is used: an element nothing is filled in needs no type.
+      const isArray = () =>
         element.array ?? (node.type ? filled(node.type)?.elements?.[name]?.array : undefined);
       if (assigned !== undefined && (required || json[name] !== undefined)) {
-        if (isArray) {
+        if (isArray()) {
           json[name] = json[name] ?? [];
           const list = json[name] as unknown[];
           if (list.length === 0) list.push(structuredClone(assigned));
@@ -1471,7 +1478,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
         // A required element the profile says something inside: SUSHI makes it.
         const made: Json = {};
         implied(made, element, state);
-        if (Object.keys(made).length) json[name] = isArray ? [made] : made;
+        if (Object.keys(made).length) json[name] = isArray() ? [made] : made;
       }
       const value = json[name];
       if (value && typeof value === 'object' && element.elements) {

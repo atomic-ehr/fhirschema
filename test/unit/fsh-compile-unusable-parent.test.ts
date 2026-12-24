@@ -34,6 +34,36 @@ const SCHEMAS: FHIRSchema[] = [
       part: { type: 'Part' },
       kept: { type: 'Part', elements: { name: { type: 'string' } } },
       shut: { type: 'Part', elements: { name: { type: 'string' } }, excluded: ['name'] },
+      // Says itself that `name` repeats, and restates `other` beside it.
+      many: {
+        type: 'Part',
+        elements: {
+          name: { type: 'string', array: true },
+          one: { type: 'string', array: false },
+          other: { type: 'string' },
+        },
+      },
+      note: { type: 'string' },
+    },
+  } as FHIRSchema,
+  // A required element with a value the profile fixes inside: an Instance has it with no
+  // rule of its own, and whether `name` repeats is asked of Part.
+  {
+    ...resource('Maker', ''),
+    base: undefined,
+    required: ['made', 'list'],
+    elements: {
+      made: {
+        type: 'Part',
+        required: ['name'],
+        elements: { name: { type: 'string', pattern: { type: 'string', value: 'p' } } },
+      },
+      list: {
+        type: 'Part',
+        array: true,
+        required: ['name'],
+        elements: { name: { type: 'string', pattern: { type: 'string', value: 'q' } } },
+      },
       note: { type: 'string' },
     },
   } as FHIRSchema,
@@ -115,6 +145,11 @@ describe('FSH: a Parent that cannot be built on', () => {
   const gone = `Unable to resolve base: ${X}Gone`;
   const messages = (content: string) =>
     errorsOf(content).map((e) => `${e.line ?? '-'} ${e.message}`);
+  const resourceOf = (content: string) =>
+    compileFsh(parser.parse([{ path: 'input.fsh', content }]).docs, {
+      canonical: 'http://example.org',
+      resolve,
+    }).instances[0]?.resource;
 
   test('a path that stops under a type that cannot be used: the rule is told why, once', () => {
     expect(messages('Profile: P\nParent: Holder\n* part.name 1..1\n')).toEqual([
@@ -164,12 +199,47 @@ describe('FSH: a Parent that cannot be built on', () => {
     ).toEqual(['3 The element or path you referenced does not exist: shut.name']);
   });
 
+  test('an Instance sets an element the type would say repeats or not: the rule is told', () => {
+    // `kept` restates `name` without saying whether it repeats: Part says that, and cannot.
+    expect(messages('Instance: I\nInstanceOf: Holder\n* kept.name = "x"\n')).toEqual([
+      `3 kept.name: Part cannot be used: ${gone}`,
+    ]);
+    // Nothing is set by a rule that was told so.
+    expect(resourceOf('Instance: I\nInstanceOf: Holder\n* kept.name = "x"\n')?.kept).toEqual({});
+    // The rule says it itself.
+    expect(messages('Instance: I\nInstanceOf: Holder\n* kept.name[0] = "x"\n')).toEqual([]);
+    expect(resourceOf('Instance: I\nInstanceOf: Holder\n* kept.name[0] = "x"\n')).toEqual({
+      resourceType: 'Holder',
+      id: 'I',
+      kept: { name: ['x'] },
+    });
+  });
+
+  test('an element that says itself whether it repeats needs no type, nor do those beside it', () => {
+    const fsh =
+      'Instance: I\nInstanceOf: Holder\n* many.name = "abc"\n* many.one = "o"\n* note = "n"\n';
+    expect(messages(fsh)).toEqual([]);
+    expect(resourceOf(fsh)).toEqual({
+      resourceType: 'Holder',
+      id: 'I',
+      many: { name: ['abc'], one: 'o' },
+      note: 'n',
+    });
+  });
+
   test('a definition that was needed and no rule told about is an error of its own, once', () => {
-    // The rules are read by what `kept` restates. Whether `name` repeats is asked of Part
-    // when the Instance is filled in, and Part cannot say.
-    const one = (name: string) => `Instance: ${name}\nInstanceOf: Holder\n* kept.name = "x"\n`;
+    // No rule names `made.name`: the profile fills it in, and Part cannot say how.
+    const one = (name: string) => `Instance: ${name}\nInstanceOf: Maker\n* note = "x"\n`;
     expect(messages(one('I'))).toEqual([`- Part cannot be used: ${gone}`]);
     expect(messages(`${one('I')}\n${one('J')}`)).toEqual([`- Part cannot be used: ${gone}`]);
+    // What the profile says itself is filled in as it says: `list` repeats, `made` does not.
+    expect(resourceOf(one('I'))).toEqual({
+      resourceType: 'Maker',
+      id: 'I',
+      note: 'x',
+      made: { name: 'p' },
+      list: [{ name: 'q' }],
+    });
   });
 
   test('a structure of the FSH that did not compile: its error once, and not "not found"', () => {

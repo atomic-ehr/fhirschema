@@ -149,9 +149,13 @@ is told with the reason, on the line of the rule that needs it:
 | `Parent:` of the same FSH that go in a circle | `B: Parent A cannot be built on: its Parents go in a circle`, on the one that closes the circle |
 | `* part.name 1..1`, and the type of `part` cannot be used | `part.name: Part cannot be used: <reason>` on the line of the rule, instead of "The element or path you referenced does not exist" — whether the element exists is not known |
 
+| `* kept.name = "x"` in an Instance, where the parent restates `name` under `kept` without saying whether it repeats, and the type of `kept` cannot be used | `kept.name: Part cannot be used: <reason>` on the line of the rule, and the rule sets nothing: the type is what says whether `name` is a list. `* kept.name[0] = "x"` says it itself and has no error |
+
 A rule that does not go into the type (`* part 1..1`) asks nothing of it and has no error, and
-neither has a path the parent restates itself. A definition that was needed and that no rule
-could be told about — the type that says whether an element of an Instance repeats — is one
+neither has a path the parent restates itself. The type is asked only for what is used: an
+element beside the one a rule sets, which nothing is filled into, asks nothing. A definition
+that was needed and that no rule could be told about — the type that says whether an element
+repeats, for a value the profile fixes and the Instance gets with no rule of its own — is one
 error at the end, without a line: `Part cannot be used: <reason>`.
 
 ## Pieces
