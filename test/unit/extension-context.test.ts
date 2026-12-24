@@ -14,8 +14,6 @@ import {
   contextText,
   hasVersionRange,
   inVersionRange,
-  isFreePlace,
-  isInterface,
   versionRangeText,
   withoutChoiceMark,
 } from '../../src/validator/extension-context';
@@ -333,19 +331,13 @@ describe('toStructureDefinition: where an extension may be used', () => {
 });
 
 describe('the parts that need no walk', () => {
-  it('free places: any extension may stand on an example, a pattern, a fixed value', () => {
-    expect(isFreePlace('ElementDefinition.example.value')).toBe(true);
-    expect(isFreePlace('ElementDefinition.pattern')).toBe(true);
-    expect(isFreePlace('ElementDefinition.fixed')).toBe(true);
-    expect(isFreePlace('ElementDefinition.example')).toBe(false);
-    expect(isFreePlace('ElementDefinition.pattern.family')).toBe(false);
-    expect(isFreePlace('ElementDefinition.label')).toBe(false);
-  });
-
-  it('interfaces', () => {
-    expect(isInterface('CanonicalResource')).toBe(true);
-    expect(isInterface('MetadataResource')).toBe(true);
-    expect(isInterface('DomainResource')).toBe(false);
+  it('the free places and the interfaces are lists of the configuration, not of the code', () => {
+    expect(DEFAULT_CONFIG.freeExtensionPlaces).toEqual([
+      'ElementDefinition.example.value',
+      'ElementDefinition.pattern',
+      'ElementDefinition.fixed',
+    ]);
+    expect(DEFAULT_CONFIG.interfaces).toEqual(['CanonicalResource', 'MetadataResource']);
   });
 
   it('a place is compared without the choice mark', () => {
@@ -1280,6 +1272,56 @@ describe('validate: settings of the rule `extension`', () => {
     const r = await check(on('Thing.name'), data, { settings });
     expect(r.issues).toEqual(['fs1103/warning extension.0']);
     expect(r.valid).toBe(true);
+  });
+
+  it('interfaces: a context that names one is not judged; the list is a setting', async () => {
+    const used = { extension: [A] };
+    // Not in the list: the type is one the registry has, and the element is not of it.
+    const strict = await check(on('MetadataResource'), used, { settings: { interfaces: [] } });
+    expect(strict.issues).toEqual(['fs1103/error extension.0']);
+    expect(strict.notChecked).toEqual([]);
+    // A name of one's own: an interface the code has never heard of.
+    const own = { settings: { interfaces: ['Name'] } };
+    expect(await check(on('Name'), used, own)).toMatchObject(notJudged);
+    expect((await check(on('Name'), used)).issues).toEqual(['fs1103/error extension.0']);
+    // The list given replaces the default one: MetadataResource is judged again.
+    expect((await check(on('MetadataResource'), used, own)).issues).toEqual([
+      'fs1103/error extension.0',
+    ]);
+  });
+
+  it('freeExtensionPlaces: any extension may stand there; the list is a setting', async () => {
+    const onPattern = { el: { patternName: { extension: [A] } } };
+    expect((await check(on('Thing.name'), onPattern)).issues).toEqual([]);
+    const none = await check(on('Thing.name'), onPattern, {
+      settings: { freeExtensionPlaces: [] },
+    });
+    expect(none.issues).toEqual(['fs1103/error el.patternName.extension.0']);
+    // A place of one's own, written as a context writes it — without [x].
+    const onPart = { part: [{ extension: [A] }] };
+    expect((await check(on('Thing.name'), onPart)).issues).toEqual([
+      'fs1103/error part.0.extension.0',
+    ]);
+    const mine = { settings: { freeExtensionPlaces: ['Thing.part'] } };
+    expect((await check(on('Thing.name'), onPart, mine)).issues).toEqual([]);
+    expect((await check(on('Thing.name'), onPattern, mine)).issues).toEqual([
+      'fs1103/error el.patternName.extension.0',
+    ]);
+  });
+
+  it('a list that is not a list of names is an error of the settings, not an empty list', async () => {
+    const wrong = async (settings: Record<string, unknown>) =>
+      check(on('Thing.name'), {}, { settings: settings as never }).then(
+        () => 'accepted',
+        (e) => String((e as Error).message),
+      );
+    expect(await wrong({ interfaces: 'CanonicalResource' })).toContain('interfaces must be a list');
+    expect(await wrong({ interfaces: [''] })).toContain('interfaces[0] must be a non-empty string');
+    expect(await wrong({ freeExtensionPlaces: [1] })).toContain('freeExtensionPlaces[0]');
+    expect(await wrong({ freeExtensionPlaces: ['ElementDefinition.pattern[x]'] })).toContain(
+      'without [x]',
+    );
+    expect(await wrong({ freePlaces: [] })).not.toBe('accepted');
   });
 
   it('extensionContexts: the contexts the configuration adds apply, and [] takes them away', async () => {

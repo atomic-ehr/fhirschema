@@ -37,8 +37,6 @@ import {
   contextText,
   hasVersionRange,
   inVersionRange,
-  isFreePlace,
-  isInterface,
   versionRangeText,
   withoutChoiceMark,
 } from './extension-context.js';
@@ -2393,7 +2391,7 @@ async function checkExtensionContext(
     ? 'warning'
     : undefined;
   const places = placesOf(ctx, hostPath, nodes);
-  if ([...places].some(isFreePlace)) return;
+  if ([...places].some((place) => ctx.config.freeExtensionPlaces.has(place))) return;
 
   const version = await fhirVersionOf(ctx);
   let unjudged = false;
@@ -2572,7 +2570,7 @@ async function contextAllows(
   const first = expression.split('.')[0] as string;
   // Is the resource one of an interface, is a type the registry does not have this type:
   // neither can be told. A primitive type is known without a schema.
-  if (isInterface(first)) return undefined;
+  if (ctx.config.interfaces.has(first)) return undefined;
   if (!isPrimitiveType(first) && !(await ctx.resolve(first))) return undefined;
   return false;
 }

@@ -974,6 +974,15 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **Where any extension may stand and which types are interfaces are settings.** Both were
+  lists in the code (`ElementDefinition.example.value` / `.pattern` / `.fixed`;
+  `CanonicalResource`, `MetadataResource`): an interface of a newer FHIR version, or of a
+  model of your own, could only be added by changing the validator. Now
+  `settings.freeExtensionPlaces` and `settings.interfaces`, with the same lists in
+  `DEFAULT_CONFIG` — nothing changes until one is given. A list replaces the default one;
+  a value that is not a list of names, or a place written with `[x]`, is an error of the
+  settings. `isFreePlace` / `isInterface` of `validator/extension-context` are gone.
+
 - **`localTerminology` answers by version, whatever the order its resources are given in**
   (FHIR-109). It kept the first resource given under a url and ignored `include.version`: a
   value set given as 1.0.0 and 2.0.0 was "in" or "not in" by which came first, and an include

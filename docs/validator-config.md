@@ -309,6 +309,14 @@ the settings, and a list is a list — a string where a list is expected (`value
   expectation / prohibited on any element before 4.6). The stated contexts stay; these are
   added. `beforeFhirVersion` — only for resources of an earlier FHIR version; versions are
   compared by major and minor, so `"5"` is read as `"5.0"`.
+- `freeExtensionPlaces` — places where any extension may stand, whatever its contexts: the
+  value there is data of another place (`ElementDefinition.example.value`, `.pattern`,
+  `.fixed`). Written as a context writes a place, without `[x]`; only the value itself — an
+  extension deeper inside it is checked like any other.
+- `interfaces` — types a resource "is" by a list its definition does not carry
+  (`CanonicalResource`, `MetadataResource`): a context that names one is not judged and is
+  listed in `notChecked`. Add the interface of a newer FHIR version or of your own model
+  here; `[]` judges such a context like any other type.
 - `formatOverrides` — an element checked by another format than its definition states:
   `Resource.id` as an `id` where it is declared a `string` (R4), `ElementDefinition.id` as
   a `string` where it is declared an `id` (R4B). The entry holds only where the declared
@@ -329,6 +337,8 @@ exampleExtensionUrls: []
 crossVersionExtensions: []
 bindingExceptions: []
 extensionContexts: []      # every extension definition read as written
+freeExtensionPlaces: []    # an extension on an example, a pattern or a fixed value is checked too
+interfaces: []             # a context that names an interface is judged like any other type
 formatOverrides: []        # every element checked by the format it is declared with
 codeChecks: []             # every invariant evaluated by its own expression
 defaultPackages:

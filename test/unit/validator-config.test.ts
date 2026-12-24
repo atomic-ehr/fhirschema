@@ -329,6 +329,8 @@ describe('default configuration', () => {
       'exampleExtensionUrls',
       'bindingExceptions',
       'extensionContexts',
+      'freeExtensionPlaces',
+      'interfaces',
       'formatOverrides',
       'codeChecks',
       'skip',

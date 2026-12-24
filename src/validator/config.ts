@@ -115,6 +115,16 @@ export interface ValidatorConfig {
   bindingExceptions?: BindingException[];
   /** Places an extension is used beyond the contexts its definition states. */
   extensionContexts?: ExtensionContextAddition[];
+  /**
+   * Places where any extension may stand, whatever its contexts: the value there is data of
+   * another place. Written as a context writes a place, without `[x]`.
+   */
+  freeExtensionPlaces?: string[];
+  /**
+   * Types a resource "is" by a list the definitions do not carry (interfaces). A context
+   * that names one is not judged.
+   */
+  interfaces?: string[];
   /** Elements whose value is checked by another format than the type they state. */
   formatOverrides?: FormatOverride[];
   /** Invariants checked by a named check of the validator instead of their expression. */
@@ -282,6 +292,8 @@ export const DEFAULT_CONFIG: {
   exampleExtensionUrls: UrlMatch[];
   bindingExceptions: BindingException[];
   extensionContexts: ExtensionContextAddition[];
+  freeExtensionPlaces: string[];
+  interfaces: string[];
   formatOverrides: FormatOverride[];
   codeChecks: CodeCheck[];
 } = {
@@ -381,6 +393,17 @@ export const DEFAULT_CONFIG: {
       beforeFhirVersion: '4.6',
     },
   ],
+  // On these values of an ElementDefinition any extension may stand: they are data of some
+  // other place, written down as an example or as a fixed value (Java 7.0.10 reads them the
+  // same way).
+  freeExtensionPlaces: [
+    'ElementDefinition.example.value',
+    'ElementDefinition.pattern',
+    'ElementDefinition.fixed',
+  ],
+  // The interfaces of R5: which resources are one is said by an extension of their
+  // definitions the schemas do not keep, so a context that names an interface is not judged.
+  interfaces: ['CanonicalResource', 'MetadataResource'],
   // `Resource.id` is an id in every FHIR version; R4 alone states it as a string (its text
   // still gives the rule of an id). `ElementDefinition.id` is the path of the element with
   // its slice names (`Patient.name:official.given`), never an id by format; R4B alone states
@@ -671,6 +694,8 @@ export interface CompiledConfig {
   exampleExtensionUrls: UrlMatch[];
   bindingExceptions: BindingException[];
   extensionContexts: ExtensionContextAddition[];
+  freeExtensionPlaces: Set<string>;
+  interfaces: Set<string>;
   formatOverrides: FormatOverride[];
   codeChecks: CodeCheck[];
 }
@@ -741,6 +766,8 @@ const SETTINGS_KEYS = new Set<string>([
   'exampleExtensionUrls',
   'bindingExceptions',
   'extensionContexts',
+  'freeExtensionPlaces',
+  'interfaces',
   'formatOverrides',
   'codeChecks',
 ]);
@@ -824,6 +851,11 @@ async function build(
     extensionContexts: compileExtensionContexts(
       given(s.extensionContexts, DEFAULT_CONFIG.extensionContexts),
     ),
+    freeExtensionPlaces: compileNames(
+      given(s.freeExtensionPlaces, DEFAULT_CONFIG.freeExtensionPlaces),
+      'freeExtensionPlaces',
+    ),
+    interfaces: compileNames(given(s.interfaces, DEFAULT_CONFIG.interfaces), 'interfaces'),
     formatOverrides: compileFormatOverrides(
       given(s.formatOverrides, DEFAULT_CONFIG.formatOverrides),
     ),
@@ -959,6 +991,20 @@ function compileFormatOverrides(entries: unknown): FormatOverride[] {
 
 const EXTENSION_CONTEXT_KEYS = new Set(['url', 'contexts', 'beforeFhirVersion']);
 const CONTEXT_TYPES = new Set(['element', 'extension', 'fhirpath']);
+
+// A list of names: each a string that names something. `[x]` is not part of a place — a
+// place is compared without it, so an entry with it would never match and say nothing.
+// An empty list is a setting too: nothing is let through.
+function compileNames(entries: unknown, where: string): Set<string> {
+  if (!Array.isArray(entries)) bad(`${where} must be a list of strings`);
+  entries.forEach((name, i) => {
+    if (typeof name !== 'string' || name.trim() === '') {
+      bad(`${where}[${i}] must be a non-empty string`);
+    }
+    if (name.includes('[x]')) bad(`${where}[${i}]: "${name}" — write it without [x]`);
+  });
+  return new Set(entries as string[]);
+}
 
 function compileExtensionContexts(entries: unknown): ExtensionContextAddition[] {
   if (!Array.isArray(entries)) bad('extensionContexts must be a list');

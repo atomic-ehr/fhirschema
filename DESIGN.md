@@ -2192,7 +2192,11 @@ that does not include the version is as if it were not there, and is not listed 
 
 **Any extension may stand** on `ElementDefinition.example.value[x]`, `pattern[x]` and
 `fixed[x]`: that value is data of another place. Only on the value itself — an extension
-deeper inside it is checked like any other, as in the Java validator.
+deeper inside it is checked like any other, as in the Java validator. The places are a list
+of the configuration (`DEFAULT_CONFIG.freeExtensionPlaces`), and so are the interfaces a
+context may name and the walk cannot judge (`DEFAULT_CONFIG.interfaces`:
+`CanonicalResource`, `MetadataResource`) — neither is a list in the code
+(docs/validator-config.md).
 
 **Five definitions of the core are read the way they are used**, like in the Java
 validator — entries of `DEFAULT_CONFIG.extensionContexts`, added to the contexts the
