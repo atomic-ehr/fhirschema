@@ -85,6 +85,9 @@ Pipeline and parity against official IG snapshots: `docs/snapshoting.md`.
 
 ### Validate a resource
 
+> Code written against `0.0.x`, or against an earlier commit of this branch: see
+> [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md) — what to write instead, side by side.
+
 Everything the validator needs comes in one context, built once and passed first to every
 call. Definitions come from the package manager
 [`@atomic-ehr/fhir-canonical-manager`](https://github.com/atomic-ehr/fhir-canonical-manager)

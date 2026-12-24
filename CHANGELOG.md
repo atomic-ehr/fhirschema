@@ -4,6 +4,10 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased (branch `v2`)
 
+> **Migrating:** [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md) says, side by side, what
+> code written against `0.0.x` or an earlier commit of `v2` writes now. Its examples are
+> compiled by `bun run typecheck` (`test/types/migration.types.ts`).
+
 Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 30. Earlier `v2` work is not listed here.
 `package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
 and the two branches have diverged — pick the version number when `v2` is released.
