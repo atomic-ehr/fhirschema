@@ -91,7 +91,10 @@ Packages are not downloaded: a package that is not in `packagesDir` is an error 
 ## The result
 
 - `errors` / `warnings` — of the FSH itself, with file and line: syntax, unknown names
-  (`Parent NoSuchThing is not found`), rules that do not fit the parent — a path that does
+  (`Parent NoSuchThing is not found`), a definition that is there but cannot be built on,
+  with the reason (`Parent Thing cannot be built on: Unable to resolve base: …` — a base of
+  it is not found, is of another version, or its bases go in a circle; for a type or an
+  extension no rule names the error has no line), rules that do not fit the parent — a path that does
   not exist, a cardinality wider than the parent's or with min > max, `only` with an unknown
   type or a type the element does not allow (messages as SUSHI words them). A syntax error is
   reported on every run, also for a file taken from the parse cache. `valid` is false when

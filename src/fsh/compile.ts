@@ -172,6 +172,16 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     return options.resolve(ref, from) ?? options.resolve(`${SD}${ref}`, from);
   };
   const urlOf = (ref: string): string => byName.get(ref)?.url ?? schemaOf(ref)?.url ?? ref;
+  // A definition that is there but cannot be built on, and why: a base of it is not found,
+  // is of another version, or its bases go in a circle. The rule that names it says so; one
+  // no rule names (the type of an element, the definition of an extension) is an error of
+  // its own at the end, since every path through it was read without it.
+  const unusable = new Map<string, string>();
+  const told = new Set<string>();
+  const whyUnusable = (ref: string): string => {
+    told.add(ref);
+    return `cannot be built on: ${unusable.get(ref)}`;
+  };
   // `merged` is the schema with its bases, as profiles are compiled against it; `filled`
   // also gives a slice a profile restates what the base slice says (materializeSlices),
   // which is what an Instance path walks through.
@@ -193,8 +203,8 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
               materializeSlices,
             }) as Node,
           );
-        } catch {
-          result = undefined;
+        } catch (e) {
+          unusable.set(ref, e instanceof Error ? e.message : String(e));
         }
       }
       cache.set(ref, result);
@@ -259,8 +269,12 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     }
     const parent = schemaOf(parentRef);
     const baseRoot = merged(parentRef);
-    if (!parent || !baseRoot) {
+    if (!parent) {
       error(`${entity.name}: Parent ${parentRef} is not found`, entity);
+      return undefined;
+    }
+    if (!baseRoot) {
+      error(`${entity.name}: Parent ${parentRef} ${whyUnusable(parentRef)}`, entity);
       return undefined;
     }
     const url = urlOf(entity.name);
@@ -1103,8 +1117,10 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     const of = entity.instanceOf ? schemaOf(entity.instanceOf) : undefined;
     const root = entity.instanceOf ? filled(entity.instanceOf) : undefined;
     const json: Json = {};
-    if (!of || !root) {
+    if (!of) {
       error(`InstanceOf ${entity.instanceOf} is not found`, entity);
+    } else if (!root) {
+      error(`InstanceOf ${entity.instanceOf} ${whyUnusable(entity.instanceOf ?? '')}`, entity);
     } else {
       const isResource = of.kind === 'resource';
       if (isResource) {
@@ -1454,6 +1470,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       resource: buildInstance(entity),
     };
   });
+  for (const ref of unusable.keys()) if (!told.has(ref)) error(`${ref} ${whyUnusable(ref)}`);
   return { structureDefinitions, terminology, instances: out, errors, warnings };
 }
 
