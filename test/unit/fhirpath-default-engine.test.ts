@@ -607,3 +607,56 @@ describe.skipIf(!US_CORE)('resolveReference on US Core 5.0.1: provenance-1', () 
     expect(await run(provenance(), { resourceType: 'Organization', id: '1' })).toEqual([]);
   });
 });
+
+describe('default engine: %extension of a contextInvariant', () => {
+  // FHIR: in a contextInvariant `%extension` is the extension, the focus is the element it
+  // is on. The validator gives it to the engine as a variable — the engine reads it itself.
+  const A = 'http://t/a';
+  const definitions = (contextInvariant: string[]) => [
+    sd({ type: 'Thing', version: '4.0.1' }, {
+      'Thing.name': { ...many, type: t('Name') },
+    } as SdRows),
+    sd({ type: 'Name', kind: 'complex-type' }, {
+      'Name.extension': { ...many, type: t('Extension') },
+      'Name.family': { ...one, type: t('string') },
+    } as SdRows),
+    sd({ type: 'string', kind: 'primitive-type' }),
+    sd({ type: 'uri', kind: 'primitive-type' }),
+    sd({ type: 'Extension', kind: 'complex-type' }, {
+      'Extension.url': { min: 1, max: '1', type: t('uri') },
+      'Extension.value[x]': { ...one, type: t('string') },
+    } as SdRows),
+    sd(
+      {
+        type: 'Extension',
+        url: A,
+        kind: 'complex-type',
+        base: 'Extension',
+        extra: { context: [{ type: 'element', expression: 'Thing.name' }], contextInvariant },
+      },
+      {},
+    ),
+  ];
+  const run = async (invariant: string, value?: string) => {
+    const result = await validate(await testContext(definitions([invariant])), {
+      resourceType: 'Thing',
+      name: [{ family: 'A', extension: [{ url: A, ...(value && { valueString: value }) }] }],
+    });
+    expect(result.notChecked ?? []).toEqual([]);
+    return result.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`);
+  };
+  const broken = ['fs1104 error name.0.extension.0'];
+
+  it('is the extension itself: its url and its value are read', async () => {
+    expect(await run(`%extension.url = '${A}'`)).toEqual([]);
+    expect(await run("%extension.url = 'http://t/b'")).toEqual(broken);
+    expect(await run('%extension.value.exists()', 'v')).toEqual([]);
+    expect(await run('%extension.value.exists()')).toEqual(broken);
+    expect(await run("%extension.value = 'w'", 'v')).toEqual(broken);
+  });
+
+  it('the focus stays the element the extension is on', async () => {
+    expect(await run("%extension.value = 'v' and family = 'A'", 'v')).toEqual([]);
+    expect(await run("%extension.value = 'v' and family = 'B'", 'v')).toEqual(broken);
+  });
+});
