@@ -989,7 +989,9 @@ Version 11 and the validator change that came with it remove the last of this ki
   without a word); a type of the core is a definition of the core packages only — `core` may
   be a list, the core and what stands in for it (a dependency that defines
   `…/StructureDefinition/Thing` under the address of the core is one more definition named
-  `Thing`); a default package the FSH names itself is as near as any other it names.
+  `Thing`); a default package the FSH names itself is as near as any other it names; among
+  packages equally near the order is the one the FSH names them in, not the one they are
+  loaded in (a default package is loaded first, also when it is named last).
 - **The R5 definitions an R4 FSH project gets from SUSHI are an option.**
   `createFshValidator` added the package `sushi-r5forR4` to every R4 / R4B project and there
   was no way to say no. Now it is `r5DefinitionsForR4`, `true` by default

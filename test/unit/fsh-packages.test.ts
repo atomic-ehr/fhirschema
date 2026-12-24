@@ -121,13 +121,16 @@ describe('FSH dependency packages', () => {
       others: [],
     });
 
-    // Two as near: the first in the order of the packages, and the other is told.
+    // Two as near: the first in the order the FSH names them — not the order of the packages
+    // (`side` stands before `top` there) — and the other is told.
     const two = packageNames(all, 'core', ['std#1.0.0'], ['top#1.0.0', 'side#1.0.0']);
     expect(two('Thing')).toEqual({
-      url: 'http://side/Thing',
-      package: 'side#1.0.0',
-      others: [{ url: 'http://top/Thing', package: 'top#1.0.0' }],
+      url: 'http://top/Thing',
+      package: 'top#1.0.0',
+      others: [{ url: 'http://side/Thing', package: 'side#1.0.0' }],
     });
+    const twoBack = packageNames(all, 'core', ['std#1.0.0'], ['side#1.0.0', 'top#1.0.0']);
+    expect(twoBack('Thing')?.url).toBe('http://side/Thing');
     // One package that defines the name twice is two definitions too; the same url is one.
     const twice = pkg('twice#1.0.0', ['http://twice/A', 'http://twice/B', 'http://twice/A']);
     expect(packageNames([twice] as never, 'core', [], ['twice#1.0.0'])('Thing')).toEqual({
@@ -194,6 +197,37 @@ describe('FSH dependency packages', () => {
     expect(packageNames(all, 'core', ['std#1.0.0'], ['std#1.0.0'])('Thing')?.url).toBe(
       'http://std/Thing',
     );
+  });
+
+  test('among packages equally near the order is the one the FSH names them in, not the one they are loaded in', () => {
+    const pkg = (id: string, url: string) => {
+      const [name, version] = id.split('#');
+      return {
+        name,
+        version,
+        dependencies: {},
+        root: `virtual:${name}`,
+        files: [],
+        resources: [{ url, name: 'Thing', id: `thing-of-${name}` }],
+      };
+    };
+    const std = pkg('std#1.0.0', 'http://std/Thing');
+    const top = pkg('top#1.0.0', 'http://top/Thing');
+    // A default package is loaded before the dependencies, also when the FSH names it last.
+    const loaded = [std, top] as never;
+    expect(
+      packageNames(loaded, 'core', ['std#1.0.0'], ['top#1.0.0', 'std#1.0.0'])('Thing'),
+    ).toEqual({
+      url: 'http://top/Thing',
+      package: 'top#1.0.0',
+      others: [{ url: 'http://std/Thing', package: 'std#1.0.0' }],
+    });
+    expect(
+      packageNames(loaded, 'core', ['std#1.0.0'], ['std#1.0.0', 'top#1.0.0'])('Thing')?.url,
+    ).toBe('http://std/Thing');
+    // Without the list of what the FSH names, the order of the packages is all there is.
+    expect(packageNames([top, std] as never, 'core')('Thing')?.url).toBe('http://top/Thing');
+    expect(packageNames([std, top] as never, 'core')('Thing')?.url).toBe('http://std/Thing');
   });
 
   test('a type of the core is a definition of the core packages, not of a dependency under its address', () => {

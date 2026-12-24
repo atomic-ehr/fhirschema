@@ -232,8 +232,10 @@ under `hl7.fhir.us.core#6.1.0`, most of them inside `hl7.fhir.r4.examples` and
    packages depend on, level by level; a package loaded by default (`defaultPackages` of the
    settings, and the R5 definitions of SUSHI) is the farthest, whatever else depends on it —
    unless the FSH names it itself, then it is as near as any other it names.
-2. **Among definitions equally near, the first in the order of the packages is taken** — the
-   order of `dependencies`, then of each package's own dependencies.
+2. **Among definitions equally near, the first in the order the FSH names them is taken** — the
+   order of `dependencies`, then the order their own dependencies are reached in. Not the
+   order the packages are loaded in: a default package is loaded first, also when the FSH
+   names it after another.
 3. **And the run says so.** `FshResult.warnings` gets one warning for each such name the FSH
    asked for: which url was taken, from which package, and what else the name could have
    meant. Write the url, or an `Alias` for it, to choose.

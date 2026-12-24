@@ -124,8 +124,9 @@ export interface NamedDefinition {
  * (`dependencies` — a package loaded by default too, when the FSH names it itself), then what
  * those depend on, level by level, and the packages loaded by default (`defaults`) last —
  * `Variant` of genomics-reporting, not the core extension. Among definitions equally near the
- * first in the order of the packages is taken, as SUSHI takes one by its order of loading,
- * and the rest are told (`others`): nothing is chosen without a word.
+ * first in the order the FSH names its dependencies is taken (then the order their own
+ * dependencies are reached in), as SUSHI takes one by its order of loading, and the rest are
+ * told (`others`): nothing is chosen without a word.
  */
 export function packageNames(
   packages: FshPackage[],
@@ -140,7 +141,7 @@ export function packageNames(
       .flatMap((p) => p.resources.map((sd) => String(sd.url))),
   );
   const idOf = (p: FshPackage) => `${p.name}#${p.version}`;
-  type Candidate = { url: string; package: string; rank: number };
+  type Candidate = { url: string; package: string; rank: number; order: number };
   let names: Map<string, Candidate[]> | undefined;
   const index = () => {
     // How far a package is from the FSH: 0 — named by it, 1 — a dependency of those, …
@@ -166,17 +167,26 @@ export function packageNames(
         ? Number.MAX_SAFE_INTEGER
         : (depth.get(idOf(p)) ?? unreached);
     };
+    // The order among packages equally near is the order the FSH names them in, then the
+    // order they are reached in — not the order they happen to be loaded in (the default
+    // packages are loaded first, also one the FSH names after another).
+    const reached = [...depth.keys()];
+    const orderOf = (p: FshPackage, loaded: number) => {
+      const at = reached.indexOf(idOf(p));
+      return at >= 0 ? at : reached.length + loaded;
+    };
     const map = new Map<string, Candidate[]>();
-    for (const pkg of packages) {
+    for (const [loaded, pkg] of packages.entries()) {
       if (pkg.name === coreName) continue;
       const rank = rankOf(pkg);
+      const order = orderOf(pkg, loaded);
       for (const sd of pkg.resources) {
         const url = String(sd.url);
         for (const key of new Set([sd.name, sd.id, url.split('/').pop()])) {
           if (typeof key !== 'string' || !key) continue;
           const held = map.get(key) ?? [];
           if (!map.has(key)) map.set(key, held);
-          held.push({ url, package: idOf(pkg), rank });
+          held.push({ url, package: idOf(pkg), rank, order });
         }
       }
     }
@@ -193,6 +203,7 @@ export function packageNames(
     const nearest = Math.min(...candidates.map((c) => c.rank));
     const [taken, ...others] = candidates
       .filter((c) => c.rank === nearest)
+      .sort((a, b) => a.order - b.order)
       .filter((c, i, all) => all.findIndex((o) => o.url === c.url) === i);
     if (!taken) return undefined;
     return {
