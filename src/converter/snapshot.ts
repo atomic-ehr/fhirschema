@@ -601,13 +601,15 @@ function fillChoiceVariantTypes(
 // snapshot is needed. Run this AFTER expansion: the typed variant is single-typed,
 // so it expands cleanly first, then is renamed. Duplicate keys are merged by
 // dedupeElements.
-// Rows that were a typed variant (`component:systolic.valueQuantity`) and now sit on the
-// `value[x]` row of their slice. Such a row narrows the choice: where it and the generic
-// `value[x]` row both state a field (type above all), the variant's value is the one.
-const narrowedChoiceRows = new WeakSet<StructureDefinitionElement>();
+// `narrowed` collects the rows that were a typed variant (`component:systolic.valueQuantity`)
+// and now sit on the `value[x]` row of their slice. Such a row narrows the choice: where it
+// and the generic `value[x]` row both state a field (type above all), the variant's value is
+// the one (dedupeElements). The set belongs to one snapshot: nothing is kept by the module.
+type NarrowedChoiceRows = Set<StructureDefinitionElement>;
 
 function normalizeChoicePathsToXStyle(
   elements: StructureDefinitionElement[],
+  narrowed: NarrowedChoiceRows,
 ): StructureDefinitionElement[] {
   const choiceMappings = buildChoiceTypedPrefixMappings(elements);
   if (choiceMappings.length === 0) return elements;
@@ -625,9 +627,9 @@ function normalizeChoicePathsToXStyle(
       if (isExact) {
         const parentPath = mapping.choicePrefix.slice(0, mapping.choicePrefix.lastIndexOf('.'));
         if (slicedPaths.has(parentPath)) {
-          const narrowed = { ...element, path: mapping.choicePrefix };
-          narrowedChoiceRows.add(narrowed);
-          return narrowed;
+          const row = { ...element, path: mapping.choicePrefix };
+          narrowed.add(row);
+          return row;
         }
         const sliceName = mapping.typedPrefix.slice(mapping.typedPrefix.lastIndexOf('.') + 1);
         return { ...element, path: mapping.choicePrefix, sliceName };
@@ -754,7 +756,10 @@ function sliceAwareIds(elements: StructureDefinitionElement[]): string[] {
 // from later duplicates. Rows are identified by their slice-aware id, not by
 // (path, sliceName): `component:systolic.code` and `component:diastolic.code` share the
 // latter and are different elements.
-function dedupeElements(elements: StructureDefinitionElement[]): StructureDefinitionElement[] {
+function dedupeElements(
+  elements: StructureDefinitionElement[],
+  narrowed: NarrowedChoiceRows,
+): StructureDefinitionElement[] {
   const byKey = new Map<string, StructureDefinitionElement>();
   const order: string[] = [];
   const ids = sliceAwareIds(elements);
@@ -767,7 +772,7 @@ function dedupeElements(elements: StructureDefinitionElement[]): StructureDefini
       order.push(key);
       continue;
     }
-    const narrows = narrowedChoiceRows.has(element) && !narrowedChoiceRows.has(existing);
+    const narrows = narrowed.has(element) && !narrowed.has(existing);
     for (const [field, value] of Object.entries(element)) {
       if (value === undefined) continue;
       if (narrows || (existing as Record<string, unknown>)[field] === undefined) {
@@ -843,10 +848,11 @@ export async function generateSnapshot(
     options.mode === 'all',
     structureDefinition,
   );
-  const styledElements = normalizeChoicePathsToXStyle(expandedElements);
+  const narrowed: NarrowedChoiceRows = new Set();
+  const styledElements = normalizeChoicePathsToXStyle(expandedElements, narrowed);
   const chainDifferentialElements = chain.flatMap((sd) => sd.differential?.element || []);
   const snapshotElements = rehydrateChoiceSliceMarkers(chainDifferentialElements, styledElements);
-  const finalElements = completeSliceCardinality(dedupeElements(snapshotElements));
+  const finalElements = completeSliceCardinality(dedupeElements(snapshotElements, narrowed));
 
   if (options.mode === 'all') {
     synthesizeSnapshotFields(finalElements, buildBaseMap(chain), structureDefinition.type);
