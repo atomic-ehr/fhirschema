@@ -3287,6 +3287,12 @@ Rules of the answering:
 
 - **One question once.** A code in a value set however many elements hold it, a
   reference however many times it is written — across all the results given.
+  A question about a code has one key, the one the terminology engine keeps its
+  answers by (`terminologyKey`): the value set, the type of the value, the value.
+  The strength of the binding is not in it — it says how the answer is read, not
+  what is asked — so the same code in the same value set under two strengths is
+  asked once, with the strength of the binding met first; an engine must not
+  answer differently by `strength`.
 - **One call for a batch.** An engine with `validateCodes(requests)` /
   `resolveMany(references)` gets every distinct question in one call; without
   it they are asked one at a time, in the order of the resource.

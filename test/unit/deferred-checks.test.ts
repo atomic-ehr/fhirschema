@@ -40,6 +40,8 @@ const DEFINITIONS = [
     'Thing.again': bound('required', 'urn:vs:letters'),
     'Thing.state': bound('extensible', 'urn:vs:states'),
     'Thing.mood': bound('preferred', 'urn:vs:moods'),
+    // The value set of `code`, under another strength.
+    'Thing.liked': bound('preferred', 'urn:vs:letters'),
     'Thing.sample': bound('example', 'urn:vs:samples'),
     'Thing.coded': bound('required', 'urn:vs:codings', 'Coding'),
     'Thing.owner': {
@@ -312,6 +314,39 @@ describe('an engine that takes a batch', () => {
       ],
     ]);
     expect(brief(r)).toEqual(['fs501 error code', 'fs501 error again']);
+  });
+
+  it('one code in one value set is one question, whatever the strengths of its bindings', async () => {
+    const calls: CodeRequest[][] = [];
+    const single: unknown[][] = [];
+    const data = thing({ code: 'x', liked: 'x' });
+    const batch = await check(data, {
+      terminology: {
+        validateCode: () => {
+          throw new Error('not asked one by one');
+        },
+        validateCodes(requests) {
+          calls.push(requests);
+          return requests.map((): TerminologyResult => 'not-in');
+        },
+      },
+    });
+    // Asked once, as the first binding asks; each binding reads the answer at its own level.
+    expect(calls).toEqual([
+      [{ valueSet: 'urn:vs:letters', value: 'x', type: 'code', strength: 'required' }],
+    ]);
+    expect(brief(batch)).toEqual(['fs501 error code', 'fs502 information liked']);
+
+    const one = await check(data, {
+      terminology: {
+        validateCode(valueSet, value, ctx) {
+          single.push([valueSet, value, ctx.strength]);
+          return 'not-in';
+        },
+      },
+    });
+    expect(single).toEqual([['urn:vs:letters', 'x', 'required']]);
+    expect(brief(one)).toEqual(brief(batch));
   });
 
   it('resolveMany gets every distinct reference in one call', async () => {

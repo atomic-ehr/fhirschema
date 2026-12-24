@@ -18,6 +18,7 @@ import type {
 } from './index.js';
 import type { SchemaPath } from './schema-path.js';
 import { type DefinitionResolver, refOfQuestion } from './source.js';
+import { terminologyKey } from './terminology.js';
 
 /** A coded value against the value set an element binds it to. */
 export interface DeferredBinding {
@@ -160,11 +161,15 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
   return { found, left, unanswered };
 }
 
-const bindingKey = (item: DeferredBinding): string =>
-  `${item.valueSet}\u0000${item.valueType ?? ''}\u0000${item.strength}\u0000${JSON.stringify(item.value)}`;
-
+// One question about a code has one key, here and in the engine that keeps answers
+// (`terminologyKey`): the value set, the type of the value and the value. The strength of
+// a binding is not a part of it — it says how an answer is read (which finding, at which
+// level), not what is asked: the same code in the same value set under a required and a
+// preferred binding is one question.
 const codedKey = (item: DeferredBinding | DeferredCode): string =>
-  item.type === 'code' ? `\u0000code\u0000${JSON.stringify(item.value)}` : bindingKey(item);
+  item.type === 'code'
+    ? terminologyKey(undefined, 'Coding', item.value)
+    : terminologyKey(item.valueSet, item.valueType, item.value);
 
 async function askTerminology(
   engine: TerminologyEvaluator,
@@ -172,9 +177,12 @@ async function askTerminology(
 ): Promise<Map<string, TerminologyResult>> {
   const requests = new Map<string, CodeRequest>();
   for (const item of items) {
-    // A Map: the same question lands on the same key.
+    // The same question lands on the same key and is asked as it was first met: the
+    // strength an engine is told is that of the first binding that asks.
+    const key = codedKey(item);
+    if (requests.has(key)) continue;
     requests.set(
-      codedKey(item),
+      key,
       item.type === 'code'
         ? { value: item.value, type: 'Coding', strength: 'code' }
         : {

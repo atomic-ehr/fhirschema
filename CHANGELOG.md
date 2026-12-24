@@ -941,6 +941,14 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **One question about a code has one key** (FHIR-109). The deferred checks joined their
+  questions by a key of their own that had the strength of the binding in it, while the
+  terminology engine keeps answers by `terminologyKey` (value set, type of the value, value) —
+  two rules for "the same question". Now there is one: the deferred checks use
+  `terminologyKey` too. The same code in the same value set under a `required` and a
+  `preferred` binding is asked once (it was asked twice), with the strength of the binding
+  met first; each binding reads the answer at its own level. An engine of your own must not
+  answer differently by `strength` (docs/deferred-checks.md).
 - **The FSH validator asks the engines in every run** (FHIR-109). `createFshValidator` keeps
   what it found for an Instance between runs while nothing the Instance depends on changed —
   and it kept the result *after* the deferred checks were answered. A terminology server that

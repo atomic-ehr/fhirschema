@@ -101,7 +101,11 @@ type Json = Record<string, unknown>;
 const isEngine = (s: TerminologyServer | TerminologyEvaluator): s is TerminologyEvaluator =>
   typeof (s as TerminologyEvaluator).validateCode === 'function';
 
-/** The key an answer is kept by: the value set, the type of the value and the value. */
+/**
+ * The key of one question about a code — the value set, the type of the value and the
+ * value: what an answer is kept by, and what the deferred checks of a validation are
+ * joined by. The strength of a binding is not in it: an answer does not depend on it.
+ */
 export function terminologyKey(
   valueSet: string | undefined,
   type: string | undefined,

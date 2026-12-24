@@ -184,8 +184,10 @@ describe('a binding that states only a strength', () => {
       baseDefinition: 'http://test/Mid',
     });
     const r = await run([T, Coding, mid, leaf], 'Leaf', { code: 'zz' });
-    // Mid's own binding is a rule of its own; Leaf's takes Mid's value set, not T's.
-    expect(r.asked).toEqual(['http://vs/nearer as preferred', 'http://vs/nearer as required']);
+    // Mid's own binding is a rule of its own; Leaf's takes Mid's value set, not T's. The
+    // code in that value set is one question, asked once — as the binding met first asks —
+    // and each rule reads the answer at its own strength.
+    expect(r.asked).toEqual(['http://vs/nearer as preferred']);
     expect(r.issues).toEqual(['fs502/information code', 'fs501/error code']);
   });
 

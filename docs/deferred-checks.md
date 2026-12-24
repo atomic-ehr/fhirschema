@@ -157,6 +157,13 @@ instead (DESIGN.md §5.10).
 
 - The same question is asked **once**: a code in a value set however many
   elements hold it, a reference however many times it is written.
+- A question about a code is its value set, the type of the value and the value
+  (`terminologyKey`) — **not the strength** of the binding. The strength says how
+  an answer is read (which finding, at which level), not what is asked: the same
+  code in the same value set under a `required` and a `preferred` binding is one
+  question, asked with the strength of the binding met first, and each binding
+  reads the answer at its own level. An engine must not answer differently by
+  `strength`.
 - `validateCodes` / `resolveMany` are optional. When an engine has one, it gets
   every distinct question in **one call** and answers in the same order; an
   answer of another length throws. Without it the questions are asked one at a
