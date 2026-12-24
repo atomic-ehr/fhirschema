@@ -549,13 +549,19 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Changed: FSH
 
-- **A Parent that is found but cannot be built on says why.** A definition whose base is not
+- **A definition that is found but cannot be used says why.** A definition whose base is not
   found, is of another version or goes in a circle was reported as `Parent X is not found` /
   `InstanceOf X is not found`, though it was found: the reason was dropped. Now it is
   `Parent X cannot be built on: <reason>` (`Unable to resolve base: <url>`, `Circular base
-  chain detected at <url>`, …). The same for a type or an extension definition that a path
-  goes through and no rule names: one error `X cannot be built on: <reason>`, without a line.
-  "is not found" is only for a name nobody has.
+  chain detected at <url>`, …). A rule whose path stops under an element of such a type is
+  told `<path>: <Type> cannot be used: <reason>` on its line instead of "The element or path
+  you referenced does not exist"; a rule that does not go into the type is told nothing. A
+  structure of the same FSH that has errors is compiled, and its errors are told, once: what
+  names it gets `Parent Bad cannot be built on: it did not compile` (before: the errors of
+  Bad once per mention, and `Parent Bad is not found`). Parents of the FSH that go in a
+  circle are `Parent A cannot be built on: its Parents go in a circle` (before:
+  `A: circular Parent`). "is not found" is only for a name nobody has
+  (`docs/fsh-validate.md`, "A definition that is there but cannot be used").
 - **A failure to load SUSHI is not told as "install SUSHI" (FHIR-108).** Before, any error
   of `import('fsh-sushi')` became "Reading FSH needs SUSHI: install the optional dependency
   `fsh-sushi`". Now that message is only for SUSHI not installed (`ERR_MODULE_NOT_FOUND`

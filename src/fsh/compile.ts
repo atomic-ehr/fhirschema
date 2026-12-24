@@ -161,7 +161,9 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   }
 
   // --- schemas ------------------------------------------------------------------------
-  const compiled = new Map<Entity, FHIRSchema>();
+  // A structure of the FSH that did not compile is kept as `undefined`: it is compiled, and
+  // its errors are told, once.
+  const compiled = new Map<Entity, FHIRSchema | undefined>();
   // The discriminator a `^slicing.discriminator[=]` caret means, per slicing.
   const lastDiscriminator = new WeakMap<object, number>();
   const schemaOf = (ref: string, from?: FHIRSchema): FHIRSchema | undefined => {
@@ -171,44 +173,63 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     // error of the rule that names it ("Parent Base is not found"), not a schema made up.
     return options.resolve(ref, from) ?? options.resolve(`${SD}${ref}`, from);
   };
+  // A structure of this FSH that `schemaOf` did not give is there: it did not compile and
+  // has errors of its own, or it is being compiled now — the Parents go in a circle.
+  const whyNotGiven = (ref: string): string | undefined => {
+    const mine = byName.get(ref);
+    if (!mine || !structures.includes(mine.entity)) return undefined;
+    return inProgress.has(mine.entity) ? 'its Parents go in a circle' : 'it did not compile';
+  };
   const urlOf = (ref: string): string => byName.get(ref)?.url ?? schemaOf(ref)?.url ?? ref;
-  // A definition that is there but cannot be built on, and why: a base of it is not found,
-  // is of another version, or its bases go in a circle. The rule that names it says so; one
-  // no rule names (the type of an element, the definition of an extension) is an error of
-  // its own at the end, since every path through it was read without it.
+  // A definition that is there but cannot be used, and why: a base of it is not found, is
+  // of another version, or its bases go in a circle. The rule that names it, or whose path
+  // stops at it, says so. One that was needed and that no rule told about (the definition
+  // of an extension, the type that says whether an element repeats) is an error of its own
+  // at the end, since what was read through it was read without it.
   const unusable = new Map<string, string>();
+  const needed = new Set<string>();
   const told = new Set<string>();
-  const whyUnusable = (ref: string): string => {
+  const why = (ref: string): string => {
     told.add(ref);
-    return `cannot be built on: ${unusable.get(ref)}`;
+    return unusable.get(ref) ?? '';
+  };
+  // A path that stops under an element whose type cannot be used: whether the element
+  // exists is not known, and that is what the rule is told.
+  const missing = (path: string | undefined, owner: Node | undefined): string => {
+    const type = owner?.type;
+    return type && unusable.has(type)
+      ? `${path}: ${type} cannot be used: ${why(type)}`
+      : `The element or path you referenced does not exist: ${path}`;
   };
   // `merged` is the schema with its bases, as profiles are compiled against it; `filled`
   // also gives a slice a profile restates what the base slice says (materializeSlices),
   // which is what an Instance path walks through.
   const mergeWith = (materializeSlices: boolean) => {
     const cache = new Map<string, Node | undefined>();
-    return (ref: string): Node | undefined => {
-      if (cache.has(ref)) return cache.get(ref);
+    const build = (ref: string): Node | undefined => {
       const schema = schemaOf(ref);
-      let result: Node | undefined;
-      if (schema) {
-        try {
-          const chain = resolveFHIRSchemaChain(schema, {
-            // A base is asked in the package of the schema that names it.
-            resolve: (r, from) => schemaOf(r, from),
-          });
-          // materializeSlices writes into the slices of the schemas it merges: give it copies.
-          result = asSlicing(
-            mergeFHIRSchemaChain(materializeSlices ? structuredClone(chain) : chain, {
-              materializeSlices,
-            }) as Node,
-          );
-        } catch (e) {
-          unusable.set(ref, e instanceof Error ? e.message : String(e));
-        }
+      if (!schema) return undefined;
+      try {
+        const chain = resolveFHIRSchemaChain(schema, {
+          // A base is asked in the package of the schema that names it.
+          resolve: (r, from) => schemaOf(r, from),
+        });
+        // materializeSlices writes into the slices of the schemas it merges: give it copies.
+        return asSlicing(
+          mergeFHIRSchemaChain(materializeSlices ? structuredClone(chain) : chain, {
+            materializeSlices,
+          }) as Node,
+        );
+      } catch (e) {
+        unusable.set(ref, e instanceof Error ? e.message : String(e));
+        return undefined;
       }
-      cache.set(ref, result);
-      return result;
+    };
+    // `optional`: the caller goes on without the definition and loses nothing it was asked.
+    return (ref: string, optional = false): Node | undefined => {
+      if (!cache.has(ref)) cache.set(ref, build(ref));
+      if (!optional && unusable.has(ref)) needed.add(ref);
+      return cache.get(ref);
     };
   };
   const merged = mergeWith(false);
@@ -227,13 +248,10 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   const inProgress = new Set<Entity>();
   const written = new Map<Entity, Json>();
   function compileStructure(entity: Entity): FHIRSchema | undefined {
-    const done = compiled.get(entity);
-    if (done) return done;
-    if (inProgress.has(entity)) {
-      error(`${entity.name}: circular Parent`, entity);
-      return undefined;
-    }
+    // Asked while it is being compiled: no schema yet. A Parent that asks says so.
+    if (compiled.has(entity)) return compiled.get(entity);
     inProgress.add(entity);
+    compiled.set(entity, undefined);
     try {
       const tree = buildStructure(entity);
       if (!tree) return undefined;
@@ -270,11 +288,17 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     const parent = schemaOf(parentRef);
     const baseRoot = merged(parentRef);
     if (!parent) {
-      error(`${entity.name}: Parent ${parentRef} is not found`, entity);
+      const own = whyNotGiven(parentRef);
+      error(
+        own
+          ? `${entity.name}: Parent ${parentRef} cannot be built on: ${own}`
+          : `${entity.name}: Parent ${parentRef} is not found`,
+        entity,
+      );
       return undefined;
     }
     if (!baseRoot) {
-      error(`${entity.name}: Parent ${parentRef} ${whyUnusable(parentRef)}`, entity);
+      error(`${entity.name}: Parent ${parentRef} cannot be built on: ${why(parentRef)}`, entity);
       return undefined;
     }
     const url = urlOf(entity.name);
@@ -764,7 +788,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       node.elements = elements;
       if (!elements[name]) {
         if (!base && !isVariantOfOwnChoice(node, name)) {
-          error(`The element or path you referenced does not exist: ${rule?.path}`, rule);
+          error(missing(rule?.path, b.base(parts.slice(0, i))), rule);
           if (Object.keys(elements).length === 0) delete node.elements;
           return undefined;
         }
@@ -883,7 +907,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       if (max === '0') {
         // nodeAt is not asked here, so whether the element exists is checked here.
         if (!base && !parentNode.elements?.[lastPart.name]) {
-          error(`The element or path you referenced does not exist: ${rule?.path}`, rule);
+          error(missing(rule?.path, baseParent), rule);
           return;
         }
         card = {
@@ -1118,9 +1142,18 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     const root = entity.instanceOf ? filled(entity.instanceOf) : undefined;
     const json: Json = {};
     if (!of) {
-      error(`InstanceOf ${entity.instanceOf} is not found`, entity);
+      const own = whyNotGiven(entity.instanceOf ?? '');
+      error(
+        own
+          ? `InstanceOf ${entity.instanceOf} cannot be built on: ${own}`
+          : `InstanceOf ${entity.instanceOf} is not found`,
+        entity,
+      );
     } else if (!root) {
-      error(`InstanceOf ${entity.instanceOf} ${whyUnusable(entity.instanceOf ?? '')}`, entity);
+      error(
+        `InstanceOf ${entity.instanceOf} cannot be built on: ${why(entity.instanceOf ?? '')}`,
+        entity,
+      );
     } else {
       const isResource = of.kind === 'resource';
       if (isResource) {
@@ -1170,7 +1203,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       const element = elementAt(state.root, parts.slice(0, i + 1), filled);
       const owner = i ? elementAt(state.root, parts.slice(0, i), filled) : state.root;
       if (!element || prohibited(owner, part.name, element)) {
-        error(`The element or path you referenced does not exist: ${rule.path}`, rule);
+        error(missing(rule.path, element ? undefined : owner), rule);
         return;
       }
       const value = isLast ? instanceValue(rule, element.type, element) : undefined;
@@ -1470,7 +1503,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       resource: buildInstance(entity),
     };
   });
-  for (const ref of unusable.keys()) if (!told.has(ref)) error(`${ref} ${whyUnusable(ref)}`);
+  for (const ref of needed) if (!told.has(ref)) error(`${ref} cannot be used: ${why(ref)}`);
   return { structureDefinitions, terminology, instances: out, errors, warnings };
 }
 
@@ -1492,7 +1525,7 @@ function prohibited(owner: Node | undefined, name: string, element: Node): boole
 export function elementAt(
   root: Node,
   parts: PathPart[],
-  merged: (ref: string) => Node | undefined,
+  merged: (ref: string, optional?: boolean) => Node | undefined,
 ): Node | undefined {
   let node: Node | undefined = root;
   for (const part of parts) {
@@ -1525,7 +1558,9 @@ export function elementAt(
       const typeDef = merged(child.type);
       if (typeDef) child = { ...typeDef, ...child, elements: typeDef.elements };
     } else if (child.type && child.elements) {
-      const typeDef = merged(child.type);
+      // What the element restates is laid over its type when the type is there: a path
+      // that needs more than was restated asks the type again, and then it is needed.
+      const typeDef = merged(child.type, true);
       if (typeDef?.elements)
         child = { ...child, elements: overElements(typeDef.elements, child.elements) };
     }

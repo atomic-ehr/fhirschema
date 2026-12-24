@@ -1,6 +1,6 @@
-// A Parent or an InstanceOf that is there but cannot be built on — a base of it is not
-// found, is of another version, or its bases go in a circle — is an error that says why,
-// not "is not found": the definition was found.
+// A definition that is there but cannot be used — a base of it is not found, is of another
+// version, or its bases go in a circle — is an error that says why, not "is not found": the
+// definition was found. The rule that names it, or whose path stops at it, is told.
 import { beforeAll, describe, expect, test } from 'bun:test';
 import type { FHIRSchema } from '../../src/converter/types';
 import { compileFsh } from '../../src/fsh/compile';
@@ -25,16 +25,22 @@ const SCHEMAS: FHIRSchema[] = [
   resource('LoopB', `${X}LoopA`),
   resource('Pinned', `${X}Root|2.0.0`),
   { ...resource('Root', ''), base: undefined, version: '1.0.0' } as FHIRSchema,
-  // A definition that can be built on, with an element of a type that cannot.
+  // A definition that can be built on, with elements of a type that cannot: `part` says
+  // nothing of what is inside, `kept` restates `name` itself.
   {
     ...resource('Holder', ''),
     base: undefined,
-    elements: { part: { type: 'Part' }, note: { type: 'string' } },
+    elements: {
+      part: { type: 'Part' },
+      kept: { type: 'Part', elements: { name: { type: 'string' } } },
+      shut: { type: 'Part', elements: { name: { type: 'string' } }, excluded: ['name'] },
+      note: { type: 'string' },
+    },
   } as FHIRSchema,
   {
     ...resource('Part', `${X}Gone`),
     kind: 'complex-type',
-    elements: { name: { type: 'string' } },
+    elements: { name: { type: 'string' }, other: { type: 'string' } },
   } as FHIRSchema,
   { ...resource('string', ''), base: undefined, kind: 'primitive-type' } as FHIRSchema,
 ];
@@ -106,12 +112,100 @@ describe('FSH: a Parent that cannot be built on', () => {
     expect(errorsOf('Profile: P\nParent: Holder\n* note 1..1\n')).toEqual([]);
   });
 
-  test('a type no rule names, read on the way of a path, is an error of its own, once', () => {
-    const errors = errorsOf(
-      'Profile: P\nParent: Holder\n* part.name 1..1\n\nProfile: Q\nParent: Holder\n* part.name 1..1\n',
-    );
-    const why = `Part cannot be built on: Unable to resolve base: ${X}Gone`;
-    expect(errors.filter((e) => e.message === why)).toEqual([{ message: why }]);
+  const gone = `Unable to resolve base: ${X}Gone`;
+  const messages = (content: string) =>
+    errorsOf(content).map((e) => `${e.line ?? '-'} ${e.message}`);
+
+  test('a path that stops under a type that cannot be used: the rule is told why, once', () => {
+    expect(messages('Profile: P\nParent: Holder\n* part.name 1..1\n')).toEqual([
+      `3 part.name: Part cannot be used: ${gone}`,
+    ]);
+    expect(messages('Profile: P\nParent: Holder\n* part.name 0..0\n')).toEqual([
+      `3 part.name: Part cannot be used: ${gone}`,
+    ]);
+    expect(messages('Instance: I\nInstanceOf: Holder\n* part.name = "x"\n')).toEqual([
+      `3 part.name: Part cannot be used: ${gone}`,
+    ]);
+    // Every rule that stops there is told, each on its line; nothing is added at the end.
+    expect(
+      messages('Profile: P\nParent: Holder\n* part.name 1..1\n* part.other 1..1\n* note 1..1\n'),
+    ).toEqual([
+      `3 part.name: Part cannot be used: ${gone}`,
+      `4 part.other: Part cannot be used: ${gone}`,
+    ]);
+  });
+
+  test('a rule that does not go into the type is not told about it', () => {
+    // The cardinality of the element itself asks nothing of its type — whether the base
+    // restates what is inside or not.
+    expect(messages('Profile: P\nParent: Holder\n* part 1..1\n')).toEqual([]);
+    expect(messages('Profile: P\nParent: Holder\n* kept 1..1\n')).toEqual([]);
+    // What the base restates is enough for a path through it.
+    expect(messages('Profile: P\nParent: Holder\n* kept.name 1..1\n')).toEqual([]);
+    // What it does not restate is asked of the type.
+    expect(messages('Profile: P\nParent: Holder\n* kept.other 1..1\n')).toEqual([
+      `3 kept.other: Part cannot be used: ${gone}`,
+    ]);
+  });
+
+  test('a path that does not exist where the type is fine is "does not exist", as before', () => {
+    expect(messages('Profile: P\nParent: Holder\n* nothing 1..1\n')).toEqual([
+      '3 The element or path you referenced does not exist: nothing',
+    ]);
+    expect(messages('Profile: P\nParent: Holder\n* note.nothing 1..1\n')).toEqual([
+      '3 The element or path you referenced does not exist: note.nothing',
+    ]);
+    // An element the profile forbids is there, and an Instance cannot set it: that is not
+    // a question to its type.
+    expect(
+      messages('Instance: I\nInstanceOf: Holder\n* shut.name = "x"\n').filter((m) =>
+        m.startsWith('3 '),
+      ),
+    ).toEqual(['3 The element or path you referenced does not exist: shut.name']);
+  });
+
+  test('a definition that was needed and no rule told about is an error of its own, once', () => {
+    // The rules are read by what `kept` restates. Whether `name` repeats is asked of Part
+    // when the Instance is filled in, and Part cannot say.
+    const one = (name: string) => `Instance: ${name}\nInstanceOf: Holder\n* kept.name = "x"\n`;
+    expect(messages(one('I'))).toEqual([`- Part cannot be used: ${gone}`]);
+    expect(messages(`${one('I')}\n${one('J')}`)).toEqual([`- Part cannot be used: ${gone}`]);
+  });
+
+  test('a structure of the FSH that did not compile: its error once, and not "not found"', () => {
+    const bad = `Bad: Parent Thing cannot be built on: ${gone}`;
+    expect(messages('Profile: Bad\nParent: Thing\n\nProfile: P\nParent: Bad\n')).toEqual([
+      `1 ${bad}`,
+      '4 P: Parent Bad cannot be built on: it did not compile',
+    ]);
+    // In either order of the two.
+    expect(messages('Profile: P\nParent: Bad\n\nProfile: Bad\nParent: Thing\n')).toEqual([
+      `4 ${bad}`,
+      '1 P: Parent Bad cannot be built on: it did not compile',
+    ]);
+    expect(
+      messages('Profile: Bad\nParent: Thing\n\nInstance: I\nInstanceOf: Bad\n* name = "x"\n'),
+    ).toEqual([`1 ${bad}`, '4 InstanceOf Bad cannot be built on: it did not compile']);
+    // Named three times, compiled and told once.
+    expect(
+      messages(
+        'Profile: Bad\nParent: Thing\n\nProfile: P\nParent: Bad\n\nProfile: Q\nParent: Bad\n',
+      ),
+    ).toEqual([
+      `1 ${bad}`,
+      '4 P: Parent Bad cannot be built on: it did not compile',
+      '7 Q: Parent Bad cannot be built on: it did not compile',
+    ]);
+  });
+
+  test('Parents of the FSH that go in a circle: the one that closes the circle says so', () => {
+    expect(messages('Profile: A\nParent: B\n\nProfile: B\nParent: A\n')).toEqual([
+      '4 B: Parent A cannot be built on: its Parents go in a circle',
+      '1 A: Parent B cannot be built on: it did not compile',
+    ]);
+    expect(messages('Profile: A\nParent: A\n')).toEqual([
+      '1 A: Parent A cannot be built on: its Parents go in a circle',
+    ]);
   });
 
   test('a Parent that was told about is not told again at the end', () => {

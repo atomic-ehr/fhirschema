@@ -91,10 +91,8 @@ Packages are not downloaded: a package that is not in `packagesDir` is an error 
 ## The result
 
 - `errors` / `warnings` — of the FSH itself, with file and line: syntax, unknown names
-  (`Parent NoSuchThing is not found`), a definition that is there but cannot be built on,
-  with the reason (`Parent Thing cannot be built on: Unable to resolve base: …` — a base of
-  it is not found, is of another version, or its bases go in a circle; for a type or an
-  extension no rule names the error has no line), rules that do not fit the parent — a path that does
+  (`Parent NoSuchThing is not found`), a definition that is there but cannot be used, with
+  the reason (see below), rules that do not fit the parent — a path that does
   not exist, a cardinality wider than the parent's or with min > max, `only` with an unknown
   type or a type the element does not allow (messages as SUSHI words them). A syntax error is
   reported on every run, also for a file taken from the parse cache. `valid` is false when
@@ -136,6 +134,25 @@ What is checked:
 
 Unlike SUSHI the compiler does not check Instance cardinality itself — the validator does,
 as `fs301`.
+
+
+### A definition that is there but cannot be used
+
+"is not found" is only for a name nobody has. A definition that was found and cannot be used
+is told with the reason, on the line of the rule that needs it:
+
+| The FSH | The error |
+| --- | --- |
+| `Parent: Thing`, and a base of Thing is not found, is of another version, or its bases go in a circle | `P: Parent Thing cannot be built on: Unable to resolve base: <url>` (`… (the resolver has version 1.0.0)`, `Circular base chain detected at <url>`) |
+| `InstanceOf: Thing`, the same | `InstanceOf Thing cannot be built on: <reason>` |
+| `Parent: Bad` / `InstanceOf: Bad`, where Bad is a structure of the same FSH that has errors | `P: Parent Bad cannot be built on: it did not compile` — the errors of Bad are told once, on Bad |
+| `Parent:` of the same FSH that go in a circle | `B: Parent A cannot be built on: its Parents go in a circle`, on the one that closes the circle |
+| `* part.name 1..1`, and the type of `part` cannot be used | `part.name: Part cannot be used: <reason>` on the line of the rule, instead of "The element or path you referenced does not exist" — whether the element exists is not known |
+
+A rule that does not go into the type (`* part 1..1`) asks nothing of it and has no error, and
+neither has a path the parent restates itself. A definition that was needed and that no rule
+could be told about — the type that says whether an element of an Instance repeats — is one
+error at the end, without a line: `Part cannot be used: <reason>`.
 
 ## Pieces
 
