@@ -34,7 +34,7 @@ export function coreUrl(name: string): string {
 
 /** A type as `type` / `type.code` write it: a name is a core type, a url stays as it is. */
 export function typeUrl(type: string): string {
-  return type.includes(':') ? type : coreUrl(type);
+  return isAbsoluteUri(type) ? type : coreUrl(type);
 }
 
 /** The name a core url is the definition of (`…/StructureDefinition/Patient` → `Patient`). */

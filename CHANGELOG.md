@@ -944,6 +944,23 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: converter
 
+- **What an absolute URI is, is asked in one place** (FHIR-111). `isAbsoluteUri` (a scheme, a
+  colon and a rest) was already the test of `Bundle.entry.fullUrl` and of an extension url;
+  six other places had tests of their own, and they disagreed:
+  - the converter read the url row of an extension slice as relative when it had no `:` —
+    now when it is not an absolute URI (`1:x` has no scheme and is a part, like `x`);
+    `typeUrl` the same;
+  - the validator reported a nested extension the extension around it does not define
+    (fs1107) by the same `:`;
+  - the version manifest (`settings.versions`) pinned "a type name" through its core url for
+    any reference without a `:` — `local/letters`, `my-letters`; now only for a type name
+    (`isTypeName`);
+  - the FSH compiler took a slice of `extension` for an extension url only when it had `://`,
+    so `extension[urn:oid:…]` was not looked up as a definition; and took any reference with
+    a `/` for a url, so `Some/Thing` was never looked up as a name.
+
+  The two places left with `includes(':')` (`converter/index.ts`, `converter/snapshot.ts`)
+  read the slice separator of an `ElementDefinition.id` (`component:systolic`), not a URI.
 - **The name of a type inside the name of an element is one rule, written once** (FHIR-111).
   `valueDateTime`, `patternInteger64`, `fixedCode`: the suffix is the type name with its first
   letter in upper case, and back a suffix that is a primitive type is that primitive

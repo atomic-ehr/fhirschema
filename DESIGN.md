@@ -426,8 +426,9 @@ the version of a canonical (`…|1.2`) left out on both sides. One url under two
 puts the extension in both. A nested extension with a relative `url` that no slice of
 the definition around it names is `fs1107` whatever `rules` say — as Java ("Sub-extension
 url 'c' is not defined by the Extension …"); one with an absolute `url` is checked by its
-own definition (§5.18). Absolute is one test everywhere (`isAbsoluteUri`, validator and
-converter) — a scheme in any case (RFC 3986), `:`, and something after it (`http://…`,
+own definition (§5.18). Absolute is one test everywhere (`isAbsoluteUri`: validator,
+converter and FSH compiler; none of them looks for a `:`, a `://` or a `/` of its own) — a
+scheme in any case (RFC 3986), `:`, and something after it (`http://…`,
 `HTTPS://…`, `urn:uuid:…`, `urn:oid:…`), as for
 `fullUrl` (fs1003): an extension named by a `urn:` url has its definition looked up, and
 its relative parts are judged by it, as an `http://` one. "Around" is an Extension only: a resource or a datatype that has

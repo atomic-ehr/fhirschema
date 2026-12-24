@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { coreUrl } from '../converter/core-url.js';
+import { coreUrl, isAbsoluteUri } from '../converter/core-url.js';
 
 type Json = Record<string, unknown>;
 
@@ -125,7 +125,7 @@ export function packageNames(
     return map;
   };
   return (ref) => {
-    if (ref.includes('/')) return ref;
+    if (isAbsoluteUri(ref)) return ref;
     if (urls.has(coreUrl(ref))) return coreUrl(ref);
     names ??= index();
     return names.get(ref);

@@ -1,3 +1,4 @@
+import { isAbsoluteUri } from './core-url.js';
 import { buildSliceMatch } from './slice-match.js';
 import type { Action, FHIRSchemaSlicing, FHIRValue } from './types.js';
 
@@ -142,7 +143,7 @@ export function extensionSlices(element: ProcessingObject): ProcessingObject {
     // The url of the slice: the extension definition it names (type.profile), or the short
     // url of a nested extension. An absolute `fixedUri` without a profile is a row, not a
     // definition: the slice states no url, the row stays (and matches the data, §10.2).
-    const shortUrl = fixedUrl !== undefined && !fixedUrl.includes(':') ? fixedUrl : undefined;
+    const shortUrl = fixedUrl !== undefined && !isAbsoluteUri(fixedUrl) ? fixedUrl : undefined;
     // With the discriminator stated on the slicing, `match` is computed from that same row:
     // an absolute `fixedUri` there is still a row, not the definition the slice names.
     // A `patternUri` on the row is a row too, whatever the url: it stays as stated, and the
@@ -165,7 +166,7 @@ export function extensionSlices(element: ProcessingObject): ProcessingObject {
       ...restOfRow
     } = (urlRow ?? {}) as Record<string, unknown>;
     const liftRow =
-      elements && urlRow && fixedUrl !== undefined && fixedUrl === url && !fixedUrl.includes(':');
+      elements && urlRow && fixedUrl !== undefined && fixedUrl === url && !isAbsoluteUri(fixedUrl);
     if (liftRow && elements) {
       const { url: _url, ...others } = elements;
       // What else the row states (mustSupport) stays on it.

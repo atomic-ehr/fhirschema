@@ -94,7 +94,7 @@ export type {
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
-import { coreUrl, isAbsoluteUri, versionOfDefinition } from '../converter/core-url.js';
+import { coreUrl, isAbsoluteUri, isTypeName, versionOfDefinition } from '../converter/core-url.js';
 export type { DefinitionResolver, PackageManager, ResolveOptions } from './source.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
@@ -1383,7 +1383,7 @@ function pinned(pins: Map<string, string>, ref: string): string {
   if (version !== undefined) return ref;
   const own = pins.get(url);
   if (own !== undefined) return `${url}|${own}`;
-  if (!url.includes(':')) {
+  if (isTypeName(url)) {
     const core = pins.get(coreUrl(url));
     if (core !== undefined) return `${coreUrl(url)}|${core}`;
   }
@@ -4868,7 +4868,7 @@ async function walkArrayItems(
         aroundUrl !== undefined &&
         isAbsoluteUri(aroundUrl) &&
         typeof itemUrl === 'string' &&
-        !itemUrl.includes(':') &&
+        !isAbsoluteUri(itemUrl) &&
         unrecognisable.size === 0 &&
         maybe.size === 0
       ) {

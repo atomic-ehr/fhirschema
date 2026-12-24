@@ -14,7 +14,7 @@ import type { FHIRSchema, FHIRSchemaElement, FHIRValue } from '../converter/type
 import type { Entity, FshDoc, Rule } from './ast.js';
 import { type PathPart, splitPath } from './paths.js';
 import { fhirValue, plainValue, type ValueNames } from './values.js';
-import { CORE_STRUCTURE_DEFINITION, coreNameOf } from '../converter/core-url.js';
+import { CORE_STRUCTURE_DEFINITION, coreNameOf, isAbsoluteUri } from '../converter/core-url.js';
 import { translate } from '../converter/index.js';
 import { toDifferential } from './differential.js';
 
@@ -1495,7 +1495,7 @@ export function elementAt(
       const slice = slicesOf(child)?.[part.slice]?.schema as Node | undefined;
       const url: string | undefined =
         (slice?.url as string | undefined) ??
-        (child.type === 'Extension' && part.slice.includes('://') ? part.slice : undefined);
+        (child.type === 'Extension' && isAbsoluteUri(part.slice) ? part.slice : undefined);
       const definition: Node | undefined = url ? merged(url) : undefined;
       if (definition) child = { ...definition, type: 'Extension', url };
       else if (slice) child = { ...child, ...slice, slicing: undefined, array: false };
