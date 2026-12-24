@@ -2,7 +2,11 @@
 // docs/migrating-to-ctx.md marked "now" — a guide whose examples do not compile is worse
 // than none.
 
-import { CanonicalManager, createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import {
+  closeCanonicals,
+  createMemoryManager,
+  provideCanonicals,
+} from '@atomic-ehr/fhir-canonical-manager';
 import {
   type Context,
   createCache,
@@ -111,16 +115,8 @@ export async function oneContextForSeveralLibraries(): Promise<void> {
   const { ctx, destroy } = await system()
     .use(() => ({ cache: createCache() }))
     .use(
-      async (ctx) => {
-        const fcm = CanonicalManager({
-          packages: ['hl7.fhir.r4.core@4.0.1'],
-          workingDir: '.fhir',
-          cache: ctx.cache,
-        });
-        await fcm.init();
-        return { fcm };
-      },
-      { destroy: ({ fcm }) => fcm.destroy() },
+      provideCanonicals({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir' }),
+      closeCanonicals,
     )
     .use(provideSchemas())
     .use(provideFhirpath())

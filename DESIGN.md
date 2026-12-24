@@ -846,7 +846,8 @@ shares a context between libraries builds it with `system()` of `@atomic-ehr/cor
 ```ts
 const { ctx } = await system()
   .use(() => ({ cache: createCache() }))
-  .use(() => ({ fcm }))            // the application's: any Canonicals — resolveEntry, read, revision?
+  .use(() => ({ fcm }))            // any Canonicals — resolveEntry, read, revision?; fcm's own step
+                                   // is provideCanonicals(config) with closeCanonicals (fcm 0.1.2)
   .use(provideSchemas())           // { fhirschema } — needs fcm, cache
   .use(provideTerminology({ servers }))  // { terminology } — optional; needs cache
   .use(provideFhirpath())          // { fhirpath }   — needs fhirschema (reads fcm.revision when there)

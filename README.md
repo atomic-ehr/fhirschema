@@ -252,26 +252,26 @@ references resolve at runtime through `ctx.fhirschema`. See [DESIGN.md §5](DESI
 
 `createContext` builds the context of fhirschema in one call. An application that shares one
 context — one cache, one package manager — between libraries builds it with `system()` of
-[`@atomic-ehr/core`](https://github.com/atomic-ehr/core) (re-exported here), and fhirschema
-adds its ports in three steps:
+[`@atomic-ehr/core`](https://github.com/atomic-ehr/core) (re-exported here). Every library is
+a step: the package manager gives its own (`provideCanonicals`, fcm 0.1.2), fhirschema adds
+its ports:
 
 ```ts
-import { CanonicalManager } from '@atomic-ehr/fhir-canonical-manager';
+import { closeCanonicals, provideCanonicals } from '@atomic-ehr/fhir-canonical-manager';
 import {
   createCache,
+  DEFAULT_TERMINOLOGY_SERVER,
   provideFhirpath,
   provideSchemas,
+  provideTerminology,
   provideValidator,
   system,
 } from '@atomic-ehr/fhirschema';
 
 const { ctx, destroy } = await system()
   .use(() => ({ cache: createCache() }))
-  .use(async (ctx) => {
-    const fcm = CanonicalManager({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir', cache: ctx.cache });
-    await fcm.init();
-    return { fcm };
-  }, { destroy: ({ fcm }) => fcm.destroy() })
+  // ctx.fcm — made over ctx.cache, initialized; closed when the system is closed
+  .use(provideCanonicals({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir' }), closeCanonicals)
   .use(provideTerminology({ servers: [{ url: DEFAULT_TERMINOLOGY_SERVER }] })) // optional: ctx.terminology — needs cache
   .use(provideSchemas())          // ctx.fhirschema — needs fcm and cache
   .use(provideFhirpath())         // ctx.fhirpath   — needs fhirschema
@@ -308,8 +308,11 @@ const result = await ctx.validator.validate(resource, { profiles: [usCorePatient
 - The context a system builds is a `Context` of fhirschema: `validate(ctx, resource)` and
   `resolveDeferred(ctx, result)` take it as it is.
 
-What is deliberately not there: no step creates the package manager or the terminology (the
-application does — they are its choices), and fcm does not validate what it loads.
+- Any other package manager may stand in the place of `provideCanonicals` —
+  `.use(() => ({ fcm }))` with anything that has `resolveEntry` and `read` (and `revision()`
+  when what it answers can change): `createMemoryManager(...)` in a test, a manager of your own.
+
+What is deliberately not there: fcm does not validate what it loads.
 
 ## Development
 

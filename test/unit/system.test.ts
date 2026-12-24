@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  closeCanonicals,
+  createMemoryManager,
+  provideCanonicals,
+} from '@atomic-ehr/fhir-canonical-manager';
 import type { StructureDefinition } from '../../src/converter/types';
 import {
   createCache,
@@ -206,6 +213,66 @@ describe('system(): fhirschema adds its ports to the context of an application',
     await ctx.validator.validate({ resourceType: 'Thing', name: 'abc' });
     expect(kept()['fhirschema.schemas']).toBeGreaterThan(0);
     expect(kept()['fhirschema.translations']).toBeGreaterThan(0);
+  });
+});
+
+describe('the package manager as a step too (fcm 0.1.2: provideCanonicals)', () => {
+  it('every library is a step of one chain, over one cache; closing the system closes the manager', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fs-system-'));
+    try {
+      // The definitions as a package in a folder: what fcm reads from a disk.
+      const folder = join(root, 'my.defs');
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(
+        join(folder, 'package.json'),
+        JSON.stringify({ name: 'my.defs', version: '1.0.0' }),
+      );
+      // A folder is indexed by the id of each resource: the definitions of the tests have none.
+      DEFINITIONS.forEach((definition, i) => {
+        writeFileSync(
+          join(folder, `StructureDefinition-${i}.json`),
+          JSON.stringify({ ...definition, id: `definition-${i}` }),
+        );
+      });
+
+      const cache = createCache();
+      const { ctx, destroy } = await system()
+        .use(() => ({ cache }))
+        .use(
+          provideCanonicals({
+            packages: [],
+            workingDir: join(root, 'work'),
+            skipLocalDependencyInstall: true,
+          }),
+          closeCanonicals,
+        )
+        .use(() => ({ terminology }))
+        .use(provideSchemas())
+        .use(provideFhirpath())
+        .use(provideValidator())
+        .start();
+      await ctx.fcm.addLocalPackage({ name: 'my.defs', version: '1.0.0', path: folder });
+
+      expect(
+        brief(await ctx.validator.validate({ resourceType: 'Thing', name: 'abcd', code: 'z' })),
+      ).toEqual(['fs601 error name', 'fs501 error code']);
+      expect(
+        (await ctx.validator.validate({ resourceType: 'Thing', name: 'abc', code: 'a' })).valid,
+      ).toBe(true);
+
+      // One cache: what fcm computes and what fhirschema keeps, each under its own names.
+      await ctx.fcm.getSearchParametersForResource('Thing');
+      const kept = () => Object.fromEntries(cache.stats().map((s) => [s.name, s.size]));
+      expect(kept()['fcm.searchParameters']).toBe(1);
+      expect(kept()['fhirschema.schemas']).toBeGreaterThan(0);
+
+      // The manager is closed with the system: it answers no more, and what it kept is gone.
+      await destroy();
+      expect(kept()['fcm.searchParameters']).toBe(0);
+      await expect(ctx.fcm.resolveEntry(THING)).rejects.toMatchObject({ code: 'NOT_INITIALIZED' });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -124,11 +124,8 @@ for several libraries"):
 // now
 const { ctx, destroy } = await system()
   .use(() => ({ cache: createCache() }))
-  .use(async (ctx) => {
-    const fcm = CanonicalManager({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir', cache: ctx.cache });
-    await fcm.init();
-    return { fcm };
-  }, { destroy: ({ fcm }) => fcm.destroy() })
+  // fcm 0.1.2: the manager as a step — made over ctx.cache, initialized, closed with the system
+  .use(provideCanonicals({ packages: ['hl7.fhir.r4.core@4.0.1'], workingDir: '.fhir' }), closeCanonicals)
   .use(provideSchemas())
   .use(provideFhirpath())
   .use(provideValidator())
@@ -140,7 +137,8 @@ const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] 
 ```
 
 What it builds is a `Context`: `validate(ctx, resource)` takes it as it is, so code can move
-one call at a time.
+one call at a time. A package manager of your own takes the place of the step —
+`.use(() => ({ fcm }))`.
 
 ## Checklist
 

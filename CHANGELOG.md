@@ -67,6 +67,12 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   the argument is the element's, it was looked for on the string). The engine still lists
   `@atomic-ehr/fhirschema` ^0.0.15 and `@atomic-ehr/fhir-canonical-manager` ^0.0.32 as its
   dependencies; with `schemas` it calls neither.
+- **`@atomic-ehr/fhir-canonical-manager` 0.1.2: the package manager is a step of `system()`
+  too.** `provideCanonicals(config)` with `closeCanonicals` makes the manager over `ctx.cache`,
+  initializes it and closes it with the system, so every library of a context is one line of
+  the chain (README, "One context for several libraries"; `docs/migrating-to-ctx.md`). Nothing
+  to change for code that builds the manager itself. Measured: the unit tests, the 586 examples
+  and the 1548 runs of the official suite give the same issues as on fcm 0.1.1.
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.1: one cache for the package manager and
   fhirschema.** fcm keeps what it can compute again (its lists of search parameters, what
   `createXverResolver` reads and builds) in a cache of `@atomic-ehr/core` — the one given to
