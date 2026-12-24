@@ -28,6 +28,7 @@ import type { FshDoc } from './ast.js';
 import {
   type FshPackage,
   loadPackages,
+  type NamedDefinition,
   packageNames,
   packagesKey,
   sushiR5ForR4,
@@ -51,6 +52,7 @@ export { toDifferential } from './differential.js';
 export {
   type FshPackage,
   loadPackages,
+  type NamedDefinition,
   packageNames,
   packagesKey,
   sushiR5ForR4,
@@ -138,6 +140,15 @@ export interface FshValidator {
   packages: string[];
 }
 
+// One warning for each name that did not choose: what was taken, what else it names.
+function ambiguousNames(asked: Map<string, NamedDefinition>): CompileMessage[] {
+  return [...asked].map(([name, named]) => ({
+    message: `${name} names ${named.others.length + 1} definitions: ${named.url} (${named.package}) is taken; also ${named.others
+      .map((other) => `${other.url} (${other.package})`)
+      .join(', ')} — write the url, or an Alias for it, to choose`,
+  }));
+}
+
 /** One run: loads the parser and the dependencies, validates, throws them away. */
 export async function validateFsh(
   fsh: string | FshFile[],
@@ -213,6 +224,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     packages,
     core,
     r5 ? [...defaults, `${r5.name}#${r5.version}`] : defaults,
+    options.dependencies ?? [],
   );
 
   // The compiler asks for the schemas of the dependencies synchronously; the validator
@@ -222,12 +234,17 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   // question the validator asks. The answers are kept: the packages do not change.
   const known = new Map<string, FHIRSchema | undefined>();
   const compile = async (docs: FshDoc[]): Promise<CompileResult> => {
+    // The names this FSH asked for that more than one definition answers, equally near: one
+    // is taken, and the run says so — it is a warning, not an error, because SUSHI takes one
+    // too (by its order of loading) and the FSH it accepts is not refused here.
+    const ambiguous = new Map<string, NamedDefinition>();
     for (;;) {
       const missed = new Map<string, () => Promise<FHIRSchema | undefined>>();
       const resolve = (ref: string, from?: FHIRSchema) => {
         const named = urlOf(ref);
         if (!named) return undefined;
-        const { url, version } = refOfQuestion(named);
+        if (named.others.length) ambiguous.set(ref, named);
+        const { url, version } = refOfQuestion(named.url);
         const within = packageOf(from) ?? OWN;
         const key = JSON.stringify([url, version ?? null, within.name, within.version]);
         if (known.has(key)) return known.get(key);
@@ -240,7 +257,9 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
         return undefined;
       };
       const result = compileFsh(docs, { canonical, fhirVersion, resolve });
-      if (!missed.size) return result;
+      if (!missed.size) {
+        return { ...result, warnings: [...result.warnings, ...ambiguousNames(ambiguous)] };
+      }
       await Promise.all([...missed].map(async ([key, ask]) => known.set(key, await ask())));
     }
   };

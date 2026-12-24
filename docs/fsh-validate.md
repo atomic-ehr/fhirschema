@@ -144,7 +144,8 @@ again.
 Every definition comes from one fcm in memory (`createMemoryManager` of
 `@atomic-ehr/fhir-canonical-manager`): `loadPackages(roots, core, dir)` reads the
 StructureDefinitions of the dependency packages (with their `dependencies`),
-`packageNames` maps a name, id or core type to a url. Each run builds the manager from the
+`packageNames` maps a name, id or core type to a url (see "A name that more than one
+definition answers" below). Each run builds the manager from the
 packages plus one package of its own — the FSH's compiled StructureDefinitions, depending on
 the packages the FSH names — so a url without `|version` is picked by fcm's rule (the asking
 package, then its dependencies, then the first) and a miss is fcm's `FcmError`
@@ -214,3 +215,31 @@ reads the same as SUSHI's, the same resources and verdicts. On real IGs, against
 "Same resource" ignores the order of keys and the text of the narrative: SUSHI re-serializes
 `text.div` (collapses whitespace, `'` → `"`), the compiler keeps it as written. Open points:
 [fsh-corner-cases](fsh-corner-cases.md#сверка-компилятора-с-sushi).
+
+## A name that more than one definition answers
+
+FSH may name a parent, a type or an extension by a bare name (`Parent: Variant`). The name is
+looked up among the dependency packages by the `name` of a StructureDefinition, its `id` and
+the tail of its `url`. A url is taken as it is, and a type of the core (`Patient`) is the core's.
+
+A name may be defined more than once — in real packages it often is (36 of the 2196 names
+under `hl7.fhir.us.core#6.1.0`, most of them inside `hl7.fhir.r4.examples` and
+`hl7.fhir.uv.extensions.r4`). The rule of `packageNames(packages, core, defaults, dependencies)`:
+
+1. **The nearest wins.** What the FSH names itself (`dependencies`) is nearer than what those
+   packages depend on, level by level; a package loaded by default (`defaultPackages` of the
+   settings, and the R5 definitions of SUSHI) is the farthest, whatever else depends on it.
+2. **Among definitions equally near, the first in the order of the packages is taken** — the
+   order of `dependencies`, then of each package's own dependencies.
+3. **And the run says so.** `FshResult.warnings` gets one warning for each such name the FSH
+   asked for: which url was taken, from which package, and what else the name could have
+   meant. Write the url, or an `Alias` for it, to choose.
+
+It is a warning and not an error because SUSHI takes one too — by its order of loading, the
+last loaded first (`FHIRDefinitions`, `byLoadOrder`) — and FSH that SUSHI accepts is not
+refused here. The two orders are not the same order: where a name is ambiguous this validator
+and SUSHI may take different definitions, which is what the warning is for.
+
+The names live in the FSH part and not in the package manager: fcm finds a definition by its
+url, not by its name.
+

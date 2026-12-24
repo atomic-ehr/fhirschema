@@ -79,10 +79,64 @@ describe('FSH dependency packages', () => {
 
   test('a bare name is found by name, id or the tail of the url', () => {
     const urlOf = packageNames(loadPackages(['example.local#current'], 'core.local', home), 'x');
-    expect(urlOf('MyThing')).toBe('http://example.local/A');
-    expect(urlOf('mything')).toBe('http://example.local/A');
-    expect(urlOf('http://other/Z')).toBe('http://other/Z');
+    expect(urlOf('MyThing')?.url).toBe('http://example.local/A');
+    expect(urlOf('mything')?.url).toBe('http://example.local/A');
+    expect(urlOf('http://other/Z')).toEqual({ url: 'http://other/Z', others: [] });
     expect(urlOf('Nothing')).toBeUndefined();
+  });
+
+  test('a name defined more than once: the nearest to the FSH is taken, and those as near are told', () => {
+    const pkg = (id: string, urls: string[], dependencies: Record<string, string> = {}) => {
+      const [name, version] = id.split('#');
+      return {
+        name,
+        version,
+        dependencies,
+        root: `virtual:${name}`,
+        files: [],
+        resources: urls.map((url) => ({ url, name: 'Thing', id: `thing-of-${name}` })),
+      };
+    };
+    const top = pkg('top#1.0.0', ['http://top/Thing'], { deep: '1.0.0' });
+    const deep = pkg('deep#1.0.0', ['http://deep/Thing']);
+    const side = pkg('side#1.0.0', ['http://side/Thing']);
+    const std = pkg('std#1.0.0', ['http://std/Thing']);
+    const all = [std, deep, side, top] as never;
+
+    // What the FSH names itself is nearer than what that depends on, whatever the order of
+    // the packages; a package loaded by default is the farthest.
+    const direct = packageNames(all, 'core', ['std#1.0.0'], ['top#1.0.0']);
+    expect(direct('Thing')).toEqual({ url: 'http://top/Thing', package: 'top#1.0.0', others: [] });
+    const below = packageNames(all, 'core', ['std#1.0.0'], ['side#1.0.0']);
+    expect(below('Thing')?.url).toBe('http://side/Thing');
+    const onlyStd = packageNames([std] as never, 'core', ['std#1.0.0'], []);
+    expect(onlyStd('Thing')).toEqual({ url: 'http://std/Thing', package: 'std#1.0.0', others: [] });
+    // A default package that is a dependency of a dependency too is still the farthest.
+    const stdBelow = pkg('top#1.0.0', [], { std: '1.0.0', deep: '1.0.0' });
+    expect(
+      packageNames([std, deep, stdBelow] as never, 'core', ['std#1.0.0'], ['top#1.0.0'])('Thing'),
+    ).toEqual({
+      url: 'http://deep/Thing',
+      package: 'deep#1.0.0',
+      others: [],
+    });
+
+    // Two as near: the first in the order of the packages, and the other is told.
+    const two = packageNames(all, 'core', ['std#1.0.0'], ['top#1.0.0', 'side#1.0.0']);
+    expect(two('Thing')).toEqual({
+      url: 'http://side/Thing',
+      package: 'side#1.0.0',
+      others: [{ url: 'http://top/Thing', package: 'top#1.0.0' }],
+    });
+    // One package that defines the name twice is two definitions too; the same url is one.
+    const twice = pkg('twice#1.0.0', ['http://twice/A', 'http://twice/B', 'http://twice/A']);
+    expect(packageNames([twice] as never, 'core', [], ['twice#1.0.0'])('Thing')).toEqual({
+      url: 'http://twice/A',
+      package: 'twice#1.0.0',
+      others: [{ url: 'http://twice/B', package: 'twice#1.0.0' }],
+    });
+    // The id and the tail of the url find the same definition: one, not three.
+    expect(direct('thing-of-top')?.others).toEqual([]);
   });
 
   test('SUSHI gives an R4 project Base from R5, as a package of its own; R5 has its own', async () => {
@@ -193,6 +247,40 @@ describe('FSH: definitions come from fcm', () => {
     expect(r.errors).toEqual([]);
     expect(r.instances[0]?.resource).toEqual({ resourceType: 'Thing', id: 't', c: 'x' });
     expect(r.instances[0]?.result.issues).toEqual([]);
+  });
+
+  test('a name that two dependencies define equally near: one is taken and the run says so', async () => {
+    // Two types of their own that share a name: the type of a definition is asked by name
+    // too, so two definitions of one type would be ambiguous whatever the FSH writes.
+    const thing = (url: string, type: string) =>
+      def(url, type, [row(`${type}.id`, 0), row(`${type}.b`, 0)], { name: 'Thing' });
+    write('one#1.0.0', [thing('http://one/Thing', 'ThingOne')]);
+    write('two#1.0.0', [thing('http://two/Thing', 'ThingTwo')]);
+    const fsh = 'Instance: t\nInstanceOf: Thing\n* b = "x"\n';
+
+    const both = await (await validator('4.0.1', ['one#1.0.0', 'two#1.0.0'])).validate(fsh);
+    expect(both.errors).toEqual([]);
+    expect(both.warnings.map((w) => w.message)).toEqual([
+      'Thing names 2 definitions: http://one/Thing (one#1.0.0) is taken; also http://two/Thing (two#1.0.0) — write the url, or an Alias for it, to choose',
+    ]);
+    // The order of the dependencies is the order of the choice, and it is said either way.
+    const turned = await (await validator('4.0.1', ['two#1.0.0', 'one#1.0.0'])).validate(fsh);
+    expect(turned.warnings.map((w) => w.message.split(';')[0])).toEqual([
+      'Thing names 2 definitions: http://two/Thing (two#1.0.0) is taken',
+    ]);
+    // What the FSH names itself is nearer than what that depends on: taken, and nothing to say.
+    write('deep#1.0.0', [thing('http://deep/Thing', 'ThingDeep')]);
+    write('top#1.0.0', [thing('http://top/Thing', 'ThingTop')], { deep: '1.0.0' });
+    const nearest = await (await validator('4.0.1', ['top#1.0.0'])).validate(fsh);
+    expect(nearest.warnings).toEqual([]);
+    expect(nearest.instances[0]?.resource).toMatchObject({ resourceType: 'ThingTop' });
+    // A name one definition answers, and a url, say nothing.
+    const one = await (await validator('4.0.1', ['one#1.0.0'])).validate(fsh);
+    expect(one.warnings).toEqual([]);
+    const byUrl = await (await validator('4.0.1', ['one#1.0.0', 'two#1.0.0'])).validate(
+      'Instance: t\nInstanceOf: http://two/Thing\n* b = "x"\n',
+    );
+    expect(byUrl.warnings).toEqual([]);
   });
 
   test('the file cache is keyed by the dependencies of the packages too', async () => {

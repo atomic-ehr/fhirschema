@@ -158,9 +158,9 @@ describe('the FSH compiler', () => {
       resources: [{ url: `${U}my-thing`, name: 'MyThing', id: 'my-thing' }],
     };
     const urlOf = packageNames([pkg] as never, 'core.local');
-    expect(urlOf('http://other.org/Z')).toBe('http://other.org/Z');
-    expect(urlOf('urn:oid:1.2.3')).toBe('urn:oid:1.2.3');
-    expect(urlOf('MyThing')).toBe(`${U}my-thing`);
+    expect(urlOf('http://other.org/Z')?.url).toBe('http://other.org/Z');
+    expect(urlOf('urn:oid:1.2.3')?.url).toBe('urn:oid:1.2.3');
+    expect(urlOf('MyThing')?.url).toBe(`${U}my-thing`);
     // A slash does not make a name a url: it is looked up as a name, and is not one.
     expect(urlOf('Some/Thing')).toBeUndefined();
   });

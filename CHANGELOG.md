@@ -974,6 +974,16 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **A bare name in FSH that more than one definition answers is said.** `Parent: Variant`
+  was answered by the first package in the order of loading that defines a `Variant`, and
+  nothing was said. Now the nearest wins — what the FSH names itself, then what those
+  packages depend on, level by level, the packages loaded by default last — and when several
+  are equally near the first is still taken, as SUSHI takes one, but the run has a warning
+  that names the url taken, its package and the others (`FshResult.warnings`).
+  `packageNames(packages, core, defaults, dependencies)` answers
+  `{ url, package?, others }` instead of a url (breaking for who called it). Not an error:
+  real packages define dozens of names twice and SUSHI accepts them
+  (docs/fsh-validate.md, "A name that more than one definition answers"; FHIR-111, hack 45).
 - **The R5 definitions an R4 FSH project gets from SUSHI are an option.**
   `createFshValidator` added the package `sushi-r5forR4` to every R4 / R4B project and there
   was no way to say no. Now it is `r5DefinitionsForR4`, `true` by default

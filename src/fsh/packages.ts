@@ -101,40 +101,84 @@ export async function sushiR5ForR4(
   };
 }
 
+/** What a bare name answers: the definition taken, and the others the name could have meant. */
+export interface NamedDefinition {
+  url: string;
+  /** `name#version` of the package the definition is in; none for a url or a type of the core. */
+  package?: string;
+  /** Other definitions of the same name, as near as the one taken: the name does not choose. */
+  others: { url: string; package: string }[];
+}
+
 /**
  * FSH names a parent or a type by url, by id or by name. The url of a bare name: a type of
- * the core (`Patient`) first, then a definition of a dependency by its name or id
- * (`USCorePatientProfile`, `us-core-patient`).
+ * the core (`Patient`) first, then a definition of a dependency by its name, its id or the
+ * tail of its url (`USCorePatientProfile`, `us-core-patient`).
+ *
+ * A name may be defined more than once. The nearest wins: what the FSH depends on directly
+ * (`dependencies`), then what those depend on, level by level, and the packages loaded by
+ * default (`defaults`) last — `Variant` of genomics-reporting, not the core extension. Among
+ * definitions equally near the first in the order of the packages is taken, as SUSHI takes one
+ * by its order of loading, and the rest are told (`others`): nothing is chosen without a word.
  */
 export function packageNames(
   packages: FshPackage[],
   core: string,
   defaults: string[] = [],
-): (ref: string) => string | undefined {
+  dependencies: string[] = [],
+): (ref: string) => NamedDefinition | undefined {
   const urls = new Set(packages.flatMap((p) => p.resources.map((sd) => String(sd.url))));
-  let names: Map<string, string> | undefined;
+  const idOf = (p: FshPackage) => `${p.name}#${p.version}`;
+  type Candidate = { url: string; package: string; rank: number };
+  let names: Map<string, Candidate[]> | undefined;
   const index = () => {
-    const map = new Map<string, string>();
-    // A name the FSH's own dependencies define wins over the same name in a package that
-    // is loaded by default: `Variant` of genomics-reporting, not the core extension.
-    const isDefault = (p: FshPackage) => defaults.includes(`${p.name}#${p.version}`);
-    const ordered = [...packages.filter((p) => !isDefault(p)), ...packages.filter(isDefault)];
-    for (const pkg of ordered) {
+    // How far a package is from the FSH: 0 — named by it, 1 — a dependency of those, …
+    const depth = new Map<string, number>(dependencies.map((id) => [id, 0]));
+    const byId = new Map(packages.map((p) => [idOf(p), p]));
+    const queue = [...dependencies];
+    while (queue.length) {
+      const id = queue.shift() as string;
+      for (const [name, version] of Object.entries(byId.get(id)?.dependencies ?? {})) {
+        const next = `${name}#${version}`;
+        if (depth.has(next)) continue;
+        depth.set(next, (depth.get(id) as number) + 1);
+        queue.push(next);
+      }
+    }
+    // Without the list of what the FSH names, every package that is not a default is as near.
+    const unreached = dependencies.length ? Number.MAX_SAFE_INTEGER - 1 : 0;
+    const rankOf = (p: FshPackage) =>
+      defaults.includes(idOf(p)) ? Number.MAX_SAFE_INTEGER : (depth.get(idOf(p)) ?? unreached);
+    const map = new Map<string, Candidate[]>();
+    for (const pkg of packages) {
       if (pkg.name === core) continue;
+      const rank = rankOf(pkg);
       for (const sd of pkg.resources) {
         const url = String(sd.url);
-        for (const key of [sd.name, sd.id, url.split('/').pop()]) {
-          if (typeof key === 'string' && key && !map.has(key)) map.set(key, url);
+        for (const key of new Set([sd.name, sd.id, url.split('/').pop()])) {
+          if (typeof key !== 'string' || !key) continue;
+          const held = map.get(key) ?? [];
+          if (!map.has(key)) map.set(key, held);
+          if (!held.some((c) => c.url === url)) held.push({ url, package: idOf(pkg), rank });
         }
       }
     }
     return map;
   };
   return (ref) => {
-    if (isAbsoluteUri(ref)) return ref;
-    if (urls.has(coreUrl(ref))) return coreUrl(ref);
+    if (isAbsoluteUri(ref)) return { url: ref, others: [] };
+    if (urls.has(coreUrl(ref))) return { url: coreUrl(ref), others: [] };
     names ??= index();
-    return names.get(ref);
+    const candidates = names.get(ref);
+    if (!candidates) return undefined;
+    const nearest = Math.min(...candidates.map((c) => c.rank));
+    const [taken, ...others] = candidates.filter((c) => c.rank === nearest);
+    if (!taken) return undefined;
+    return {
+      url: taken.url,
+      package: taken.package,
+      others: others.map((c) => ({ url: c.url, package: c.package })),
+    };
   };
 }
 
