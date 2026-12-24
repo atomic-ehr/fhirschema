@@ -2305,6 +2305,8 @@ servers:                         # the chain, asked in order
     timeoutMs: 5000              # default 10 000
     batchSize: 100               # default 100; 1 — one question per request
     headers: { Authorization: Bearer … }
+    messageIds:                  # optional: the ids this server names its messages by;
+      systemIsValueSet: [MY_ID]  #   default DEFAULT_TERMINOLOGY_MESSAGE_IDS (tx.fhir.org)
   - url: https://tx.fhir.org/r4  # DEFAULT_TERMINOLOGY_SERVER — asked only when named
 cache: ctx.cache                 # optional: the cache the answers are kept in, in memory —
                                  #   default one of the engine's own; `false` — nothing is kept
@@ -2334,6 +2336,10 @@ concurrency: 8
   unknown code system, a version the server does not have) the answer is *unknown*.
   A wrong `display` is what the server reports as `invalid-display`, nothing else: the
   server knows the other spellings and designations, a string comparison here does not.
+  The type of an issue (`not-in-vs`, `invalid-display`, `invalid-code`, `invalid-data`,
+  `not-found`) is a coding of `http://hl7.org/fhir/tools/CodeSystem/tx-issue-type`
+  (`TX_ISSUE_TYPE_SYSTEM`) in `details`. A coding of another system — a server's own
+  remark, even with the same code — is not a type and decides nothing.
 - **The chain.** An element is a server or any `TerminologyEvaluator` (the value sets of
   a package, say). The first definite answer — in or not in — is the answer; no
   connection, a timeout, an error status, a reply that is not `Parameters`, an engine
@@ -2428,8 +2434,12 @@ component:
 - **The address of the system.** A `system` that is not absolute (`http:`, `https:`,
   `urn:`) is `fs506` at `….system`, found by the walk without a server; the code system
   is then not asked (a binding still is). A `system` the server says is a value set
-  (issue `invalid-data`, message id `Terminology_TX_System_ValueSet2`) is `fs507` at
-  `….system`. Both rule `code`; without a `code` nothing is said, as in Java.
+  (issue `invalid-data`, named by one of the server's message ids for it —
+  `messageIds.systemIsValueSet` of the server, by default the id of tx.fhir.org,
+  `Terminology_TX_System_ValueSet2`) is `fs507` at `….system`. The ids are a setting of the
+  server, not of the validator: the engine is built without one. A server that names the
+  message otherwise lists its ids; an id it does not list is not read that way, and the
+  answer is then *unknown* — said, not guessed. Both rule `code`; without a `code` nothing is said, as in Java.
 - **Once per value.** A display a value has wrong is said once, however many bindings
   (a profile and its base) asked about the value: `fs504` is kept once per path
   (one value has one display written).

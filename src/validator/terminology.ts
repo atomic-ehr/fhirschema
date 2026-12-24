@@ -32,6 +32,19 @@ export interface TerminologyServer {
    * one question at a time from then on.
    */
   batchSize?: number;
+  /**
+   * The ids this server names its messages by, where an answer is read by one (the
+   * `operationoutcome-message-id` extension of an issue). Default
+   * `DEFAULT_TERMINOLOGY_MESSAGE_IDS` — the ids of tx.fhir.org and of the Java validator. A
+   * server with other ids names them here; an id it does not name is not read that way.
+   */
+  messageIds?: TerminologyMessageIds;
+}
+
+/** The message ids an answer of a terminology server is read by. */
+export interface TerminologyMessageIds {
+  /** An `invalid-data` issue with one of these: the `system` asked about is a value set. */
+  systemIsValueSet: string[];
 }
 
 /** An answer that is kept: what the engine said, and which engine said it. */
@@ -88,6 +101,16 @@ export interface TerminologyOptions {
 }
 
 export const DEFAULT_TERMINOLOGY_SERVER = 'https://tx.fhir.org/r4';
+/** The message ids of tx.fhir.org (the Java validator's): what `messageIds` of a server defaults to. */
+export const DEFAULT_TERMINOLOGY_MESSAGE_IDS: TerminologyMessageIds = {
+  systemIsValueSet: ['Terminology_TX_System_ValueSet2'],
+};
+/**
+ * The code system of the types a terminology server gives its issues (`not-in-vs`,
+ * `invalid-display`, `invalid-code`, …). A coding of another system in `details` is the
+ * server's own remark and is not read as one of them.
+ */
+export const TX_ISSUE_TYPE_SYSTEM = 'http://hl7.org/fhir/tools/CodeSystem/tx-issue-type';
 /** How many answers the engines of one cache keep in memory; the least recently used goes first. */
 export const TERMINOLOGY_ANSWERS_KEPT = 100_000;
 const ANSWERS_NAMESPACE = 'fhirschema.terminology';
@@ -126,6 +149,17 @@ export function createTerminology(options: TerminologyOptions): TerminologyEvalu
     );
   }
   const chain = options.servers;
+  // The ids a server names its messages by are read on every answer: a wrong shape would be
+  // an answer never read that way, without a word.
+  chain.forEach((server, i) => {
+    if (isEngine(server) || server.messageIds === undefined) return;
+    const ids = (server.messageIds as Partial<TerminologyMessageIds> | null)?.systemIsValueSet;
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || id === '')) {
+      throw new Error(
+        `fhirschema: createTerminology — servers[${i}].messageIds.systemIsValueSet is a list of message ids, e.g. DEFAULT_TERMINOLOGY_MESSAGE_IDS.systemIsValueSet`,
+      );
+    }
+  });
   const given = options.cache;
   // `cache` used to be the store of the files: taken for a cache it would fail at the first
   // question, far from here.
@@ -393,7 +427,12 @@ async function askServer(
     });
     // A value set the server does not have is an OperationOutcome with 4xx: not an answer.
     if (!response.ok) return unknown(`${url}: HTTP ${response.status}`);
-    return readValidateCode(await response.json(), value, valueSet === undefined);
+    return readValidateCode(
+      await response.json(),
+      value,
+      valueSet === undefined,
+      server.messageIds,
+    );
   } catch (e) {
     return unknown(`${url}: ${messageOf(e)}`);
   } finally {
@@ -460,7 +499,12 @@ async function askServerBatch(
     }
     sent.forEach((i, k) => {
       const r = asked[i] as CodeRequest;
-      answers[i] = readValidateCode((said[k] as Json).resource, r.value, r.valueSet === undefined);
+      answers[i] = readValidateCode(
+        (said[k] as Json).resource,
+        r.value,
+        r.valueSet === undefined,
+        server.messageIds,
+      );
     });
     return answers;
   } catch (e) {
@@ -576,6 +620,8 @@ export function readValidateCode(
   value: unknown,
   // The question was about the code system of the value, not a value set.
   ofCodeSystem = false,
+  // The ids the server that answered names its messages by.
+  messageIds: TerminologyMessageIds = DEFAULT_TERMINOLOGY_MESSAGE_IDS,
 ): TerminologyResult {
   const parameters = (out as { resourceType?: string; parameter?: Json[] } | null) ?? {};
   if (parameters.resourceType !== 'Parameters') {
@@ -587,8 +633,12 @@ export function readValidateCode(
   const issues = (
     (param('issues')?.resource as { issue?: Json[] } | undefined)?.issue ?? []
   ).filter((i) => i.severity === 'error' || i.severity === 'fatal');
+  // The type of an issue is a code of the tx-issue-type system only: a coding of another
+  // system with the same code is the server's own and says nothing we know.
   const typesOf = (issue: Json) =>
-    ((issue.details as { coding?: Coding[] } | undefined)?.coding ?? []).map((c) => c.code);
+    ((issue.details as { coding?: Coding[] } | undefined)?.coding ?? [])
+      .filter((c) => c.system === TX_ISSUE_TYPE_SYSTEM)
+      .map((c) => c.code);
   const canonical = param('display')?.valueString as string | undefined;
   const system = param('system')?.valueUri as string | undefined;
   const code = param('code')?.valueCode as string | undefined;
@@ -603,13 +653,17 @@ export function readValidateCode(
       ? { provided: given.display, canonical: canonical ?? '' }
       : undefined;
   if (result) return displayMismatch ? { verdict: 'in', displayMismatch } : 'in';
-  // Of a code system: the system named is a value set (Terminology_TX_System_ValueSet2).
+  // Of a code system: the system named is a value set — an invalid-data issue the server
+  // names by one of its ids for that (`messageIds.systemIsValueSet`).
   if (ofCodeSystem && system !== undefined) {
     const asValueSet = issues.some(
       (i) =>
         typesOf(i).includes('invalid-data') &&
         ((i.extension as Json[] | undefined) ?? []).some(
-          (e) => e.url === MESSAGE_ID && e.valueString === 'Terminology_TX_System_ValueSet2',
+          (e) =>
+            e.url === MESSAGE_ID &&
+            typeof e.valueString === 'string' &&
+            messageIds.systemIsValueSet.includes(e.valueString),
         ),
     );
     if (asValueSet) return { verdict: 'not-in', valueSetAsSystem: system };

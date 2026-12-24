@@ -2,10 +2,13 @@ import { describe, expect, it } from 'bun:test';
 import type { StructureDefinition } from '../../src/converter/types';
 import {
   createTerminology,
+  DEFAULT_TERMINOLOGY_MESSAGE_IDS,
   type DeferredEngines,
   readValidateCode,
   resolveDeferred,
   type TerminologyResult,
+  type TerminologyServer,
+  TX_ISSUE_TYPE_SYSTEM,
   terminologyKey,
   type ValidateSettings,
   validate,
@@ -496,6 +499,25 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
     expect(readValidateCode(out, { system: vs, code: 'male' }, false)).toMatchObject({
       verdict: 'unknown',
     });
+    // The ids are those of the server that answered: one with other ids names them, and the
+    // id of tx.fhir.org is then not read that way.
+    const mine = { systemIsValueSet: ['MY_SYSTEM_IS_A_VALUE_SET'] };
+    expect(readValidateCode(out, { system: vs, code: 'male' }, true, mine)).toMatchObject({
+      verdict: 'unknown',
+    });
+    const renamed = JSON.parse(JSON.stringify(out));
+    renamed.parameter[3].resource.issue[0].extension[0].valueString = 'MY_SYSTEM_IS_A_VALUE_SET';
+    expect(readValidateCode(renamed, { system: vs, code: 'male' }, true, mine)).toEqual({
+      verdict: 'not-in',
+      valueSetAsSystem: vs,
+    });
+    // The type of the issue is a code of the tx-issue-type system: `invalid-data` of another
+    // system, with the same message id, is not that answer.
+    const foreign = JSON.parse(JSON.stringify(out));
+    foreign.parameter[3].resource.issue[0].details.coding[0].system = 'http://my-tx/codes';
+    expect(readValidateCode(foreign, { system: vs, code: 'male' }, true)).toMatchObject({
+      verdict: 'unknown',
+    });
   });
 });
 
@@ -545,5 +567,114 @@ describe('a wrong display is said once per value, however many bindings asked', 
       },
     );
     expect(brief(r).sort()).toEqual(['fs504 error coded', 'fs504 error wide']);
+  });
+});
+
+describe('the message ids of a terminology server (messageIds)', () => {
+  const vs = 'http://hl7.org/fhir/ValueSet/administrative-gender';
+  // What a server says when the system asked about is a value set, named by `id`.
+  const saysValueSet = (id: string) => ({
+    resourceType: 'Parameters',
+    parameter: [
+      { name: 'result', valueBoolean: false },
+      { name: 'system', valueUri: vs },
+      { name: 'code', valueCode: 'male' },
+      {
+        name: 'issues',
+        resource: {
+          resourceType: 'OperationOutcome',
+          issue: [
+            {
+              severity: 'error',
+              details: { coding: [{ system: TX_ISSUE_TYPE_SYSTEM, code: 'invalid-data' }] },
+              extension: [
+                {
+                  url: 'http://hl7.org/fhir/StructureDefinition/operationoutcome-message-id',
+                  valueString: id,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  // One question goes to $validate-code; two go in one $batch-validate-code — both read the
+  // answer by the ids of the server.
+  const answerOf = async (id: string, server: Partial<TerminologyServer>, batch: boolean) => {
+    const urls: string[] = [];
+    const doFetch = (async (url: string, init: RequestInit) => {
+      urls.push(url);
+      const one = saysValueSet(id);
+      const sent = (JSON.parse(String(init.body)) as { parameter: unknown[] }).parameter;
+      const out = url.endsWith('$batch-validate-code')
+        ? {
+            resourceType: 'Parameters',
+            parameter: sent.map(() => ({ name: 'validation', resource: one })),
+          }
+        : one;
+      return new Response(JSON.stringify(out), { status: 200 });
+    }) as unknown as typeof fetch;
+    const engine = createTerminology({
+      servers: [{ url: 'https://tx/r4', ...server }],
+      cache: false,
+      fetch: doFetch,
+    });
+    const question = (code: string) => ({
+      value: { system: vs, code },
+      type: 'Coding',
+      strength: 'code',
+    });
+    const answers = await engine.validateCodes?.(
+      batch ? [question('male'), question('female')] : [question('male')],
+    );
+    expect(urls).toEqual([
+      batch
+        ? 'https://tx/r4/ValueSet/$batch-validate-code'
+        : 'https://tx/r4/CodeSystem/$validate-code',
+    ]);
+    return answers?.[0];
+  };
+
+  it('the default ids are those of tx.fhir.org', () => {
+    expect(DEFAULT_TERMINOLOGY_MESSAGE_IDS).toEqual({
+      systemIsValueSet: ['Terminology_TX_System_ValueSet2'],
+    });
+  });
+
+  for (const batch of [false, true]) {
+    const how = batch ? 'in a batch' : 'one question';
+    it(`a server answers by its own ids, ${how}`, async () => {
+      const mine = { messageIds: { systemIsValueSet: ['MY_ID'] } };
+      // The id of tx.fhir.org, a server without ids of its own: read.
+      expect(await answerOf('Terminology_TX_System_ValueSet2', {}, batch)).toEqual({
+        verdict: 'not-in',
+        valueSetAsSystem: vs,
+      });
+      // The id of the server, named for it: read.
+      expect(await answerOf('MY_ID', mine, batch)).toEqual({
+        verdict: 'not-in',
+        valueSetAsSystem: vs,
+      });
+      // An id the server does not name is not read that way — neither its own unnamed id…
+      expect(await answerOf('MY_ID', {}, batch)).toMatchObject({ verdict: 'unknown' });
+      // …nor the id of tx.fhir.org once the server names other ids.
+      expect(await answerOf('Terminology_TX_System_ValueSet2', mine, batch)).toMatchObject({
+        verdict: 'unknown',
+      });
+    });
+  }
+
+  it('ids of another shape are an error when the engine is created', () => {
+    for (const messageIds of [
+      {},
+      { systemIsValueSet: 'MY_ID' },
+      { systemIsValueSet: [''] },
+      null,
+    ]) {
+      expect(() =>
+        createTerminology({ servers: [{ url: 'https://tx/r4', messageIds: messageIds as never }] }),
+      ).toThrow('servers[0].messageIds.systemIsValueSet is a list of message ids');
+    }
   });
 });

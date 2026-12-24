@@ -941,6 +941,17 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **An answer of a terminology server is read by the tx-issue-type codes only, and by the
+  message ids of that server** (FHIR-109). `readValidateCode` took any `details.coding`
+  code as the type of an issue, whatever its system: a server's own coding
+  `{ system: 'http://my-tx/codes', code: 'invalid-display' }` was read as a wrong display.
+  Now only a coding of `http://hl7.org/fhir/tools/CodeSystem/tx-issue-type`
+  (`TX_ISSUE_TYPE_SYSTEM`) is a type. And the id by which "the system is a value set"
+  (`fs507`) is recognised — `Terminology_TX_System_ValueSet2`, the id of tx.fhir.org — was
+  written into the reader; it is now `messageIds.systemIsValueSet` of the server
+  (`TerminologyServer.messageIds`, default `DEFAULT_TERMINOLOGY_MESSAGE_IDS`), and the
+  fourth argument of `readValidateCode`. A server with other ids lists them; ids of another
+  shape are an error when the engine is created. Answers of tx.fhir.org are read as before.
 - **One question about a code has one key** (FHIR-109). The deferred checks joined their
   questions by a key of their own that had the strength of the binding in it, while the
   terminology engine keeps answers by `terminologyKey` (value set, type of the value, value) —

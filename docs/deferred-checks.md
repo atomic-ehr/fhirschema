@@ -180,6 +180,13 @@ cannot tell passes the question on. Answers are kept in memory — in a cache of
 nothing is kept) — and in files with `fileCache: fileTerminologyCache(dir)` — a later run
 needs no network; `ttlMs` makes an older answer be asked again. DESIGN.md §5.20.
 
+An answer is read by the types the server gives its issues — codings of the
+`tx-issue-type` code system only (`TX_ISSUE_TYPE_SYSTEM`); a coding of another system in
+`details` is the server's own and decides nothing. One answer is read by a message id
+("the system is a value set", `fs507`): the ids are `messageIds` of the server, by default
+those of tx.fhir.org (`DEFAULT_TERMINOLOGY_MESSAGE_IDS`). A server that names the message
+otherwise lists its ids: `{ url, messageIds: { systemIsValueSet: ['MY_ID'] } }`.
+
 ```ts
 import {
   createTerminology,

@@ -83,6 +83,66 @@ const ask = (
 ) => engine.validateCode(vs, value, { type, strength: 'required' });
 
 describe('readValidateCode: the answer of $validate-code', () => {
+  // A server may put codings of its own beside the type of the issue. Only a code of the
+  // tx-issue-type system is a type we read: the same code in another system says nothing.
+  const typed = (...codings: Array<[string, string]>) => ({
+    name: 'issues',
+    resource: {
+      resourceType: 'OperationOutcome',
+      issue: [
+        {
+          severity: 'error',
+          details: { coding: codings.map(([system, code]) => ({ system, code })) },
+        },
+      ],
+    },
+  });
+  const OWN = 'http://my-tx/codes';
+
+  it('a coding of another system in details is not the type of the issue', () => {
+    const coding = { system: G, code: 'male', display: 'Mail' };
+    const display = [{ name: 'display', valueString: 'Male' }];
+    // invalid-display of the server's own system: the display is not said to be wrong.
+    expect(
+      readValidateCode(
+        parameters(result(true), ...display, typed([OWN, 'invalid-display'])),
+        coding,
+      ),
+    ).toBe('in');
+    expect(
+      readValidateCode(
+        parameters(result(true), ...display, typed([ISSUE_TYPE, 'invalid-display'])),
+        coding,
+      ),
+    ).toEqual({ verdict: 'in', displayMismatch: { provided: 'Mail', canonical: 'Male' } });
+    // not-in-vs of another system is no verdict on the value set…
+    expect(
+      readValidateCode(parameters(result(false), typed([OWN, 'not-in-vs'])), 'foo'),
+    ).toMatchObject({
+      verdict: 'unknown',
+    });
+    // …and beside the real type it changes nothing.
+    expect(
+      readValidateCode(
+        parameters(result(false), typed([OWN, 'remark'], [ISSUE_TYPE, 'not-in-vs'])),
+        'foo',
+      ),
+    ).toBe('not-in');
+    // A coding without a system is not of that system either.
+    expect(
+      readValidateCode(
+        parameters(result(false), {
+          name: 'issues',
+          resource: {
+            resourceType: 'OperationOutcome',
+            issue: [{ severity: 'error', details: { coding: [{ code: 'not-in-vs' }] } }],
+          },
+        }),
+        'foo',
+      ),
+    ).toMatchObject({ verdict: 'unknown' });
+  });
+
   it('result true — in', () => {
     expect(readValidateCode(parameters(result(true)), 'male')).toBe('in');
   });
