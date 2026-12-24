@@ -171,12 +171,15 @@ describe('Snapshot generation via FHIRSchema merge', () => {
   });
 
   it('supports resolver object contract (canonical-manager style)', async () => {
-    const base = createSD({
-      url: 'http://example.org/fhir/StructureDefinition/BasePatient',
-      name: 'BasePatient',
-      type: 'Patient',
-      elements: [{ path: 'Patient.id', type: [{ code: 'id' }] }],
-    });
+    const base = {
+      ...createSD({
+        url: 'http://example.org/fhir/StructureDefinition/BasePatient',
+        name: 'BasePatient',
+        type: 'Patient',
+        elements: [{ path: 'Patient.id', type: [{ code: 'id' }] }],
+      }),
+      version: '1.0.0',
+    };
     const derived = createSD({
       url: 'http://example.org/fhir/StructureDefinition/DerivedPatient',
       name: 'DerivedPatient',
@@ -203,12 +206,15 @@ describe('Snapshot generation via FHIRSchema merge', () => {
   });
 
   it('resolves versioned baseDefinition via map resolver canonical fallback', async () => {
-    const base = createSD({
-      url: 'http://example.org/fhir/StructureDefinition/BasePatient',
-      name: 'BasePatient',
-      type: 'Patient',
-      elements: [{ path: 'Patient.id', type: [{ code: 'id' }] }],
-    });
+    const base = {
+      ...createSD({
+        url: 'http://example.org/fhir/StructureDefinition/BasePatient',
+        name: 'BasePatient',
+        type: 'Patient',
+        elements: [{ path: 'Patient.id', type: [{ code: 'id' }] }],
+      }),
+      version: '1.2.3',
+    };
     const derived = createSD({
       url: 'http://example.org/fhir/StructureDefinition/DerivedPatient',
       name: 'DerivedPatient',
@@ -227,6 +233,26 @@ describe('Snapshot generation via FHIRSchema merge', () => {
     const paths = (snapshot.snapshot?.element || []).map((e) => e.path);
     expect(paths).toContain('Patient.id');
     expect(paths).toContain('Patient.active');
+  });
+
+  it('a definition that states no version is not the pinned version of baseDefinition', async () => {
+    const base = createSD({
+      url: 'http://example.org/fhir/StructureDefinition/BasePatient',
+      name: 'BasePatient',
+      type: 'Patient',
+      elements: [{ path: 'Patient.id', type: [{ code: 'id' }] }],
+    });
+    const derived = createSD({
+      url: 'http://example.org/fhir/StructureDefinition/DerivedPatient',
+      name: 'DerivedPatient',
+      type: 'Patient',
+      baseDefinition: `${base.url}|1.0.0`,
+      derivation: 'constraint',
+      elements: [{ path: 'Patient.active', type: [{ code: 'boolean' }] }],
+    });
+    await expect(generateSnapshot(derived, { resolver: { [base.url]: base } })).rejects.toThrow(
+      'a definition that states no version',
+    );
   });
 
   it('a pinned version of baseDefinition must be the version of the definition', async () => {

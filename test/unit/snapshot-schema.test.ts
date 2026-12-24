@@ -245,11 +245,25 @@ describe('resolveFHIRSchemaChain', () => {
   });
 
   it('accepts a versioned canonical in `base`', () => {
+    const v1 = schema('Thing', { version: '1.0.0' });
     const pinned = schema('Pinned', { base: `${BASE}|1.0.0` });
-    expect(resolveFHIRSchemaChain(pinned, context(thing)).map((s) => s.name)).toEqual([
+    expect(resolveFHIRSchemaChain(pinned, context(v1)).map((s) => s.name)).toEqual([
       'Thing',
       'Pinned',
     ]);
+    // The version of its package is its version when it states none.
+    const ofPackage = schema('Thing', { package_name: 'pkg', package_version: '1.0.0' });
+    expect(resolveFHIRSchemaChain(pinned, context(ofPackage)).map((s) => s.name)).toEqual([
+      'Thing',
+      'Pinned',
+    ]);
+  });
+
+  it('a schema that states no version is not the pinned version of `base`', () => {
+    const pinned = schema('Pinned', { base: `${BASE}|1.0.0` });
+    expect(() => resolveFHIRSchemaChain(pinned, context(thing))).toThrow(
+      `Unable to resolve base: ${BASE}|1.0.0 (the resolver has a schema that states no version)`,
+    );
   });
 
   it('a pinned version of `base` must be the version of the schema', () => {

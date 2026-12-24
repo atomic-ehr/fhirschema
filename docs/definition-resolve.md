@@ -121,8 +121,12 @@ production, and it does not break when the inner form of a schema changes.
 
 ## Versions and packages
 
-- **`P|2.0.0`** is asked as `(P, { version: '2.0.0' })`, and only that version is used. If
-  another version is loaded instead, the validator reports `fs701` and does not apply it.
+- **`P|2.0.0`** is asked as `(P, { version: '2.0.0' })`, once, and only that version is used.
+  The version of a definition is its own `version`, else the version of its package — the rule
+  of fcm; a definition with neither is of no version and does not answer `P|2.0.0`. If another
+  version is loaded instead (or one of no version), the validator reports `fs701` — `got`
+  names what is loaded — and does not apply it. `P` alone is asked a second time only to
+  write that `got`.
 - **`P` without a version, written in a package**, is asked with `sourceContext: { package }`.
   Which definition answers is the rule of fcm (0.1.0, its README "Which entry answers"; the
   HL7 guidance on canonical versions it follows is kept there as `docs/pinning.md`): the

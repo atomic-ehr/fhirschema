@@ -1,3 +1,4 @@
+import { versionOfDefinition } from './core-url.js';
 import { extensionSlicesAsSlicing } from './extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from './slice-match.js';
 import type { FHIRSchema, FHIRSchemaElement, FHIRSchemaElementReference } from './types.js';
@@ -347,7 +348,8 @@ export interface SnapshotSchemaContext {
 }
 
 // `base` may pin a version (`url|version`). The resolver is asked for it as written, then
-// for the url. A schema of another version is never used in its place.
+// for the url (a resolver of the converter may be keyed by the url alone); whatever it
+// answers is checked: a schema of another version, or of none, is never used in its place.
 function resolvePinned(
   context: SnapshotSchemaContext,
   ref: string,
@@ -358,8 +360,11 @@ function resolvePinned(
   const version = bar < 0 ? '' : ref.slice(bar + 1);
   const found =
     context.resolve(ref, from) ?? (url === ref ? undefined : context.resolve(url, from));
-  if (found && version && found.version !== undefined && found.version !== version) {
-    throw new Error(`Unable to resolve base: ${ref} (the resolver has version ${found.version})`);
+  if (found && version && versionOfDefinition(found) !== version) {
+    const has = versionOfDefinition(found);
+    throw new Error(
+      `Unable to resolve base: ${ref} (the resolver has ${has === undefined ? 'a schema that states no version' : `version ${has}`})`,
+    );
   }
   return found;
 }

@@ -94,7 +94,7 @@ export type {
 export { FS } from './errors.js';
 export type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 export { formatSchemaPath } from './schema-path.js';
-import { coreUrl, isAbsoluteUri } from '../converter/core-url.js';
+import { coreUrl, isAbsoluteUri, versionOfDefinition } from '../converter/core-url.js';
 export type { DefinitionResolver, PackageManager, ResolveOptions } from './source.js';
 
 // ─── public surface ────────────────────────────────────────────────────────
@@ -1374,73 +1374,57 @@ function splitCanonical(ref: string): { url: string; version?: string } {
   return version ? { url: ref.slice(0, bar), version } : { url: ref.slice(0, bar) };
 }
 
-// What the registry has for a reference: asked for it as written first (a registry that
-// keeps several versions answers exactly), then for the url alone (a registry keyed by
-// url knows nothing of `url|version`).
-async function lookup(
-  resolve: SchemaLookup,
-  ref: SchemaRef,
-  from?: FHIRSchema,
-  alias?: string,
-): Promise<FHIRSchema | undefined> {
-  const asWritten = await resolve(ref, from);
-  if (asWritten || typeof ref !== 'string') return asWritten;
-  const { url } = splitCanonical(ref);
-  const byUrl = url === ref ? undefined : await resolve(url, from);
-  return byUrl ?? (alias === undefined ? undefined : await resolve(alias, from));
-}
-
 // The reference with the version the manifest (`settings.versions`) gives it. A reference
 // that states a version keeps it. A type name (`Quantity`) is the name of
-// `http://hl7.org/fhir/StructureDefinition/Quantity` and is pinned through that url;
-// `alias` is the name, for a registry that knows the type by name only.
-function pinned(pins: Map<string, string>, ref: string): { ref: string; alias?: string } {
-  if (pins.size === 0) return { ref };
+// `http://hl7.org/fhir/StructureDefinition/Quantity` and is pinned through that url.
+function pinned(pins: Map<string, string>, ref: string): string {
+  if (pins.size === 0) return ref;
   const { url, version } = splitCanonical(ref);
-  if (version !== undefined) return { ref };
+  if (version !== undefined) return ref;
   const own = pins.get(url);
-  if (own !== undefined) return { ref: `${url}|${own}` };
+  if (own !== undefined) return `${url}|${own}`;
   if (!url.includes(':')) {
     const core = pins.get(coreUrl(url));
-    if (core !== undefined) return { ref: `${coreUrl(url)}|${core}`, alias: url };
+    if (core !== undefined) return `${coreUrl(url)}|${core}`;
   }
-  return { ref };
+  return ref;
 }
 
-// A pinned version is the version of the schema, or the schema states none. A schema
-// of another version is not the one that was asked for, whoever answered with it: it
-// is never used in its place.
+// One question, as the reference is written (with the version the manifest gives it): the
+// source answers `url|version` exactly. It is never asked again for the url alone — what
+// the url alone answers is another definition, and checking by it under the name of the
+// version asked for is a lie. What came back is checked too: a definition of another
+// version, or of none, is not the one that was asked for, whoever answered with it.
 function versionAware(resolve: SchemaLookup, pins: Map<string, string>): SchemaLookup {
   return async (ref, from) => {
     if (typeof ref !== 'string') return resolve(ref, from);
     const target = pinned(pins, ref);
-    const found = await lookup(resolve, target.ref, from, target.alias);
+    const found = await resolve(target, from);
     if (!found) return found;
-    const { version } = splitCanonical(target.ref);
-    return version === undefined || found.version === undefined || found.version === version
-      ? found
-      : undefined;
+    const { version } = splitCanonical(target);
+    return version === undefined || versionOfDefinition(found) === version ? found : undefined;
   };
 }
 
 // What to say about a schema that was not found: the reference (with the version the
-// manifest gave it), and — when the registry has the url in another version — that
-// version. `got` set means "the pinned version is not loaded": an error wherever it
-// happens, `strict` or not.
+// manifest gave it), and — when the source has the url, in another version or without
+// one — what it has. The url alone is asked for this message only: its answer is never
+// used in place of what was asked for. `got` set means "the pinned version is not
+// loaded": an error wherever it happens, `strict` or not. `got` is the url with the
+// version the definition is of (its own, else its package's) — the reference that would
+// have found it; a definition of no version is named by its url alone.
 async function notFound(
   ctx: Ctx,
   ref: string,
   from?: FHIRSchema,
 ): Promise<{ expected: string; got?: string }> {
   const target = pinned(ctx.config.versions, ref);
-  const { url, version } = splitCanonical(target.ref);
-  const other =
-    version === undefined
-      ? undefined
-      : (await lookup(ctx.asWritten, target.ref, from, target.alias))?.version;
-  return other === undefined
-    ? { expected: target.ref }
-    : { expected: target.ref, got: `${url}|${other}` };
+  const { url, version } = splitCanonical(target);
+  if (version === undefined) return { expected: target };
+  const other = await ctx.asWritten(url, from);
+  if (!other) return { expected: target };
+  const has = versionOfDefinition(other);
+  return { expected: target, got: has === undefined ? url : `${url}|${has}` };
 }
 
 // ─── schema-set collection ────────────────────────────────────────────────────
@@ -5643,7 +5627,7 @@ async function deferBindings(
       path,
       value,
       // The manifest (`settings.versions`) may say which version of the value set is meant.
-      valueSet: pinned(ctx.config.versions, b.valueSet).ref,
+      valueSet: pinned(ctx.config.versions, b.valueSet),
       strength: b.strength,
       rule,
     };

@@ -78,7 +78,7 @@ const DEFINITIONS: StructureDefinition[] = [
     },
   ),
   // a Thing with a name
-  sd({ type: 'Thing', url: NAMED, base: THING }, {
+  sd({ type: 'Thing', url: NAMED, base: THING, version: '1.0.0' }, {
     Thing: {
       constraint: [
         { key: 'named-1', expression: 'name.exists()', human: 'named', severity: 'error' },
@@ -650,17 +650,39 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
     ]);
   });
 
-  it('an answer that names no version is the version asked for', async () => {
+  it('an answer that names no version is not the version asked for', async () => {
     const result = await check(thing({ pinned: ref('Thing/1') }));
-    const versions: DefinitionResolver = async (url) => {
-      // B|2 is asked; the answer says no version of its own — it is still B|2.
-      if (url === P) return { url: P, base: `${NAMED}|2.0.0` } as FHIRSchema;
-      if (url === NAMED) return { url: NAMED } as FHIRSchema;
+    // The base is asked as B|1.0.0 — the version the target requires. An answer that says
+    // no version (and is of no package) is not B|1.0.0: the chain ends there.
+    const noVersion: DefinitionResolver = async (url) => {
+      if (url === P) return { url: P, base: `${U}middle|1.0.0` } as FHIRSchema;
+      if (url === `${U}middle`) return { url: `${U}middle`, base: `${NAMED}|1.0.0` } as FHIRSchema;
       return undefined;
     };
-    expect(brief(await later(result, claims(P), versions)).map(short)).toEqual([
+    expect(brief(await later(result, claims(P), noVersion)).map(short)).toEqual([
       'fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"',
     ]);
+    // The same chain with the version said: it is followed, and the target is reached.
+    const versioned: DefinitionResolver = async (url) => {
+      if (url === P) return { url: P, base: `${U}middle|1.0.0` } as FHIRSchema;
+      if (url === `${U}middle`)
+        return { url: `${U}middle`, version: '1.0.0', base: `${NAMED}|1.0.0` } as FHIRSchema;
+      return undefined;
+    };
+    expect(brief(await later(result, claims(P), versioned))).toEqual([]);
+    // The version of its package is its version too.
+    const ofPackage: DefinitionResolver = async (url) => {
+      if (url === P) return { url: P, base: `${U}middle|1.0.0` } as FHIRSchema;
+      if (url === `${U}middle`)
+        return {
+          url: `${U}middle`,
+          package_name: 'ig',
+          package_version: '1.0.0',
+          base: `${NAMED}|1.0.0`,
+        } as FHIRSchema;
+      return undefined;
+    };
+    expect(brief(await later(result, claims(P), ofPackage))).toEqual([]);
   });
 });
 

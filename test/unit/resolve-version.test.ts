@@ -123,9 +123,16 @@ describe('meta.profile with a version, one version loaded', () => {
     expect(brief(await validate(ctx, thing([`${P}|`])))).toEqual(['fs301 error code code']);
   });
 
-  it('a definition that states no version answers for any version', async () => {
-    const { ctx } = await loaded([...MODEL, profile(undefined, 'code')]);
-    expect(brief(await validate(ctx, thing([`${P}|7.7.7`])))).toEqual(['fs301 error code code']);
+  it('a definition that states no version is of the version of its package, not of any version', async () => {
+    // The package in memory is `#memory@0`: the profile is `…|0` and nothing else.
+    const { ctx, asked } = await loaded([...MODEL, profile(undefined, 'code')]);
+    expect(brief(await validate(ctx, thing([`${P}|7.7.7`])))).toEqual([
+      `fs701 error meta.profile ${P}|7.7.7 got ${P}|0`,
+    ]);
+    expect(brief(await validate(ctx, thing([`${P}|0`])))).toEqual(['fs301 error code code']);
+    expect(brief(await validate(ctx, thing([P])))).toEqual(['fs301 error code code']);
+    // Asked as written; the url alone is asked once more only to say what is there.
+    expect(asked.filter((a) => a.url === P && a.version === '7.7.7').length).toBeGreaterThan(0);
   });
 
   it('another version is loaded: an error with and without `strict`', async () => {
@@ -152,6 +159,20 @@ describe('meta.profile with a version, one version loaded', () => {
       `fs701 error meta.profile ${P}|1.0.0 got ${P}|2.0.0`,
     ]);
     expect(brief(await validate(sloppy, thing([`${P}|2.0.0`])))).toEqual(['fs301 error code code']);
+  });
+
+  it('nor one that answers a pinned reference with a definition that states no version', async () => {
+    // The manager ignores the version and hands out the profile that states none: it is
+    // of the version of its package (`0`), not of the version asked for, and is not applied.
+    const { fcm } = await manager([...MODEL, profile(undefined, 'code')], (url, options) => {
+      if (url !== P || !options) return options;
+      const { version: _ignored, ...rest } = options;
+      return rest;
+    });
+    const sloppy = createContext({ fcm });
+    expect(brief(await validate(sloppy, thing([`${P}|7.7.7`])))).toEqual([
+      `fs701 error meta.profile ${P}|7.7.7 got ${P}|0`,
+    ]);
   });
 
   it('a profile that is not loaded in any version: as without a version', async () => {

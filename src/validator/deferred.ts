@@ -5,10 +5,9 @@
 // engines it is given: each distinct question once, in one call when the engine takes a
 // batch. DESIGN.md §12, docs/deferred-checks.md.
 
+import { versionOfDefinition } from '../converter/core-url.js';
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
-import type { SchemaPath } from './schema-path.js';
-import { type DefinitionResolver, refOfQuestion } from './source.js';
 import type {
   IssueSeverity,
   ReferenceAnswer,
@@ -17,6 +16,8 @@ import type {
   TerminologyResult,
   ValidationIssue,
 } from './index.js';
+import type { SchemaPath } from './schema-path.js';
+import { type DefinitionResolver, refOfQuestion } from './source.js';
 
 /** A coded value against the value set an element binds it to. */
 export interface DeferredBinding {
@@ -365,14 +366,19 @@ async function derivesFrom(
     if (sameCanonical(current, required)) return true;
     if (!resolve) return false;
     const question = refOfQuestion(current);
-    const def = await resolve(question.url, {
+    const answer = await resolve(question.url, {
       ...(question.version ? { version: question.version } : {}),
       ...(within ? { sourceContext: { package: within } } : {}),
     });
-    // The answer with the version it says it has — or, when it says none, the version that
-    // was asked for: B|1 is not the B|2 that is required.
+    // An answer of another version, or of none, is not the definition that was asked for
+    // (the rule of the walk): the chain ends there.
+    const def =
+      answer && question.version && versionOfDefinition(answer) !== question.version
+        ? undefined
+        : answer;
+    // The answer with the version it is of: B|1 is not the B|2 that is required.
     if (def?.url && current !== profile) {
-      const version = def.version ?? question.version;
+      const version = versionOfDefinition(def);
       const answered = version ? `${def.url}|${version}` : def.url;
       if (sameCanonical(answered, required)) return true;
     }

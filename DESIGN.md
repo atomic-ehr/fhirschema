@@ -909,21 +909,26 @@ against, on top of what it declares in `meta.profile`.
 in `profiles` of an element, in `profiles` of `validate`. Every lookup of a schema
 goes through one rule, whatever the package manager is keyed by:
 
-1. `ctx.fhirschema` is asked for the reference as written. A registry that keeps
-   several versions answers exactly.
-2. Otherwise it is asked for the url.
-3. The schema is taken when its `version` is the one pinned, or when it states
-   none. A schema of another version is not the one that was asked for —
-   whoever answered with it — and is never used in its place.
+1. `ctx.fhirschema` is asked once, for the reference as written. It is not asked
+   again for the url alone: what the url alone answers is another definition.
+2. The answer is taken when the version it is of is the one pinned. The version
+   of a definition is its own `version`, else the version of its package (the
+   rule of fcm); a definition with neither is of no version and answers only a
+   reference without one. A schema of another version, or of none, is not the
+   one that was asked for — whoever answered with it — and is never used in its
+   place.
+
+The url alone is asked in one case only — to say, in the error, what is loaded
+instead (`got` below). That answer is never checked by.
 
 **A pinned version that is not loaded is an error everywhere**, with or without
 `strict`:
 
 | where the version is pinned | result |
 |---|---|
-| `meta.profile`, `profiles` of `validate`, `base`, `profiles` of an element | `fs701` error; `got` names the loaded version (`expected: '…/p\|1.0.0'`, `got: '…/p\|2.0.0'`) |
+| `meta.profile`, `profiles` of `validate`, `base`, `profiles` of an element | `fs701` error; `got` names what is loaded — the url with the version that definition is of (`expected: '…/p\|1.0.0'`, `got: '…/p\|2.0.0'`), the url alone when it is of none |
 | a reference target (`refers`, §5.10) | the target is not found: `fs1006` when the list cannot be judged without it |
-| the converter: `baseDefinition` in `generateSnapshot`, `base` in `resolveFHIRSchemaChain` / `snapshotSchema` | throws, naming the version the resolver has |
+| the converter: `baseDefinition` in `generateSnapshot`, `base` in `resolveFHIRSchemaChain` / `snapshotSchema` | throws, naming the version the resolver has — or that what it has states no version |
 
 A url that is not loaded in any version is treated as before: a profile from
 `meta.profile` is reported only with `strict`, a profile of an element type is

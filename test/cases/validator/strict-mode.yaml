@@ -78,8 +78,9 @@ tests:
 
   # ─── rh (reason-healthcare/rh) ports — registry: test/cases/imports/RH.md ───
   - desc: >-
-      rh/slicing_test::test_versioned_profile_url_resolves_unversioned_registered_profile: profile URL with a |version suffix resolves to the registered
-      unversioned profile and its rules apply (rh: profile requires status; here it requires subject, because R4 Observation already requires status)
+      rh/slicing_test::test_versioned_profile_url_resolves_unversioned_registered_profile: DIVERGENCE from rh. rh resolves a profile URL with a
+      |version suffix to the registered profile that states no version and applies its rules. Here a definition that states no version is of the
+      version of its package, so "<url>|1.0.0" is not it: fs701 names what was asked and what is there, and the profile is not applied
     definitions:
       - type: Observation
         url: http://example.org/fhir/StructureDefinition/versioned-observation
@@ -96,9 +97,10 @@ tests:
       code:
         text: x
     issues:
-      - code: fs301
+      - code: fs701
         path:
-          - subject
+          - meta
+          - profile
   - desc: 'rh/validation_test::test_validate_with_profile_not_found: unknown profile → still valid, with exactly one WARNING that the profile was not checked'
     schemas: []
     _applyProfileUrl: http://example.com/StructureDefinition/fake-profile

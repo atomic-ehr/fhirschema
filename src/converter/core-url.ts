@@ -15,6 +15,18 @@ export function isAbsoluteUri(url: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\S+$/i.test(url);
 }
 
+/**
+ * The version a definition is of: the one it states, else the one of its package — the rule
+ * of the package manager (fcm, "Which entry answers"). A definition that states none and
+ * comes from no package is of no version: it is not the answer to `url|version`.
+ */
+export function versionOfDefinition(definition: {
+  version?: string;
+  package_version?: string;
+}): string | undefined {
+  return definition.version ?? definition.package_version;
+}
+
 /** The core url of a type name: `Patient` → `…/StructureDefinition/Patient`. */
 export function coreUrl(name: string): string {
   return `${CORE_STRUCTURE_DEFINITION}${name}`;

@@ -7,7 +7,7 @@ import type {
   StructureDefinition,
   StructureDefinitionElement,
 } from './types.js';
-import { coreUrl } from './core-url.js';
+import { coreUrl, versionOfDefinition } from './core-url.js';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -135,7 +135,7 @@ async function lookupByCanonical(
 }
 
 // A canonical may pin a version (`url|version`). Whatever form the resolver has, a
-// definition of another version is never used in its place.
+// definition of another version, or of none, is never used in its place.
 async function resolveByCanonical(
   resolver: StructureDefinitionResolver,
   canonicalWithVersion: string,
@@ -143,9 +143,10 @@ async function resolveByCanonical(
 ): Promise<StructureDefinition | undefined> {
   const found = await lookupByCanonical(resolver, canonicalWithVersion, from);
   const { version } = splitCanonicalVersion(canonicalWithVersion);
-  if (found && version && found.version && found.version !== version) {
+  if (found && version && versionOfDefinition(found) !== version) {
+    const has = versionOfDefinition(found);
     throw new Error(
-      `Unable to resolve ${canonicalWithVersion}: the resolver has version ${found.version}`,
+      `Unable to resolve ${canonicalWithVersion}: the resolver has ${has === undefined ? 'a definition that states no version' : `version ${has}`}`,
     );
   }
   return found;

@@ -21,6 +21,17 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **A pinned reference is asked once, and only a definition of that version answers it**
+  (FHIR-111, hack 39). `url|version` used to be asked as written and then, on a miss, for the
+  url alone; whatever came back was taken when its version matched *or when it stated none*.
+  So a profile without a `version` answered `…|1.0.0`, `…|7.7.7` and anything else, and the
+  data was checked by it under the name of a version it is not. Now there is one question, and
+  the answer is taken only when the version it is of — its own `version`, else the version of
+  its package, the rule of fcm — is the one pinned. Otherwise `fs701` (an error with and
+  without `strict`), `got` naming what is loaded: the url with that version, or the url alone
+  for a definition of no version. The same rule for the bases walked by a deferred
+  reference-target check. *To migrate:* give the definition its `version`, or do not pin one;
+  a package in memory is `#memory@0`, so its definitions without a version are `…|0`.
 - **`jsonTerminologyCache` saves under a lock file, and nothing is kept by a module**
   (FHIR-112). The queue of saves was a `Map` of the module and held for one process only; now
   a save takes `<file>.lock` beside the file (created exclusively, removed when done), so
@@ -437,6 +448,10 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Changed: `generateSnapshot()`
 
+- A pinned `baseDefinition` (`url|1.0.0`) — and a pinned `base` in `resolveFHIRSchemaChain` /
+  `snapshotSchema` — is not answered by a definition that states no version: it throws
+  `… the resolver has a definition that states no version` (it already threw for another
+  version). The version of its package (`package_version`) is its version when it states none.
 - Every row states `min` and `max`. Before, a row the differential did not give a
   cardinality to came out without one (8022 rows in the six packages below; now 0).
 - Each slice has its own rows: `component:systolic.code` and `component:diastolic.code`.
