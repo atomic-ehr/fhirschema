@@ -220,7 +220,9 @@ reads the same as SUSHI's, the same resources and verdicts. On real IGs, against
 
 FSH may name a parent, a type or an extension by a bare name (`Parent: Variant`). The name is
 looked up among the dependency packages by the `name` of a StructureDefinition, its `id` and
-the tail of its `url`. A url is taken as it is, and a type of the core (`Patient`) is the core's.
+the tail of its `url`. A url is taken as it is, and a type of the core (`Patient`) is the core's —
+a definition of the core package (and of the R5 definitions SUSHI gives an R4 project), not of a
+dependency that puts its own under the address of the core.
 
 A name may be defined more than once — in real packages it often is (36 of the 2196 names
 under `hl7.fhir.us.core#6.1.0`, most of them inside `hl7.fhir.r4.examples` and
@@ -228,7 +230,8 @@ under `hl7.fhir.us.core#6.1.0`, most of them inside `hl7.fhir.r4.examples` and
 
 1. **The nearest wins.** What the FSH names itself (`dependencies`) is nearer than what those
    packages depend on, level by level; a package loaded by default (`defaultPackages` of the
-   settings, and the R5 definitions of SUSHI) is the farthest, whatever else depends on it.
+   settings, and the R5 definitions of SUSHI) is the farthest, whatever else depends on it —
+   unless the FSH names it itself, then it is as near as any other it names.
 2. **Among definitions equally near, the first in the order of the packages is taken** — the
    order of `dependencies`, then of each package's own dependencies.
 3. **And the run says so.** `FshResult.warnings` gets one warning for each such name the FSH

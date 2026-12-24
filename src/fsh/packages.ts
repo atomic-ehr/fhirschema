@@ -115,19 +115,30 @@ export interface NamedDefinition {
  * the core (`Patient`) first, then a definition of a dependency by its name, its id or the
  * tail of its url (`USCorePatientProfile`, `us-core-patient`).
  *
+ * A type of the core is a definition of the core packages only (`core`: the core itself and
+ * what stands in for it — the R5 definitions SUSHI gives an R4 project): a dependency that
+ * defines `…/StructureDefinition/Thing` under the address of the core does not make `Thing` a
+ * type of the core, it is one more definition named `Thing`.
+ *
  * A name may be defined more than once. The nearest wins: what the FSH depends on directly
- * (`dependencies`), then what those depend on, level by level, and the packages loaded by
- * default (`defaults`) last — `Variant` of genomics-reporting, not the core extension. Among
- * definitions equally near the first in the order of the packages is taken, as SUSHI takes one
- * by its order of loading, and the rest are told (`others`): nothing is chosen without a word.
+ * (`dependencies` — a package loaded by default too, when the FSH names it itself), then what
+ * those depend on, level by level, and the packages loaded by default (`defaults`) last —
+ * `Variant` of genomics-reporting, not the core extension. Among definitions equally near the
+ * first in the order of the packages is taken, as SUSHI takes one by its order of loading,
+ * and the rest are told (`others`): nothing is chosen without a word.
  */
 export function packageNames(
   packages: FshPackage[],
-  core: string,
+  core: string | string[],
   defaults: string[] = [],
   dependencies: string[] = [],
 ): (ref: string) => NamedDefinition | undefined {
-  const urls = new Set(packages.flatMap((p) => p.resources.map((sd) => String(sd.url))));
+  const [coreName, ...coreLike] = [core].flat();
+  const coreUrls = new Set(
+    packages
+      .filter((p) => p.name === coreName || coreLike.includes(p.name))
+      .flatMap((p) => p.resources.map((sd) => String(sd.url))),
+  );
   const idOf = (p: FshPackage) => `${p.name}#${p.version}`;
   type Candidate = { url: string; package: string; rank: number };
   let names: Map<string, Candidate[]> | undefined;
@@ -147,11 +158,17 @@ export function packageNames(
     }
     // Without the list of what the FSH names, every package that is not a default is as near.
     const unreached = dependencies.length ? Number.MAX_SAFE_INTEGER - 1 : 0;
-    const rankOf = (p: FshPackage) =>
-      defaults.includes(idOf(p)) ? Number.MAX_SAFE_INTEGER : (depth.get(idOf(p)) ?? unreached);
+    // What the FSH names itself is the nearest, a default package too; a default package it
+    // only reaches through another is still the farthest.
+    const rankOf = (p: FshPackage) => {
+      if (dependencies.includes(idOf(p))) return 0;
+      return defaults.includes(idOf(p))
+        ? Number.MAX_SAFE_INTEGER
+        : (depth.get(idOf(p)) ?? unreached);
+    };
     const map = new Map<string, Candidate[]>();
     for (const pkg of packages) {
-      if (pkg.name === core) continue;
+      if (pkg.name === coreName) continue;
       const rank = rankOf(pkg);
       for (const sd of pkg.resources) {
         const url = String(sd.url);
@@ -159,7 +176,7 @@ export function packageNames(
           if (typeof key !== 'string' || !key) continue;
           const held = map.get(key) ?? [];
           if (!map.has(key)) map.set(key, held);
-          if (!held.some((c) => c.url === url)) held.push({ url, package: idOf(pkg), rank });
+          held.push({ url, package: idOf(pkg), rank });
         }
       }
     }
@@ -167,12 +184,16 @@ export function packageNames(
   };
   return (ref) => {
     if (isAbsoluteUri(ref)) return { url: ref, others: [] };
-    if (urls.has(coreUrl(ref))) return { url: coreUrl(ref), others: [] };
+    if (coreUrls.has(coreUrl(ref))) return { url: coreUrl(ref), others: [] };
     names ??= index();
     const candidates = names.get(ref);
     if (!candidates) return undefined;
+    // The nearest first, and only then one for each url: a url that a farther package holds
+    // too is still the url of the nearest one.
     const nearest = Math.min(...candidates.map((c) => c.rank));
-    const [taken, ...others] = candidates.filter((c) => c.rank === nearest);
+    const [taken, ...others] = candidates
+      .filter((c) => c.rank === nearest)
+      .filter((c, i, all) => all.findIndex((o) => o.url === c.url) === i);
     if (!taken) return undefined;
     return {
       url: taken.url,

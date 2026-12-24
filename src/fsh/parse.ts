@@ -54,6 +54,9 @@ const SUSHI_NAMES: Record<(typeof SUSHI_MODULES)[number], readonly string[]> = {
     'utils.restoreMainLogger',
     'utils.getFHIRVersionInfo',
     'sushiImport.FSHImporter',
+    // The two methods of the importer this code calls; `parseDoc` it also wraps.
+    'sushiImport.FSHImporter.prototype.parseDoc',
+    'sushiImport.FSHImporter.prototype.import',
     'sushiImport.RawFSH',
     'sushiImport.FSHTank',
   ],

@@ -984,21 +984,28 @@ Version 11 and the validator change that came with it remove the last of this ki
   `{ url, package?, others }` instead of a url (breaking for who called it). Not an error:
   real packages define dozens of names twice and SUSHI accepts them
   (docs/fsh-validate.md, "A name that more than one definition answers"; FHIR-111, hack 45).
+  After review (cgnq): the nearest is found first and only then one for each url (a url held
+  by a default package too was dropped from the nearest and a farther definition answered
+  without a word); a type of the core is a definition of the core packages only — `core` may
+  be a list, the core and what stands in for it (a dependency that defines
+  `…/StructureDefinition/Thing` under the address of the core is one more definition named
+  `Thing`); a default package the FSH names itself is as near as any other it names.
 - **The R5 definitions an R4 FSH project gets from SUSHI are an option.**
   `createFshValidator` added the package `sushi-r5forR4` to every R4 / R4B project and there
   was no way to say no. Now it is `r5DefinitionsForR4`, `true` by default
   (`DEFAULT_FSH_OPTIONS`, exported from `@atomic-ehr/fhirschema/fsh`) — what SUSHI does;
   `false` loads only the packages that were asked for, and a logical model without a parent
   of its own is then an error in R4 as it is in R5 (`Parent Base is not found`). A value
-  that is neither is an error. The package is one of those the key of the translations kept
+  that is neither is an error — `null` too: the default is for an option that is not given.
+  The package is one of those the key of the translations kept
   in files is made of, so the two settings do not answer for each other (FHIR-109, hack 29).
 - **What is taken from SUSHI is checked when SUSHI is loaded.** `sushiR5ForR4` had an import
   of its own whose every failure was told as "install the optional dependency `fsh-sushi`",
   and read `fhirdefs.R5_DEFINITIONS_NEEDED_IN_R4` without looking: a SUSHI that renames it
   would be a `TypeError`, one that gives an empty list — an R4 project that silently has no
   `Base`. Now there is one way to SUSHI (`loadSushi`): not installed, failing to load, and
-  loaded without a name this code takes from it (the parser, the logger,
-  `applyInsertRules`) are three different errors, the last one naming the name and the
+  loaded without a name this code takes from it (the parser and its `parseDoc` / `import`,
+  the logger, `applyInsertRules`) are three different errors, the last one naming the name and the
   version of SUSHI. The R5 definitions are asked for only for R4 and R4B, and must be a list
   that is not empty (FHIR-111, hack 43).
 - **Where any extension may stand and which types are interfaces are settings.** Both were

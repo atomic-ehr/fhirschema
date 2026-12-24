@@ -162,6 +162,23 @@ describe('loading SUSHI', () => {
       );
     });
 
+    test('a method of the importer this code calls or wraps: told when SUSHI is loaded', async () => {
+      // A SUSHI whose importer has no `parseDoc` (this code wraps it) or no `import`.
+      const without = (method: string) =>
+        loader({
+          main: (m) => {
+            class Importer extends m.sushiImport.FSHImporter {}
+            Object.defineProperty(Importer.prototype, method, { value: undefined });
+            return { ...m, sushiImport: { ...m.sushiImport, FSHImporter: Importer } };
+          },
+        });
+      for (const method of ['parseDoc', 'import']) {
+        expect(await message(loadSushi(without(method)))).toBe(
+          `Reading FSH: SUSHI ${main.utils.getLocalSushiVersion()} has no sushiImport.FSHImporter.prototype.${method} in fsh-sushi — fhirschema cannot read FSH with this version of SUSHI`,
+        );
+      }
+    });
+
     test('the R5 definitions for R4 are asked for only when they are needed, and never taken for granted', async () => {
       const none = loader({ main: (m) => ({ ...m, fhirdefs: {} }) });
       // An R5 project does not need them: a SUSHI without them reads it.

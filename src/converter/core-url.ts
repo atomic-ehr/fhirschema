@@ -9,7 +9,8 @@ export const CORE_STRUCTURE_DEFINITION = 'http://hl7.org/fhir/StructureDefinitio
  * An absolute URI: a scheme, a colon and a rest without whitespace — `http://…`,
  * `HTTPS://…`, `urn:uuid:…`, `urn:oid:…`. The scheme is case-insensitive (RFC 3986 §3.1);
  * the reference validator reads it as `Utilities.isAbsoluteUrl`. One test for the
- * converter, the validator and the FSH compiler.
+ * converter, the validator and the FSH compiler. It is this shape and no more — not a parse
+ * of RFC 3986: `urn:` with nothing after it is not one, `c:\path` is.
  */
 export function isAbsoluteUri(url: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\S+$/i.test(url);

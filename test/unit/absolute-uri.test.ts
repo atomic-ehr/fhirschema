@@ -25,6 +25,10 @@ describe('an absolute URI is one rule', () => {
     const not = ['Patient', 'a/b', 'part', '1:x', ':x', 'a:', 'a b:c', 'urn:a b', ''];
     expect(absolute.filter((u) => !isAbsoluteUri(u))).toEqual([]);
     expect(not.filter((u) => isAbsoluteUri(u))).toEqual([]);
+    // A shape, not a parse of RFC 3986: a scheme with nothing after it is not one, and a
+    // Windows path with a drive letter has the shape.
+    expect(isAbsoluteUri('urn:')).toBe(false);
+    expect(isAbsoluteUri('c:\\path')).toBe(true);
   });
 
   it('a type written as a url stays, a name is the core url of the name', () => {

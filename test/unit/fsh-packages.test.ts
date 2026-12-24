@@ -139,6 +139,95 @@ describe('FSH dependency packages', () => {
     expect(direct('thing-of-top')?.others).toEqual([]);
   });
 
+  test('a url held by a nearer and a farther package is the url of the nearer one', () => {
+    const pkg = (id: string, urls: string[], dependencies: Record<string, string> = {}) => {
+      const [name, version] = id.split('#');
+      return {
+        name,
+        version,
+        dependencies,
+        root: `virtual:${name}`,
+        files: [],
+        resources: urls.map((url) => ({ url, name: 'Thing', id: `thing-of-${name}` })),
+      };
+    };
+    // The same definition A in a default package and in the one the FSH names; B below it.
+    const std = pkg('std#1.0.0', ['http://a/Thing']);
+    const top = pkg('top#1.0.0', ['http://a/Thing'], { deep: '1.0.0' });
+    const deep = pkg('deep#1.0.0', ['http://b/Thing']);
+    for (const order of [
+      [std, top, deep],
+      [deep, top, std],
+    ]) {
+      expect(packageNames(order as never, 'core', ['std#1.0.0'], ['top#1.0.0'])('Thing')).toEqual({
+        url: 'http://a/Thing',
+        package: 'top#1.0.0',
+        others: [],
+      });
+    }
+  });
+
+  test('a default package the FSH names itself is as near as any other it names', () => {
+    const pkg = (id: string, url: string, dependencies: Record<string, string> = {}) => {
+      const [name, version] = id.split('#');
+      return {
+        name,
+        version,
+        dependencies,
+        root: `virtual:${name}`,
+        files: [],
+        resources: [{ url, name: 'Thing', id: `thing-of-${name}` }],
+      };
+    };
+    const std = pkg('std#1.0.0', 'http://std/Thing');
+    const top = pkg('top#1.0.0', 'http://top/Thing', { deep: '1.0.0' });
+    const deep = pkg('deep#1.0.0', 'http://deep/Thing');
+    const all = [std, deep, top] as never;
+    // Named by the FSH beside `top`: the two are as near, and what `top` depends on is not
+    // nearer than the package the FSH asked for.
+    expect(packageNames(all, 'core', ['std#1.0.0'], ['std#1.0.0', 'top#1.0.0'])('Thing')).toEqual({
+      url: 'http://std/Thing',
+      package: 'std#1.0.0',
+      others: [{ url: 'http://top/Thing', package: 'top#1.0.0' }],
+    });
+    // Named alone: it answers, not the packages nobody named.
+    expect(packageNames(all, 'core', ['std#1.0.0'], ['std#1.0.0'])('Thing')?.url).toBe(
+      'http://std/Thing',
+    );
+  });
+
+  test('a type of the core is a definition of the core packages, not of a dependency under its address', () => {
+    const CORE = 'http://hl7.org/fhir/StructureDefinition/';
+    const pkg = (name: string, resources: { url: string; name: string; id: string }[]) => ({
+      name,
+      version: '1.0.0',
+      dependencies: {},
+      root: `virtual:${name}`,
+      files: [],
+      resources,
+    });
+    const core = pkg('core', [{ url: `${CORE}Patient`, name: 'Patient', id: 'Patient' }]);
+    const r5 = pkg('r5like', [{ url: `${CORE}Base`, name: 'Base', id: 'Base' }]);
+    // `top` puts its own definition under the address of the core; `side` names another.
+    const top = pkg('top', [{ url: `${CORE}Thing`, name: 'Thing', id: 'Thing' }]);
+    const side = pkg('side', [{ url: 'http://side/Thing', name: 'Thing', id: 'thing' }]);
+    const names = packageNames(
+      [core, r5, top, side] as never,
+      ['core', 'r5like'],
+      ['core#1.0.0', 'r5like#1.0.0'],
+      ['top#1.0.0', 'side#1.0.0'],
+    );
+    expect(names('Patient')).toEqual({ url: `${CORE}Patient`, others: [] });
+    // What stands in for the core (the R5 definitions of SUSHI) is the core too.
+    expect(names('Base')).toEqual({ url: `${CORE}Base`, others: [] });
+    // Not a type of the core: two definitions as near, one taken and the other told.
+    expect(names('Thing')).toEqual({
+      url: `${CORE}Thing`,
+      package: 'top#1.0.0',
+      others: [{ url: 'http://side/Thing', package: 'side#1.0.0' }],
+    });
+  });
+
   test('SUSHI gives an R4 project Base from R5, as a package of its own; R5 has its own', async () => {
     const r4 = await sushiR5ForR4('4.0.1');
     expect(r4 && `${r4.name}#${r4.version}`).toBe('sushi-r5forR4#1.0.0');
@@ -356,6 +445,8 @@ describe('FSH: definitions come from fcm', () => {
     // Not a guess for a value that is neither.
     await expect(over('no')).rejects.toThrow('r5DefinitionsForR4 }) is true or false, got "no"');
     await expect(over(0)).rejects.toThrow('is true or false, got 0');
+    // The default is for an option that is not given: `null` is given, and is neither.
+    await expect(over(null)).rejects.toThrow('is true or false, got null');
   });
 
   test('translations kept in files are of the packages that were loaded: with and without the R5 definitions', async () => {

@@ -183,7 +183,11 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   // What SUSHI gives an R4 project from R5 (`Base` of a Logical): after every other package,
   // and only when the options say so. It is one of `packages`, so the key of the file cache
   // (`packagesKey`) is another one without it.
-  const withR5 = options.r5DefinitionsForR4 ?? DEFAULT_FSH_OPTIONS.r5DefinitionsForR4;
+  // The default is for an option that is not given; `null` is not "not given".
+  const withR5 =
+    options.r5DefinitionsForR4 === undefined
+      ? DEFAULT_FSH_OPTIONS.r5DefinitionsForR4
+      : options.r5DefinitionsForR4;
   if (typeof withR5 !== 'boolean') {
     throw new Error(
       `fhirschema: createFshValidator({ r5DefinitionsForR4 }) is true or false, got ${JSON.stringify(withR5)}`,
@@ -222,7 +226,8 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   }).fhirschema.resolve;
   const urlOf = packageNames(
     packages,
-    core,
+    // The types of the core: the core package, and what SUSHI gives an R4 project in its stead.
+    r5 ? [core, r5.name] : core,
     r5 ? [...defaults, `${r5.name}#${r5.version}`] : defaults,
     options.dependencies ?? [],
   );
