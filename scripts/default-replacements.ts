@@ -48,7 +48,9 @@ for (const directory of directories) {
   let definitions = 0;
   for (const file of readdirSync(at).sort()) {
     if (!file.endsWith('.json')) continue;
-    const resource = JSON.parse(readFileSync(join(at, file), 'utf8')) as StructureDefinition;
+    // The files of hl7.fhir.r3.core begin with a byte order mark, which JSON.parse refuses.
+    const text = readFileSync(join(at, file), 'utf8').replace(/^\uFEFF/, '');
+    const resource = JSON.parse(text) as StructureDefinition;
     if (resource.resourceType !== 'StructureDefinition') continue;
     definitions++;
     const schema = translate(resource);

@@ -438,6 +438,7 @@ Which versions the entries that name a text apply to — every `hl7.fhir.r6.core
 
 | Package | Replaced |
 |---|---|
+| `hl7.fhir.r3.core` 3.0.2 | `bdl-8`, `con-4`, `opd-2`, `ref-1` |
 | `hl7.fhir.r4.core` 4.0.1 | `bdl-8`, `eld-16`, `eld-19`, `eld-20`, `per-1`, `que-12`, `ref-1` |
 | `hl7.fhir.r4b.core` 4.3.0 | `eld-16`, `eld-19`, `eld-20`, `per-1`, `ref-1`, `sdf-24`, `sdf-25` |
 | `hl7.fhir.r5.core` 5.0.0 | `eld-16`, `eld-19`, `eld-20`, `exp-2`, `per-1`, `ratrng-2` |
