@@ -55,15 +55,70 @@ describe('defaultPackagesFor', () => {
 });
 
 describe('matchesUrl', () => {
-  it('url is the whole url, prefix its start, contains a part of it', () => {
+  it('url is the whole url, prefix its start', () => {
     expect(matchesUrl([{ url: 'http://a.org/x' }], 'http://a.org/x')).toBe(true);
     expect(matchesUrl([{ url: 'http://a.org/x' }], 'http://a.org/xy')).toBe(false);
     expect(matchesUrl([{ prefix: 'http://a.org/' }], 'http://a.org/x')).toBe(true);
     expect(matchesUrl([{ prefix: 'http://a.org/' }], 'http://b.org/a.org/')).toBe(false);
     // a prefix names what comes after it: the prefix alone is not matched
     expect(matchesUrl([{ prefix: 'http://a.org/' }], 'http://a.org/')).toBe(false);
-    expect(matchesUrl([{ contains: 'a.org' }], 'http://b.org/a.org/x')).toBe(true);
     expect(matchesUrl([], 'http://a.org/x')).toBe(false);
+  });
+
+  it('host is the server of the url: the name itself or a name under it', () => {
+    const a = [{ host: 'a.org' }];
+    for (const url of [
+      'http://a.org/x',
+      'https://a.org/x',
+      'http://a.org',
+      'http://A.ORG/x',
+      // a scheme the url parser does not lower the host of
+      'fhir://A.ORG/x',
+      'http://fhir.a.org/x',
+      'http://deep.fhir.a.org:8080/x?y=1#z',
+      'http://user:secret@a.org/x',
+    ]) {
+      expect([url, matchesUrl(a, url)]).toEqual([url, true]);
+    }
+    for (const url of [
+      // the name is a part of another name
+      'http://nota.org/x',
+      'http://a.org.evil.com/x',
+      'http://a.organic.com/x',
+      'http://xa.org/x',
+      // the name is somewhere else in the url
+      'http://b.org/a.org/x',
+      'http://b.org/x?ref=a.org',
+      'http://b.org/x#a.org',
+      'http://a.org@b.org/x',
+      // no host at all
+      'urn:oid:1.2.3',
+      'urn:a.org',
+      'a.org',
+      'a.org/x',
+      '',
+    ]) {
+      expect([url, matchesUrl(a, url)]).toEqual([url, false]);
+    }
+  });
+
+  it('the first of several entries that matches decides', () => {
+    const list = [{ host: 'a.org' }, { url: 'urn:x' }, { host: 'b.com' }];
+    expect(matchesUrl(list, 'http://x.b.com/y')).toBe(true);
+    expect(matchesUrl(list, 'urn:x')).toBe(true);
+    expect(matchesUrl(list, 'http://c.net/a.org/b.com')).toBe(false);
+  });
+
+  it('the example hosts and nema.org of DEFAULT_CONFIG are hosts, not parts of an url', () => {
+    const { exampleExtensionUrls: examples, extensionsWithoutDefinition: known } = DEFAULT_CONFIG;
+    expect(matchesUrl(examples, 'http://example.org/fhir/StructureDefinition/x')).toBe(true);
+    expect(matchesUrl(examples, 'http://www.acme.com/x')).toBe(true);
+    expect(matchesUrl(examples, 'https://notexample.org.evil/fhir/x')).toBe(false);
+    expect(matchesUrl(examples, 'https://hl7.org/fhir/StructureDefinition/x?ref=example.org')).toBe(
+      false,
+    );
+    expect(matchesUrl(known, 'http://dicom.nema.org/fhir/x')).toBe(true);
+    expect(matchesUrl(known, 'http://nema.org.example.net/x')).toBe(false);
   });
 });
 
@@ -75,6 +130,42 @@ describe('the lists are checked when settings are read', () => {
       run({ extensionsWithoutDefinition: [{ url: 'a', prefix: 'b' }] }),
     ).rejects.toThrow();
     await expect(run({ exampleExtensionUrls: [{}] })).rejects.toThrow();
+  });
+
+  it('`contains` is not a way to name a url any more: the error names the three that are', async () => {
+    await expect(run({ exampleExtensionUrls: [{ contains: 'example.org' }] })).rejects.toThrow(
+      'exampleExtensionUrls[0] must have exactly one of url, prefix, host',
+    );
+  });
+
+  it('a host is a host name: no scheme, no path, no port', async () => {
+    for (const host of [
+      'http://a.org',
+      'a.org/x',
+      'a.org:80',
+      '.a.org',
+      'a..org',
+      'a.org.',
+      '*.a.org',
+      ' a.org',
+    ]) {
+      await expect(run({ extensionsWithoutDefinition: [{ host }] })).rejects.toThrow(
+        `extensionsWithoutDefinition[0].host must be a host name ("example.org"), got ${JSON.stringify(host)}`,
+      );
+    }
+    await expect(
+      run({ extensionsWithoutDefinition: [{ host: 'A-1.Org' }] }),
+    ).resolves.toBeDefined();
+  });
+
+  it('a host is kept in lower case: however it is written, it names the same server', async () => {
+    const { compileConfig } = await import('../../src/validator/config');
+    const config = await compileConfig(
+      { exampleExtensionUrls: [{ host: 'A-1.Org' }, { url: 'http://A.org/X' }] } as never,
+      async () => undefined,
+    );
+    expect(config.exampleExtensionUrls).toEqual([{ host: 'a-1.org' }, { url: 'http://A.org/X' }]);
+    expect(matchesUrl(config.exampleExtensionUrls, 'http://fhir.a-1.org/x')).toBe(true);
   });
 
   it('a binding exception without its fields is refused', async () => {

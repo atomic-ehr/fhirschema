@@ -5190,8 +5190,8 @@ async function checkConstraints(
       const rule = addressOf(ctx, 'constraint', o, undefined, key);
       if (ruleOff(ctx, rule)) continue;
       // `settings.replace`: another expression for this invariant of this version of
-      // the schema it is written in.
-      const replacement = replacementFor(ctx.config, rule, o.owner?.version);
+      // the schema it is written in — or, for an entry that names a text, of this text.
+      const replacement = replacementFor(ctx.config, rule, o.owner?.version, c.expression);
       // An invariant the configuration gives to a named check (dom-3 → contained-referenced,
       // `codeChecks`) is checked in code, once the whole resource is walked.
       if (

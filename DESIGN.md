@@ -1409,6 +1409,10 @@ Decisions:
   texts in R4 and R5 (`url|`, an empty version, for a schema that states none:
   the core definitions of STU3) — and its key; not by a pattern over expressions. A schema
   that is not loaded leaves the entry without effect; a loaded one is checked.
+  A text that later versions repeat — the prereleases of R6, the releases of US Core — is
+  named by the text itself (`published`) and no version: the entry is used where the
+  invariant reads exactly that text, so no list of prereleases is kept, and a version
+  that corrects the text is evaluated as published.
   `DEFAULT_CONFIG.replace` holds `ref-1`, `bdl-8`, `per-1` and US Core `pd-1`;
   `result.replaced` lists what was evaluated with a replaced expression. The
   engine stays with the FHIRPath text: `hasValue()` of nothing is empty.
@@ -2074,7 +2078,7 @@ lists of `DEFAULT_CONFIG`, each replaced whole by a setting of the same name:
 ```yaml
 extensionsWithoutDefinition:      # stay warnings whatever errorOnUnknownExtension says
   - { prefix: http://hl7.org/fhir/tools/StructureDefinition/ }
-  - { contains: nema.org }                       # DICOM
+  - { host: nema.org }                           # DICOM
   - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-expression }
   - { url: http://hl7.org/fhir/build/StructureDefinition/binding-definition }
   - { url: http://hl7.org/fhir/build/StructureDefinition/definition }
@@ -2087,8 +2091,8 @@ extensionsWithoutDefinition:      # stay warnings whatever errorOnUnknownExtensi
   - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm-support }
   - { url: http://hl7.org/fhir/StructureDefinition/structuredefinition-rdf-type }
 exampleExtensionUrls:             # let through only with allowExampleExtensions: true
-  - { contains: example.org }
-  - { contains: acme.com }
+  - { host: example.org }
+  - { host: acme.com }
 crossVersionExtensions:           # context / required-binding findings are warnings
   - { prefix: http://hl7.org/fhir/1.0/StructureDefinition/extension- }
   - { prefix: http://hl7.org/fhir/1.4/StructureDefinition/extension- }
@@ -2100,7 +2104,9 @@ crossVersionExtensions:           # context / required-binding findings are warn
 ```
 
 An entry is one of `url` (the whole url), `prefix` (the start, with something after it)
-or `contains`. The defaults
+or `host` — the server the url names, with the names under it (`dicom.nema.org`), never a
+piece of text somewhere in the url: `http://notexample.org/…` and
+`http://hl7.org/x?ref=example.org` are not of the host `example.org`. The defaults
 are what the Java validator 7.0.10 lets through: the addresses of
 InstanceValidator.allowUnknownExtension (`structuredefinition-expression` is used before
 the version that defines it) and the urls of SpecialExtensions.KNOWN_EXTENSIONS — extensions

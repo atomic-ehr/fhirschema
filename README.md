@@ -432,7 +432,8 @@ test/
   golden/, internals/ ← golden roundtrip inputs; tests of converter internals
   support/            ← helpers shared by the suites
   fixtures/           ← translated packages (generated, gitignored)
-scripts/              ← prepare-fixtures; measure-* (the numbers in docs/converter-status.md)
+scripts/              ← prepare-fixtures; measure-* (the numbers in docs/converter-status.md);
+                        default-replacements (what DEFAULT_CONFIG.replace replaces in a package)
 spec/                 ← examples/ (sample schemas used in tests) and two algorithm notes
 tools/                ← one-off helper scripts
 transcripts/          ← design-conversation transcripts (background)

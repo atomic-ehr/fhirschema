@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import type { StructureDefinition } from '../../src/converter/types';
 import {
   type Context,
   DEFAULT_CONFIG,
@@ -6,7 +7,6 @@ import {
   type ValidateSettings,
   validate,
 } from '../../src/index';
-import type { StructureDefinition } from '../../src/converter/types';
 import {
   CORE,
   packageAvailable,
@@ -198,6 +198,99 @@ describe('settings.replace', () => {
     }
   });
 
+  it('`published`: only where the invariant reads that text', async () => {
+    const entry = {
+      rule: 'constraint' as const,
+      schema: THING,
+      key: 'thing-1',
+      published: 'old thing',
+      expression: 'new thing',
+    };
+    const same = await run(config(entry), thing('1.0.0'), other);
+    expect(same.asked).toContain('new thing');
+    expect(same.replaced).toEqual([
+      { rule: 'constraint', schema: THING, key: 'thing-1', count: 1 },
+    ]);
+    // Whatever the version of the schema, and without one.
+    expect((await run(config(entry), thing('9.9.9'), other)).asked).toContain('new thing');
+    expect((await run(config(entry), thing(undefined), other)).asked).toContain('new thing');
+
+    // The schema states another text — a corrected one: it is kept, and that is no error.
+    for (const published of ['old thing ', 'Old thing', 'old']) {
+      const r = await run(config({ ...entry, published }), thing('1.0.0'), other);
+      expect(r.asked).toContain('old thing');
+      expect(r.asked).not.toContain('new thing');
+      expect(r.replaced).toBeUndefined();
+    }
+  });
+
+  it('`published`: several texts — any of them', async () => {
+    const entry = {
+      rule: 'constraint' as const,
+      schema: THING,
+      key: 'thing-1',
+      published: ['old thing of before', 'old thing'],
+      expression: 'new thing',
+    };
+    expect((await run(config(entry), thing('1.0.0'), other)).asked).toContain('new thing');
+    const none = { ...entry, published: ['old thing of before', 'old thing of after'] };
+    expect((await run(config(none), thing('1.0.0'), other)).asked).toContain('old thing');
+  });
+
+  it('`published`: two texts of one invariant, each with its own replacement', async () => {
+    const entry = { rule: 'constraint' as const, schema: THING, key: 'thing-1' };
+    const entries = [
+      { ...entry, published: 'old thing', expression: 'new for the old text' },
+      { ...entry, published: 'old thing of before', expression: 'new for the text before' },
+    ];
+    for (const order of [entries, [...entries].reverse()]) {
+      const r = await run(config(...order), thing('1.0.0'), other);
+      expect(r.asked).toContain('new for the old text');
+      expect(r.asked).not.toContain('new for the text before');
+    }
+  });
+
+  it('`published`: an entry that names the text wins over one for any text; one for the version wins over both', async () => {
+    const any = { rule: 'constraint' as const, schema: THING, key: 'thing-1', expression: 'any' };
+    const text = { ...any, published: 'old thing', expression: 'for the text' };
+    const version = { ...any, schema: `${THING}|1.0.0`, expression: 'for 1.0.0' };
+    for (const entries of [
+      [any, text],
+      [text, any],
+    ]) {
+      expect((await run(config(...entries), thing('1.0.0'), other)).asked).toContain(
+        'for the text',
+      );
+    }
+    for (const entries of [
+      [any, text, version],
+      [version, text, any],
+    ]) {
+      expect((await run(config(...entries), thing('1.0.0'), other)).asked).toContain('for 1.0.0');
+      expect((await run(config(...entries), thing('2.0.0'), other)).asked).toContain(
+        'for the text',
+      );
+    }
+    // The text does not match: the entry for any text is what is left.
+    const otherText = { ...text, published: 'old thing of before' };
+    expect((await run(config(any, otherText), thing('1.0.0'), other)).asked).toContain('any');
+  });
+
+  it('`published` with a version and a path: all three have to match', async () => {
+    const entry = {
+      rule: 'constraint' as const,
+      schema: `${THING}|1.0.0`,
+      path: 'part',
+      key: 'part-1',
+      published: 'old part',
+      expression: 'new part',
+    };
+    expect((await run(config(entry), thing('1.0.0'), other)).asked).toContain('new part');
+    expect((await run(config(entry), thing('2.0.0'), other)).asked).toContain('old part');
+    const text = { ...entry, published: 'old part of before' };
+    expect((await run(config(text), thing('1.0.0'), other)).asked).toContain('old part');
+  });
+
   it('`path`: an invariant written on a nested element', async () => {
     const entry = {
       rule: 'constraint' as const,
@@ -335,6 +428,16 @@ describe('settings.replace: errors in the configuration', () => {
     expect(await error([{ ...ok, schema: '|1.0.0' }])).toBe(
       'replace[0].schema "|1.0.0" is not "url", "url|version" or "url|"',
     );
+    expect(await error([{ ...ok, published: '' }])).toBe(
+      'replace[0].published must be a non-empty string or a list of them',
+    );
+    expect(await error([{ ...ok, published: [] }])).toBe(
+      'replace[0].published must not be an empty list',
+    );
+    expect(await error([{ ...ok, published: ['old thing', 1] }])).toBe(
+      'replace[0].published must be a non-empty string or a list of them',
+    );
+    expect(await error([{ ...ok, published: 'old thing' }])).toBe('no error');
     expect(await error([ok])).toBe('no error');
   });
 
@@ -356,22 +459,43 @@ describe('settings.replace: errors in the configuration', () => {
     expect(await error([{ ...ok, schema: `${U}NotLoaded` }])).toBe('no error');
   });
 
+  it('an entry with `published` names a text, not a place: a schema without the invariant is no error', async () => {
+    const text = { ...ok, published: 'old thing' };
+    expect(await error([{ ...text, key: 'thing-9' }])).toBe('no error');
+    expect(await error([{ ...text, path: 'nope' }])).toBe('no error');
+    expect(await error([{ ...text, schema: `${THING}|1.0.0`, key: 'thing-9' }])).toBe('no error');
+  });
+
   it('one invariant replaced twice: an error unless the expression is the same', async () => {
     expect(await error([ok, { ...ok, expression: 'another' }])).toBe(
       `replace[1]: thing-1 of ${THING} is replaced twice, with different expressions`,
     );
     expect(await error([ok, { ...ok }])).toBe('no error');
+    // The same text twice is the same invariant twice; another text is another entry, and so
+    // is an entry for any text next to one for a text.
+    const text = { ...ok, published: 'old thing' };
+    expect(await error([text, { ...text, expression: 'another' }])).toBe(
+      `replace[1]: thing-1 of ${THING} is replaced twice, with different expressions`,
+    );
+    expect(
+      await error([text, { ...ok, published: ['old before', 'old thing'], expression: 'another' }]),
+    ).toBe(`replace[1]: thing-1 of ${THING} is replaced twice, with different expressions`);
+    expect(await error([text, { ...text, published: 'old before', expression: 'another' }])).toBe(
+      'no error',
+    );
+    expect(await error([ok, { ...text, expression: 'another' }])).toBe('no error');
   });
 });
 
 // ─── the default replacements, on real schemas ────────────────────────────────
 
 describe('DEFAULT_CONFIG.replace', () => {
-  it('names each invariant by schema version and key', () => {
+  it('names each invariant by schema and key: a released version by its version, a text that versions repeat by the text', () => {
     const addresses = DEFAULT_CONFIG.replace.flatMap((e) =>
       (Array.isArray(e.schema) ? e.schema : [e.schema]).map(
         (schema) =>
-          `${e.key} ${schema.replace(CORE, '').replace(/^.*\//, '')}${e.path ? ` @${e.path}` : ''}`,
+          `${e.key} ${schema.replace(CORE, '').replace(/^.*\//, '')}${e.path ? ` @${e.path}` : ''}` +
+          `${e.published === undefined ? '' : ` =${[e.published].flat().length} text`}`,
       ),
     );
     expect(addresses).toEqual([
@@ -386,29 +510,43 @@ describe('DEFAULT_CONFIG.replace', () => {
       'per-1 Period|4.0.1',
       'per-1 Period|4.3.0',
       'que-12 Questionnaire|4.0.1 @item',
-      'per-1 Period|5.0.0',
-      'per-1 Period|6.0.0-ballot4',
-      'per-1 Period|6.0.0-snapshot1',
-      ...['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].flatMap((v) => [`exp-2 Expression|${v}`]),
-      ...['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map((v) => `ratrng-2 RatioRange|${v}`),
-      'mdd-1 MedicationDispense|6.0.0-ballot4',
-      'mdd-1 MedicationDispense|6.0.0-snapshot1',
-      ...['eld-16', 'eld-19'].flatMap((key) =>
-        ['4.0.1', '4.3.0', '5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map(
-          (v) => `${key} ElementDefinition|${v}`,
-        ),
-      ),
-      ...['4.0.1', '4.3.0', '5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'].map(
-        (v) => `eld-20 ElementDefinition|${v}`,
-      ),
+      'per-1 Period =1 text',
+      'exp-2 Expression =1 text',
+      'ratrng-2 RatioRange =1 text',
+      'mdd-1 MedicationDispense =1 text',
+      'eld-16 ElementDefinition =1 text',
+      'eld-19 ElementDefinition =2 text',
+      'eld-20 ElementDefinition =2 text',
+      'eld-20 ElementDefinition =1 text',
       'sdf-24 StructureDefinition|4.3.0 @snapshot',
       'sdf-25 StructureDefinition|4.3.0 @snapshot',
-      ...['3.0.0', '3.0.1', '3.1.0', '3.1.1', '3.2.0', '4.0.0', '4.1.0', '5.0.0', '5.0.1'].map(
-        (v) => `pd-1 us-core-practitionerrole|${v}`,
-      ),
-      'pd-1 us-core-practitionerrole|6.0.0',
-      'pd-1 us-core-practitionerrole|6.1.0',
+      'pd-1 us-core-practitionerrole =1 text',
     ]);
+  });
+
+  it('no entry lists prereleases or the versions of an implementation guide', () => {
+    const versions = DEFAULT_CONFIG.replace
+      .flatMap((e) => [e.schema].flat())
+      .filter((schema) => schema.includes('|'))
+      .map((schema) => schema.slice(schema.indexOf('|') + 1));
+    expect([...new Set(versions)].sort()).toEqual(['', '4.0.1', '4.3.0']);
+  });
+
+  it('an entry that names a text names no version, and no text twice for one invariant', () => {
+    const seen = new Set<string>();
+    for (const e of DEFAULT_CONFIG.replace) {
+      if (e.published === undefined) continue;
+      expect(typeof e.schema).toBe('string');
+      expect(e.schema).not.toContain('|');
+      for (const text of [e.published].flat()) {
+        const id = `${String(e.schema)} ${e.key} ${text}`;
+        expect(seen.has(id)).toBe(false);
+        seen.add(id);
+        // The replacement is another text: an entry that replaces a text with itself does nothing.
+        expect(text).not.toBe(e.expression);
+      }
+    }
+    expect(seen.size).toBe(11);
   });
 });
 
@@ -547,6 +685,56 @@ describe.skipIf(!R4)('default replacements on R4 core + US Core 5.0.1', () => {
     expect((await check(role({}))).issues).toEqual(['fs601 pd-1 ']);
     expect((await check(role({ endpoint: [{ reference: 'Endpoint/1' }] }))).issues).toEqual([]);
   });
+});
+
+// pd-1 is named by its published text, not by a list of versions: every US Core that still
+// has `telecom or endpoint` gets the replacement, one that already has the corrected text
+// is left alone.
+describe('default replacement of pd-1 by the text US Core published', () => {
+  const PROFILE = 'http://hl7.org/fhir/us/core/StructureDefinition/us-core-practitionerrole';
+  const role = {
+    resourceType: 'PractitionerRole',
+    meta: { profile: [PROFILE] },
+    practitioner: { reference: 'Practitioner/1' },
+    organization: { reference: 'Organization/1' },
+    telecom: [
+      { system: 'phone', value: '1' },
+      { system: 'email', value: 'a@example.org' },
+    ],
+  };
+  const pd1 = async (usCore: string, settings?: ValidateSettings) => {
+    const ctx = await packageContext([usCore, 'hl7.fhir.r4.core']);
+    const result = await validate(withSettings(ctx, settings), role);
+    return {
+      issues: result.issues
+        .filter((i) => i.rule?.key === 'pd-1')
+        .map((i) => `${i.code} ${i.rule?.key}`),
+      replaced: (result.replaced ?? []).filter((r) => r.key === 'pd-1').map((r) => r.count),
+    };
+  };
+  const available = (usCore: string) => [usCore, 'hl7.fhir.r4.core'].every(packageAvailable);
+
+  for (const usCore of [
+    'hl7.fhir.us.core@3.1.0',
+    'hl7.fhir.us.core@3.1.1',
+    'hl7.fhir.us.core@4.0.0',
+    'hl7.fhir.us.core',
+  ]) {
+    it.skipIf(!available(usCore))(`${usCore}: the published text is replaced`, async () => {
+      expect(await pd1(usCore)).toEqual({ issues: [], replaced: [1] });
+      // Without the replacement the published text is not evaluated on two telecoms.
+      expect(await pd1(usCore, { replace: [] })).toEqual({ issues: ['fs602 pd-1'], replaced: [] });
+    });
+  }
+
+  for (const usCore of ['hl7.fhir.us.core@8.0.0-ballot', 'hl7.fhir.us.core@8.0.0']) {
+    it.skipIf(!available(usCore))(
+      `${usCore}: the corrected text is left as published`,
+      async () => {
+        expect(await pd1(usCore)).toEqual({ issues: [], replaced: [] });
+      },
+    );
+  }
 });
 
 describe.skipIf(!packageAvailable('hl7.fhir.r5.core'))('default replacements on R5 core', () => {
@@ -984,11 +1172,14 @@ describe('default replacement of mdd-1 (R6)', () => {
   // R6 is not among the test fixtures: the schema is a model with the published text.
   const R6_TEXT =
     '(whenHandedOver.hasValue() and whenPrepared.hasValue()) implies whenHandedOver >= whenPrepared';
-  const model = (version: string) =>
+  // What R5 and the first two R6 ballots state — the text the replacement is.
+  const R5_TEXT =
+    'whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared';
+  const model = (version: string, expression: string) =>
     testContext([
       sd({ type: 'MedicationDispense', version }, {
         MedicationDispense: {
-          constraint: [{ key: 'mdd-1', expression: R6_TEXT, human: 'order', severity: 'error' }],
+          constraint: [{ key: 'mdd-1', expression, human: 'order', severity: 'error' }],
         },
         'MedicationDispense.whenPrepared': { ...one, type: t('dateTime') },
         'MedicationDispense.whenHandedOver': { ...one, type: t('dateTime') },
@@ -999,7 +1190,9 @@ describe('default replacement of mdd-1 (R6)', () => {
     ...dates,
   });
   const mdd = (version: string, dates: Record<string, string>, settings?: ValidateSettings) =>
-    found(model(version), ['mdd-1'], dispense(dates), settings);
+    found(model(version, R6_TEXT), ['mdd-1'], dispense(dates), settings);
+  const replaced = async (version: string, expression: string) =>
+    (await validate(await model(version, expression), dispense({}))).replaced?.map((r) => r.key);
   const ERROR = ['fs601 error mdd-1 '];
 
   it('as published: an error on a dispense without both dates', async () => {
@@ -1007,8 +1200,16 @@ describe('default replacement of mdd-1 (R6)', () => {
     expect(await mdd('6.0.0-ballot4', { whenPrepared: '2024-01-01' }, PUBLISHED)).toEqual(ERROR);
   });
 
-  it('replaced in both R6 versions: a missing date passes, the order is checked', async () => {
-    for (const version of ['6.0.0-ballot4', '6.0.0-snapshot1']) {
+  // 6.0.0-ballot3 and -ballot5 have the text too and were never listed; a version that is
+  // not published yet (6.0.0) is replaced as long as it repeats the text.
+  it('replaced wherever the text is, whatever the version: a missing date passes, the order is checked', async () => {
+    for (const version of [
+      '6.0.0-ballot3',
+      '6.0.0-ballot4',
+      '6.0.0-ballot5',
+      '6.0.0-snapshot1',
+      '6.0.0',
+    ]) {
       expect(await mdd(version, {})).toEqual([]);
       expect(await mdd(version, { whenPrepared: '2024-01-01' })).toEqual([]);
       expect(await mdd(version, { whenHandedOver: '2024-01-02' })).toEqual([]);
@@ -1016,10 +1217,19 @@ describe('default replacement of mdd-1 (R6)', () => {
       expect(await mdd(version, inOrder)).toEqual([]);
       const reversed = { whenPrepared: '2024-01-03', whenHandedOver: '2024-01-02' };
       expect(await mdd(version, reversed)).toEqual(ERROR);
+      expect(await replaced(version, R6_TEXT)).toEqual(['mdd-1']);
     }
   });
 
-  it('another version of the schema keeps its own text', async () => {
-    expect(await mdd('7.0.0', {})).toEqual(ERROR);
+  it('a version that states another text keeps it: nothing is replaced', async () => {
+    // 6.0.0-ballot1 and -ballot2 state the text of R5.
+    for (const version of ['5.0.0', '6.0.0-ballot2', '6.0.0']) {
+      expect(await replaced(version, R5_TEXT)).toBeUndefined();
+    }
+    // One character of difference is another text.
+    expect(await replaced('6.0.0-ballot4', `${R6_TEXT} `)).toBeUndefined();
+    expect(await found(model('6.0.0-ballot4', `${R6_TEXT} `), ['mdd-1'], dispense({}))).toEqual(
+      ERROR,
+    );
   });
 });

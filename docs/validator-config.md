@@ -227,7 +227,7 @@ DEFAULT_CONFIG = {
   },
   extensionsWithoutDefinition: [
     { prefix: 'http://hl7.org/fhir/tools/StructureDefinition/' },
-    { contains: 'nema.org' },
+    { host: 'nema.org' },
     { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression' },
     // Java's SpecialExtensions.KNOWN_EXTENSIONS
     { url: 'http://hl7.org/fhir/build/StructureDefinition/binding-definition' },
@@ -241,7 +241,7 @@ DEFAULT_CONFIG = {
     { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-fmm-support' },
     { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-rdf-type' },
   ],
-  exampleExtensionUrls: [{ contains: 'example.org' }, { contains: 'acme.com' }],
+  exampleExtensionUrls: [{ host: 'example.org' }, { host: 'acme.com' }],
   crossVersionExtensions: [
     { prefix: 'http://hl7.org/fhir/1.0/StructureDefinition/extension-' },
     // … 1.4, 3.0, 4.0, 4.3, 5.0
@@ -290,7 +290,12 @@ the settings, and a list is a list — a string where a list is expected (`value
   checked against its definition, not let through by its address.
 - `extensionsWithoutDefinition` — urls that stay `fs1101` warnings with
   `errorOnUnknownExtension` (as Java's `allowUnknownExtension`). An entry is
-  `{ url }`, `{ prefix }` or `{ contains }`.
+  `{ url }` (the whole url), `{ prefix }` (its start, with something after it) or
+  `{ host }` — the server the url names: `{ host: 'example.org' }` is `http://example.org/…`
+  and `https://fhir.example.org:8080/…`, and is not `http://notexample.org/…`,
+  `http://example.org.evil.com/…` or `http://hl7.org/x?ref=example.org`. A host is a name
+  (`example.org`: no scheme, no port, no path), compared without regard to case; a text that
+  is not an url, or an url without a host (`urn:…`), is of no host.
 - `exampleExtensionUrls` — urls let through only with `allowExampleExtensions: true`.
 - `crossVersionExtensions` — urls of the extensions that name an element of another FHIR
   version. Their definitions come from the resolver (fcm `createXverResolver`, built from
@@ -402,19 +407,45 @@ package US Core depends on (5.1.0) and with the latest one.
 | `bdl-8` | `Bundle` 4.0.1, at `entry` | the entry has no `fullUrl` | `fullUrl.exists() implies …` — the text of R4B |
 | `per-1` | `Period` 4.0.1, 4.3.0 | `start` or `end` is absent: `hasValue()` of nothing is empty | `start.where(hasValue()).empty() or end.where(hasValue()).empty() or (start <= end)` |
 | `que-12` | `Questionnaire` 4.0.1, at `item` | an item has exactly two `enableWhen` and no `enableBehavior`: the text says `enableWhen.count() > 2`, the definition of `enableBehavior` says "when there is more than one" — the error is missed | `enableWhen.count() > 1 implies enableBehavior.exists()` — the text of R4B, R5 and R6 |
-| `per-1` | `Period` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | `start` or `end` is absent; or one is a date and the other a date-time of the same day (boundaries of different precision: `<=` is empty) | `… or (start.lowBoundary() <= end.highBoundary()).allTrue()` — an empty comparison is "cannot tell", not a violation |
-| `pd-1` | `us-core-practitionerrole` 3.0.0 – 6.1.0 | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
+| `per-1` | `Period` with the text of R5 (5.0.0 and every R6 prerelease) | `start` or `end` is absent; or one is a date and the other a date-time of the same day (boundaries of different precision: `<=` is empty) | `… or (start.lowBoundary() <= end.highBoundary()).allTrue()` — an empty comparison is "cannot tell", not a violation |
+| `pd-1` | `us-core-practitionerrole` with the text `telecom or endpoint` (US Core before 7.0.0) | written `telecom or endpoint`: not a boolean, and with two telecoms the engine cannot evaluate it (`fs602`, a warning) | `telecom.exists() or endpoint.exists()` — the text of US Core 7.0.0 |
 | `sdf-24`, `sdf-25` | `StructureDefinition` 4.3.0, at `snapshot` | never empty — the engine refuses it: `$this.length()` where `$this` is an ElementDefinition (`fs602`, a warning, on every StructureDefinition) | `… path.substring(0,$this.path.length()-10) in …` — the text of R5 |
-| `exp-2` | `Expression` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | the expression has no `name`: `hasValue()` of nothing is empty — an error on every such Expression. With a name the engine refuses the text: its regular expression escapes `_` (`fs602`) | `name.where(hasValue()).empty() or name.matches('[A-Za-z][A-Za-z0-9_]{0,63}')` |
-| `ratrng-2` | `RatioRange` 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | with one numerator or none: `hasValue()` of a Quantity is empty — an error on every such RatioRange | `lowNumerator.empty() or highNumerator.empty() or (lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()` |
-| `mdd-1` | `MedicationDispense` 6.0.0-ballot4, 6.0.0-snapshot1 | `whenHandedOver` or `whenPrepared` is absent — an error on every such dispense | `whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared` — the text of R5 |
-| `eld-16`, `eld-19`, `eld-20` | `ElementDefinition` 4.0.1, 4.3.0, 5.0.0, 6.0.0-ballot4, 6.0.0-snapshot1 | never empty — the engine refuses it: the regular expression has escapes that mean nothing (`\/`, `\:`, `\@`, `\.` inside a class), an error in Unicode mode (`fs602`, a warning, on every StructureDefinition) | the same regular expressions without those escapes; `eld-19` / `eld-20` of 4.0.1, published without `^…$`, get the anchors of the later versions |
+| `exp-2` | `Expression` with the text of R5 (5.0.0 and every R6 prerelease) | the expression has no `name`: `hasValue()` of nothing is empty — an error on every such Expression. With a name the engine refuses the text: its regular expression escapes `_` (`fs602`) | `name.where(hasValue()).empty() or name.matches('[A-Za-z][A-Za-z0-9_]{0,63}')` |
+| `ratrng-2` | `RatioRange` with the text of R5 (5.0.0 and every R6 prerelease) | with one numerator or none: `hasValue()` of a Quantity is empty — an error on every such RatioRange | `lowNumerator.empty() or highNumerator.empty() or (lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()` |
+| `mdd-1` | `MedicationDispense` with the text R6 has from 6.0.0-ballot3 on | `whenHandedOver` or `whenPrepared` is absent — an error on every such dispense | `whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared` — the text of R5 |
+| `eld-16`, `eld-19`, `eld-20` | `ElementDefinition` with one of the texts of 4.0.1, 4.3.0 and 5.0.0 (every R6 prerelease repeats the last) | never empty — the engine refuses it: the regular expression has escapes that mean nothing (`\/`, `\:`, `\@`, `\.` inside a class), an error in Unicode mode (`fs602`, a warning, on every StructureDefinition) | the same regular expressions without those escapes; `eld-19` / `eld-20` of 4.0.1, published without `^…$`, get the anchors of the later versions |
 
 `ref-1`, `bdl-8`, `pd-1`, `que-12`, `sdf-24`, `sdf-25` and `mdd-1` take the text another
 version of the same specification published. `per-1`, `exp-2` and `ratrng-2` are
 not fixed in any version: the HL7 Java validator passes them because its
 `hasValue()` answers false for nothing, where the FHIRPath text says empty.
 `replace: []` evaluates everything as published.
+
+**A released version is named by its version, a text that later versions repeat by the
+text.** The entries for STU3, 4.0.1 and 4.3.0 name the schema and its version
+(`…/Reference|4.0.1`): those packages do not change. The others — `per-1` of R5, `exp-2`,
+`ratrng-2`, `mdd-1`, `eld-16`, `eld-19`, `eld-20` and `pd-1` — name the schema without a
+version and the text the invariant is published with (`published`,
+[below](#replace-another-expression-for-an-invariant)): the replacement is used wherever the
+invariant reads exactly that text. So a prerelease of R6 or a version of US Core published
+tomorrow with the same text is repaired without being listed, and one with a corrected text
+is evaluated as its authors wrote it. No list of prereleases or of the versions of an
+implementation guide is kept.
+
+Which versions the entries that name a text apply to — every `hl7.fhir.r6.core` and
+`hl7.fhir.us.core` the registry had on 2026-12-24, with the released cores for comparison
+(`bun run scripts/default-replacements.ts <unpacked package> …` prints this for any package):
+
+| Package | Replaced |
+|---|---|
+| `hl7.fhir.r4.core` 4.0.1 | `bdl-8`, `eld-16`, `eld-19`, `eld-20`, `per-1`, `que-12`, `ref-1` |
+| `hl7.fhir.r4b.core` 4.3.0 | `eld-16`, `eld-19`, `eld-20`, `per-1`, `ref-1`, `sdf-24`, `sdf-25` |
+| `hl7.fhir.r5.core` 5.0.0 | `eld-16`, `eld-19`, `eld-20`, `exp-2`, `per-1`, `ratrng-2` |
+| `hl7.fhir.r6.core` 6.0.0-ballot1, 6.0.0-ballot2 | the same as 5.0.0 (`mdd-1` still has the text of R5) |
+| `hl7.fhir.r6.core` 6.0.0-ballot3, 6.0.0-ballot4, 6.0.0-ballot5, 6.0.0-snapshot1 | the same and `mdd-1` |
+| `hl7.fhir.us.core` 1.1.0, 2.0.0, 2.1.0, 3.0.0, 3.0.1, 3.1.0, 3.1.1, 3.2.0, 4.0.0, 4.1.0, 5.0.0, 5.0.1, 6.0.0-ballot, 6.0.0, 6.1.0-snapshot1, 6.1.0 | `pd-1` |
+| `hl7.fhir.us.core` 7.0.0-ballot, 7.0.0, 8.0.0-ballot, 8.0.0, 8.0.1, 9.0.0-ballot, 9.0.0, 10.0.0-ballot | nothing: `pd-1` is published corrected |
+| `hl7.fhir.us.core` 0.0.0, 1.0.0, 1.0.1 | nothing: no `us-core-practitionerrole` |
 
 The four of STU3 are the Java validator's own replacements for that version, and the
 answers were compared by running it (`-version 3.0`): a reference with only a `display`,
@@ -544,6 +575,8 @@ Shape errors:
 | `{ "severity": [{ "rule": "binding", "level": "off" }] }` | `severity[0].level must be one of error, warning, information` |
 | `{ "replace": [{ "rule": "constraint", "key": "ref-1", "expression": "…" }] }` | `replace[0].schema is required: the schema the invariant is written in` |
 | `{ "replace": [{ "rule": "binding", … }] }` | `replace[0].rule must be "constraint": only an invariant has an expression` |
+| `{ "exampleExtensionUrls": [{ "contains": "example.org" }] }` | `exampleExtensionUrls[0] must have exactly one of url, prefix, host` |
+| `{ "exampleExtensionUrls": [{ "host": "http://example.org" }] }` | `exampleExtensionUrls[0].host must be a host name ("example.org"), got "http://example.org"` |
 | `{ "versions": ["…/us-core-patient"] }` | `versions[0] must be "url\|version", got "…/us-core-patient"` |
 | `{ "versions": ["…/p\|1.0.0", "…/p\|2.0.0"] }` | `versions pins …/p to both 1.0.0 and 2.0.0` |
 
@@ -594,17 +627,20 @@ data. A system that must know every extension it receives turns it into an error
 | `errorOnUnknownExtension` | `false` | `true`: `fs1101` is an error |
 | `allowedExtensionDomains` | `[]` | url prefixes under which an unknown extension stays a warning; `"any"` — every url |
 | `allowExampleExtensions` | `false` | `true`: the urls of `exampleExtensionUrls` stay warnings |
-| `extensionsWithoutDefinition` | Java's list | urls that stay warnings whatever the flag; `{ url }`, `{ prefix }`, `{ contains }` |
-| `exampleExtensionUrls` | `example.org`, `acme.com` | what `allowExampleExtensions` lets through |
+| `extensionsWithoutDefinition` | Java's list | urls that stay warnings whatever the flag; `{ url }`, `{ prefix }`, `{ host }` |
+| `exampleExtensionUrls` | the hosts `example.org`, `acme.com` | what `allowExampleExtensions` lets through |
 | `crossVersionExtensions` | `http://hl7.org/fhir/<version>/StructureDefinition/extension-` for 1.0 … 6.0 | context and required-binding findings are warnings |
 | `crossVersionPackage` | `hl7.fhir.xver-extensions#0.1.0` | the tables for fcm `createXverResolver` |
 
-By default these stay warnings, as in the Java validator: `nema.org` (DICOM),
+By default these stay warnings, as in the Java validator: the host `nema.org` (DICOM),
 `http://hl7.org/fhir/tools/StructureDefinition/…`,
 `http://hl7.org/fhir/StructureDefinition/structuredefinition-expression` and the ten urls
 Java knows without a definition (`instance-name`, `instance-description`, …) — the list
-`extensionsWithoutDefinition` of `DEFAULT_CONFIG`; `example.org` / `acme.com` are the list
-`exampleExtensionUrls`. Either is replaced by a setting of the same name
+`extensionsWithoutDefinition` of `DEFAULT_CONFIG`; the hosts `example.org` / `acme.com` are
+the list `exampleExtensionUrls`. A host is the server of the url, with the names under it
+(`dicom.nema.org`), not a piece of text anywhere in it: Java looks for the text
+(`url.contains("example.org")`), so `http://notexample.org/…` is let through there and not
+here. Either list is replaced by a setting of the same name
 (`extensionsWithoutDefinition: []` lets nothing through). An extension of HL7 itself is
 not let through by its address: load the extensions package
 (`defaultPackages`, see [Default configuration](#default-configuration)).
@@ -680,6 +716,7 @@ expression to evaluate instead of the published one.
 | `schema` | the schema the invariant is written in: `url` for any version of it, `url\|version` for one version, `url\|` for the schema that states **no** version (the core definitions of STU3). A list names several |
 | `key` | the key of the invariant |
 | `path` | optional: the place inside the schema, for an invariant on a nested element (`entry`) |
+| `published` | optional: the text the invariant is published with (a list: any of them). The entry is used only where the invariant reads exactly that text |
 | `expression` | the FHIRPath to evaluate |
 
 - **The version matters**: `Reference` has one url in R4 and R5 and two texts
@@ -700,7 +737,16 @@ expression to evaluate instead of the published one.
   states no version either — so it is not checked against what is loaded: where
   the invariant is not written the entry has no effect. It wins over an entry
   for `url`.
-- One invariant replaced twice with different expressions throws.
+- **`published` names a text, not a place.** With it the entry is for the invariant that
+  reads exactly this text — character for character, spaces included — in whatever version
+  of the schema: a version with another text is evaluated as published. Such an entry is
+  not checked against the schemas that are loaded — a version where the invariant is
+  corrected, or absent, is not a mistake of the settings. Use it for a text several
+  versions repeat (prereleases, the releases of an implementation guide) instead of listing
+  them; name a version (`url|version`) when you mean one package. An entry for the version
+  wins over one for any version, then one that names the text over one for any text.
+- One invariant replaced twice with different expressions throws; two entries for the same
+  invariant with different `published` texts are two entries.
 - The severity and the message of the invariant stay. `skip` wins: a skipped
   invariant is not evaluated at all.
 - A caller's list replaces the default one; spread `DEFAULT_CONFIG.replace` to

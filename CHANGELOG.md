@@ -21,6 +21,31 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 
 ### Breaking: validator
 
+- **A url of the settings is named by its host, not by a piece of its text; default
+  replacements name the published text, not a list of versions** (FHIR-111, hack 50).
+  - `{ contains }` of `extensionsWithoutDefinition`, `exampleExtensionUrls` and
+    `crossVersionExtensions` is gone; `{ host }` takes its place. `{ contains: 'example.org' }`
+    matched `https://notexample.org.evil/…` and `https://hl7.org/…?ref=example.org`;
+    `{ host: 'example.org' }` is the server of the url — `example.org` and the names under
+    it — and nothing else. The defaults are now `{ host: 'nema.org' }`,
+    `{ host: 'example.org' }`, `{ host: 'acme.com' }`. What to do: write `host` where the
+    settings had `contains` (`contains` is refused with `… must have exactly one of url,
+    prefix, host`); for a text that is not a host use `prefix` or `url`.
+  - `replace` has an optional `published`: the text the invariant is published with. Such an
+    entry is used only where the invariant reads exactly that text, in any version, and is
+    not checked against the loaded schemas. `DEFAULT_CONFIG.replace` used to list
+    `6.0.0-ballot4`, `6.0.0-snapshot1` and eleven versions of US Core by hand, and the lists
+    were short: checked against every package the registry has, four of the six R6
+    prereleases (ballot1, ballot2, ballot3, ballot5) and four versions of US Core with the
+    broken `pd-1` (1.1.0, 2.0.0, 6.0.0-ballot, 6.1.0-snapshot1) got no replacement. Now
+    `per-1` of R5, `exp-2`, `ratrng-2`, `mdd-1`, `eld-16`, `eld-19`, `eld-20` and US Core
+    `pd-1` name the text and no version; STU3, 4.0.1 and 4.3.0 are still named by version.
+    The table of what is replaced in which package, and the script that prints it
+    (`scripts/default-replacements.ts`): docs/validator-config.md, "Default replacements".
+    `replacementFor(config, address, version, published)` takes the text as a fourth
+    argument.
+  - Nothing changes for R4, R4B, R5 and the versions that were listed: the unit tests, the
+    586 examples and the 1548 runs of the official suite give the same issues as before.
 - **`localTerminology` no longer takes any code of a system it has no codes of** (FHIR-109,
   hack 26). A value set that includes a whole system (`include: [{ system }]`) was "any code of
   that system" unless the CodeSystem was given with content `complete`: `NOT-A-CODE` of
@@ -371,7 +396,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
 | A slice stated again in a derived profile (mCODE `GenomicVariant.component:genomic-hgvs` over genomics-reporting `Variant`; 33 such slices with rules in the 17 cached packages) | the later statement replaced the slice: the rules the base wrote in it — `required`, child elements, patterns, bindings, `max` — were not applied; an extension slice repeated without its url was reported missing (`fs902`) though present | the same slice, constrained further: the rules of every statement apply, each with the address of its own schema; `min` / `max` are the tightest stated; an item has to match every `match` stated. Two unrelated slices that share a name: the earlier one is in `notChecked` | data that breaks a rule of a base slice now gets its error. DESIGN.md §10.5 |
 | The default FHIRPath engine | `@atomic-ehr/fhirpath` 0.1.6 | 0.2.4 (0.2.3: `#id` written in an entry of a Bundle is looked for in that entry, not in the Bundle; 0.2.4: two quantities with the same unit that is not UCUM — `1 'TAB' <= 2 'TAB'` — are compared by value, so `rng-2` holds on a dose range of tablets — before, a false `fs601` on four published core examples). 0.2.2: `extension` on a complex value is found (`rat-1` passes a Ratio that holds only an extension, `us-core-6` a name that holds only a data-absent-reason — both failed); the boundaries of a Quantity are computed (`ratrng-2`). One non-Boolean operand of `and` / `or` / `xor` / `implies` is true (`us-core-13` no longer fails on correct data). Several items where one is expected is an error of the engine: the invariant is reported as not evaluated (`fs602`), not as violated. On 583 published examples (US Core 6.1.0, 8.0.0-ballot, mCODE 4.0.0): 44 `fs602` warnings gone (`vs-1`, `ctm-1`, `provenance-1` are evaluated now), no new issue | nothing; an engine of your own is not affected |
 | A slice with `min ≥ 1` on an array that is not in the data (`Observation.category:lab`, no `category`) | not checked: the count ran only when the array was there | `fs902` at the place of the array, `got: 0` — also next to `fs301` when the element itself is required | add the item, or `skip: [{ rule: 'slicing', schema, path, key }]` |
-| `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (3.0.0 – 6.1.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`; `pd-1` on a PractitionerRole with two telecoms is not evaluated (`fs602`) | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
+| `ref-1` (R4, R4B), `bdl-8` (R4), `per-1`, US Core `pd-1` (before 7.0.0) | evaluated as published: an error on a reference with no `reference`, a Bundle entry with no `fullUrl`, a period with no `start` or no `end`; `pd-1` on a PractitionerRole with two telecoms is not evaluated (`fs602`) | evaluated with the expression of `DEFAULT_CONFIG.replace`: valid. A real violation (a `#id` that is not contained, `start` after `end`) is still an error | nothing; `settings.replace: []` evaluates as published |
 | R5 / R6 `per-1`, one end a date and the other a date-time of the same day (`2023-06-21` … `2023-06-21T06:20:00Z`), or a year / month against a day inside it | `fs601`: the boundaries are of different precision, the comparison is empty | valid: the default replacement ends in `.allTrue()`, an empty comparison is not a violation. A gap that can be told (two days apart, two dates in the wrong order) is still `fs601`. R4 is unchanged (`fs601`, as the Java validator) | nothing |
 | `eld-16`, `eld-19`, `eld-20` (every FHIR version), `exp-2` with a name (R5, R6) | not evaluated — the engine refuses their regular expressions: an `fs602` warning on every StructureDefinition, nothing checked | replaced by default with the same regular expressions written without meaningless escapes: a bad element path or slice name is `fs601` (`eld-20` a warning), as the Java validator reports | `replace: []` for the published text |
 | `exp-2` without a name, `ratrng-2` (R5, R6), `mdd-1` without both dates (R6) | `fs601` on every such Expression, every RatioRange, every such MedicationDispense: `hasValue()` of nothing is empty | replaced by default; valid data passes. `ratrng-2` reports a low numerator above the high one (`5 mg … 2 mg`), which the Java validator does not (docs/validator-config.md) | — |

@@ -5,12 +5,12 @@
 // is two lists of such addresses (`skip`, `severity`), compiled into lookup
 // tables for each validation. Reference: docs/validator-config.md.
 
+import { CORE_STRUCTURE_DEFINITION } from '../converter/core-url.js';
 import type { FHIRSchema } from '../converter/types.js';
 import { FS } from './errors.js';
-import { isPrimitiveType } from './primitives.js';
 import { limitKey } from './limits.js';
+import { isPrimitiveType } from './primitives.js';
 import type { SchemaLookup } from './source.js';
-import { CORE_STRUCTURE_DEFINITION } from '../converter/core-url.js';
 
 export const RULE_TYPES = [
   'type',
@@ -131,8 +131,15 @@ export interface ValidatorConfig {
   codeChecks?: CodeCheck[];
 }
 
-/** One url, by the whole of it, its start, or a part of it. Exactly one field. */
-export type UrlMatch = { url: string } | { prefix: string } | { contains: string };
+/**
+ * One url, by the whole of it, its start, or its host. Exactly one field.
+ *
+ * `host` is the name of the server the url is at: `example.org` is `http://example.org/x`
+ * and `https://fhir.example.org/x` — the name itself or a name under it — and is not
+ * `http://notexample.org/x`, `http://example.org.other.com/x` or
+ * `http://other.com/example.org`. A url that has no host (`urn:oid:1.2`) is of no host.
+ */
+export type UrlMatch = { url: string } | { prefix: string } | { host: string };
 
 /**
  * Contexts added to those an extension definition states — for definitions of the core that
@@ -197,6 +204,16 @@ export interface ConstraintReplacement {
   /** Place inside the schema, for an invariant written on a nested element (`entry`). */
   path?: string;
   key: string;
+  /**
+   * The text the invariant is published with (several texts: any of them). With it the
+   * entry replaces the invariant only where its expression is that text, character for
+   * character: a version that states another text — a corrected one — keeps its own, and a
+   * version published later with the same text is replaced without being listed. Such an
+   * entry is not checked against the schema: a schema without the invariant, or with
+   * another text of it, is not the place the entry names. What was replaced is in
+   * `result.replaced`.
+   */
+  published?: string | string[];
   expression: string;
 }
 
@@ -220,21 +237,25 @@ export interface ConstraintReplacement {
  * widely accepted (docs/system-types.md). Off unless asked for.
  *
  * `replace`: invariants whose published expression is empty — neither true nor false —
- * on valid data, which reads as a violation. Each is replaced in the versions that have
- * that text (docs/validator-config.md, "Default configuration"):
+ * on valid data, which reads as a violation. Each is replaced where it has that text: an
+ * entry for a released version names the version, an entry for a text that prereleases and
+ * later versions repeat names the text (`published`) and no version
+ * (docs/validator-config.md, "Default configuration"):
  * - `ref-1` (R4, R4B): a Reference with no `reference`. The text R5 has.
  * - `bdl-8` (R4): a Bundle entry with no `fullUrl`. The text R4B has.
  * - `per-1`: a Period with no `start` or no `end` — `hasValue()` of nothing is empty.
  *   In R5 / R6 also a date against a date-time of the same day: the boundaries are of
  *   different precision, `<=` is empty — unknown, not a violation (`allTrue()`).
- * - `pd-1` (US Core before 7.0.0): `telecom or endpoint`. The text US Core 7.0.0 has.
+ * - `pd-1` (US Core PractitionerRole, where it reads `telecom or endpoint` — every version
+ *   before 7.0.0). The text US Core 7.0.0 has.
  *
  * - `exp-2` (R5, R6): an Expression with no `name` — `hasValue()` of nothing again. With
  *   a name the engine refused the text: its regular expression escapes `_`.
  * - `ratrng-2` (R5, R6): a RatioRange with one numerator — `hasValue()` of a Quantity is
  *   empty. The comparison of the boundaries is kept as published; numerators that cannot
  *   be compared (mg against mL) are unknown, not a violation (`allTrue()`).
- * - `mdd-1` (R6): a MedicationDispense without both dates. The text R5 has.
+ * - `mdd-1` (R6 from 6.0.0-ballot3, where it is written with `hasValue()`): a
+ *   MedicationDispense without both dates. The text R5 has.
  *
  * One whose published text does not say what its own description says:
  * - `que-12` (R4): "if there are more than one enableWhen, enableBehavior must be
@@ -263,10 +284,35 @@ const US_CORE_PRACTITIONER_ROLE =
 const REF_1 =
   "reference.startsWith('#').not() or (reference.substring(1).trace('url') in %rootResource.contained.id.trace('ids'))";
 const NO_START_OR_END = 'start.where(hasValue()).empty() or end.where(hasValue()).empty()';
-const R5_AND_R6 = ['5.0.0', '6.0.0-ballot4', '6.0.0-snapshot1'];
-const R6 = ['6.0.0-ballot4', '6.0.0-snapshot1'];
-const EVERY_CORE = ['4.0.1', '4.3.0', ...R5_AND_R6];
-const core = (name: string, versions: string[]) => versions.map((v) => `${CORE}${name}|${v}`);
+// The texts as published, for the entries that name a text and no version. Which versions
+// have which text: docs/validator-config.md, "What the default replacements were checked
+// against".
+const PUBLISHED = {
+  // R5 and every R6 prerelease.
+  per1: 'start.hasValue().not() or end.hasValue().not() or (start.lowBoundary() <= end.highBoundary())',
+  exp2: String.raw`name.hasValue() implies name.matches('[A-Za-z][A-Za-z0-9\\_]{0,63}')`,
+  // Two spaces before the second `or`, as published.
+  ratrng2:
+    'lowNumerator.hasValue().not() or highNumerator.hasValue().not()  or (lowNumerator.lowBoundary() <= highNumerator.highBoundary())',
+  // R6 from 6.0.0-ballot3.
+  mdd1: '(whenHandedOver.hasValue() and whenPrepared.hasValue()) implies whenHandedOver >= whenPrepared',
+  // R4 … R6.
+  eld16: String.raw`sliceName.empty() or sliceName.matches('^[a-zA-Z0-9\\/\\-_\\[\\]\\@]+$')`,
+  // R4, and R4B … R6 (with `^…$`).
+  eld19: [
+    String.raw`path.matches('[^\\s\\.,:;\\\'"\\/|?!@#$%&*()\\[\\]{}]{1,64}(\\.[^\\s\\.,:;\\\'"\\/|?!@#$%&*()\\[\\]{}]{1,64}(\\[x\\])?(\\:[^\\s\\.]+)?)*')`,
+    String.raw`path.matches('^[^\\s\\.,:;\\\'"\\/|?!@#$%&*()\\[\\]{}]{1,64}(\\.[^\\s\\.,:;\\\'"\\/|?!@#$%&*()\\[\\]{}]{1,64}(\\[x\\])?(\\:[^\\s\\.]+)?)*$')`,
+  ],
+  // R4 and R4B: any length.
+  eld20AnyLength: [
+    String.raw`path.matches('[A-Za-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*(\\[x])?)*')`,
+    String.raw`path.matches('^[A-Za-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*(\\[x])?)*$')`,
+  ],
+  // R5 and every R6 prerelease.
+  eld20: String.raw`path.matches('^[A-Za-z][A-Za-z0-9]{0,63}(\\.[a-z][A-Za-z0-9]{0,63}(\\[x])?)*$')`,
+  // US Core PractitionerRole before 7.0.0.
+  pd1: 'telecom or endpoint',
+};
 // The core definitions of STU3 state no version: `url|` is the schema without one.
 const stu3 = (name: string) => `${CORE}${name}|`;
 // One step of an element path: anything but white space and punctuation, 1 to 64 long.
@@ -327,7 +373,7 @@ export const DEFAULT_CONFIG: {
   // before the version that defines it.
   extensionsWithoutDefinition: [
     { prefix: 'http://hl7.org/fhir/tools/StructureDefinition/' },
-    { contains: 'nema.org' },
+    { host: 'nema.org' },
     { url: 'http://hl7.org/fhir/StructureDefinition/structuredefinition-expression' },
     // Definitions the Java validator builds itself (SpecialExtensions.KNOWN_EXTENSIONS).
     { url: 'http://hl7.org/fhir/build/StructureDefinition/binding-definition' },
@@ -358,7 +404,7 @@ export const DEFAULT_CONFIG: {
   // The tables the Java validator 7.0.10 builds cross-version extensions from (it loads
   // this package by default).
   crossVersionPackage: 'hl7.fhir.xver-extensions#0.1.0',
-  exampleExtensionUrls: [{ contains: 'example.org' }, { contains: 'acme.com' }],
+  exampleExtensionUrls: [{ host: 'example.org' }, { host: 'acme.com' }],
   // Up to R5 CapabilityStatement.format is xml | json | ttl or a mime type, yet it is bound
   // to mimetypes, which holds none of the three (Java: isFormatShortcut).
   bindingExceptions: [
@@ -480,53 +526,61 @@ export const DEFAULT_CONFIG: {
     },
     {
       rule: 'constraint',
-      schema: core('Period', R5_AND_R6),
+      schema: `${CORE}Period`,
       key: 'per-1',
+      published: PUBLISHED.per1,
       expression: `${NO_START_OR_END} or (start.lowBoundary() <= end.highBoundary()).allTrue()`,
     },
     {
       rule: 'constraint',
-      schema: core('Expression', R5_AND_R6),
+      schema: `${CORE}Expression`,
       key: 'exp-2',
+      published: PUBLISHED.exp2,
       expression: "name.where(hasValue()).empty() or name.matches('[A-Za-z][A-Za-z0-9_]{0,63}')",
     },
     {
       rule: 'constraint',
-      schema: core('RatioRange', R5_AND_R6),
+      schema: `${CORE}RatioRange`,
       key: 'ratrng-2',
+      published: PUBLISHED.ratrng2,
       expression:
         'lowNumerator.empty() or highNumerator.empty() or ' +
         '(lowNumerator.lowBoundary() <= highNumerator.highBoundary()).allTrue()',
     },
     {
       rule: 'constraint',
-      schema: core('MedicationDispense', R6),
+      schema: `${CORE}MedicationDispense`,
       key: 'mdd-1',
+      published: PUBLISHED.mdd1,
       expression:
         'whenHandedOver.empty() or whenPrepared.empty() or whenHandedOver >= whenPrepared',
     },
     {
       rule: 'constraint',
-      schema: core('ElementDefinition', EVERY_CORE),
+      schema: `${CORE}ElementDefinition`,
       key: 'eld-16',
+      published: PUBLISHED.eld16,
       expression: ELD_16,
     },
     {
       rule: 'constraint',
-      schema: core('ElementDefinition', EVERY_CORE),
+      schema: `${CORE}ElementDefinition`,
       key: 'eld-19',
+      published: PUBLISHED.eld19,
       expression: ELD_19,
     },
     {
       rule: 'constraint',
-      schema: core('ElementDefinition', ['4.0.1', '4.3.0']),
+      schema: `${CORE}ElementDefinition`,
       key: 'eld-20',
+      published: PUBLISHED.eld20AnyLength,
       expression: eld20('*'),
     },
     {
       rule: 'constraint',
-      schema: core('ElementDefinition', R5_AND_R6),
+      schema: `${CORE}ElementDefinition`,
       key: 'eld-20',
+      published: PUBLISHED.eld20,
       expression: eld20('{0,63}'),
     },
     {
@@ -545,20 +599,9 @@ export const DEFAULT_CONFIG: {
     },
     {
       rule: 'constraint',
-      schema: [
-        '3.0.0',
-        '3.0.1',
-        '3.1.0',
-        '3.1.1',
-        '3.2.0',
-        '4.0.0',
-        '4.1.0',
-        '5.0.0',
-        '5.0.1',
-        '6.0.0',
-        '6.1.0',
-      ].map((version) => `${US_CORE_PRACTITIONER_ROLE}|${version}`),
+      schema: US_CORE_PRACTITIONER_ROLE,
       key: 'pd-1',
+      published: PUBLISHED.pd1,
       expression: 'telecom.exists() or endpoint.exists()',
     },
   ],
@@ -704,6 +747,7 @@ interface CompiledReplacement {
   url: string;
   version?: string;
   path?: string;
+  published?: string;
   expression: string;
 }
 
@@ -866,7 +910,9 @@ async function build(
   return config;
 }
 
-const URL_MATCH_KEYS = ['url', 'prefix', 'contains'] as const;
+const URL_MATCH_KEYS = ['url', 'prefix', 'host'] as const;
+// A host name: labels of letters, digits and hyphens, joined by dots.
+const HOST_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i;
 
 function compileUrlMatches(entries: unknown, where: string): UrlMatch[] {
   if (!Array.isArray(entries)) bad(`${where} must be a list`);
@@ -880,23 +926,33 @@ function compileUrlMatches(entries: unknown, where: string): UrlMatch[] {
       fields.length !== 1 ||
       !URL_MATCH_KEYS.includes(fields[0] as (typeof URL_MATCH_KEYS)[number])
     ) {
-      bad(`${at} must have exactly one of url, prefix, contains`);
+      bad(`${at} must have exactly one of url, prefix, host`);
     }
     const value = (entry as Record<string, unknown>)[fields[0] as string];
     if (typeof value !== 'string' || value.length === 0) bad(`${at} must be a non-empty string`);
+    if (fields[0] === 'host') {
+      if (!HOST_NAME.test(value)) {
+        bad(`${at}.host must be a host name ("example.org"), got ${JSON.stringify(value)}`);
+      }
+      return { host: value.toLowerCase() };
+    }
     return entry as UrlMatch;
   });
 }
 
+// The host of an url, in lower case; '' for a text that is not an url or has no host.
+function hostOf(url: string): string {
+  return URL.canParse(url) ? new URL(url).hostname.toLowerCase() : '';
+}
+
 /** Whether `url` is one of `matches`. */
 export function matchesUrl(matches: UrlMatch[], url: string): boolean {
-  return matches.some((m) =>
-    'url' in m
-      ? url === m.url
-      : 'prefix' in m
-        ? url.length > m.prefix.length && url.startsWith(m.prefix)
-        : url.includes(m.contains),
-  );
+  return matches.some((m) => {
+    if ('url' in m) return url === m.url;
+    if ('prefix' in m) return url.length > m.prefix.length && url.startsWith(m.prefix);
+    const host = hostOf(url);
+    return host === m.host || host.endsWith(`.${m.host}`);
+  });
 }
 
 const BINDING_EXCEPTION_KEYS = new Set(['valueSet', 'type', 'path', 'values', 'beforeFhirVersion']);
@@ -1095,15 +1151,23 @@ export function crossVersionPackageOf(settings?: ValidatorConfig): string {
   return id;
 }
 
-const REPLACEMENT_KEYS = new Set<string>(['rule', 'schema', 'path', 'key', 'expression']);
+const REPLACEMENT_KEYS = new Set<string>([
+  'rule',
+  'schema',
+  'path',
+  'key',
+  'published',
+  'expression',
+]);
 
 // `settings.replace`. An entry names one invariant; its schema may be one version of a
 // schema (`url|version`). The schema is never asked for: the default entries cover many
-// versions of many packages (US Core 3.0.0 … 6.1.0, core types of other FHIR versions), and
+// versions of many packages (every US Core, core types of other FHIR versions), and
 // asking would make a package manager install a package for each. When a validation meets
 // the schema an entry names, the entry is checked like an entry of `skip` — the invariant
 // has to be written there (`checkReplacementsFor`); a schema never met leaves the entry
-// without effect.
+// without effect. An entry with `published` names a text, not a place: it is not checked,
+// and takes effect only where the invariant reads that text.
 function compileReplacements(
   entries: unknown,
   addresses: Map<string, ReplacementAddress[]>,
@@ -1138,6 +1202,9 @@ function compileReplacements(
     const key = e.key as string;
     const path = e.path as string | undefined;
     const expression = e.expression as string;
+    // No `published`: one entry for whatever text the invariant has.
+    const texts: (string | undefined)[] =
+      e.published === undefined ? [undefined] : list(e.published, `${where}.published`);
 
     for (const ref of schemas) {
       const bar = ref.indexOf('|');
@@ -1147,16 +1214,27 @@ function compileReplacements(
       // definitions of STU3 have none). `url` alone is the schema of any version.
       const version = bar < 0 ? undefined : ref.slice(bar + 1);
 
-      const id = `${ref}\u0000${path ?? ''}\u0000${key}`;
-      const other = seen.get(id);
-      if (other !== undefined && other !== expression) {
-        bad(`${where}: ${key} of ${ref} is replaced twice, with different expressions`);
+      for (const published of texts) {
+        const id = JSON.stringify([ref, path ?? '', key, published ?? null]);
+        const other = seen.get(id);
+        if (other !== undefined && other !== expression) {
+          bad(`${where}: ${key} of ${ref} is replaced twice, with different expressions`);
+        }
+        seen.set(id, expression);
+
+        const compiled: CompiledReplacement = { url, expression };
+        if (version !== undefined) compiled.version = version;
+        if (path !== undefined) compiled.path = path;
+        if (published !== undefined) compiled.published = published;
+        const forKey = byKey.get(key);
+        if (forKey) forKey.push(compiled);
+        else byKey.set(key, [compiled]);
       }
-      seen.set(id, expression);
 
       // `url|` names no schema to check: a schema that states no version may be anyone's —
-      // one written by hand as well as the STU3 definition the entry is meant for.
-      if (version !== '') {
+      // one written by hand as well as the STU3 definition the entry is meant for. Nor does
+      // an entry with `published`: it names a text, and a schema without it is not an error.
+      if (version !== '' && e.published === undefined) {
         const address: ReplacementAddress = { where, ref, key };
         if (version !== undefined) address.version = version;
         if (path !== undefined) address.path = path;
@@ -1164,13 +1242,6 @@ function compileReplacements(
         if (forUrl) forUrl.push(address);
         else addresses.set(url, [address]);
       }
-
-      const compiled: CompiledReplacement = { url, expression };
-      if (version !== undefined) compiled.version = version;
-      if (path !== undefined) compiled.path = path;
-      const forKey = byKey.get(key);
-      if (forKey) forKey.push(compiled);
-      else byKey.set(key, [compiled]);
     }
   }
   return byKey;
@@ -1180,6 +1251,7 @@ function compileReplacements(
  * Checks the entries of `settings.replace` that name this schema (its url, and its version
  * when the entry names one): the invariant has to be written there. Throws like a wrong
  * entry of `skip`. Which schemas are checked already is kept by the validation that asks.
+ * An entry with `published` is not among them.
  */
 export async function checkReplacementsFor(
   config: CompiledConfig,
@@ -1196,12 +1268,14 @@ export async function checkReplacementsFor(
 
 /**
  * The expression `settings.replace` gives the invariant at `address`, written in a
- * schema of this `version`. An entry for that version wins over one for any version.
+ * schema of this `version` with the text `published`. An entry for that version wins over
+ * one for any version; then one that names the text over one for any text.
  */
 export function replacementFor(
   config: CompiledConfig,
   address: RuleAddress,
   version: string | undefined,
+  published: string,
 ): string | undefined {
   const entries = address.key === undefined ? undefined : config.replace.get(address.key);
   if (!entries) return undefined;
@@ -1210,13 +1284,16 @@ export function replacementFor(
     if (entry.url !== address.schema) continue;
     if (entry.version !== undefined && entry.version !== (version ?? '')) continue;
     if (entry.path !== undefined && entry.path !== address.path) continue;
+    if (entry.published !== undefined && entry.published !== published) continue;
     if (!best || rank(entry) > rank(best)) best = entry;
   }
   return best?.expression;
 }
 
 const rank = (entry: CompiledReplacement): number =>
-  (entry.version === undefined ? 0 : 2) + (entry.path === undefined ? 0 : 1);
+  (entry.version === undefined ? 0 : 4) +
+  (entry.published === undefined ? 0 : 2) +
+  (entry.path === undefined ? 0 : 1);
 
 // One version per url. Two different ones cannot both be meant: an error, not "the last
 // one wins".
