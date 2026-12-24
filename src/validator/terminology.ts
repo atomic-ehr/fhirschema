@@ -555,6 +555,18 @@ const FILE_LOCK_RETRY_MS = 20;
 // created exclusively and removed when the step is done; nothing is kept by the module. A
 // lock that stays longer than `waitMs` is an error that names it: a process that died while
 // saving leaves its lock, and whether it is dead is for a person to say.
+/**
+ * Whether the error of creating the lock file says "held by someone" — wait and try again —
+ * and not "cannot be created". Everywhere that is EEXIST. On Windows it is EPERM / EACCES
+ * too: a lock file its holder is removing at that moment is still there (delete pending) and
+ * can be neither opened nor created until the removal is done.
+ */
+export function lockIsHeld(error: unknown, platform: string = process.platform): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'EEXIST') return true;
+  return platform === 'win32' && (code === 'EPERM' || code === 'EACCES');
+}
+
 async function withFileLock(
   file: string,
   waitMs: number,
@@ -571,7 +583,7 @@ async function withFileLock(
       held = await fs.open(lock, 'wx');
       break;
     } catch (e) {
-      if ((e as { code?: unknown } | null)?.code !== 'EEXIST') {
+      if (!lockIsHeld(e)) {
         throw new Error(`fhirschema: the terminology cache ${file} cannot be locked (${lock})`, {
           cause: e,
         });

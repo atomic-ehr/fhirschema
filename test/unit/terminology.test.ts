@@ -18,6 +18,7 @@ import {
   validate,
   validateCodeParameters,
 } from '../../src/index';
+import { lockIsHeld } from '../../src/validator/terminology';
 
 // The terminology engine that asks servers (`ValueSet/$validate-code`), like the Java
 // validator's `-tx` / `-txCache`. No network here: `fetch` is a stand-in that answers the way
@@ -1405,6 +1406,21 @@ describe('jsonTerminologyCache: one file, read into memory', () => {
     for (const lockWaitMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => jsonTerminologyCache(file, { lockWaitMs })).toThrow('lockWaitMs');
     }
+  });
+
+  it('a lock that cannot be created because it is held is waited for — on Windows that is EPERM too', () => {
+    const coded = (code: string) => Object.assign(new Error(code), { code });
+    for (const platform of ['linux', 'darwin', 'win32']) {
+      expect(lockIsHeld(coded('EEXIST'), platform)).toBe(true);
+      expect(lockIsHeld(coded('ENOSPC'), platform)).toBe(false);
+      expect(lockIsHeld(new Error('no code'), platform)).toBe(false);
+    }
+    // A lock file its holder is removing is still there on Windows and answers EPERM / EACCES.
+    expect(lockIsHeld(coded('EPERM'), 'win32')).toBe(true);
+    expect(lockIsHeld(coded('EACCES'), 'win32')).toBe(true);
+    // Elsewhere the same codes say the folder cannot be written: an error at once.
+    expect(lockIsHeld(coded('EPERM'), 'linux')).toBe(false);
+    expect(lockIsHeld(coded('EACCES'), 'darwin')).toBe(false);
   });
 
   it('a burst of answers is one write; save waits for it', async () => {

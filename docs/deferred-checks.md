@@ -217,7 +217,10 @@ file beside it, `<file>.lock`, created exclusively and removed when the save is 
 waits for it `lockWaitMs` (default `TERMINOLOGY_FILE_LOCK_WAIT_MS`, 10 s); a lock that stays
 longer is an error that names it — a process that died while saving leaves its lock, and
 whether it is dead is for a person to say: remove the file when nothing is saving. The
-answers stay and are saved by the next `save()`.
+answers stay and are saved by the next `save()`. On Windows a lock its holder is removing
+at that moment answers `EPERM` / `EACCES` instead of "exists": there those codes are waited
+for like a held lock, so a folder that cannot be written is said after `lockWaitMs`, not at
+once.
 
 ## Findings
 
