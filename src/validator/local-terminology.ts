@@ -8,12 +8,40 @@
 //  - a coding of a system that is not included is NOT in the value set; a code missing
 //    from a list is not in it; everything else is `unknown`, never a guess.
 //
-// Displays and versions of code systems are not looked at. Used by
-// scripts/official-suite.ts through `resolveDeferred`.
+// Versions are part of the question, and the order the resources are given in is not:
+//
+//  - `url|version` is that version of the value set or `unknown`; a bare `url` is the value
+//    set when one version of it was given, and `unknown` when several were — which one is
+//    meant is not this engine's to pick;
+//  - `include.version` is that version of the code system; without it a code system given in
+//    several versions makes the value set undecided;
+//  - a coding that names a version other than the one the include is of is `unknown`.
+//
+// The same url in the same version given twice is one resource: the first given. A caller
+// that lays its own resources over those of packages gives its own first.
+//
+// Displays are not looked at. Used by scripts/official-suite.ts and the FSH validator through
+// `resolveDeferred`.
 import type { TerminologyEvaluator, TerminologyVerdict } from './index.js';
 
 type Json = Record<string, unknown>;
-type Codes = 'any' | { codes: Set<string>; fold: boolean };
+/** The codes of one system in a value set, and the version of the system they are of. */
+type Codes = { codes: 'any' | Set<string>; fold: boolean; version?: string };
+/** Every resource given under one url, in the order given. */
+type Held = Map<string, Json[]>;
+
+const versionOf = (resource: Json): string | undefined =>
+  typeof resource.version === 'string' ? resource.version : undefined;
+
+// The resource a reference names: that version when one is named; else the only version
+// given. `several` — more than one version and none named.
+function held(all: Held, url: string, version: string | undefined): Json | 'none' | 'several' {
+  const given = all.get(url) ?? [];
+  if (version !== undefined) return given.find((r) => versionOf(r) === version) ?? 'none';
+  const versions = new Set(given.map((r) => versionOf(r) ?? ''));
+  if (versions.size > 1) return 'several';
+  return given[0] ?? 'none';
+}
 
 const fold = (code: string, on: boolean): string => (on ? code.toLowerCase() : code);
 
@@ -31,7 +59,7 @@ function conceptsOf(codeSystem: Json): string[] {
 
 // system → its codes in this value set; `undefined` when the value set is not one this
 // engine can decide.
-function compile(valueSet: Json, codeSystems: Map<string, Json>): Map<string, Codes> | undefined {
+function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefined {
   const compose = valueSet.compose as Json | undefined;
   if (!compose) return undefined;
   if (Array.isArray(compose.exclude) && compose.exclude.length > 0) return undefined;
@@ -39,38 +67,55 @@ function compile(valueSet: Json, codeSystems: Map<string, Json>): Map<string, Co
   for (const include of Array.isArray(compose.include) ? (compose.include as Json[]) : []) {
     if (include.valueSet !== undefined || include.filter !== undefined) return undefined;
     if (typeof include.system !== 'string') return undefined;
-    const codeSystem = codeSystems.get(include.system);
+    const pinned = typeof include.version === 'string' ? include.version : undefined;
+    const found = held(codeSystems, include.system, pinned);
+    // Several versions of the system and none named: which codes are meant is not known.
+    if (found === 'several') return undefined;
+    const codeSystem = found === 'none' ? undefined : found;
+    const version = pinned ?? (codeSystem ? versionOf(codeSystem) : undefined);
     const folded = codeSystem?.caseSensitive === false;
-    let codes: Codes = 'any';
+    let codes: Codes['codes'] = 'any';
     if (Array.isArray(include.concept)) {
-      const listed = (include.concept as Json[]).map((c) => fold(String(c.code), folded));
-      codes = { codes: new Set(listed), fold: folded };
+      codes = new Set((include.concept as Json[]).map((c) => fold(String(c.code), folded)));
     } else if (codeSystem?.content === 'complete') {
-      codes = { codes: new Set(conceptsOf(codeSystem).map((c) => fold(c, folded))), fold: folded };
+      codes = new Set(conceptsOf(codeSystem).map((c) => fold(c, folded)));
     }
     const had = systems.get(include.system);
-    if (had === undefined) systems.set(include.system, codes);
-    else if (had === 'any' || codes === 'any') systems.set(include.system, 'any');
-    else for (const code of codes.codes) had.codes.add(code);
+    if (had === undefined) {
+      systems.set(include.system, { codes, fold: folded, ...(version ? { version } : {}) });
+      continue;
+    }
+    // Two includes of one system add up — when they are of one version of it.
+    if (had.version !== version) return undefined;
+    if (had.codes === 'any' || codes === 'any') had.codes = 'any';
+    else for (const code of codes) had.codes.add(code);
   }
   return systems.size > 0 ? systems : undefined;
 }
 
 function coding(systems: Map<string, Codes>, value: Json): TerminologyVerdict {
   if (typeof value.system !== 'string' || typeof value.code !== 'string') return 'unknown';
-  const codes = systems.get(value.system);
-  if (codes === undefined) return 'not-in';
-  if (codes === 'any') return 'in';
-  return codes.codes.has(fold(value.code, codes.fold)) ? 'in' : 'not-in';
+  const included = systems.get(value.system);
+  if (included === undefined) return 'not-in';
+  // A coding of another version of the system than the include is of is not judged by it.
+  if (
+    typeof value.version === 'string' &&
+    included.version !== undefined &&
+    value.version !== included.version
+  ) {
+    return 'unknown';
+  }
+  if (included.codes === 'any') return 'in';
+  return included.codes.has(fold(value.code, included.fold)) ? 'in' : 'not-in';
 }
 
 // A bare code names no system: it is in when a list has it, out when every system is a
 // list and none has it.
 function code(systems: Map<string, Codes>, value: string): TerminologyVerdict {
   let open = false;
-  for (const codes of systems.values()) {
-    if (codes === 'any') open = true;
-    else if (codes.codes.has(fold(value, codes.fold))) return 'in';
+  for (const included of systems.values()) {
+    if (included.codes === 'any') open = true;
+    else if (included.codes.has(fold(value, included.fold))) return 'in';
   }
   return open ? 'unknown' : 'not-in';
 }
@@ -86,10 +131,13 @@ function verdict(systems: Map<string, Codes>, value: unknown): TerminologyVerdic
   return each.length > 0 && each.every((v) => v === 'not-in') ? 'not-in' : 'unknown';
 }
 
-/** `resources`: ValueSets and CodeSystems, the ones that win first. Others are ignored. */
+/**
+ * `resources`: ValueSets and CodeSystems; others are ignored. Their order decides nothing but
+ * which of two resources of one url and one version is kept — the first.
+ */
 export function localTerminology(resources: Json[]): TerminologyEvaluator {
-  const codeSystems = new Map<string, Json>();
-  const valueSets = new Map<string, Json>();
+  const codeSystems: Held = new Map();
+  const valueSets: Held = new Map();
   for (const resource of resources) {
     if (typeof resource.url !== 'string') continue;
     const into =
@@ -99,18 +147,22 @@ export function localTerminology(resources: Json[]): TerminologyEvaluator {
           ? codeSystems
           : undefined;
     if (!into) continue;
-    if (!into.has(resource.url)) into.set(resource.url, resource);
-    const versioned = `${resource.url}|${String(resource.version ?? '')}`;
-    if (resource.version !== undefined && !into.has(versioned)) into.set(versioned, resource);
+    const given = into.get(resource.url) ?? [];
+    into.set(resource.url, given);
+    if (!given.some((r) => versionOf(r) === versionOf(resource))) given.push(resource);
   }
   const compiled = new Map<Json, Map<string, Codes> | undefined>();
   return {
     validateCode(valueSet, value) {
       // A question about a code system (no value set) is left to the next engine.
       if (valueSet === undefined) return 'unknown';
-      // A pinned version is that version or nothing.
-      const found = valueSets.get(valueSet);
-      if (!found) return 'unknown';
+      const bar = valueSet.indexOf('|');
+      const url = bar < 0 ? valueSet : valueSet.slice(0, bar);
+      const version = bar < 0 ? undefined : valueSet.slice(bar + 1);
+      // A named version is that version or nothing; no version named and several given —
+      // not this engine's to pick.
+      const found = held(valueSets, url, version);
+      if (found === 'none' || found === 'several') return 'unknown';
       if (!compiled.has(found)) compiled.set(found, compile(found, codeSystems));
       const systems = compiled.get(found);
       return systems ? verdict(systems, value) : 'unknown';

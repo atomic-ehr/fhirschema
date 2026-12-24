@@ -104,14 +104,110 @@ describe('localTerminology', () => {
     expect(ask([both], 'both', { system: B, code: 'z' })).toBe('in');
   });
 
-  it('the first resource with a url wins; a pinned version is that version or unknown', () => {
+  it('a value set in several versions: a named version is that one, a bare url is not picked', () => {
     const one = valueSet('v', { include: [{ system: A }] }, '1.0.0');
     const two = valueSet('v', { include: [{ system: B }] }, '2.0.0');
-    const engine = localTerminology([one, two] as never);
     const value = { system: B, code: 'x' };
     const options = { strength: 'required' };
-    expect(engine.validateCode(`${VS}v`, value, options)).toBe('not-in');
-    expect(engine.validateCode(`${VS}v|2.0.0`, value, options)).toBe('in');
-    expect(engine.validateCode(`${VS}v|3.0.0`, value, options)).toBe('unknown');
+    // The order the resources are given in decides nothing.
+    for (const given of [
+      [one, two],
+      [two, one],
+    ]) {
+      const engine = localTerminology(given as never);
+      expect(engine.validateCode(`${VS}v`, value, options)).toBe('unknown');
+      expect(engine.validateCode(`${VS}v|1.0.0`, value, options)).toBe('not-in');
+      expect(engine.validateCode(`${VS}v|2.0.0`, value, options)).toBe('in');
+      expect(engine.validateCode(`${VS}v|3.0.0`, value, options)).toBe('unknown');
+    }
+    // One version given: the bare url is it.
+    expect(localTerminology([two] as never).validateCode(`${VS}v`, value, options)).toBe('in');
+  });
+
+  it('the same url in the same version given twice is the first given', () => {
+    const own = valueSet('v', { include: [{ system: A }] }, '1.0.0');
+    const packaged = valueSet('v', { include: [{ system: B }] }, '1.0.0');
+    expect(ask([own, packaged], 'v', { system: A, code: 'x' })).toBe('in');
+    expect(ask([packaged, own], 'v', { system: A, code: 'x' })).toBe('not-in');
+  });
+
+  describe('the version of a code system', () => {
+    const system = (version: string, ...codes: string[]) => ({
+      resourceType: 'CodeSystem',
+      url: A,
+      version,
+      content: 'complete',
+      concept: codes.map((code) => ({ code })),
+    });
+    const v1 = system('1', 'old');
+    const v2 = system('2', 'new');
+    const pinned = valueSet('pinned', { include: [{ system: A, version: '1' }] });
+    const open = valueSet('open', { include: [{ system: A }] });
+
+    it('an include that names a version is the codes of that version, in any order', () => {
+      for (const given of [
+        [pinned, v1, v2],
+        [pinned, v2, v1],
+      ]) {
+        expect(ask(given, 'pinned', { system: A, code: 'old' })).toBe('in');
+        expect(ask(given, 'pinned', { system: A, code: 'new' })).toBe('not-in');
+      }
+    });
+
+    it('an include without a version over a system given in several versions is undecided', () => {
+      for (const given of [
+        [open, v1, v2],
+        [open, v2, v1],
+      ]) {
+        expect(ask(given, 'open', { system: A, code: 'old' })).toBe('unknown');
+        expect(ask(given, 'open', { system: A, code: 'new' })).toBe('unknown');
+      }
+      // One version given: the include is of it.
+      expect(ask([open, v2], 'open', { system: A, code: 'new' })).toBe('in');
+      expect(ask([open, v2], 'open', { system: A, code: 'old' })).toBe('not-in');
+    });
+
+    it('a version named and not given: the listed codes are judged, the whole system is any code', () => {
+      const listed = valueSet('listed3', {
+        include: [{ system: A, version: '3', concept: [{ code: 'x' }] }],
+      });
+      expect(ask([listed, v1], 'listed3', { system: A, code: 'x' })).toBe('in');
+      expect(ask([listed, v1], 'listed3', { system: A, code: 'old' })).toBe('not-in');
+      // The codes of version 1 are not the codes of version 3.
+      const whole = valueSet('whole3', { include: [{ system: A, version: '3' }] });
+      expect(ask([whole, v1], 'whole3', { system: A, code: 'old' })).toBe('in');
+      expect(ask([whole, v1], 'whole3', { system: A, code: 'never' })).toBe('in');
+    });
+
+    it('a coding that names another version of the system is not judged by the include', () => {
+      const given = [pinned, v1, v2];
+      expect(ask(given, 'pinned', { system: A, version: '1', code: 'old' })).toBe('in');
+      expect(ask(given, 'pinned', { system: A, version: '2', code: 'old' })).toBe('unknown');
+      expect(ask(given, 'pinned', { system: A, version: '2', code: 'new' })).toBe('unknown');
+      // In a CodeableConcept another coding still decides.
+      expect(
+        ask(given, 'pinned', {
+          coding: [
+            { system: A, version: '2', code: 'new' },
+            { system: A, code: 'old' },
+          ],
+        }),
+      ).toBe('in');
+      // The include is of the only version given: a coding of another version is not judged.
+      expect(ask([open, v2], 'open', { system: A, version: '1', code: 'new' })).toBe('unknown');
+      // No version known on the side of the include: the coding is judged as it was.
+      const bare = valueSet('bare', { include: [{ system: B }] });
+      expect(ask([bare], 'bare', { system: B, version: '7', code: 'x' })).toBe('in');
+    });
+
+    it('two includes of one system in two versions do not add up', () => {
+      const mixed = valueSet('mixed', {
+        include: [
+          { system: A, version: '1' },
+          { system: A, version: '2' },
+        ],
+      });
+      expect(ask([mixed, v1, v2], 'mixed', { system: A, code: 'old' })).toBe('unknown');
+    });
   });
 });

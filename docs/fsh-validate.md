@@ -117,8 +117,10 @@ What is checked:
   values, invariants, everything the validator checks;
 - bindings to the ValueSets and CodeSystems of the FSH — locally, by the rules of
   `localTerminology` (an `include` by system or by a list of codes; a filter or an
-  `exclude` stays undecided). A value set from a package is undecided unless
-  `terminology` is given;
+  `exclude` stays undecided). Versions are part of the question: a value set or a code
+  system given in several versions is that version when the reference names one, and
+  undecided when it names none — the order of the definitions decides nothing. A value set
+  from a package is undecided unless `terminology` is given;
 - a reference to another Instance of the same FSH (`Reference(GoodPatient)`) is resolved,
   and its claimed profiles are compared with the profiles the element requires (`fs1007`).
   A reference to anything else stays undecided.

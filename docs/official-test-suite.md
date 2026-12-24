@@ -222,8 +222,9 @@ It does:
 - apply the profile of the case in the `profile` run;
 - answer the deferred bindings from the ValueSets and CodeSystems of the case itself —
   its `supporting` files and its shipped packages — and from nothing else
-  (`test/support/local-terminology.ts`: a value set that is whole code systems or lists
-  of codes; anything else stays unanswered);
+  (`src/validator/local-terminology.ts`: a value set that is whole code systems or lists
+  of codes; anything else stays unanswered — also a value set or a code system given in
+  several versions when the reference names none);
 - read a `supporting5` file with the R5 schemas;
 - leave out a finding whose invariant key the case names in `suppress`.
 

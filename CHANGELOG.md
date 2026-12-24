@@ -941,6 +941,17 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **`localTerminology` answers by version, whatever the order its resources are given in**
+  (FHIR-109). It kept the first resource given under a url and ignored `include.version`: a
+  value set given as 1.0.0 and 2.0.0 was "in" or "not in" by which came first, and an include
+  of `system|1` was judged by the codes of whichever version of the system was given first.
+  Now `url|version` is that version or `unknown`; a bare url is the value set when one version
+  was given and `unknown` when several were; `include.version` is that version of the code
+  system, and an include without one over a system given in several versions leaves the value
+  set undecided; two includes of one system in two versions do not add up; a coding that names
+  another version of the system than the include is of is `unknown`. The same url in the same
+  version given twice is still the first given — a caller lays its own resources first.
+  The official suite and the 586 examples answer as before.
 - **An answer of a terminology server is read by the tx-issue-type codes only, and by the
   message ids of that server** (FHIR-109). `readValidateCode` took any `details.coding`
   code as the type of an issue, whatever its system: a server's own coding
