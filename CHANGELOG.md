@@ -32,6 +32,16 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   for a definition of no version. The same rule for the bases walked by a deferred
   reference-target check. *To migrate:* give the definition its `version`, or do not pin one;
   a package in memory is `#memory@0`, so its definitions without a version are `…|0`.
+  After review (cgnq), four places that still let another version in:
+  - an extension in a slice that pins its version (`type.profile: ['…/ext|1.0.0']`) was
+    looked up by its url alone, so the version the package manager prefers was applied; now
+    the pinned version is asked for, and one that is not loaded is `fs701` at the extension;
+  - an extension url was the one lookup that did not check what came back — a package
+    manager that ignores versions could answer `ext|2.0.0` with 1.0.0;
+  - whether a resource conforms to a profile was remembered by the url of the profile: two
+    slices by two versions of one profile got one verdict, whichever was asked first;
+  - a base chain was walked by url: a profile whose base is another version of its own url
+    lost the rules of that base.
 - **`jsonTerminologyCache` saves under a lock file, and nothing is kept by a module**
   (FHIR-112). The queue of saves was a `Map` of the module and held for one process only; now
   a save takes `<file>.lock` beside the file (created exclusively, removed when done), so

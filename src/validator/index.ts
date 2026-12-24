@@ -408,7 +408,7 @@ interface Ctx {
   slot?: { nodes: Set<SchemaNode>; resource: unknown; rootResource: unknown };
   // Does this resource conform to that profile? Answered once per validation; a question
   // that is being answered (a cycle of references) counts as yes.
-  conformance: WeakMap<object, Map<string, boolean | 'asking'>>;
+  conformance: WeakMap<object, Map<FHIRSchema, boolean | 'asking'>>;
   // What the resource being walked says about itself. Each resource has its own: the
   // root, every contained one, every entry of a Bundle, every trial against a profile.
   own: ResourceState;
@@ -1527,7 +1527,7 @@ async function collectChain(
   schema: FHIRSchema,
   source: string | undefined,
   out: SchemaNode[],
-  visited: Set<string>,
+  visited: Set<FHIRSchema>,
   origin: Origin,
 ): Promise<void> {
   const existing = out.find((o) => o.def === schema);
@@ -1535,9 +1535,11 @@ async function collectChain(
     addNode(out, { ...existing, origins: [origin] });
     return;
   }
-  const key = schema.url ?? schema.name ?? '';
-  if (key && visited.has(key)) return;
-  if (key) visited.add(key);
+  // By the definition itself, not by its url: a profile whose base is another version of
+  // its own url (`P|2.0.0` over `P|1.0.0`) has a base, and that base is applied. A loop
+  // comes back to the same definition — one object for a whole validation (callResolve).
+  if (visited.has(schema)) return;
+  visited.add(schema);
 
   // A FHIRSchema's top-level `elements`/`required` act as an element-def at root.
   const node: SchemaNode = {
@@ -2221,13 +2223,18 @@ async function handleExtension(
   // definition is not looked up and only the base Extension shape is checked.
   const rule: RuleAddress = { rule: 'extension', key: obj.url };
   if (ruleOff(ctx, rule)) return expanded;
-  // `Extension.url` is a uri, not a canonical: a `|version` is not read out of it. The
-  // manifest may still say which version of the definition it means.
-  const pin = ctx.config.versions.get(obj.url);
-  const extSchema =
-    pin === undefined ? await ctx.asWritten(obj.url) : await ctx.resolve(`${obj.url}|${pin}`);
-  if (!extSchema && pin !== undefined) {
-    const what = await notFound(ctx, `${obj.url}|${pin}`);
+  // `Extension.url` is a uri, not a canonical: the data does not say which version of the
+  // definition it means. The profile may: the slice the item is in names the extension as
+  // `url|version` (`type.profile`), and then that version is the one asked for — nothing
+  // else is put in its place. Without it the manifest (`settings.versions`) may say. Asked
+  // through `ctx.resolve` either way: what comes back is checked against what was asked.
+  const manifest = ctx.config.versions.get(obj.url);
+  const pinnedRef =
+    versionOfSlice(expanded, obj.url) ??
+    (manifest === undefined ? undefined : `${obj.url}|${manifest}`);
+  const extSchema = await ctx.resolve(pinnedRef ?? obj.url);
+  if (!extSchema && pinnedRef !== undefined) {
+    const what = await notFound(ctx, pinnedRef);
     if (what.got !== undefined) {
       addIssue(ctx, {
         code: FS.PROFILE_NOT_FOUND,
@@ -2253,6 +2260,18 @@ async function handleExtension(
   const out = [...expanded];
   await addSchemas(ctx, extSchema, extSchema.url, out, 'extension');
   return out;
+}
+
+// The extension as the slice the item is in names it, when that pins a version: the
+// nearest statement of the slice that does (a profile over a profile may restate it).
+function versionOfSlice(nodes: SchemaNode[], url: string): string | undefined {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const stated = (nodes[i]?.el as { url?: unknown } | undefined)?.url;
+    if (typeof stated !== 'string') continue;
+    const named = splitCanonical(stated);
+    if (named.url === url && named.version !== undefined) return stated;
+  }
+  return undefined;
 }
 
 // A modifier extension stands in `modifierExtension`, any other in `extension` (fs1108, as
@@ -4529,10 +4548,12 @@ async function conformsTo(
     asked = new Map();
     ctx.conformance.set(resource, asked);
   }
-  const known = asked.get(profile.url);
+  // By the profile itself, not by its url: two versions of one url are two profiles, and
+  // the verdict of one is not the verdict of the other.
+  const known = asked.get(profile);
   // Being answered further up: two resources that require each other's profile.
   if (known !== undefined) return known === 'asking' ? true : known;
-  asked.set(profile.url, 'asking');
+  asked.set(profile, 'asking');
   // Rooted like the same resource in the walk: in its container when it is one of the
   // contained resources at hand, in itself otherwise.
   const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
@@ -4572,7 +4593,7 @@ async function conformsTo(
   // What the trial deferred (bindings, targets elsewhere) is not part of the verdict: the
   // walk asks no engine, and "conforms" has to be known now, to place the item.
   const conforms = trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
-  asked.set(profile.url, conforms);
+  asked.set(profile, conforms);
   return conforms;
 }
 

@@ -397,6 +397,44 @@ describe('slices by a profile of the target: `profile` + `item.resolve()`', () =
   });
 });
 
+describe('two versions of one profile url are two profiles', () => {
+  const SAME = `${T}Same`;
+  const versions = [
+    sd(
+      { type: 'Condition', url: SAME, base: 'Condition', version: '1.0.0' },
+      { 'Condition.active': { min: 1 } },
+    ),
+    sd(
+      { type: 'Condition', url: SAME, base: 'Condition', version: '2.0.0' },
+      { 'Condition.code': { min: 1 } },
+    ),
+  ];
+  const one = to([`${SAME}|1.0.0`], { min: 1, max: '1' });
+  const two = to([`${SAME}|2.0.0`], { min: 1, max: '1' });
+  const check = async (slices: Record<string, Slice>) => {
+    const rows = sliced('profile', 'item.resolve()', slices, 'open');
+    const ctx = await testContext(
+      [...DEFINITIONS, ...versions, sd({ type: 'Box', url: P, base: 'Box' }, rows)],
+      { fhirpath: false },
+    );
+    const box = {
+      resourceType: 'Box',
+      meta: { profile: [P] },
+      contained: [C('c', { code: 'a' })],
+      entry: [{ item: { reference: '#c' } }],
+    };
+    return report(await validate(ctx, box)).issues;
+  };
+
+  it('the verdict of one version is not the verdict of the other, in either order', async () => {
+    // The target states `code` and not `active`: it conforms to 2.0.0 only.
+    expect(await check({ one })).toEqual(['fs902 entry one got 0']);
+    expect(await check({ two })).toEqual([]);
+    expect(await check({ one, two })).toEqual(['fs902 entry one got 0']);
+    expect(await check({ two, one })).toEqual(['fs902 entry one got 0']);
+  });
+});
+
 describe('slices by a value of the target: `value` / `pattern` + `item.resolve().code`', () => {
   const byCode = (by: string, path: string) =>
     sliced(

@@ -286,6 +286,60 @@ describe('the other places a definition is looked up', () => {
     expect(await codes(withV2, 'Other/1')).toEqual(['fs1006 error']);
   });
 
+  it('a base that is another version of the same url is a base: its rules apply too', async () => {
+    const over = sd(
+      { type: 'Thing', url: P, name: 'ThingProfile', base: `${P}|1.0.0`, version: '2.0.0' },
+      { 'Thing.code': { min: 1 } } as never,
+    );
+    const { ctx } = await loaded([...MODEL, V1, over]);
+    expect(brief(await validate(ctx, thing([`${P}|2.0.0`]))).sort()).toEqual([
+      'fs301 error code code',
+      'fs301 error note note',
+    ]);
+  });
+
+  // The data names the extension by its url; the slice it is in may pin the version.
+  describe('an extension in a slice that pins a version', () => {
+    const MarkedV2 = sd({
+      type: 'Extension',
+      kind: 'complex-type',
+      url: `${U}marked`,
+      base: 'Extension',
+      version: '2.0.0',
+    });
+    const sliced = (version: string) =>
+      sd({ type: 'Thing', url: `${U}Sliced`, base: 'Thing' }, {
+        'Thing.extension:p': {
+          path: 'Thing.extension',
+          sliceName: 'p',
+          type: [{ code: 'Extension', profile: [`${U}marked|${version}`] }],
+        },
+      } as never);
+    const data = {
+      resourceType: 'Thing',
+      meta: { profile: [`${U}Sliced`] },
+      extension: [{ url: `${U}marked` }],
+    };
+
+    it('the pinned version is the one applied, not the one the url alone answers', async () => {
+      // Both are loaded; the url alone answers 2.0.0, which requires nothing.
+      const { ctx, asked } = await loaded([...MODEL, MarkedV2, sliced('1.0.0')]);
+      expect(brief(await validate(ctx, data))).toEqual([
+        'fs301 error extension.0.valueString valueString',
+      ]);
+      expect(asked.filter((a) => a.url === `${U}marked`)).toEqual([
+        { url: `${U}marked`, version: '1.0.0' },
+      ]);
+    });
+
+    it('a pinned version that is not loaded is an error, not the version that is', async () => {
+      const { ctx } = await loaded([...MODEL, sliced('2.0.0')]);
+      expect(brief(await validate(ctx, data))).toEqual([
+        `fs701 error extension.0 ${U}marked|2.0.0 got ${U}marked|1.0.0`,
+      ]);
+    });
+  });
+
   // `Extension.url` is a uri: FHIR does not let it carry a version.
   // The version in the url is the version asked for (`settings.versions` does not rewrite
   // it): a version that is not loaded is not answered by another one.
@@ -300,5 +354,15 @@ describe('the other places a definition is looked up', () => {
         (i) => `${i.code} ${i.severity}`,
       ),
     ).toEqual(['fs1101 warning']);
+  });
+
+  it('… and what a package manager answers for it is checked like any other answer', async () => {
+    // A manager that ignores the version answers `marked|2.0.0` with 1.0.0.
+    const { fcm } = await manager(MODEL, (_, o) => ({ ...o, version: undefined }));
+    const ctx = createContext({ fcm });
+    const data = { resourceType: 'Thing', extension: [{ url: `${U}marked|2.0.0` }] };
+    expect((await validate(ctx, data)).issues.map((i) => `${i.code} ${i.severity}`)).toEqual([
+      'fs1101 warning',
+    ]);
   });
 });
