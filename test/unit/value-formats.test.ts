@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { type ValidateSettings, validate } from '../../src/index';
+import { TYPE_AND_ID } from '../../src/validator/primitives';
 import { packageAvailable, packageContext, type SdRows, sd, testContext } from '../support/sd';
 
 // Formats of values the validator used to let through: base64 that is not whole groups of
@@ -111,6 +112,27 @@ const R5 = 'hl7.fhir.r5.core';
 // `ElementDefinition.id` is the path of the element (`Extension.value[x]`,
 // `Patient.name:official`), never an id by format — whatever the type says. R4B alone
 // types `Element.id` as an id. The Java validator skips the format there too.
+describe('an id, and the id of a relative reference: one pattern', () => {
+  const ids = ['a', 'ok-1', 'a.b', '0', 'a'.repeat(64)];
+  const notIds = ['', 'a b', 'a_b', 'a/b', 'é', 'a'.repeat(65)];
+
+  it('the primitive `id`', async () => {
+    for (const v of ids) expect(await check('id', v)).toEqual([]);
+    for (const v of notIds.filter((v) => v !== '')) {
+      expect(await check('id', v)).toEqual(['fs110 v id']);
+    }
+  });
+
+  it('`Type/id` holds the same ids, after a type that starts with a capital', () => {
+    for (const v of ids) expect(TYPE_AND_ID.test(`Patient/${v}`)).toBe(true);
+    for (const v of notIds) expect(TYPE_AND_ID.test(`Patient/${v}`)).toBe(false);
+    for (const v of ['patient/1', 'Pat1ent/1', '/1', 'Patient', 'http://x/Patient/1']) {
+      expect(TYPE_AND_ID.test(v)).toBe(false);
+    }
+    expect(TYPE_AND_ID.test('Patient/1/_history/2')).toBe(false);
+  });
+});
+
 describe('the id of an ElementDefinition is not held to the format of an id', () => {
   // Types are asked for by the core url of their code: the model lives there.
   const type = (name: string, base: string | undefined, rows: SdRows = {}) =>

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
-import { createFshValidator, DEFAULT_FSH_OPTIONS } from '../../src/fsh/index';
+import { createFshValidator, DEFAULT_FSH_OPTIONS, toDifferential } from '../../src/fsh/index';
 import { loadPackages, packageNames, packagesKey, sushiR5ForR4 } from '../../src/fsh/packages';
 
 const sd = (url: string, name = 'A') => ({
@@ -457,6 +457,36 @@ describe('FSH: definitions come from fcm', () => {
     ]);
   });
 
+  test('the version of FHIR is an option: without it the one of DEFAULT_FSH_OPTIONS', async () => {
+    expect(DEFAULT_FSH_OPTIONS).toEqual({ fhirVersion: '4.0.1', r5DefinitionsForR4: true });
+    const over = (defaultPackages: Record<string, string[]>, fhirVersion?: string) =>
+      createFshValidator({
+        packagesDir: home,
+        cacheDir: false,
+        settings: { defaultPackages },
+        ...(fhirVersion === undefined ? {} : { fhirVersion }),
+      });
+    const fsh = 'Logical: MyModel\n* name 0..1 string "Name"\n';
+    // Only an R4 project gets `Base` from SUSHI: the FSH compiles, so the project is R4.
+    expect((await (await over({ '4.0': ['core.local#1.0.0'] })).validate(fsh)).errors).toEqual([]);
+    // The packages of another version are not the ones asked for.
+    await expect(over({ '5.0': ['core.local#1.0.0'] })).rejects.toThrow(
+      'No default packages for FHIR 4.0.1 in the configuration',
+    );
+    await expect(over({ '4.0': ['core.local#1.0.0'] }, '5.0.0')).rejects.toThrow(
+      'No default packages for FHIR 5.0.0 in the configuration',
+    );
+    // What the compiler writes into a StructureDefinition is the same default.
+    const schema = {
+      url: 'http://x/StructureDefinition/T',
+      name: 'T',
+      type: 'T',
+      kind: 'resource',
+    };
+    expect(toDifferential(schema as never).fhirVersion).toBe('4.0.1');
+    expect(toDifferential(schema as never, { fhirVersion: '5.0.0' }).fhirVersion).toBe('5.0.0');
+  });
+
   test('the R5 definitions of SUSHI are an option: on by default, off — only the packages asked for', async () => {
     const fsh = 'Logical: MyModel\n* name 0..1 string "Name"\n';
     const over = (r5DefinitionsForR4?: unknown) =>
@@ -469,7 +499,7 @@ describe('FSH: definitions come from fcm', () => {
           ? {}
           : { r5DefinitionsForR4: r5DefinitionsForR4 as boolean }),
       });
-    expect(DEFAULT_FSH_OPTIONS).toEqual({ r5DefinitionsForR4: true });
+    expect(DEFAULT_FSH_OPTIONS.r5DefinitionsForR4).toBe(true);
     expect((await (await over()).validate(fsh)).errors).toEqual([]);
     expect((await (await over(true)).validate(fsh)).errors).toEqual([]);
     // Without them an R4 project has no `Base`, as an R5 project over these packages has none.

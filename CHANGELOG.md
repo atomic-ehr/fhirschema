@@ -33,6 +33,15 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   the default replacements were checked against (4519 definitions) the bases would decide
   for three definitions, none of them the type of an element (R4 `MetadataResource`, a
   logical model, and two example profiles of `Composition` published as `complex-type`).
+- **The FHIR version a FSH project has when its options name none is in `DEFAULT_FSH_OPTIONS`**
+  (`fhirVersion: '4.0.1'`, next to `r5DefinitionsForR4`), read by `createFshValidator` and by
+  `toDifferential`; it was written as a string in both. The value is the same.
+  `DEFAULT_FSH_OPTIONS` has one more key — code that compared the whole object with
+  `{ r5DefinitionsForR4: true }` no longer finds them equal.
+- **The pattern of an `id` is written once** (`src/validator/primitives.ts`): the primitive
+  `id`, the `Type/id` an engine's `resolve()` looks up in a Bundle and the `Type/id` by which
+  FSH finds its own Instances were three copies of the same characters and length. Nothing
+  is accepted or refused that was not before.
 
 ## 0.1.0
 

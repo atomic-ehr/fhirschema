@@ -12,6 +12,13 @@ export type PrimitiveCheck = {
 
 // FHIR R4 regex for `date` rejects year 0000 (requires at least one non-zero digit).
 const YEAR = '([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)';
+// The characters and the length of an `id`, written once: the primitive, and the id of a
+// relative reference.
+const ID = String.raw`[A-Za-z0-9\-.]{1,64}`;
+
+/** `Patient/123` — a resource type and an id, and nothing else. */
+export const TYPE_AND_ID = new RegExp(`^[A-Z][A-Za-z]+/${ID}$`);
+
 const RX = {
   date: new RegExp(`^${YEAR}(-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?)?$`),
   dateTime: new RegExp(
@@ -21,7 +28,7 @@ const RX = {
   instant: new RegExp(
     `^${YEAR}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]+)?(Z|[+-]((0[0-9]|1[0-3]):[0-5][0-9]|14:00))$`,
   ),
-  id: /^[A-Za-z0-9\-.]{1,64}$/,
+  id: new RegExp(`^${ID}$`),
   oid: /^urn:oid:[0-2](\.(0|[1-9][0-9]*))+$/,
   uuid: /^urn:uuid:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
   code: /^[^\s]+( [^\s]+)*$/,

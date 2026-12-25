@@ -39,6 +39,13 @@ const DOC_KINDS = [
 /** The canonical of FSH definitions that name none — one place, used by the parser and the validator. */
 export const DEFAULT_FSH_CANONICAL = 'http://example.org';
 
+/**
+ * What the FSH tools do when their options do not say: read from here, nowhere else.
+ * `fhirVersion` — the version of FHIR the FSH is written for.
+ * `r5DefinitionsForR4` — an R4 / R4B project gets the definitions SUSHI takes from R5.
+ */
+export const DEFAULT_FSH_OPTIONS = { fhirVersion: '4.0.1', r5DefinitionsForR4: true } as const;
+
 /** Loads a module of SUSHI by its specifier; tests give their own. */
 export type SushiLoader = (specifier: string) => Promise<unknown>;
 

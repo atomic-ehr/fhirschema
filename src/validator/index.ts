@@ -50,6 +50,7 @@ import {
   isBase64,
   isPrimitiveType,
   PRIMITIVE_TYPES,
+  TYPE_AND_ID,
 } from './primitives.js';
 import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
@@ -1078,7 +1079,6 @@ function resolveWithin(
 // base of its `fullUrl`. (A reference VALIDATED against a list of targets is stricter:
 // `bundleEntry`, §5.10. The Java validator has the same two readings.)
 type ResolveIndex = { byFullUrl: Map<string, object | null>; byTypeId: Map<string, object | null> };
-const TYPE_AND_ID = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
 
 function entryForResolve(
   resolveIndexes: WeakMap<object, ResolveIndex>,

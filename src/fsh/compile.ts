@@ -49,7 +49,7 @@ export interface CompileOptions {
    * reference is the FSH's own.
    */
   resolve: (ref: string, from?: FHIRSchema) => FHIRSchema | undefined;
-  /** Default `4.0.1`. */
+  /** Default `DEFAULT_FSH_OPTIONS.fhirVersion` (`4.0.1`). */
   fhirVersion?: string;
 }
 

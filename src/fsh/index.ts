@@ -21,6 +21,7 @@ import type {
 import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
+import { TYPE_AND_ID } from '../validator/primitives.js';
 import { dropTranslations, type PackageRef, refOfQuestion } from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
 import { type CompileMessage, type CompileResult, compileFsh } from './compile.js';
@@ -33,7 +34,12 @@ import {
   packagesKey,
   sushiR5ForR4,
 } from './packages.js';
-import { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile } from './parse.js';
+import {
+  createFshParser,
+  DEFAULT_FSH_CANONICAL,
+  DEFAULT_FSH_OPTIONS,
+  type FshFile,
+} from './parse.js';
 
 type Json = Record<string, unknown>;
 
@@ -57,18 +63,18 @@ export {
   packagesKey,
   sushiR5ForR4,
 } from './packages.js';
-export { createFshParser, DEFAULT_FSH_CANONICAL, type FshFile, type FshParser } from './parse.js';
-
-/**
- * What a FSH validator does when its options do not say: read from here, nowhere else.
- * `r5DefinitionsForR4` — an R4 / R4B project gets the definitions SUSHI takes from R5.
- */
-export const DEFAULT_FSH_OPTIONS = { r5DefinitionsForR4: true } as const;
+export {
+  createFshParser,
+  DEFAULT_FSH_CANONICAL,
+  DEFAULT_FSH_OPTIONS,
+  type FshFile,
+  type FshParser,
+} from './parse.js';
 
 export interface FshValidatorOptions {
   /** Canonical of the definitions in the FSH. Default `DEFAULT_FSH_CANONICAL` (`http://example.org`). */
   canonical?: string;
-  /** Default `4.0.1`. */
+  /** Default `DEFAULT_FSH_OPTIONS.fhirVersion` (`4.0.1`). */
   fhirVersion?: string;
   /** Packages the FSH builds on, `name#version`, e.g. `hl7.fhir.us.core#6.1.0`. */
   dependencies?: string[];
@@ -165,7 +171,7 @@ export async function validateFsh(
 export async function createFshValidator(options: FshValidatorOptions = {}): Promise<FshValidator> {
   const canonical = options.canonical ?? DEFAULT_FSH_CANONICAL;
   const parser = await createFshParser({ canonical });
-  const fhirVersion = options.fhirVersion ?? '4.0.1';
+  const fhirVersion = options.fhirVersion ?? DEFAULT_FSH_OPTIONS.fhirVersion;
   // The settings as they are now, for every run: what a walk found is kept between runs and
   // the settings are no part of its key, so a caller that changes its object afterwards
   // must not get runs judged half by the old settings and half by the new.
@@ -368,10 +374,6 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   };
 }
 
-// `Patient/GoodPatient`: whether it is an Instance of the FSH, and what it claims, is part
-// of the verdict on whatever refers to it.
-const REFERENCE = /^[A-Z][A-Za-z]+\/[A-Za-z0-9\-.]{1,64}$/;
-
 type OwnInstance = { name: string; file?: string; instanceOf?: string; resource: Json };
 
 // What the verdict on an Instance depends on, as one string: the resource, every schema,
@@ -401,7 +403,9 @@ function fingerprints(structureDefinitions: Json[], terminology: Json[], own: Ow
       if (typeof v === 'string') {
         const url = v.split('|')[0] as string;
         if (items.has(url)) out.add(url);
-        if (refs && REFERENCE.test(v)) refs.add(v);
+        // `Patient/GoodPatient`: whether it is an Instance of the FSH, and what it claims,
+        // is part of the verdict on whatever refers to it.
+        if (refs && TYPE_AND_ID.test(v)) refs.add(v);
       } else if (Array.isArray(v)) for (const x of v) walk(x);
       else if (v && typeof v === 'object') {
         // A profile a reference must claim matters by its url only, which is already here.

@@ -8,11 +8,13 @@ import { isAbsoluteUri } from '../converter/core-url.js';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import { suffixOfType } from '../converter/type-suffix.js';
 import type { FHIRSchema, FHIRSchemaElement } from '../converter/types.js';
+import { DEFAULT_FSH_OPTIONS } from './parse.js';
 
 type Json = Record<string, unknown>;
 type Node = FHIRSchemaElement & Json;
 
 export interface DifferentialOptions {
+  /** Default `DEFAULT_FSH_OPTIONS.fhirVersion` (`4.0.1`). */
   fhirVersion?: string;
   /** `id` of the StructureDefinition; the last segment of the url when absent. */
   id?: string;
@@ -36,7 +38,7 @@ interface Writer {
 const PLAIN = ['short', 'mustSupport', 'isModifier', 'isSummary', 'maxLength', 'minLength'];
 
 export function toDifferential(schema: FHIRSchema, options: DifferentialOptions = {}): Json {
-  const fhirVersion = options.fhirVersion ?? '4.0.1';
+  const fhirVersion = options.fhirVersion ?? DEFAULT_FSH_OPTIONS.fhirVersion;
   const url = String(schema.url);
   const id = options.id ?? url.slice(url.lastIndexOf('/') + 1);
   const logical = schema.kind === 'logical';
