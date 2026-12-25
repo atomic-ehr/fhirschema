@@ -71,7 +71,7 @@
   },
   "dependencies": {
     "@atomic-ehr/core": "0.2.0",
-    "@atomic-ehr/fhir-canonical-manager": "0.2.1",
+    "@atomic-ehr/fhir-canonical-manager": "0.3.0",
     "@atomic-ehr/fhirpath": "0.3.0",
     "@atomic-ehr/ucum": "^0.2.5"
   },

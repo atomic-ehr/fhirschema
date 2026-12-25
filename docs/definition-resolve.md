@@ -19,7 +19,9 @@ const fcm = createCanonicalManager({
   packages: ['hl7.fhir.r4.core@4.0.1', 'hl7.fhir.uv.extensions.r4@5.2.0', 'hl7.terminology.r4@6.2.0'],
   workingDir: '.fhir',
   resources: [myProfile],      // StructureDefinitions of your own, found before the packages
-  // off unless written: on a miss, find the package in the catalog and install it
+  // off unless written: on a miss, find the package in the catalog and install it.
+  // List the packages of the specification itself (hl7.fhir.r4.core, …) explicitly:
+  // resolveMissing skips them unless allowCore is true
   resolveMissing: { catalog: 'https://packages2.fhir.org/packages', fhirVersion: '4.0.1' },
 });
 await fcm.init();

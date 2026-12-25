@@ -162,6 +162,15 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   longer hold the user name, the password or the query of an address. No changes to fhirschema
   calls are needed. Measured: the unit tests, the 586 examples and the 1548 runs of the official
   suite give the same issues as on fcm 0.2.0.
+- **`@atomic-ehr/fhir-canonical-manager` 0.3.0.** Breaking in fcm for a manager made with
+  `resolveMissing`: without `allowCore` it no longer installs any package of the FHIR
+  specification itself (`hl7.fhir.r<N>[b].<part>` — `examples`, `corexml` and `search` too, not
+  only `core`, `expansions` and `elements`), so a url that only such a package defines is not
+  found until the package is listed or `allowCore: true` is set (fcm `docs/migrating-to-ctx.md`).
+  A package that depends on `hl7.fhir.r4b.core` is no longer warned about a missing core, and the
+  `fcm` CLI has no test mode. No changes to fhirschema calls are needed. Measured: the unit
+  tests, the 586 examples and the 1548 runs of the official suite give the same issues as on
+  fcm 0.2.1.
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.1: one cache for the package manager and
   fhirschema.** fcm keeps what it can compute again (its lists of search parameters, what
   `createXverResolver` reads and builds) in a cache of `@atomic-ehr/core` — the one given to
