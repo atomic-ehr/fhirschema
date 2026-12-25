@@ -3357,7 +3357,10 @@ Rules of the answering:
   rule that allows its type only through profiles. A resolver that answers
   `{ verdict: 'resolved', profiles }` has them compared — a claimed profile is a
   required one or derived from it (`base`, followed with `engines.resolve`), a
-  version counts when both sides state one — and `fs1007` is the finding. A
+  version counts when both sides state one — and `fs1007` is the finding. The
+  required url in another version is not the required one itself, and is
+  followed like any other profile: `P|2` with the base `P|1` has `P|1`. A base
+  written by the name of a type (`Patient`) is the definition of its url. A
   bare verdict leaves the profile unchecked. `fs1007` needs it told for every
   claimed profile: its bases were walked to the one that has no base. A claimed
   profile without a definition, with a base that is not found or with bases in a

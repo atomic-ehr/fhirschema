@@ -580,9 +580,15 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
     ]);
     expect(brief(await pinned(NAMED))).toEqual([]);
     expect(brief(await pinned(`${NAMED}|1.0.0`))).toEqual([]);
-    expect(brief(await pinned(`${NAMED}|2.0.0`)).map(short)).toEqual([
-      'fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"',
-    ]);
+    // Another version is not the required one itself. Whether it is based on it is told by
+    // its bases — and 2.0.0 has no definition here: not known, not a finding.
+    const other = await pinned(`${NAMED}|2.0.0`);
+    expect({ issues: brief(other), notChecked: notChecked(other) }).toEqual({
+      issues: [],
+      notChecked: [
+        `reference pinned x1: ${NOT_KNOWN}: the profile …/named-thing|2.0.0 is not found`,
+      ],
+    });
   });
 
   it('one profile of the list is enough', async () => {
@@ -699,6 +705,35 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
     };
     expect(brief(await later(result, claims(P), inPackages))).toEqual([]);
     expect(asked).toEqual([`${P} -`, `${B} ig#1`]);
+  });
+
+  it('another version of the required profile: its bases tell, as those of any profile', async () => {
+    const result = await check(thing({ pinned: ref('Thing/1') }));
+    const asked: string[] = [];
+    const versions =
+      (baseOfSecond: string): DefinitionResolver =>
+      async (url, options) => {
+        asked.push(`${url} ${options?.version ?? '-'}`);
+        if (url === NAMED && options?.version === '2.0.0')
+          return { url: NAMED, version: '2.0.0', base: baseOfSecond } as FHIRSchema;
+        if (url === THING) return { url: THING, base: `${CORE}Resource` } as FHIRSchema;
+        if (url === `${CORE}Resource`) return { url: `${CORE}Resource` } as FHIRSchema;
+        return undefined;
+      };
+    const second = claims(`${NAMED}|2.0.0`);
+    // 2.0.0 is based on 1.0.0, the one required: the target has it.
+    const based = await later(result, second, versions(`${NAMED}|1.0.0`));
+    expect({ issues: brief(based), notChecked: notChecked(based) }).toEqual({
+      issues: [],
+      notChecked: [],
+    });
+    expect(asked).toEqual([`${NAMED} 2.0.0`]);
+    // 2.0.0 is based on the type: walked to the definition that has no base — told.
+    const apart = await later(result, second, versions(THING));
+    expect({ issues: brief(apart).map(short), notChecked: notChecked(apart) }).toEqual({
+      issues: ['fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"'],
+      notChecked: [],
+    });
   });
 
   it('a base answered in another version is not the version required', async () => {

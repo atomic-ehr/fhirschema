@@ -145,7 +145,7 @@ await resolveDeferred(ctx, results);
 | The target claims | Result |
 |---|---|
 | a required profile, or one derived from it (`base`) | nothing |
-| the required url with another version, both sides stating one | `fs1007` |
+| the required url in another version, both sides stating one | not the required one itself; its bases tell, as those of any other profile (`P\|2` with the base `P\|1` has `P\|1`) |
 | none of the required profiles, and each claimed profile is told not to be based on one: its bases were walked to the definition that has no base | `fs1007`, error; `expected` — the list |
 | none of the required profiles, and for a claimed one it cannot be told: it has no definition here, a base of it is not found, its bases go in a circle | no finding; listed in `notChecked` — `whether the target has a required profile is not known: <why>` |
 | the resolver answers with a bare verdict, or without `profiles` | not checked |

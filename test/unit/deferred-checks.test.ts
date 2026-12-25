@@ -626,5 +626,37 @@ describe('resolveDeferred: what an engine cannot tell is not checked, with its r
     expect(other.unanswered.map((u) => u.reason)).toEqual([
       'whether the target has a required profile is not known: no definitions were given to follow the bases of the profile http://example.org/other',
     ]);
+    // A base written by the name of a type (`Patient`, the way a FHIRSchema writes it) is the
+    // definition required by its url: the walk ends there, the type itself is not asked.
+    const PATIENT = 'http://hl7.org/fhir/StructureDefinition/Patient';
+    const asked: string[] = [];
+    const byName = await settle([{ ...item, targetProfiles: [[PATIENT]] } as never], {
+      referenceResolver: {
+        resolve: () => ({ verdict: 'resolved', profiles: ['http://example.org/q'] }),
+      },
+      resolve: async (url) => {
+        asked.push(url);
+        return url === 'http://example.org/q'
+          ? ({ url, base: 'Patient' } as never)
+          : ({ url } as never);
+      },
+    });
+    expect(byName.found.map((f) => f.issues)).toEqual([[]]);
+    expect(byName.unanswered).toEqual([]);
+    expect(asked).toEqual(['http://example.org/q']);
+    // Another version of the required one is not the required one, and may be based on it:
+    // not known either.
+    const versioned = await settle(
+      [{ ...item, targetProfiles: [['http://example.org/p|1']] } as never],
+      {
+        referenceResolver: {
+          resolve: () => ({ verdict: 'resolved', profiles: ['http://example.org/p|2'] }),
+        },
+      },
+    );
+    expect(versioned.found.map((f) => f.issues)).toEqual([[]]);
+    expect(versioned.unanswered.map((u) => u.reason)).toEqual([
+      'whether the target has a required profile is not known: no definitions were given to follow the bases of the profile http://example.org/p|2',
+    ]);
   });
 });

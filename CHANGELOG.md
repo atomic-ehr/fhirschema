@@ -17,6 +17,11 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   the profile <url> is not found`), and the result stays as valid as it was. Engines without
   `resolve` (`settle` called directly) get the same answer for a claimed profile that is not a
   required one, instead of `fs1007`.
+- **A target that claims another version of the required profile is compared by its bases.**
+  `P|2` claimed where `P|1` is required was `fs1007` at once — the definitions were not asked.
+  Another version is not the required one itself, but may be based on it (`P|2` with the base
+  `P|1`): its bases are walked like those of any other profile, and what cannot be told is
+  listed in `notChecked`.
 
 ### Changed
 

@@ -385,9 +385,9 @@ async function derivesFrom(
   required: string,
   resolve: DeferredEngines['resolve'],
 ): Promise<boolean | string> {
+  // The required url in another version is not the required one itself — and may still be
+  // based on it (`P|2` with the base `P|1`): its bases are walked like any other's.
   if (sameCanonical(profile, required)) return true;
-  // The required url in another version, both sides stating one: not that one.
-  if (refOfQuestion(profile).url === refOfQuestion(required).url) return false;
   if (!resolve) return `no definitions were given to follow the bases of the profile ${profile}`;
   // A base is asked in the package of the definition that names it, as the walk asks a
   // reference in the package it is written in. An answer of another version, or of none, is
@@ -421,8 +421,10 @@ async function derivesFrom(
   return `the profile ${profile} has more than ${MAX_BASES} bases`;
 }
 
+// Both sides are read the way a question is: a type name (`Patient`) is the url of its
+// definition, so a base written by name is the profile required by url.
 function sameCanonical(a: string, b: string): boolean {
-  const [urlA, versionA] = a.split('|');
-  const [urlB, versionB] = b.split('|');
-  return urlA === urlB && (!versionA || !versionB || versionA === versionB);
+  const x = refOfQuestion(a);
+  const y = refOfQuestion(b);
+  return x.url === y.url && (!x.version || !y.version || x.version === y.version);
 }
