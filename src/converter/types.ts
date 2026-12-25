@@ -307,8 +307,8 @@ export interface StructureDefinitionElement {
     additional?: Array<Record<string, unknown>>;
     extension?: StructureDefinitionExtension[];
   };
-  mapping?: any[];
-  example?: any[];
+  mapping?: unknown[];
+  example?: unknown[];
   extension?: Array<{
     url: string;
     valueString?: string;
@@ -323,8 +323,8 @@ export interface StructureDefinitionElement {
   patternDate?: string;
   patternDateTime?: string;
   patternInstant?: string;
-  patternCodeableConcept?: any;
-  [key: string]: any; // For pattern[x] and fixed[x]
+  patternCodeableConcept?: unknown;
+  [key: string]: unknown; // For pattern[x] and fixed[x]
 }
 
 export interface StructureDefinition {
@@ -349,8 +349,7 @@ export interface StructureDefinition {
   extension?: StructureDefinitionExtension[];
   // Of an extension definition: where it may be used. STU3 writes `contextType` once and
   // `context` as strings.
-  // biome-ignore lint/suspicious/noExplicitAny: an entry as published, in either shape
-  context?: any[];
+  context?: unknown[];
   contextType?: string;
   contextInvariant?: string[];
   snapshot?: {
@@ -644,21 +643,29 @@ export interface FHIRSchema {
   >;
 }
 
+// What a row of a differential says about slicing, on the way from its path to the actions:
+// the slicing of the element (with the bounds of the element itself) and the bounds of a slice.
+export type PathSlicing = NonNullable<StructureDefinitionElement['slicing']> & {
+  min?: number;
+  max?: number;
+};
+export type PathSlice = { min?: number; max?: number };
+
 export interface PathComponent {
   el: string;
-  slicing?: any;
+  slicing?: PathSlicing;
   sliceName?: string;
-  slice?: any;
+  slice?: PathSlice;
 }
 
 export type Action =
   | { type: 'enter'; el: string }
   | { type: 'exit'; el: string }
   | { type: 'enter-slice'; sliceName: string }
-  | { type: 'exit-slice'; sliceName: string; slicing?: any; slice?: any };
+  | { type: 'exit-slice'; sliceName: string; slicing?: PathSlicing; slice?: PathSlice };
 
 export interface ConversionContext {
-  package_meta?: any;
+  package_meta?: Record<string, unknown>;
   // Snapshot mode: keep an explicit `max` on a non-array element (e.g. a
   // constraint tightening an inherited array to max=1) instead of dropping it.
   // The canonical translate leaves this off so genuine scalars stay sparse.

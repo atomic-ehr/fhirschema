@@ -41,8 +41,8 @@ type Codes = {
   codes: Set<string>;
   whole: boolean;
   fold: boolean;
-  version?: string;
-  ofSystem?: boolean;
+  version: string | undefined;
+  ofSystem: boolean;
 };
 /** Every resource given under one url, in the order given. */
 type Held = Map<string, Json[]>;
@@ -109,8 +109,8 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
         codes,
         whole,
         fold: folded,
-        ...(version ? { version } : {}),
-        ...(ofSystem ? { ofSystem } : {}),
+        version,
+        ofSystem,
       });
       continue;
     }

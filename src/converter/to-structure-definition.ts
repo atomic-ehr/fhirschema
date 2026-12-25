@@ -1,6 +1,7 @@
 import { bindingToFhir, majorVersion } from './binding.js';
 import { contextToFhir } from './extension-context.js';
 import { isAbsoluteUri } from './core-url.js';
+import { defined } from './defined.js';
 import { extensionSlicesAsSlicing } from './extension-slices.js';
 import { BINDABLE_TYPES } from './choice-handler.js';
 import {
@@ -722,12 +723,7 @@ function buildSlicing(
   ) {
     return undefined;
   }
-  return {
-    ...(discriminator !== undefined ? { discriminator } : {}),
-    ...(ordered !== undefined ? { ordered } : {}),
-    ...(rules !== undefined ? { rules } : {}),
-    ...(description !== undefined ? { description } : {}),
-  };
+  return defined({ discriminator, ordered, rules, description });
 }
 
 function addElementTree(

@@ -1,5 +1,6 @@
 import { translate } from './index.js';
 import { basesOf, MAX_BASES } from './bases.js';
+import { defined } from './defined.js';
 import { mergeFHIRSchema, mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
 import type {
@@ -56,7 +57,7 @@ const SD_INTERFACE_URL = 'http://hl7.org/fhir/StructureDefinition/structuredefin
 
 function splitCanonicalVersion(value: string): { canonical: string; version?: string } {
   const [canonical, version] = value.split('|');
-  return { canonical, ...(version ? { version } : {}) };
+  return { canonical, version: version || undefined };
 }
 
 function isStructureDefinition(resource: unknown): resource is StructureDefinition {
@@ -639,10 +640,7 @@ function rehydrateChoiceSliceMarkers(
     target.push({
       path,
       sliceName,
-      ...(type ? { type } : {}),
-      ...(src.min !== undefined ? { min: src.min } : {}),
-      ...(src.max !== undefined ? { max: src.max } : {}),
-      ...(src.mustSupport !== undefined ? { mustSupport: src.mustSupport } : {}),
+      ...defined({ type, min: src.min, max: src.max, mustSupport: src.mustSupport }),
     });
     seen.add(key);
   };
@@ -686,7 +684,7 @@ function completeSliceCardinality(
     }
     if (element.min !== undefined && element.max !== undefined) return element;
     const max = element.max ?? sliced.get(element.path)?.max;
-    return { ...element, min: element.min ?? 0, ...(max !== undefined ? { max } : {}) };
+    return { ...element, min: element.min ?? 0, ...defined({ max }) };
   });
 }
 

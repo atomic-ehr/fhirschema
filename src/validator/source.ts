@@ -19,6 +19,13 @@ import { coreNameOf, coreUrl, isTypeName } from '../converter/core-url.js';
 
 export type PackageRef = { name: string; version: string };
 
+/** The package a schema says it is from. */
+export function packageRefOf(schema: FHIRSchema | undefined): PackageRef | undefined {
+  return schema?.package_name && schema.package_version
+    ? { name: schema.package_name, version: schema.package_version }
+    : undefined;
+}
+
 /**
  * How the walk looks a definition up: the reference as written (`Patient`, `url`,
  * `url|version`) and the schema it is written in (its package is the context). Built by

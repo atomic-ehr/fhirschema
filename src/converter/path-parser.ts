@@ -1,23 +1,7 @@
 import type { PathComponent, StructureDefinitionElement } from './types.js';
 
-// Helper interface for building path items with optional slicing/slice info
-interface PathItemBuilder {
-  slicing?: {
-    discriminator?: Array<{
-      type: string;
-      path: string;
-    }>;
-    rules?: string;
-    ordered?: boolean;
-    min?: number;
-    max?: number;
-  };
-  slice?: {
-    min?: number;
-    max?: number;
-  };
-  sliceName?: string;
-}
+// What the last component of a path gets from its row: everything but the name.
+type PathItemBuilder = Omit<PathComponent, 'el'>;
 
 export function parsePath(element: StructureDefinitionElement): PathComponent[] {
   const pathParts = element.path.split('.');

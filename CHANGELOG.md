@@ -42,6 +42,16 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   `id`, the `Type/id` an engine's `resolve()` looks up in a Bundle and the `Type/id` by which
   FSH finds its own Instances were three copies of the same characters and length. Nothing
   is accepted or refused that was not before.
+- **Types of the converter without `any`** (`src/converter/types.ts`). A row of a
+  differential keeps what it has no field for as `unknown` (`StructureDefinitionElement`:
+  the index signature, `mapping`, `example`, `patternCodeableConcept`; `StructureDefinition.context`),
+  so TypeScript code that read such a key without saying its type now has to say it. The
+  slicing a path carries has a type (`PathSlicing`, `PathSlice` on `PathComponent` and on the
+  `exit-slice` action), and `ConversionContext.package_meta` is a record, as `translate` took
+  it. Nothing changes at run time.
+- **`defined({ … })` leaves out the keys that have no value** (`src/converter/defined.ts`,
+  internal) where the code wrote `...(x !== undefined ? { x } : {})` by hand. The package a
+  schema says it is from is read by one function (`packageRefOf`), not by three copies.
 
 ## 0.1.0
 

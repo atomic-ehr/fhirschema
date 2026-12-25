@@ -22,6 +22,8 @@ const EXTENSION_SLOTS = new Set(['extension', 'modifierExtension']);
 
 type FHIRSchemaNode = Pick<FHIRSchemaElement, 'elements' | 'slicing' | 'required' | 'excluded'> &
   Partial<Pick<FHIRSchema, 'name' | 'base' | 'url'>>;
+// Nodes by name: the `elements` of a node, the `slices` of an `extension` element.
+type Nodes = Record<string, FHIRSchemaNode | undefined> | undefined;
 
 // Slices are merged by name. A slice the derived layer re-declares under an inherited
 // name constrains that inherited slice (FHIR: same sliceName, with or without
@@ -162,7 +164,7 @@ const mergeNode = (
     }
   }
 
-  const deepMerge = (obj1: any, obj2: any) => {
+  const deepMerge = (obj1: Nodes, obj2: Nodes) => {
     const keys = [...new Set(Object.keys(obj1 || {}).concat(Object.keys(obj2 || {})))];
 
     return keys.length === 0
@@ -180,8 +182,8 @@ const mergeNode = (
   // `extension` / `modifierExtension` slices (DESIGN.md §3.8) merge by the slice name, like
   // `elements`: a profile that restates a slice by name gets its url from the base.
   const extensionSlices = deepMerge(
-    (base as { slices?: unknown }).slices,
-    (overlay as { slices?: unknown }).slices,
+    (base as { slices?: Nodes }).slices,
+    (overlay as { slices?: Nodes }).slices,
   ) as Record<string, Record<string, unknown>> | undefined;
   // A layer that narrows a slice to one (`max: 1`) takes away `array` of the base.
   for (const entry of Object.values(extensionSlices ?? {})) {

@@ -22,7 +22,12 @@ import { resolveDeferred, validate } from '../validator/index.js';
 import { defaultPackagesFor } from '../validator/config.js';
 import { localTerminology } from '../validator/local-terminology.js';
 import { TYPE_AND_ID } from '../validator/primitives.js';
-import { dropTranslations, type PackageRef, refOfQuestion } from '../validator/source.js';
+import {
+  dropTranslations,
+  type PackageRef,
+  packageRefOf,
+  refOfQuestion,
+} from '../validator/source.js';
 import { createTerminology } from '../validator/terminology.js';
 import { type CompileMessage, type CompileResult, compileFsh } from './compile.js';
 import type { FshDoc } from './ast.js';
@@ -45,13 +50,6 @@ type Json = Record<string, unknown>;
 
 /** The package the FSH's own StructureDefinitions are. */
 const OWN: PackageRef = { name: 'fsh', version: '0.0.0' };
-
-/** The package a schema of a package says it is from. */
-function packageOf(schema: FHIRSchema | undefined): PackageRef | undefined {
-  return schema?.package_name && schema.package_version
-    ? { name: schema.package_name, version: schema.package_version }
-    : undefined;
-}
 
 export { type CompileResult, compileFsh } from './compile.js';
 export { toDifferential } from './differential.js';
@@ -226,9 +224,9 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
   const fromPackages = createContext({
     fcm: createMemoryManager({ packages: [ownPackage([]), ...packages] }),
     translations,
-    ...(cacheDir
-      ? { fileCache: { dir: cacheDir, namespace: packagesKey(packages, dependencies) } }
-      : {}),
+    fileCache: cacheDir
+      ? { dir: cacheDir, namespace: packagesKey(packages, dependencies) }
+      : undefined,
   }).fhirschema.resolve;
   const urlOf = packageNames(
     packages,
@@ -256,15 +254,10 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
         if (!named) return undefined;
         if (named.others.length) ambiguous.set(ref, named);
         const { url, version } = refOfQuestion(named.url);
-        const within = packageOf(from) ?? OWN;
+        const within = packageRefOf(from) ?? OWN;
         const key = JSON.stringify([url, version ?? null, within.name, within.version]);
         if (known.has(key)) return known.get(key);
-        missed.set(key, () =>
-          fromPackages(url, {
-            ...(version ? { version } : {}),
-            sourceContext: { package: within },
-          }),
-        );
+        missed.set(key, () => fromPackages(url, { version, sourceContext: { package: within } }));
         return undefined;
       };
       const result = compileFsh(docs, { canonical, fhirVersion, resolve });
@@ -306,7 +299,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       translations,
       terminology,
       referenceResolver,
-      ...(settings ? { settings } : {}),
+      settings,
     });
 
     const keyOf = fingerprints(compiled.structureDefinitions, compiled.terminology, own);

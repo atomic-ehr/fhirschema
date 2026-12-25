@@ -1,4 +1,5 @@
 import { bindingToSchema, majorVersion } from './binding.js';
+import { defined } from './defined.js';
 import {
   defaultFhirType,
   FHIR_TYPE_EXTENSION,
@@ -211,7 +212,7 @@ function buildElementConstraints(element: ProcessingElement): ProcessingElement 
       human: constraint.human,
       severity: constraint.severity,
       // R5: carry the suppression flag so the validator can skip an inherited invariant.
-      ...(constraint.suppress !== undefined ? { suppress: constraint.suppress } : {}),
+      ...defined({ suppress: constraint.suppress }),
     };
   }
 

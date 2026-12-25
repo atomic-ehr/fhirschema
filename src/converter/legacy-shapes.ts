@@ -14,6 +14,7 @@
 //
 // A definition already in the current shape is returned as it is — the same object.
 
+import { defined } from './defined.js';
 import { currentContext } from './extension-context.js';
 import type { StructureDefinition, StructureDefinitionElement } from './types.js';
 
@@ -46,7 +47,7 @@ function currentRow(row: Row): Row {
   const type = currentTypes(row.type as LegacyType[] | undefined);
   const binding = currentBinding(row.binding as LegacyBinding | undefined);
   if (type === row.type && binding === row.binding) return row;
-  return { ...row, ...(type ? { type } : {}), ...(binding ? { binding } : {}) };
+  return { ...row, ...defined({ type, binding }) };
 }
 
 function currentTypes(types: LegacyType[] | undefined): Row['type'] {

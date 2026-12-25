@@ -1,4 +1,5 @@
 import { type Bases, basesOf, MAX_BASES } from '../converter/bases.js';
+import { defined } from '../converter/defined.js';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
@@ -56,7 +57,7 @@ import type { SchemaPath, SchemaRootVia, SchemaStep } from './schema-path.js';
 import { checkNarrative, type NarrativeReport, narrativeAnchors } from './xhtml.js';
 import {
   type DefinitionResolver,
-  type PackageRef,
+  packageRefOf,
   questionOf,
   refOfQuestion,
   type SchemaLookup,
@@ -766,20 +767,14 @@ function callResolve(user: DefinitionResolver): SchemaLookup {
     ]);
     let answer = answers.get(key);
     if (!answer) {
-      answer = user(url, {
-        ...(version ? { version } : {}),
-        ...(within ? { sourceContext: { package: within } } : {}),
-      }).then(one);
+      answer = user(
+        url,
+        defined({ version, sourceContext: within && { package: within } }),
+      ).then(one);
       answers.set(key, answer);
     }
     return answer;
   };
-}
-
-function packageRefOf(from: FHIRSchema | undefined): PackageRef | undefined {
-  return from?.package_name && from.package_version
-    ? { name: from.package_name, version: from.package_version }
-    : undefined;
 }
 
 async function validateOnce(
@@ -940,8 +935,8 @@ export async function resolveDeferred(
   input: ValidationResult | ValidationResult[],
 ): Promise<ValidationResult | ValidationResult[]> {
   const engines: DeferredEngines = {
-    ...(ctx.terminology ? { terminology: ctx.terminology } : {}),
-    ...(ctx.referenceResolver ? { referenceResolver: ctx.referenceResolver } : {}),
+    terminology: ctx.terminology,
+    referenceResolver: ctx.referenceResolver,
     resolve: (url, asked) => ctx.fhirschema.resolve(url, asked),
   };
   const results = Array.isArray(input) ? input : [input];
@@ -1047,10 +1042,7 @@ async function fhirpathFor(
     };
   }
   const { createAtomicFhirpath } = await import('./fhirpath-atomic.js');
-  return createAtomicFhirpath(resolve, {
-    resolveReference,
-    ...(ctx.onTrace ? { onTrace: ctx.onTrace } : {}),
-  });
+  return createAtomicFhirpath(resolve, { resolveReference, onTrace: ctx.onTrace });
 }
 
 // What `resolve()` of an invariant finds beyond the resource itself. The engine looks in

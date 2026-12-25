@@ -72,9 +72,9 @@ export function provideFhirpath(
     const revision = fcm?.revision;
     return {
       fhirpath: await createAtomicFhirpath((ref) => ctx.fhirschema.resolve(ref) as never, {
-        ...(options?.resolveReference ? { resolveReference: options.resolveReference } : {}),
-        ...(options?.onTrace ? { onTrace: options.onTrace } : {}),
-        ...(revision ? { revision: () => revision.call(fcm) } : {}),
+        resolveReference: options?.resolveReference,
+        onTrace: options?.onTrace,
+        revision: revision && (() => revision.call(fcm)),
       }),
     };
   };

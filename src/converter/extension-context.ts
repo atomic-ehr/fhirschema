@@ -71,7 +71,7 @@ export function contextToSchema(definition: StructureDefinition): Header {
     const context: FHIRSchemaExtensionContext[] = [];
     for (const entry of definition.context) {
       if (entry === null || typeof entry !== 'object') continue;
-      const { type, expression, extension, ...other } = entry;
+      const { type, expression, extension, ...other } = entry as Record<string, unknown>;
       if (typeof type !== 'string' || typeof expression !== 'string') continue;
       const { range, rest } = takeRange(extension);
       context.push({

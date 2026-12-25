@@ -7,6 +7,7 @@
 
 import { basesOf, MAX_BASES } from '../converter/bases.js';
 import { versionOfDefinition } from '../converter/core-url.js';
+import { defined } from '../converter/defined.js';
 import type { FHIRSchema } from '../converter/types.js';
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
@@ -19,7 +20,7 @@ import type {
   ValidationIssue,
 } from './index.js';
 import type { SchemaPath } from './schema-path.js';
-import { type DefinitionResolver, refOfQuestion } from './source.js';
+import { type DefinitionResolver, packageRefOf, refOfQuestion } from './source.js';
 import { terminologyKey } from './terminology.js';
 
 /** A coded value against the value set an element binds it to. */
@@ -393,12 +394,11 @@ async function derivesFrom(
   // not the definition that was asked for (the rule of the walk).
   const ask = async (ref: string, from?: FHIRSchema): Promise<FHIRSchema | undefined> => {
     const question = refOfQuestion(ref);
-    const answer = await resolve(question.url, {
-      ...(question.version ? { version: question.version } : {}),
-      ...(from?.package_name && from.package_version
-        ? { sourceContext: { package: { name: from.package_name, version: from.package_version } } }
-        : {}),
-    });
+    const within = packageRefOf(from);
+    const answer = await resolve(
+      question.url,
+      defined({ version: question.version, sourceContext: within && { package: within } }),
+    );
     return answer && question.version && versionOfDefinition(answer) !== question.version
       ? undefined
       : answer;
