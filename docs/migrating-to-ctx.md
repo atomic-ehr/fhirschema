@@ -2,7 +2,7 @@
 
 Everything the validator needs is in one object, the context, built once and passed first:
 `validate(ctx, resource, options)`. This page is for code written against an earlier shape —
-the published `0.0.x`, or an earlier commit of the `v2` branch — and says what to write
+the published `0.0.x`, or a commit of the `v2` branch before `0.1.0` — and says what to write
 instead. The reasons are in DESIGN.md §5.1 and §11.2; every change is in CHANGELOG.md.
 
 The code blocks marked *now* are compiled by `bun run typecheck`
@@ -32,7 +32,7 @@ Three rules explain every row below:
    one validation lives and dies with it. Two contexts share nothing unless you give them the
    same cache.
 
-## From `0.0.x` (npm `latest`)
+## From `0.0.x`
 
 `0.0.x` validated synchronously against schemas the caller held:
 
@@ -64,7 +64,7 @@ const result = await validate(ctx, resource);
 - `translate` output changed (`CONVERTER_VERSION`; CHANGELOG "Breaking: `translate()` output").
   Do not keep schemas translated by `0.0.x`: translate again.
 
-## From an earlier commit of `v2`
+## From a commit of `v2` before `0.1.0`
 
 | you wrote | write now |
 | --- | --- |

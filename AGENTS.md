@@ -33,9 +33,16 @@ running on Bun.
   * `docs/reverse-converter-corner-cases.md` — what `toStructureDefinition`
     cannot restore.
 * **`CHANGELOG.md` — what changes for a user of the library.** A change of
-  behaviour gets a line under "Unreleased", with before → after; a breaking one
+  behaviour gets a line under "Unreleased" (add `## Unreleased` on top when the newest
+  heading is a released version), with before → after; a breaking one
   also says what to do. Write the line from what you observed by running the
   code before and after, not from the commit message.
+* **`README.md` is what npm shows**, and npm resolves a relative link against the default
+  branch, `main`, which has other files. A link to a file of this repository is absolute and
+  names the tag of the version in `package.json`
+  (`https://github.com/atomic-ehr/fhirschema/blob/v<version>/…`);
+  `test/unit/readme-links.test.ts` fails otherwise, so a release changes the links with the
+  version.
 * `transcripts/` — recorded design conversations. Background only; DESIGN.md
   is the synthesised current truth. Do not cite transcripts in code or
   user-facing docs.

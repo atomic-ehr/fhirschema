@@ -2,15 +2,17 @@
 
 What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
-## Unreleased (branch `v2`)
+## 0.1.0
 
 > **Migrating:** [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md) says, side by side, what
-> code written against `0.0.x` or an earlier commit of `v2` writes now. Its examples are
+> code written against `0.0.x` or a commit of `v2` before `0.1.0` writes now. Its examples are
 > compiled by `bun run typecheck` (`test/types/migration.types.ts`).
 
-Scope: commits `d2cbc78..` on `v2`, up to `CONVERTER_VERSION` 30. Earlier `v2` work is not listed here.
-`package.json` on `v2` says `0.0.5`; npm `latest` is `0.0.15`, published from `main`,
-and the two branches have diverged — pick the version number when `v2` is released.
+The first release of the `v2` branch. `0.0.1` … `0.0.15` were published from `main`, and the
+two branches have diverged: `0.1.0` is not `0.0.15` with changes on top, it is another code
+base with the same purpose. `translate(sd)` is still there; the validator API is not backwards
+compatible — the migration guide above says what to write. Listed below: commits `d2cbc78..`
+on `v2`, up to `CONVERTER_VERSION` 30; earlier `v2` work is not listed.
 
 Every "before → after" below was observed by running the same script against a checkout
 of `d2cbc78` and of `871ef78`. Reference docs:

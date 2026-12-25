@@ -2,9 +2,9 @@
 
 TypeScript implementation of the FHIRSchema translator and validator.
 
-**Design authority:** [DESIGN.md](DESIGN.md) — single canonical document covering
+**Design authority:** [DESIGN.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/DESIGN.md) — single canonical document covering
 architecture, IR shape, validator algorithm, error codes, and design decisions.
-What changed between versions: [CHANGELOG.md](CHANGELOG.md).
+What changed between versions: [CHANGELOG.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/CHANGELOG.md).
 
 ## What it does
 
@@ -20,7 +20,7 @@ a merge of a schema with its base chain, and snapshot generation through that me
 FHIR versions: definitions of R4, R4B and R5 are read as published, and of STU3 too
 (its older shape of type profiles and bindings is brought to the current one). How far
 the validator agrees with the HL7 Java validator, version by version:
-[docs/official-test-suite.md](docs/official-test-suite.md).
+[docs/official-test-suite.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/official-test-suite.md).
 
 ## Install
 
@@ -41,7 +41,7 @@ const fhirSchema = translate(structureDefinition);
 The translator is a pure function — no I/O, no caches, no other-schema
 peeking. Conversion treats `StructureDefinition.differential.element` as the
 source of truth (snapshot is not the canonical input; expand to a differential
-first if only a snapshot is available). See [DESIGN.md §3](DESIGN.md#3-translator-structuredefinition--fhirschema).
+first if only a snapshot is available). See [DESIGN.md §3](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/DESIGN.md#3-translator-structuredefinition--fhirschema).
 
 ### Convert FHIRSchema back to a StructureDefinition
 
@@ -85,8 +85,8 @@ Pipeline and parity against official IG snapshots: `docs/snapshoting.md`.
 
 ### Validate a resource
 
-> Code written against `0.0.x`, or against an earlier commit of this branch: see
-> [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md) — what to write instead, side by side.
+> Code written against `0.0.x`, or against a commit of `v2` before `0.1.0`: see
+> [docs/migrating-to-ctx.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/migrating-to-ctx.md) — what to write instead, side by side.
 
 Everything the validator needs comes in one context, built once and passed first to every
 call. Definitions come from the package manager
@@ -175,7 +175,7 @@ const terminology = createTerminology({
 });
 ```
 
-See [docs/deferred-checks.md](docs/deferred-checks.md).
+See [docs/deferred-checks.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/deferred-checks.md).
 
 In tests the package manager lives in memory — StructureDefinitions handed to
 `createMemoryManager` of fcm, the same path as in production:
@@ -188,7 +188,7 @@ await fcm.init();
 const ctx = createContext({ fcm });
 ```
 
-How it works, with examples: [docs/definition-resolve.md](docs/definition-resolve.md).
+How it works, with examples: [docs/definition-resolve.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/definition-resolve.md).
 
 A canonical may pin a version (`…/us-core-patient|6.1.0` in `meta.profile`, in a `base`,
 in a reference target). fcm is asked for that version; a pinned version that is not loaded
@@ -205,7 +205,7 @@ dependencies.
 version a reference without one means, whatever `resolve` answers;
 `versionsFromParameters(manifest)` reads it out of a FHIR `Parameters` resource.
 
-See [docs/canonical-versions.md](docs/canonical-versions.md).
+See [docs/canonical-versions.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/canonical-versions.md).
 
 Which rules run is configurable. Every issue carries the address of the rule it
 broke (`issue.rule`), and the same address goes into `ctx.settings.skip` to
@@ -230,7 +230,7 @@ const ctx = {
 An extension whose definition is not found is a warning (`fs1101`);
 `settings.errorOnUnknownExtension: true` makes it an error, with
 `allowedExtensionDomains` and `allowExampleExtensions` for the urls that may stay
-unknown — see [docs/validator-config.md](docs/validator-config.md#unknown-extensions-a-warning-or-an-error).
+unknown — see [docs/validator-config.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/validator-config.md#unknown-extensions-a-warning-or-an-error).
 
 An invariant whose published expression is wrong can be given another one:
 `settings.replace: [{ rule: 'constraint', schema: 'url|version', key, expression }]`.
@@ -238,15 +238,15 @@ The defaults replace `ref-1`, `bdl-8`, `per-1` and US Core `pd-1`, which are
 empty — and so read as violated — on valid data; `result.replaced` lists what
 was evaluated that way.
 
-See [docs/validator-config.md](docs/validator-config.md).
+See [docs/validator-config.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/validator-config.md).
 
 An issue also says why its rule applied: `issue.schemaPaths` lists every chain of
 schemas that led to it, e.g. `us-core-patient (meta.profile) → base Patient →
 name → type HumanName → use`. See
-[docs/validator-schema-paths.md](docs/validator-schema-paths.md).
+[docs/validator-schema-paths.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/validator-schema-paths.md).
 
 The validator iterates over **data**, not schema; inheritance and type
-references resolve at runtime through `ctx.fhirschema`. See [DESIGN.md §5](DESIGN.md#5-validator-data-driven-single-pass).
+references resolve at runtime through `ctx.fhirschema`. See [DESIGN.md §5](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/DESIGN.md#5-validator-data-driven-single-pass).
 
 ### One context for several libraries: `system()`
 
@@ -388,7 +388,7 @@ bun run prepare-fixtures   # downloads packages + builds test/fixtures/
 bun test
 ```
 
-See [AGENTS.md](AGENTS.md) → "Test fixtures" for details.
+See [AGENTS.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/AGENTS.md) → "Test fixtures" for details.
 
 ### Converter tests: roundtrip and snapshot
 
@@ -409,7 +409,7 @@ tested by example and on real packages:
   UPDATE_BASELINE=1 bun test ./test/integration/roundtrip-packages.test.ts ./test/integration/snapshot-packages.test.ts
   ```
 
-See [docs/converter-status.md](docs/converter-status.md) §10.
+See [docs/converter-status.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/converter-status.md) §10.
 
 ## Layout
 
@@ -441,23 +441,23 @@ tasks/                ← task-tracking workflow
 
 | document | what it answers |
 | --- | --- |
-| [DESIGN.md](DESIGN.md) | how the translator and the validator work, the IR, the error codes, the decisions |
-| [CHANGELOG.md](CHANGELOG.md) | what changed, what breaks, what to do about it |
-| [docs/validator-config.md](docs/validator-config.md) | how to switch a rule off or change its severity |
-| [docs/validator-schema-paths.md](docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
-| [docs/deferred-checks.md](docs/deferred-checks.md) | bindings and references: collected by the walk, answered after it — `result.deferred`, `resolveDeferred` |
-| [docs/official-test-suite.md](docs/official-test-suite.md) | the official fhir-test-cases suite against the Java validator: how to run it, where we agree |
-| [docs/canonical-versions.md](docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest |
-| [docs/snapshoting.md](docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
-| [docs/system-types.md](docs/system-types.md) | `System.String` and its siblings: in FHIR, in a schema, in the validator; the research, with links |
-| [docs/type-entries.md](docs/type-entries.md) | the targets of a reference (`refers`) and the `type-must-support` marks: in FHIR, in a schema; the research, with links |
-| [docs/discrepancies.md](docs/discrepancies.md) | what still differs, one table by cause, `was → now`; rewritten by `bun run discrepancies` |
-| [docs/converter-status.md](docs/converter-status.md) | how close the roundtrip and the snapshots are, measured; open questions |
-| [docs/reverse-converter-corner-cases.md](docs/reverse-converter-corner-cases.md) | what `toStructureDefinition` cannot restore |
-| [docs/sd-to-fs-converter-analysis.md](docs/sd-to-fs-converter-analysis.md) | a short walk through `translate` |
+| [DESIGN.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/DESIGN.md) | how the translator and the validator work, the IR, the error codes, the decisions |
+| [CHANGELOG.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/CHANGELOG.md) | what changed, what breaks, what to do about it |
+| [docs/validator-config.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/validator-config.md) | how to switch a rule off or change its severity |
+| [docs/validator-schema-paths.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/validator-schema-paths.md) | why a rule applied: `issue.schemaPaths` |
+| [docs/deferred-checks.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/deferred-checks.md) | bindings and references: collected by the walk, answered after it — `result.deferred`, `resolveDeferred` |
+| [docs/official-test-suite.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/official-test-suite.md) | the official fhir-test-cases suite against the Java validator: how to run it, where we agree |
+| [docs/canonical-versions.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/canonical-versions.md) | which version a reference means: pinned, the manifest (`settings.versions`), package dependencies, latest |
+| [docs/snapshoting.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/snapshoting.md) | `snapshotSchema`, the merge rules, the `generateSnapshot` pipeline |
+| [docs/system-types.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/system-types.md) | `System.String` and its siblings: in FHIR, in a schema, in the validator; the research, with links |
+| [docs/type-entries.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/type-entries.md) | the targets of a reference (`refers`) and the `type-must-support` marks: in FHIR, in a schema; the research, with links |
+| [docs/discrepancies.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/discrepancies.md) | what still differs, one table by cause, `was → now`; rewritten by `bun run discrepancies` |
+| [docs/converter-status.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/converter-status.md) | how close the roundtrip and the snapshots are, measured; open questions |
+| [docs/reverse-converter-corner-cases.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/reverse-converter-corner-cases.md) | what `toStructureDefinition` cannot restore |
+| [docs/sd-to-fs-converter-analysis.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/docs/sd-to-fs-converter-analysis.md) | a short walk through `translate` |
 
 ## Contributing
 
-Read [DESIGN.md](DESIGN.md) before proposing changes. Implementation must
+Read [DESIGN.md](https://github.com/atomic-ehr/fhirschema/blob/v0.1.0/DESIGN.md) before proposing changes. Implementation must
 match the design; if a change requires a design shift, update DESIGN.md in
 the same PR.
