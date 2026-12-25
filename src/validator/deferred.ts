@@ -86,7 +86,7 @@ export type Deferred = DeferredBinding | DeferredCode | DeferredReference;
 
 export interface DeferredEngines {
   terminology?: TerminologyEvaluator;
-  referenceResolver?: ReferenceResolver;
+  references?: ReferenceResolver;
   /**
    * Where definitions come from, to follow `base`: a target that claims a profile DERIVED
    * from a required one has it. Without it a claimed profile that is not a required one
@@ -124,11 +124,11 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
   const left: Deferred[] = [];
   const unanswered: Settled['unanswered'] = [];
   const coded: Array<DeferredBinding | DeferredCode> = [];
-  const references: DeferredReference[] = [];
+  const pointing: DeferredReference[] = [];
   for (const item of items) {
     if ((item.type === 'terminology' || item.type === 'code') && engines.terminology) {
       coded.push(item);
-    } else if (item.type === 'reference' && engines.referenceResolver) references.push(item);
+    } else if (item.type === 'reference' && engines.references) pointing.push(item);
     else left.push(item);
   }
   if (engines.terminology && coded.length > 0) {
@@ -147,9 +147,9 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
       });
     }
   }
-  if (engines.referenceResolver && references.length > 0) {
-    const answers = await askReferences(engines.referenceResolver, references);
-    for (const item of references) {
+  if (engines.references && pointing.length > 0) {
+    const answers = await askReferences(engines.references, pointing);
+    for (const item of pointing) {
       const answer = answers.get(item.reference);
       const verdict = typeof answer === 'string' ? answer : answer?.verdict;
       if (verdict === undefined || verdict === 'unknown') {
@@ -232,7 +232,7 @@ async function askReferences(
     verdicts = await resolver.resolveMany(references);
     if (!Array.isArray(verdicts) || verdicts.length !== references.length) {
       throw new Error(
-        `fhirschema validator: referenceResolver.resolveMany answered ${
+        `fhirschema validator: references.resolveMany answered ${
           Array.isArray(verdicts) ? verdicts.length : 'not a list'
         } for ${references.length} references`,
       );

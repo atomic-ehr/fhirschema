@@ -156,7 +156,7 @@ dropped. The environment of the process decides nothing (`FHIRPATH_TRACE` is not
 
 A binding (is the code in the value set?) and a reference (does the target exist?) are not
 checked by `validate`: it collects them in `result.deferred`. `resolveDeferred(ctx, …)`
-answers them with `ctx.terminology` and `ctx.referenceResolver` — for one result, or for a
+answers them with `ctx.terminology` and `ctx.references` — for one result, or for a
 whole batch with one query:
 
 ```ts
@@ -302,9 +302,9 @@ const result = await ctx.validator.validate(resource, {
   built once for the system. Its type model is `ctx.fhirschema` and is built again when
   `ctx.fcm.revision()` moves. Optional: without this step the validator builds the default
   engine for each validation.
-- **`provideValidator({ settings?, referenceResolver?, resolveReference?, onTrace?, fhirpath?: false })`**
+- **`provideValidator({ settings?, references?, resolveReference?, onTrace?, fhirpath?: false })`**
   — `ctx.validator.validate(resource, options)`: `validate` and `resolveDeferred` in one call.
-  A check whose engine is not in the system (no `terminology`, no `referenceResolver`) stays
+  A check whose engine is not in the system (no `terminology`, no `references`) stays
   in `deferred`; with them the answer is final. It reads the ports given before it (`fhirpath` and `terminology`
   when they are there), so it is the last step: an engine or a terminology given after it, it
   does not see, and the compiler cannot say so — both are optional for it. `onTrace` is the

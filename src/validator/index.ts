@@ -342,7 +342,7 @@ export interface ValidationResult {
   /**
    * The checks that were not made because they need something outside the schemas and
    * the resource, and no engine was given for them: a coded value against its value set
-   * (no `terminology`), a reference whose target may not exist (no `referenceResolver`).
+   * (no `terminology`), a reference whose target may not exist (no `references`).
    * `resolveDeferred` answers them later. `valid` does not account for them. Absent when
    * there are none.
    */
@@ -878,17 +878,18 @@ async function validateOnce(
 // still passes them would silently stop being checked.
 // The engines live in the context now: an option that used to carry one is refused, not
 // ignored — ignored, a caller who still passes it would silently lose the check.
-const MOVED_TO_CONTEXT = [
-  'terminology',
-  'referenceResolver',
-  'fhirpath',
-  'resolveReference',
-] as const;
+// Options `validate` took once, and the option of `createContext` that takes each now.
+const MOVED_TO_CONTEXT: Readonly<Record<string, string>> = {
+  terminology: 'terminology',
+  referenceResolver: 'references',
+  fhirpath: 'fhirpath',
+  resolveReference: 'resolveReference',
+};
 function refuseRemovedOptions(options: ValidateOptions | undefined): void {
-  for (const name of MOVED_TO_CONTEXT) {
+  for (const [name, now] of Object.entries(MOVED_TO_CONTEXT)) {
     if (options && (options as Record<string, unknown>)[name] !== undefined) {
       throw new Error(
-        `fhirschema validator: options.${name} was removed — give it to createContext({ ${name} })`,
+        `fhirschema validator: options.${name} was removed — give it to createContext({ ${now} })`,
       );
     }
   }
@@ -914,7 +915,7 @@ function defer(ctx: Ctx, item: Deferred): void {
 
 /**
  * Answers the deferred checks of a result — or of many results at once — with the
- * engines of the context (`ctx.terminology`, `ctx.referenceResolver`), and returns the result(s) with the findings added: `issues` grows,
+ * engines of the context (`ctx.terminology`, `ctx.references`), and returns the result(s) with the findings added: `issues` grows,
  * `deferred` keeps only the checks no engine was given for, `valid` is counted again.
  * The input is not changed.
  *
@@ -936,7 +937,7 @@ export async function resolveDeferred(
 ): Promise<ValidationResult | ValidationResult[]> {
   const engines: DeferredEngines = {
     terminology: ctx.terminology,
-    referenceResolver: ctx.referenceResolver,
+    references: ctx.references,
     resolve: (url, asked) => ctx.fhirschema.resolve(url, asked),
   };
   const results = Array.isArray(input) ? input : [input];

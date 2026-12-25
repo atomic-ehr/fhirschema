@@ -162,7 +162,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
     const instances: FshInstanceResult[] = [];
     const all: Sushi[] = pkg.instances;
     const ownResources = all.map((i) => i.toJSON(false) as Json);
-    const referenceResolver = { resolve: resolverOver(ownResources) };
+    const references = { resolve: resolverOver(ownResources) };
     await dropTranslations(translations, own);
     const ctx: Context = createContext({
       fcm: createMemoryManager({
@@ -170,7 +170,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       }),
       translations,
       terminology,
-      referenceResolver,
+      references,
       ...(options.settings ? { settings: options.settings } : {}),
     });
     for (const [n, instance] of all.entries()) {

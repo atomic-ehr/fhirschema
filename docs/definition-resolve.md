@@ -44,7 +44,7 @@ fcm:                the package manager — fcm's CanonicalManager, or anything 
 cache:              translated schemas in files too: { dir, namespace }; in memory always
 fhirpath:           an engine of your own, or false; default — ours, over ctx.fhirschema
 terminology:        answers the terminology checks of resolveDeferred
-referenceResolver:  answers the reference checks of resolveDeferred
+references:         answers the reference checks of resolveDeferred
 resolveReference:   what resolve() in an invariant finds beyond the resource
 settings:           skip / severity / replace / versions … (docs/validator-config.md)
 ```

@@ -101,7 +101,7 @@ async function check(field: string, reference: string | object, opts: Opts = {})
     settings: opts.settings,
     ...(opts.resolver
       ? {
-          referenceResolver: {
+          references: {
             resolve(ref: string) {
               asked.push(ref);
               return 'unresolved' as const;

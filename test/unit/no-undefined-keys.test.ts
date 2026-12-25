@@ -142,7 +142,7 @@ describe('a question has no key without a value', () => {
         } as never,
       ],
       {
-        referenceResolver: {
+        references: {
           resolve: () => ({
             verdict: 'resolved',
             profiles: ['http://example.org/other|2', 'http://example.org/plain'],

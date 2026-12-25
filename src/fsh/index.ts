@@ -287,7 +287,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       : local;
     // Inline instances are checked inside the resource that holds them.
     const own = compiled.instances.filter((i) => i.usage !== 'Inline');
-    const referenceResolver = { resolve: resolverOver(own.map((i) => i.resource)) };
+    const references = { resolve: resolverOver(own.map((i) => i.resource)) };
     // The StructureDefinitions of the FSH are one more package, the first: one fcm over it
     // and the dependencies, translated by the validator as it translates the packages. What
     // the FSH translated before is forgotten — it may have changed.
@@ -298,7 +298,7 @@ export async function createFshValidator(options: FshValidatorOptions = {}): Pro
       }),
       translations,
       terminology,
-      referenceResolver,
+      references,
       settings,
     });
 

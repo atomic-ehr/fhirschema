@@ -4,6 +4,18 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ## Unreleased
 
+### Breaking: validator
+
+- **`referenceResolver` is `references`** — the option of `createContext` and of
+  `provideValidator`, and the field of the context (`ctx.references`). It is the engine that
+  answers the reference checks of `resolveDeferred`, named like its pair `terminology`; the
+  old name read like `resolveReference`, which is another thing (what `resolve()` of an
+  invariant finds) and keeps its name — it is the name of the shared contract of
+  `@atomic-ehr/core`. The type `ReferenceResolver` is the same. The old name is an error that
+  says the new one (`createContext({ referenceResolver }) was renamed — it is
+  createContext({ references })`), so an engine is not dropped without a word. The message of
+  a resolver that answers the wrong number of verdicts names `references.resolveMany`.
+
 ### Fixed: validator
 
 - **A reference target that claims a profile whose bases cannot be walked to the end is no

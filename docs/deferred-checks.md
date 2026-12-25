@@ -33,7 +33,7 @@ result.deferred;  // what is left to ask: bindings and references
 **2. Answer the list — now or later, for one result or a whole batch.**
 
 ```ts
-// ctx = createContext({ fcm, terminology, referenceResolver })
+// ctx = createContext({ fcm, terminology, references })
 const done = await resolveDeferred(ctx, result);
 done.issues;      // …with fs501–fs507, fs1002, fs1007
 done.deferred;    // absent
@@ -129,16 +129,16 @@ so — `{ verdict: 'resolved', profiles: [...meta.profile] }` — and the profil
 required of the target are checked:
 
 ```ts
-const referenceResolver = {
-  async resolveMany(references) {
-    const rows = await db.query('select ref, profiles from resources where ref = any($1)', [references]);
-    return references.map((ref) => {
+const references = {
+  async resolveMany(asked) {
+    const rows = await db.query('select ref, profiles from resources where ref = any($1)', [asked]);
+    return asked.map((ref) => {
       const row = rows.find((r) => r.ref === ref);
       return row ? { verdict: 'resolved', profiles: row.profiles ?? [] } : 'unresolved';
     });
   },
 };
-const ctx = createContext({ fcm, referenceResolver });
+const ctx = createContext({ fcm, references });
 await resolveDeferred(ctx, results);
 ```
 

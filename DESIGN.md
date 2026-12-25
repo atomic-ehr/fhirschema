@@ -765,7 +765,7 @@ const ctx = createContext({
   fileCache?,                  // translated schemas in files too: { dir, namespace }
   fhirpath?,                   // an engine of your own, or false; default — ours, over ctx.fhirschema
   terminology?,                // answers the terminology checks of resolveDeferred
-  referenceResolver?,          // answers the reference checks of resolveDeferred
+  references?,                 // answers the reference checks of resolveDeferred
   resolveReference?,           // what resolve() in an invariant finds beyond the resource
   onTrace?,                    // where trace() of an invariant goes; default — nowhere
   settings?,                   // switches, §5.7
@@ -790,7 +790,7 @@ interface Context {
   cache: Cache;                                 // @atomic-ehr/core/runtime: what can be computed again
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
-  referenceResolver?: ReferenceResolver;
+  references?: ReferenceResolver;
   resolveReference?: ResolveReference;
   onTrace?: FHIRPathTrace;
   settings: ValidateSettings;
@@ -875,7 +875,7 @@ await ctx.validator.validate(resource, { profiles });
 - `provideValidator` is `validate` + `resolveDeferred` in one call over a `Context` made of
   the ports given before it — so it is the last step, and its answer is final when the engines are
   there (a binding stays deferred when the context has no terminology, a reference when it
-  has no `referenceResolver`). `fhirpath: false` switches invariants
+  has no `references`). `fhirpath: false` switches invariants
   off whatever engine the context has. The compiler checks the ports a step needs, not the
   ones it would use if they were there: an engine or a terminology given after the
   validator is not seen, without an error. `onTrace` given to the validator while the
@@ -1094,11 +1094,13 @@ docs/canonical-versions.md.
   and answered by `resolveDeferred(ctx, result)` (§12) with the engines of the
   context. Options `terminology` and `referenceResolver` of `validate()` are
   refused — it throws — so that a caller who still passes them does not get
-  bindings silently unchecked. The engines (`createContext`):
+  bindings silently unchecked. So is `referenceResolver` given to `createContext`
+  or `provideValidator`: the option is `references` now, and the error says so.
+  The engines (`createContext`):
   - `terminology: TerminologyEvaluator` — returns `'in' | 'not-in' | 'unknown'`.
     fs50x per binding strength (required→fs501 error; extensible→fs503 warning;
     preferred→fs502 information; example→never).
-  - `referenceResolver: ReferenceResolver` — returns `'resolved' | 'unresolved'
+  - `references: ReferenceResolver` — returns `'resolved' | 'unresolved'
     | 'unknown'`, or `{ verdict, profiles }` with the profiles the target
     claims. fs1002 (warning) on `unresolved`; fs1007 when the profiles required
     of the target (§5.10) are not among the claimed ones. A fragment (`#x`), a
@@ -1111,7 +1113,7 @@ docs/canonical-versions.md.
   to get the same result on another day. Not a date — `validate()` throws.
 - `ctx.resolveReference?: ResolveReference` — the resource a reference points to,
   for `resolve()` in invariants (default engine only). Unlike
-  `referenceResolver`, which says whether a target exists (fs1002), this one
+  `references`, which says whether a target exists (fs1002), this one
   returns the target.
 - `ctx.onTrace?: FHIRPathTrace` — where the `trace()` calls of invariants go
   (default engine only). Omitted — they are dropped.

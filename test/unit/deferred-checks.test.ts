@@ -98,7 +98,7 @@ function engines(missing: string[] = []) {
         return IN[valueSet]?.includes(String(value)) ? 'in' : 'not-in';
       },
     },
-    referenceResolver: {
+    references: {
       resolve(reference) {
         looked.push(reference);
         return missing.includes(reference) ? 'unresolved' : 'resolved';
@@ -115,12 +115,12 @@ const what = (deferred: Deferred[] | undefined) =>
       ? `code ${d.path.join('.')} ${JSON.stringify(d.value)} in ${d.valueSet} (${d.strength})`
       : `ref ${d.path.join('.')} ${d.reference}`,
   );
-type Engines = Pick<DeferredEngines, 'terminology' | 'referenceResolver'>;
+type Engines = Pick<DeferredEngines, 'terminology' | 'references'>;
 // `validate`, then — when engines are given — `resolveDeferred` with them.
 const check = async (data: unknown, engines: Engines = {}, settings?: ValidateSettings) => {
   const ctx = await context(engines, settings);
   const result = await validate(ctx, data);
-  return engines.terminology || engines.referenceResolver ? answer(ctx, result) : result;
+  return engines.terminology || engines.references ? answer(ctx, result) : result;
 };
 
 const thing = (more: Record<string, unknown> = {}) => ({ resourceType: 'Thing', ...more });
@@ -230,7 +230,7 @@ describe('answered with engines: resolveDeferred', () => {
     const r = await check(full, { terminology: e.options.terminology });
     expect(brief(r)).toEqual(['fs501 error code', 'fs503 warning state', 'fs502 information mood']);
     expect(what(r.deferred)).toEqual(['ref owner.reference Thing/1']);
-    const refs = await check(full, { referenceResolver: e.options.referenceResolver });
+    const refs = await check(full, { references: e.options.references });
     expect(refs.issues).toEqual([]);
     expect(what(refs.deferred)).toHaveLength(3);
   });
@@ -238,7 +238,7 @@ describe('answered with engines: resolveDeferred', () => {
   it('`unknown` says nothing', async () => {
     const r = await check(full, {
       terminology: { validateCode: () => 'unknown' },
-      referenceResolver: { resolve: () => 'unknown' },
+      references: { resolve: () => 'unknown' },
     });
     expect({ issues: r.issues, deferred: r.deferred }).toEqual({ issues: [], deferred: undefined });
   });
@@ -357,7 +357,7 @@ describe('an engine that takes a batch', () => {
         helpers: [{ reference: 'Thing/9' }, { reference: 'Thing/2' }],
       }),
       {
-        referenceResolver: {
+        references: {
           resolve: () => {
             throw new Error('not asked one by one');
           },
@@ -380,8 +380,8 @@ describe('an engine that takes a batch', () => {
       check(data, { terminology: { validateCode: () => 'in', validateCodes: () => ['in'] } }),
     ).rejects.toThrow('terminology.validateCodes answered 1 for 2 requests');
     expect(
-      check(data, { referenceResolver: { resolve: () => 'resolved', resolveMany: () => [] } }),
-    ).rejects.toThrow('referenceResolver.resolveMany answered 0 for 1 references');
+      check(data, { references: { resolve: () => 'resolved', resolveMany: () => [] } }),
+    ).rejects.toThrow('references.resolveMany answered 0 for 1 references');
   });
 });
 
@@ -489,8 +489,10 @@ describe('resolveDeferred: validate now, ask later', () => {
       'fhirschema validator: options.terminology was removed — give it to createContext({ terminology })',
     );
     await expect(run({ referenceResolver: { resolve: () => 'resolved' } })).rejects.toThrow(
-      'options.referenceResolver was removed',
+      'fhirschema validator: options.referenceResolver was removed — give it to createContext({ references })',
     );
+    // `references` was never an option of `validate`: it is not one of those that moved.
+    expect((await run({ references: { resolve: () => 'resolved' } })).deferred).toHaveLength(4);
     // Absent or undefined is fine.
     expect((await run({ terminology: undefined })).deferred).toHaveLength(4);
   });
@@ -508,7 +510,7 @@ describe('resolveDeferred: validate now, ask later', () => {
     const e = engines(['Thing/1']);
     const half = await resolveDeferred(await check(full), { terminology: e.options.terminology });
     expect(what(half.deferred)).toEqual(['ref owner.reference Thing/1']);
-    const done = await resolveDeferred(half, { referenceResolver: e.options.referenceResolver });
+    const done = await resolveDeferred(half, { references: e.options.references });
     expect(brief(done)).toEqual([
       'fs501 error code',
       'fs503 warning state',
@@ -535,7 +537,7 @@ describe('resolveDeferred: validate now, ask later', () => {
           return requests.map((q) => (IN[q.valueSet]?.includes(String(q.value)) ? 'in' : 'not-in'));
         },
       },
-      referenceResolver: {
+      references: {
         resolve: () => 'resolved',
         resolveMany(references) {
           refCalls.push(references);
@@ -597,7 +599,7 @@ describe('resolveDeferred: what an engine cannot tell is not checked, with its r
       rule: { rule: 'reference' as const, schema: 'http://example.org/T', path: 'subject' },
     };
     const { found, unanswered } = await settle([item as never], {
-      referenceResolver: { resolve: () => 'unknown' },
+      references: { resolve: () => 'unknown' },
     });
     expect(found).toEqual([]);
     expect(unanswered.map((u) => u.reason)).toEqual(['the reference resolver cannot tell']);
@@ -614,7 +616,7 @@ describe('resolveDeferred: what an engine cannot tell is not checked, with its r
     };
     const claims = (profile: string) =>
       settle([item as never], {
-        referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: [profile] }) },
+        references: { resolve: () => ({ verdict: 'resolved', profiles: [profile] }) },
       });
     // The required one itself needs no definitions: answered, nothing found.
     const same = await claims('http://example.org/required');
@@ -631,7 +633,7 @@ describe('resolveDeferred: what an engine cannot tell is not checked, with its r
     const PATIENT = 'http://hl7.org/fhir/StructureDefinition/Patient';
     const asked: string[] = [];
     const byName = await settle([{ ...item, targetProfiles: [[PATIENT]] } as never], {
-      referenceResolver: {
+      references: {
         resolve: () => ({ verdict: 'resolved', profiles: ['http://example.org/q'] }),
       },
       resolve: async (url) => {
@@ -649,7 +651,7 @@ describe('resolveDeferred: what an engine cannot tell is not checked, with its r
     const versioned = await settle(
       [{ ...item, targetProfiles: [['http://example.org/p|1']] } as never],
       {
-        referenceResolver: {
+        references: {
           resolve: () => ({ verdict: 'resolved', profiles: ['http://example.org/p|2'] }),
         },
       },

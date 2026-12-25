@@ -105,7 +105,7 @@ const DEFINITIONS: StructureDefinition[] = [
 ];
 
 interface CheckOptions {
-  referenceResolver?: ReferenceResolver;
+  references?: ReferenceResolver;
   fhirpath?: FHIRPathEvaluator | false;
 }
 const context = (options: CheckOptions = {}, settings?: ValidateSettings, without: string[] = []) =>
@@ -117,7 +117,7 @@ const context = (options: CheckOptions = {}, settings?: ValidateSettings, withou
 const check = async (data: unknown, options: CheckOptions = {}, settings?: ValidateSettings) => {
   const ctx = await context(options, settings);
   const result = await validate(ctx, data);
-  return options.referenceResolver ? resolveDeferred(ctx, result) : result;
+  return options.references ? resolveDeferred(ctx, result) : result;
 };
 const brief = (r: { issues: Array<Record<string, unknown>> }) =>
   r.issues.map(
@@ -500,7 +500,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
   });
 
   const answered = (answer: ReferenceAnswer) =>
-    check(data, { referenceResolver: { resolve: () => answer } });
+    check(data, { references: { resolve: () => answer } });
 
   it('a resolver that says what the target claims: the profile is checked', async () => {
     expect(brief(await answered({ verdict: 'resolved', profiles: [NAMED] }))).toEqual([]);
@@ -573,7 +573,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
     );
     const pinned = (claimed: string) =>
       check(thing({ pinned: ref('Thing/1') }), {
-        referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: [claimed] }) },
+        references: { resolve: () => ({ verdict: 'resolved', profiles: [claimed] }) },
       });
     expect(refs(await check(thing({ pinned: ref('Thing/1') }))).map(short)).toEqual([
       'Thing/1 [["…/named-thing|1.0.0"]]',
@@ -594,7 +594,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
   it('one profile of the list is enough', async () => {
     const pick = (...claimed: string[]) =>
       check(thing({ pick: ref('Thing/1') }), {
-        referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: claimed }) },
+        references: { resolve: () => ({ verdict: 'resolved', profiles: claimed }) },
       });
     expect(brief(await pick(LINKED))).toEqual([]);
     expect(brief(await pick(NAMED, `${U}unrelated`))).toEqual([]);
@@ -625,7 +625,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
   it('the level of `severity` travels with the check', async () => {
     const r = await check(
       data,
-      { referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: [] }) } },
+      { references: { resolve: () => ({ verdict: 'resolved', profiles: [] }) } },
       { severity: [{ rule: 'reference', schema: THING, path: 'owner', level: 'information' }] },
     );
     expect(brief(r).map((line) => line.split(' expected')[0])).toEqual([
@@ -637,7 +637,7 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
 describe('resolveDeferred: the same answers, later', () => {
   const data = thing({ owner: ref('Thing/1') });
   const claims = (...claimed: string[]) => ({
-    referenceResolver: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
+    references: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
   });
   // Answered later, with the engines of a context; `resolve` stands in for its definitions.
   const later = async (
@@ -676,7 +676,7 @@ describe('resolveDeferred: the same answers, later', () => {
 
 describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
   const claims = (...claimed: string[]) => ({
-    referenceResolver: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
+    references: { resolve: () => ({ verdict: 'resolved' as const, profiles: claimed }) },
   });
   // Answered later, with the engines of a context; `resolve` stands in for its definitions.
   const later = async (

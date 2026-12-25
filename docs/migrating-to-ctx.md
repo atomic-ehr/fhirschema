@@ -2,8 +2,8 @@
 
 Everything the validator needs is in one object, the context, built once and passed first:
 `validate(ctx, resource, options)`. This page is for code written against an earlier shape —
-the published `0.0.x`, or a commit of the `v2` branch before `0.1.0` — and says what to write
-instead. The reasons are in DESIGN.md §5.1 and §11.2; every change is in CHANGELOG.md.
+the published `0.0.x`, a commit of the `v2` branch before `0.1.0`, or `0.1.0` — and says what
+to write instead. The reasons are in DESIGN.md §5.1 and §11.2; every change is in CHANGELOG.md.
 
 The code blocks marked *now* are compiled by `bun run typecheck`
 (`test/types/migration.types.ts`), so they do not go stale.
@@ -101,6 +101,12 @@ const ctx = createContext({
 });
 ```
 
+## From `0.1.0`
+
+| you wrote | write now |
+| --- | --- |
+| `createContext({ fcm, referenceResolver })`, `provideValidator({ referenceResolver })`, `ctx.referenceResolver` | `createContext({ fcm, references })`, `provideValidator({ references })`, `ctx.references` — the same engine (`ReferenceResolver`) under the name of its pair `terminology`. The old name throws and says the new one. `resolveReference` keeps its name |
+
 ## Tests
 
 Tests give the validator what it is given in use — StructureDefinitions in a package manager:
@@ -143,7 +149,7 @@ const { ctx, destroy } = await system()
   .start();
 
 // One call: the walk, then the deferred checks. A check whose engine is not in the system
-// (no `terminology` step, no `referenceResolver`) stays in `outcome.deferred`.
+// (no `terminology` step, no `references`) stays in `outcome.deferred`.
 // `profileUrl` names a definition of a package the manager holds — one that no package has is
 // fs701, not a check.
 const outcome = await ctx.validator.validate(resource, { profiles: [profileUrl] });
@@ -157,7 +163,7 @@ one call at a time. A package manager of your own takes the place of the step �
 
 - [ ] No schema is passed to `validate` or kept in a map of your own; definitions are in fcm.
 - [ ] `validate` and `resolveDeferred` are awaited and take `ctx` first.
-- [ ] Engines (`fhirpath`, `terminology`, `referenceResolver`, `resolveReference`) and
+- [ ] Engines (`fhirpath`, `terminology`, `references`, `resolveReference`) and
       `settings` are given to `createContext`, once.
 - [ ] `cache` means a `Cache` of `@atomic-ehr/core`; files are `fileCache` — in `createContext`
       and in `createTerminology`.

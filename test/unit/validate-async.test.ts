@@ -144,7 +144,7 @@ describe('pluggable collaborators may be sync or async', () => {
   it('reference resolver — async verdict', async () => {
     const ctx = await context([THING_1], {
       fhirpath: false,
-      referenceResolver: { resolve: async () => 'unresolved' },
+      references: { resolve: async () => 'unresolved' },
     });
     const r = await resolveDeferred(
       ctx,

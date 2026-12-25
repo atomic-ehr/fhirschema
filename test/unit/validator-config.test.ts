@@ -162,7 +162,7 @@ async function run(data: unknown, { settings, failing = [], broken = [], options
         return VALUE_SETS[valueSet]?.includes(String(value)) ? 'in' : 'not-in';
       },
     },
-    referenceResolver: {
+    references: {
       resolve(reference) {
         resolved.push(reference);
         return 'resolved';

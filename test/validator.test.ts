@@ -88,7 +88,7 @@ const terminologyAdapter: TerminologyEvaluator = {
 
 const TEST_RESOURCES = new Set(['Patient/1', 'Patient/2', 'Organization/org1']);
 
-const referenceResolverAdapter: ReferenceResolver = {
+const referencesAdapter: ReferenceResolver = {
   resolve: (reference) => {
     // Strip absolute URL prefix if present
     const local = /([A-Z][A-Za-z]+\/[^/]+)$/.exec(reference)?.[1] ?? reference;
@@ -255,7 +255,7 @@ for (const file of files) {
         if (d?.useTerminology === true) suiteOpts.terminology = terminologyAdapter;
         if (d?.useTxServer === true) suiteOpts.terminology = txAdapter;
         if (d?.useReferenceResolver === true)
-          suiteOpts.referenceResolver = referenceResolverAdapter;
+          suiteOpts.references = referencesAdapter;
         let result: ValidationResult;
         {
           const definitions = [
@@ -263,16 +263,16 @@ for (const file of files) {
             ...((t.definitions ?? []) as Record<string, unknown>[]).map(definitionOf),
             ...definitionsLoaded,
           ];
-          const { fhirpath, terminology, referenceResolver } = suiteOpts as {
+          const { fhirpath, terminology, references } = suiteOpts as {
             fhirpath?: false;
             terminology?: TerminologyEvaluator;
-            referenceResolver?: ReferenceResolver;
+            references?: ReferenceResolver;
           };
           const options = {
             ...(Object.keys(settings).length > 0 ? { settings } : {}),
             ...(fhirpath === false ? { fhirpath } : {}),
             ...(terminology ? { terminology } : {}),
-            ...(referenceResolver ? { referenceResolver } : {}),
+            ...(references ? { references } : {}),
           };
           const ctx =
             fixtureIds.length > 0
@@ -284,7 +284,7 @@ for (const file of files) {
             ...((t.options ?? {}) as Record<string, unknown>),
           });
           // Engines of the suite answer what the walk deferred.
-          if (terminology || referenceResolver) result = await resolveDeferred(ctx, result);
+          if (terminology || references) result = await resolveDeferred(ctx, result);
         }
 
         // By default, tests assert only on ERROR-severity issues. Warnings

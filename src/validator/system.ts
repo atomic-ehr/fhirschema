@@ -25,7 +25,12 @@ import type {
   Validator,
 } from '@atomic-ehr/core/runtime';
 import type { FHIRSchema } from '../converter/types.js';
-import { type Context, type CreateContextOptions, schemasOver } from './context.js';
+import {
+  type Context,
+  type CreateContextOptions,
+  refuseRenamedOptions,
+  schemasOver,
+} from './context.js';
 import { createAtomicFhirpath } from './fhirpath-atomic.js';
 import {
   resolveDeferred,
@@ -104,7 +109,7 @@ export interface ValidatorPort extends Validator {
 
 /**
  * `ctx.validator`: `validate` and `resolveDeferred` in one call. A check whose engine is not
- * in the system (no `terminology`, no `referenceResolver`) stays in `deferred`; with them the
+ * in the system (no `terminology`, no `references`) stays in `deferred`; with them the
  * answer is final. It
  * reads the ports given before it: `fcm`, `fhirschema`, `cache`, and when they are there
  * `fhirpath` (without one the default engine is built for each validation) and
@@ -118,7 +123,7 @@ export interface ValidatorPort extends Validator {
 export function provideValidator(
   options?: Pick<
     CreateContextOptions,
-    'settings' | 'referenceResolver' | 'resolveReference' | 'onTrace'
+    'settings' | 'references' | 'resolveReference' | 'onTrace'
   > & { fhirpath?: false },
 ): Provider<
   {
@@ -130,6 +135,7 @@ export function provideValidator(
   },
   { validator: ValidatorPort }
 > {
+  refuseRenamedOptions('provideValidator', options);
   return (ctx) => {
     const own: Context = { fcm: ctx.fcm, fhirschema: ctx.fhirschema, cache: ctx.cache };
     if (options?.fhirpath === false) own.fhirpath = false;
@@ -144,7 +150,7 @@ export function provideValidator(
       own.fhirpath = ctx.fhirpath;
     }
     if (ctx.terminology) own.terminology = ctx.terminology;
-    if (options?.referenceResolver) own.referenceResolver = options.referenceResolver;
+    if (options?.references) own.references = options.references;
     if (options?.resolveReference) own.resolveReference = options.resolveReference;
     if (options?.onTrace) own.onTrace = options.onTrace;
     if (options?.settings) own.settings = options.settings;

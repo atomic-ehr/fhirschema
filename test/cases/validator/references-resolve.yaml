@@ -1,5 +1,5 @@
 suite: 'Reference resolution (fs1002) — pluggable resolver'
-# When `options.referenceResolver` is wired, every Reference.reference is
+# When `options.references` is wired, every Reference.reference is
 # checked for existence. Without resolver: skipped (fs1002 is deferred per
 # DESIGN §12). Verdicts:
 #   resolved          → no issue

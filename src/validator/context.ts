@@ -46,7 +46,7 @@ export interface Context {
   /** Answers the bindings `resolveDeferred` is given. */
   terminology?: TerminologyEvaluator;
   /** Answers the references to resources `resolveDeferred` is given. */
-  referenceResolver?: ReferenceResolver;
+  references?: ReferenceResolver;
   /** What `resolve()` of an invariant finds beyond the resource and its Bundles. */
   resolveReference?: ResolveReference;
   /**
@@ -79,7 +79,7 @@ export interface CreateContextOptions {
   translations?: Cache;
   fhirpath?: FHIRPathEvaluator | false;
   terminology?: TerminologyEvaluator;
-  referenceResolver?: ReferenceResolver;
+  references?: ReferenceResolver;
   resolveReference?: ResolveReference;
   onTrace?: FHIRPathTrace;
   settings?: ValidateSettings;
@@ -94,7 +94,7 @@ const OPTION_FIELDS: ReadonlySet<string> = new Set<keyof CreateContextOptions>([
   'translations',
   'fhirpath',
   'terminology',
-  'referenceResolver',
+  'references',
   'resolveReference',
   'onTrace',
   'settings',
@@ -132,7 +132,26 @@ export function schemasOver(options: {
   };
 }
 
+// Options that have another name now. The old name is an error that says the new one: a
+// caller in JavaScript would otherwise lose the engine without a word.
+export const RENAMED_OPTIONS: Readonly<Record<string, string>> = {
+  referenceResolver: 'references',
+};
+
+/** Throws when `options` still has an option by its old name. */
+export function refuseRenamedOptions(where: string, options: object | undefined): void {
+  for (const field of Object.keys(options ?? {})) {
+    const now = Object.hasOwn(RENAMED_OPTIONS, field) ? RENAMED_OPTIONS[field] : undefined;
+    if (now !== undefined) {
+      throw new Error(
+        `fhirschema: ${where}({ ${field} }) was renamed — it is ${where}({ ${now} })`,
+      );
+    }
+  }
+}
+
 export function createContext(options: CreateContextOptions): Context {
+  refuseRenamedOptions('createContext', options);
   for (const field of Object.keys(options)) {
     if (field === 'fhirschema') {
       throw new Error(
@@ -152,7 +171,7 @@ export function createContext(options: CreateContextOptions): Context {
     translations,
     fhirpath,
     terminology,
-    referenceResolver,
+    references,
     resolveReference,
     onTrace,
     settings,
@@ -181,7 +200,7 @@ export function createContext(options: CreateContextOptions): Context {
   };
   if (fhirpath !== undefined) ctx.fhirpath = fhirpath;
   if (terminology !== undefined) ctx.terminology = terminology;
-  if (referenceResolver !== undefined) ctx.referenceResolver = referenceResolver;
+  if (references !== undefined) ctx.references = references;
   if (resolveReference !== undefined) ctx.resolveReference = resolveReference;
   if (onTrace !== undefined) ctx.onTrace = onTrace;
   if (settings !== undefined) ctx.settings = settings;

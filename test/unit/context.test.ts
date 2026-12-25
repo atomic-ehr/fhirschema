@@ -9,6 +9,7 @@ import {
   type CreateContextOptions,
   createCache,
   createContext,
+  provideValidator,
   resolveDeferred,
   validate,
 } from '../../src/index.js';
@@ -36,6 +37,30 @@ describe('createContext', () => {
     expect(() =>
       createContext({ fcm, terminologi: {} } as unknown as CreateContextOptions),
     ).toThrow('does not know the field "terminologi"');
+  });
+
+  it('an option by its old name is an error that says the new one', async () => {
+    const fcm = createMemoryManager([THING] as unknown as Record<string, unknown>[]);
+    const resolver = { resolve: () => 'resolved' as const };
+    expect(() =>
+      createContext({ fcm, referenceResolver: resolver } as unknown as CreateContextOptions),
+    ).toThrow(
+      'fhirschema: createContext({ referenceResolver }) was renamed — it is createContext({ references })',
+    );
+    expect(() =>
+      provideValidator({ referenceResolver: resolver } as unknown as Parameters<
+        typeof provideValidator
+      >[0]),
+    ).toThrow(
+      'fhirschema: provideValidator({ referenceResolver }) was renamed — it is provideValidator({ references })',
+    );
+    // A name every object has is not an old name.
+    expect(() => createContext({ fcm, constructor: 1 } as unknown as CreateContextOptions)).toThrow(
+      'does not know the field "constructor"',
+    );
+    expect(createContext({ fcm, references: resolver }).references).toBe(resolver);
+    expect(() => provideValidator()).not.toThrow();
+    expect(() => provideValidator({ references: resolver })).not.toThrow();
   });
 
   it('fhirschema is not taken from outside: it translates what fcm answers', async () => {

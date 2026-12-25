@@ -395,7 +395,7 @@ describe('the ports are called as methods', () => {
       .use(
         provideValidator({
           fhirpath: false,
-          referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles }) },
+          references: { resolve: () => ({ verdict: 'resolved', profiles }) },
         }),
       )
       .start();
