@@ -78,6 +78,7 @@ const result = await validate(ctx, resource);
 | `FHIRPATH_TRACE=1` to see `trace()` of an invariant | `createContext({ onTrace: (event) => … })`. The process environment is not read |
 | a FHIRPath engine of your own: `evaluate(expression, root, variables, node)` | the same, plus a fifth argument `call: { resolveReference?, schemas? }` — where `resolve()` looks in this validation and the schemas of this validation. An engine may ignore it |
 | `settings.crossVersionExtensions` to let cross-version extensions through | give fcm the definitions: `createXverResolver` over the package `crossVersionPackageOf(settings)` (docs/validator-config.md) |
+| `@atomic-ehr/fhirpath` 0.2.x called by your own code beside fhirschema | `0.3.0`, the version fhirschema pins: its own guide, [migrating-to-0.3.md](https://github.com/atomic-ehr/fhirpath/blob/main/docs/migrating-to-0.3.md). Code that only validates changes nothing — the validator builds the engine itself |
 | a manager of your own behind `ctx.fcm` (`resolveEntry`, `read`) | still enough. Add `revision(): number` when what it answers can change: the keys of `ctx.cache` carry it, so a package replaced is translated again |
 | module-level caches you cleared between tests (or could not) | nothing to clear: a new context has a new cache. To forget in place: `await ctx.cache.clear()` — it forgets what was kept in that cache, so give the terminology engine the same one (below) when one call should forget both |
 
@@ -162,3 +163,4 @@ one call at a time. A package manager of your own takes the place of the step �
       and in `createTerminology`.
 - [ ] No environment variable changes what the validator does.
 - [ ] fcm is `0.1.1` or later (it has `revision()` and takes the cache of the context).
+- [ ] `@atomic-ehr/fhirpath`, if your code names it, is `0.3.0` — one engine in the install, not two.

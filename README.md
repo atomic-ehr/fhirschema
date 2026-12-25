@@ -330,9 +330,8 @@ git clone https://github.com/atomic-ehr/fhirschema
 bun install
 ```
 
-The FHIRPath engine is the npm package `@atomic-ehr/fhirpath`
-(`0.3.0-canary.20261223183932.e7262a6` — a canary build, pinned exactly, until 0.3.0 is
-released), the same one an installed `@atomic-ehr/fhirschema` uses. Its type model is the
+The FHIRPath engine is the npm package `@atomic-ehr/fhirpath` (`0.3.0`, pinned exactly), the
+same one an installed `@atomic-ehr/fhirschema` uses. Its type model is the
 schemas of the validation, given to it as its `schemas` source: it translates nothing and
 has no package manager of its own — the engine names `@atomic-ehr/fhirschema` and
 `@atomic-ehr/fhir-canonical-manager` as optional peers it loads only on its other way in

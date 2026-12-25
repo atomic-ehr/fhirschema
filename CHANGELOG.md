@@ -119,9 +119,11 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   them with everything else that can be asked again. New step `provideTerminology(options)`
   for `system()`: `createTerminology` over `ctx.cache`.
 
-- **The default FHIRPath engine is `@atomic-ehr/fhirpath` 0.3.0 (canary
-  `0.3.0-canary.20261223183932.e7262a6`, pinned exactly), and it reads the schemas of the
-  validation directly (FHIR-107).** From this build on the engine no longer depends on
+- **The default FHIRPath engine is `@atomic-ehr/fhirpath` 0.3.0 (pinned exactly), and it reads
+  the schemas of the validation directly (FHIR-107).** Code that calls the engine itself, beside
+  fhirschema, moves by the engine's own guide
+  ([migrating-to-0.3.md](https://github.com/atomic-ehr/fhirpath/blob/main/docs/migrating-to-0.3.md)).
+  From this version on the engine no longer depends on
   `@atomic-ehr/fhirschema` (`^0.0.15`) and `@atomic-ehr/fhir-canonical-manager` (`^0.0.32`):
   they are its optional peers, loaded only when it is given a list of packages instead of
   schemas — an install of fhirschema no longer brings an older fhirschema and an older fcm
@@ -139,9 +141,7 @@ of `d2cbc78` and of `871ef78`. Reference docs:
   the Java validator does not report either (the suite: 1133 runs agree, was 1132). That one
   is the engine's interpreter, not the type model: the argument of a function is evaluated on
   the item the function is called for (`path.substring(path.indexOf('.')+1)` — `path` inside
-  the argument is the element's, it was looked for on the string). The engine still lists
-  `@atomic-ehr/fhirschema` ^0.0.15 and `@atomic-ehr/fhir-canonical-manager` ^0.0.32 as its
-  dependencies; with `schemas` it calls neither.
+  the argument is the element's, it was looked for on the string).
 - **`@atomic-ehr/fhir-canonical-manager` 0.1.2: the package manager is a step of `system()`
   too.** `provideCanonicals(config)` with `closeCanonicals` makes the manager over `ctx.cache`,
   initializes it and closes it with the system, so every library of a context is one line of
