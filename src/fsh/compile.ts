@@ -1404,11 +1404,12 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     }
     const value = fhirValue(rule.value, type, names);
     const target = referencedInstance(rule.value);
-    if (target && element?.refers?.length) {
-      const targetType = resourceTypeOf(target);
+    // An Instance whose type is not found has its own error: its type is not judged here.
+    const targetType = target ? resourceTypeOf(target) : undefined;
+    if (targetType && element?.refers?.length) {
       const allowed = element.refers.some((r) => {
-        const t = r.profile ? schemaOf(r.profile)?.type : undefined;
-        return t === undefined || t === 'Resource' || t === targetType;
+        const of = r.profile ? schemaOf(r.profile) : undefined;
+        return of?.type === undefined || of.type === targetType || basedOn(targetType, of);
       });
       if (!allowed) {
         error(
@@ -1428,8 +1429,23 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     return instanceByName.get(String((value as Json).reference));
   }
 
-  const isResourceType = (type: string) =>
-    type === 'Resource' || schemaOf(type)?.kind === 'resource';
+  const isResourceType = (type: string) => schemaOf(type)?.kind === 'resource';
+
+  // An abstract type as a target (`Reference(Resource)`) allows the types based on it. A
+  // type without a definition has no bases to look at: it is not refused.
+  function basedOn(type: string, target: FHIRSchema): boolean {
+    const definition = target.derivation === 'constraint' ? schemaOf(target.type) : target;
+    if (definition?.abstract !== true) return false;
+    let cur = schemaOf(type);
+    if (!cur) return true;
+    const seen = new Set<FHIRSchema>();
+    while (cur && !seen.has(cur)) {
+      if (cur.type === target.type) return true;
+      seen.add(cur);
+      cur = cur.base ? schemaOf(cur.base, cur) : undefined;
+    }
+    return false;
+  }
 
   // What the profile fixes on the elements the Instance has, or must have: SUSHI fills
   // these in by itself (`setImpliedPropertiesOnInstance`).

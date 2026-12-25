@@ -21,6 +21,11 @@ const definitions: StructureDefinition[] = [
     sd({ type, base: 'Resource' }),
   ),
   sd({ type: 'Resource', abstract: true }),
+  sd({ type: 'DomainResource', abstract: true, base: 'Resource' }),
+  // based on DomainResource, and so on Resource; the five above are based on Resource alone
+  sd({ type: 'Narrated', base: 'DomainResource' }),
+  // an interface (`settings.interfaces`): abstract, and the base of nothing
+  sd({ type: 'CanonicalResource', abstract: true, base: 'DomainResource' }),
   sd({ type: 'Patient', url: `${UC}us-core-patient`, version: '7.0.0', base: 'Patient' }),
   // A profile on Resource: as a target it allows any resource.
   sd({ type: 'Resource', url: 'http://test/any-resource', base: 'Resource' }),
@@ -39,6 +44,9 @@ const definitions: StructureDefinition[] = [
     },
     // the base allows any resource
     'Thing.about': { min: 0, max: '1', ...ref(`${H}Resource`) },
+    // an abstract type that is not the base of every resource, beside a type of its own
+    'Thing.narrated': { min: 0, max: '1', ...ref(`${H}DomainResource`, `${H}Device`) },
+    'Thing.canon': { min: 0, max: '1', ...ref(`${H}CanonicalResource`) },
     // a target that is a profile
     'Thing.owner': { min: 0, max: '1', ...ref(`${UC}us-core-patient`) },
     // a target that names a version of the profile
@@ -141,6 +149,34 @@ describe('a target allows the resource type of its schema', () => {
   it('Resource, and a profile on Resource: any resource', async () => {
     expect((await check('about', 'Medication/1')).issues).toEqual([]);
     expect((await check('loose', 'Medication/1')).issues).toEqual([]);
+  });
+
+  it('an abstract type: the resources based on it, and no other', async () => {
+    expect((await check('narrated', 'Narrated/1')).issues).toEqual([]);
+    expect((await check('narrated', 'Device/1')).issues).toEqual([]);
+    // Patient is based on Resource here, not on DomainResource
+    expect((await check('narrated', 'Patient/1')).issues).toEqual([
+      'fs1001 error narrated.reference <- Thing narrated | ["DomainResource","Device"]',
+    ]);
+    // nothing is based on a type that is not abstract
+    expect((await check('owner', 'Narrated/1')).issues).toEqual([
+      'fs1001 error owner.reference <- Thing owner | ["Patient"]',
+    ]);
+  });
+
+  it('what cannot be told is not judged: a resource type without a definition, an interface', async () => {
+    expect((await check('about', 'Unheard/1')).issues).toEqual([]);
+    expect((await check('narrated', 'Unheard/1')).issues).toEqual([]);
+    // against a type that is not abstract its name is enough
+    expect((await check('owner', 'Unheard/1')).issues).toEqual([
+      'fs1001 error owner.reference <- Thing owner | ["Patient"]',
+    ]);
+    // no resource names an interface as its base
+    expect((await check('canon', 'Narrated/1')).issues).toEqual([]);
+    const settings = { interfaces: [] };
+    expect((await check('canon', 'Narrated/1', { settings })).issues).toEqual([
+      'fs1001 error canon.reference <- Thing canon | ["CanonicalResource"]',
+    ]);
   });
 
   it('what is not checked: no targets, a fragment, a urn, a reference without `reference`', async () => {

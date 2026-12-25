@@ -1533,8 +1533,17 @@ a resource definition (`…/Patient`) or of a profile (`…/us-core-patient`). T
 validator resolves it with `ctx.fhirschema` and takes `type` of the schema — both
 allow `Patient`. A canonical with a version (`…/us-core-practitioner|7.0.0`) is
 looked up like any other (§5.1): when that version is not loaded the target is
-not found, and another loaded version does not answer for it. A target of type `Resource` or
-`DomainResource` (the definition itself, or a profile on it) allows any resource.
+not found, and another loaded version does not answer for it.
+
+**An abstract type allows what is based on it.** A target whose type is abstract
+(`Resource`, `DomainResource` — the definition itself, or a profile on it) allows
+every resource type that has it among its bases: the validator walks `base` of the
+type in the reference. No type is named in the code — `Resource` allows any
+resource because every resource is based on it, and `DomainResource` does not
+allow a `Bundle` or a `Binary`, which are not. Two cases cannot be told and are
+not judged: the type in the reference has no definition here (its bases are not
+known), and the target is an interface (`settings.interfaces`: `CanonicalResource`,
+`MetadataResource` — abstract, but no resource names one as its base).
 
 | the type in the reference | result |
 | --- | --- |
@@ -1590,9 +1599,9 @@ is the same in 27. The two that differ are Bundles with an entry that has no
 `fullUrl` — Java reports the missing `fullUrl` itself, we do not.
 
 Not checked: `Reference.type` and `Reference.identifier`; the targets of a
-`canonical` and of a `CodeableReference`; an abstract target other than
-`Resource` / `DomainResource` (in the base definitions of R4 to R6 there is
-one: `CanonicalResource`, the target of a `canonical` in R6 `Task.focus`); a
+`canonical` and of a `CodeableReference`; a target that is an interface (in the
+base definitions of R4 to R6 there is one: `CanonicalResource`, the target of a
+`canonical` in R6 `Task.focus`); a
 reference with a version (`Patient/1/_history/2`) is never an entry of the
 Bundle.
 

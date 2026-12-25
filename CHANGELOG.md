@@ -1047,6 +1047,18 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Fixed: validator
 
+- **`Resource` and `DomainResource` are not names in the code.** Three places knew the two
+  names: a reference target of either type allowed any resource, and an element of either
+  type held a resource, whatever the definitions said. Now the definitions say it. A target
+  whose type is abstract allows the resource types based on it (`base`, walked up), so
+  `Reference(Resource)` allows any resource as before, and `Reference(DomainResource)` no
+  longer allows a `Bundle`, a `Binary` or a `Parameters` — `fs1001` (no base definition of
+  R4 to R6 has such a target). Not judged: a type in the reference that has no definition,
+  and a target that is an interface (`settings.interfaces`). An element holds a resource when
+  the definition of its type, or of a base of it, is a resource: with `Resource` itself not
+  loaded the element is of a type that is not found (`fs701`) and what is in it is not
+  walked as a resource. The FSH compiler follows the same rule for `Reference(<Instance>)`
+  (DESIGN §5.10).
 - **A bare name in FSH that more than one definition answers is said.** `Parent: Variant`
   was answered by the first package in the order of loading that defines a `Variant`, and
   nothing was said. Now the nearest wins — what the FSH names itself, then what those

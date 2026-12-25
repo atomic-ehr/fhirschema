@@ -130,7 +130,9 @@ What is checked:
   value set from a package is undecided unless `terminology` is given;
 - a reference to another Instance of the same FSH (`Reference(GoodPatient)`) is resolved,
   and its claimed profiles are compared with the profiles the element requires (`fs1007`).
-  A reference to anything else stays undecided.
+  A reference to anything else stays undecided. The compiler itself refuses an Instance
+  whose type no target of the element allows; a target that is an abstract type
+  (`Resource`, `DomainResource`) allows the types based on it, by their definitions.
 
 Unlike SUSHI the compiler does not check Instance cardinality itself — the validator does,
 as `fs301`.
