@@ -187,6 +187,10 @@ An answer is read by the types the server gives its issues — codings of the
 those of tx.fhir.org (`DEFAULT_TERMINOLOGY_MESSAGE_IDS`). A server that names the message
 otherwise lists its ids: `{ url, messageIds: { systemIsValueSet: ['MY_ID'] } }`.
 
+A request — one question or one batch of them — is given `timeoutMs` of its server, by default
+`DEFAULT_TERMINOLOGY_TIMEOUT_MS` (10 s); a server that takes longer has not answered — every
+question of the request is `unknown` with the reason `<url>: no answer in <timeoutMs> ms`.
+
 ```ts
 import {
   createTerminology,

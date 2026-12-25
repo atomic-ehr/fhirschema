@@ -8,6 +8,7 @@ import {
   createCache,
   createTerminology,
   DEFAULT_TERMINOLOGY_SERVER,
+  DEFAULT_TERMINOLOGY_TIMEOUT_MS,
   fileTerminologyCache,
   jsonTerminologyCache,
   readValidateCode,
@@ -347,15 +348,81 @@ describe('createTerminology: asking a server', () => {
       expect(got.verdict).toBe('unknown');
       expect(got.reason).toMatch(reason);
     }
+    // A server that never answers: `fetch` rejects with the reason its signal was aborted with.
     const slow = (async (_url: string, init: RequestInit) =>
       new Promise((_resolve, reject) => {
-        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
       })) as unknown as typeof fetch;
-    const engine = createTerminology({
-      servers: [{ url: 'https://tx', timeoutMs: 20 }],
-      fetch: slow,
+    for (const [batchSize, operation] of [
+      [1, '$validate-code'],
+      [100, '$batch-validate-code'],
+    ] as const) {
+      const engine = createTerminology({
+        servers: [{ url: 'https://tx', timeoutMs: 20, batchSize }],
+        fetch: slow,
+      });
+      const answers = await engine.validateCodes?.(
+        ['male', 'female'].map((value) => ({
+          valueSet: VS,
+          value,
+          type: 'code',
+          strength: 'required' as const,
+        })),
+      );
+      const unanswered = {
+        verdict: 'unknown',
+        reason: `https://tx/ValueSet/${operation}: no answer in 20 ms`,
+      };
+      expect(answers).toEqual([unanswered, unanswered]);
+    }
+  });
+
+  it('a server without `timeoutMs` is given DEFAULT_TERMINOLOGY_TIMEOUT_MS, one question or a batch; its own number wins', async () => {
+    expect(DEFAULT_TERMINOLOGY_TIMEOUT_MS).toBe(10_000);
+    // The time each request is given: what the engine arms its abort with.
+    const given = async (options: { timeoutMs?: number; batchSize?: number }) => {
+      const s = server(() => parameters(result(true)));
+      const engine = createTerminology({
+        servers: [{ url: 'https://tx', ...options }],
+        fetch: s.fetch,
+      });
+      const armed: number[] = [];
+      const timers: unknown[] = [];
+      const cleared: unknown[] = [];
+      const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+      globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+        armed.push(ms ?? 0);
+        const timer = real.set(fn, 1000);
+        timers.push(timer);
+        return timer;
+      }) as unknown as typeof setTimeout;
+      globalThis.clearTimeout = ((timer: unknown) => {
+        cleared.push(timer);
+        real.clear(timer as never);
+      }) as unknown as typeof clearTimeout;
+      try {
+        await engine.validateCodes?.([
+          { valueSet: VS, value: 'male', type: 'code', strength: 'required' },
+          { valueSet: VS, value: 'female', type: 'code', strength: 'required' },
+        ]);
+      } finally {
+        globalThis.setTimeout = real.set;
+        globalThis.clearTimeout = real.clear;
+        for (const timer of timers) real.clear(timer as never);
+      }
+      // A request that was answered leaves no timer behind.
+      expect(cleared).toEqual(timers);
+      return { armed, urls: s.calls.map((c) => c.url.slice(c.url.lastIndexOf('$'))) };
+    };
+    expect(await given({ batchSize: 1 })).toEqual({
+      armed: [DEFAULT_TERMINOLOGY_TIMEOUT_MS, DEFAULT_TERMINOLOGY_TIMEOUT_MS],
+      urls: ['$validate-code', '$validate-code'],
     });
-    expect(await ask(engine, 'male', 'code')).toMatchObject({ verdict: 'unknown' });
+    expect(await given({ batchSize: 1, timeoutMs: 70 })).toMatchObject({ armed: [70, 70] });
+    const batch = await given({});
+    expect(batch.urls[0]).toBe('$batch-validate-code');
+    expect(batch.armed[0]).toBe(DEFAULT_TERMINOLOGY_TIMEOUT_MS);
+    expect((await given({ timeoutMs: 70 })).armed[0]).toBe(70);
   });
 
   it('an answer with an error status is not read, whatever its body; the status is the reason', async () => {

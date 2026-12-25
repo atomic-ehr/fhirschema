@@ -14,7 +14,7 @@ export interface TerminologyServer {
    * `https://tx.fhir.org/r4` → `https://tx.fhir.org/r4/ValueSet/$validate-code`.
    */
   url: string;
-  /** How long one question may take, in milliseconds. Default 10 000. */
+  /** How long one question may take, in milliseconds. Default `DEFAULT_TERMINOLOGY_TIMEOUT_MS`. */
   timeoutMs?: number;
   /**
    * Ask this server only about these value sets (canonical prefixes). With `systems` too —
@@ -111,6 +111,8 @@ export const DEFAULT_TERMINOLOGY_MESSAGE_IDS: TerminologyMessageIds = {
  * server's own remark and is not read as one of them.
  */
 export const TX_ISSUE_TYPE_SYSTEM = 'http://hl7.org/fhir/tools/CodeSystem/tx-issue-type';
+/** How long a server may take over one question (or one batch of them) when its `timeoutMs` is not given. */
+export const DEFAULT_TERMINOLOGY_TIMEOUT_MS = 10_000;
 /** How many answers the engines of one cache keep in memory; the least recently used goes first. */
 export const TERMINOLOGY_ANSWERS_KEPT = 100_000;
 const ANSWERS_NAMESPACE = 'fhirschema.terminology';
@@ -401,6 +403,15 @@ export function validateCodeParameters(
   return { resourceType: 'Parameters', parameter };
 }
 
+// The time one request of a server is given: its `timeoutMs`, or the default. A request that
+// takes longer is aborted with the reason that says how long was waited.
+function timeLimit(server: TerminologyServer): { signal: AbortSignal; done: () => void } {
+  const ms = server.timeoutMs ?? DEFAULT_TERMINOLOGY_TIMEOUT_MS;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(new Error(`no answer in ${ms} ms`)), ms);
+  return { signal: abort.signal, done: () => clearTimeout(timer) };
+}
+
 async function askServer(
   server: TerminologyServer,
   valueSet: string | undefined,
@@ -410,8 +421,7 @@ async function askServer(
 ): Promise<TerminologyResult> {
   const body = validateCodeParameters(valueSet, type, value);
   if (!body) return unknown(NOT_ASKABLE);
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
+  const limit = timeLimit(server);
   const resource = valueSet === undefined ? 'CodeSystem' : 'ValueSet';
   const url = `${server.url.replace(/\/$/, '')}/${resource}/$validate-code`;
   try {
@@ -423,7 +433,7 @@ async function askServer(
         ...(server.headers ?? {}),
       },
       body: JSON.stringify(body),
-      signal: abort.signal,
+      signal: limit.signal,
     });
     // A value set the server does not have is an OperationOutcome with 4xx: not an answer.
     if (!response.ok) return unknown(`${url}: HTTP ${response.status}`);
@@ -436,7 +446,7 @@ async function askServer(
   } catch (e) {
     return unknown(`${url}: ${messageOf(e)}`);
   } finally {
-    clearTimeout(timer);
+    limit.done();
   }
 }
 
@@ -462,8 +472,7 @@ async function askServerBatch(
     parameter.push({ name: 'validation', resource: body });
   });
   if (sent.length === 0) return answers;
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), server.timeoutMs ?? 10_000);
+  const limit = timeLimit(server);
   const url = `${server.url.replace(/\/$/, '')}/ValueSet/$batch-validate-code`;
   // Every question of the batch is without an answer, for one reason.
   const allUnknown = (reason: string) => {
@@ -479,7 +488,7 @@ async function askServerBatch(
         ...(server.headers ?? {}),
       },
       body: JSON.stringify({ resourceType: 'Parameters', parameter }),
-      signal: abort.signal,
+      signal: limit.signal,
     });
     // Only a server that does not have the operation is asked one question at a time; any
     // other failure is no answer this time, with its reason.
@@ -511,7 +520,7 @@ async function askServerBatch(
     // No connection, a timeout: no answer this time, the operation is not to blame.
     return allUnknown(`${url}: ${messageOf(e)}`);
   } finally {
-    clearTimeout(timer);
+    limit.done();
   }
 }
 

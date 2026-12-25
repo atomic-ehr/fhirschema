@@ -573,6 +573,11 @@ Version 11 and the validator change that came with it remove the last of this ki
 
 ### Added: validator
 
+- **`DEFAULT_TERMINOLOGY_TIMEOUT_MS` (10 s), exported.** How long a terminology server may take
+  over a request when its `timeoutMs` is not given. The number was written twice in the engine,
+  once for a single question and once for a batch; it is one name and one place now. A request
+  that ran out of time says so in the reason of its `unknown` — `<url>: no answer in 10000 ms`
+  instead of the runtime's "The operation was aborted".
 - **One context for several libraries: `provideSchemas`, `provideFhirpath`, `provideValidator`
   (FHIR-112).** The steps of fhirschema for `system()` of `@atomic-ehr/core/runtime` (`system`
   and `derive` are re-exported): an application builds one context — one cache, one package

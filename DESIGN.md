@@ -2313,7 +2313,7 @@ servers:                         # the chain, asked in order
   - url: https://tx.my.org/fhir  # a server: ValueSet/$validate-code is appended
     systems: [http://my.org/cs]  # optional: ask it only about these systems
     valueSets: [http://my.org/vs] #   or these value sets (prefixes; either is enough)
-    timeoutMs: 5000              # default 10 000
+    timeoutMs: 5000              # default DEFAULT_TERMINOLOGY_TIMEOUT_MS (10 s)
     batchSize: 100               # default 100; 1 — one question per request
     headers: { Authorization: Bearer … }
     messageIds:                  # optional: the ids this server names its messages by;

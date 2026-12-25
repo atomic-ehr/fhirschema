@@ -69,6 +69,7 @@ export {
   TERMINOLOGY_FILE_LOCK_WAIT_MS,
   DEFAULT_TERMINOLOGY_MESSAGE_IDS,
   DEFAULT_TERMINOLOGY_SERVER,
+  DEFAULT_TERMINOLOGY_TIMEOUT_MS,
   fileTerminologyCache,
   jsonTerminologyCache,
   readValidateCode,
