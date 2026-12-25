@@ -1,3 +1,4 @@
+import { type Bases, basesOf, MAX_BASES } from '../converter/bases.js';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from '../converter/slice-match.js';
 import { fhirTypeOfSystemValue, isSystemType } from '../converter/system-types.js';
@@ -1347,19 +1348,15 @@ function bundlesAround(ctx: Ctx): object[] {
     : ctx.bundles;
 }
 
-// Whether `type` is the type of a resource: its definition, or one it is based on, says so.
+// Whether `type` is the type of a resource: its definition says so (`kind`).
 async function isResourceType(ctx: Ctx, type: string, from?: FHIRSchema): Promise<boolean> {
-  let cur: FHIRSchema | undefined = await ctx.resolve(type, from);
-  // By the definition itself: two versions of one url are two definitions.
-  const seen = new Set<FHIRSchema>();
-  while (cur) {
-    if (cur.kind === 'resource') return true;
-    if (seen.has(cur)) break;
-    seen.add(cur);
-    cur = cur.base ? await ctx.resolve(cur.base, cur) : undefined;
-  }
-  return false;
+  return (await ctx.resolve(type, from))?.kind === 'resource';
 }
+
+// A schema and the schemas it is based on, the nearest first, and how the walk ended
+// (src/converter/bases.ts). A base is asked from the schema that names it.
+const basesOfSchema = (ctx: Ctx, schema: FHIRSchema): Promise<Bases<FHIRSchema>> =>
+  basesOf(schema, { baseOf: (s) => s.base, resolve: (base, from) => ctx.resolve(base, from) });
 
 // ─── canonical references ─────────────────────────────────────────────────────
 
@@ -2337,19 +2334,15 @@ async function checkExtensionModifier(
 
 // `isModifier` of an extension definition: its own, or of the nearest base that states it.
 // `false` only when the chain of bases ends normally without stating it; a string (the
-// reason) when a base is not found or the chain loops — then it is not known.
+// reason) when a base is not found, the chain loops or is too long — then it is not known.
 async function isModifierExtension(ctx: Ctx, definition: FHIRSchema): Promise<boolean | string> {
-  const seen = new Set<FHIRSchema>();
-  let cur: FHIRSchema = definition;
-  for (;;) {
-    if (seen.has(cur)) return 'the base chain of the extension loops';
-    if (cur.isModifier !== undefined) return cur.isModifier === true;
-    seen.add(cur);
-    if (!cur.base) return false;
-    const next = await ctx.resolve(cur.base, cur);
-    if (!next) return 'the base of the extension is not found';
-    cur = next;
-  }
+  const { chain, end } = await basesOfSchema(ctx, definition);
+  const stated = chain.find((s) => s.isModifier !== undefined);
+  if (stated) return stated.isModifier === true;
+  if (end === 'root') return false;
+  if (end === 'missing') return 'the base of the extension is not found';
+  if (end === 'loop') return 'the base chain of the extension loops';
+  return `the extension has more than ${MAX_BASES} bases`;
 }
 
 // ─── where an extension may be used ──────────────────────────────────────────
@@ -3403,11 +3396,7 @@ async function nodesOfProfileElement(
   segments: string[],
   step: 'elementReferenceProfile' | 'typeProfile',
 ): Promise<SchemaNode[]> {
-  const chain: FHIRSchema[] = [];
-  for (let sch: FHIRSchema | undefined = profile; sch && !chain.includes(sch); ) {
-    chain.unshift(sch);
-    sch = sch.base ? await ctx.resolve(sch.base, sch) : undefined;
-  }
+  const chain = (await basesOfSchema(ctx, profile)).chain.reverse();
   const at = segments.join('.');
   const nodes: SchemaNode[] = [];
   for (const schema of chain) {
@@ -4037,25 +4026,21 @@ function checkChoiceGroups(
 // set, a slice without the discriminator of the element it slices. The translator keeps
 // the piece as stated (it sees one definition); the missing part is taken here, from the
 // nearest ancestor of `o`'s schema along `base` that states it at the same place.
-// Every ancestor is a node of the set already, so this is a walk over canonicals.
+// Every ancestor is a node of the set already: it is found there by its url.
 async function inheritedPart<T>(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   o: SchemaNode,
   part: (node: SchemaNode) => T | undefined,
 ): Promise<T | undefined> {
-  let from = o.owner;
-  let url = from?.base;
-  for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
-    const schema = await ctx.resolve(url, from);
-    const canonical = schema?.url ?? url;
+  if (!o.owner) return undefined;
+  // The schema of `o` is the first of the chain: what it states is `o`, not an ancestor.
+  for (const schema of (await basesOfSchema(ctx, o.owner)).chain.slice(1)) {
     for (const node of schemaSet) {
-      if (node.declared !== canonical || node.at !== o.at) continue;
+      if (node.declared !== schema.url || node.at !== o.at) continue;
       const value = part(node);
       if (value !== undefined) return value;
     }
-    from = schema;
-    url = schema?.base;
   }
   return undefined;
 }
@@ -4178,21 +4163,11 @@ async function sameSlice(
 
 // Is the rule at node `o` written in the schema of `other`, or in one that derives from it?
 // By the schemas themselves, not by their url: two versions of one url are two schemas, and
-// neither derives from the other unless its `base` says so.
+// neither derives from the other unless its `base` says so. A base that is not found ends the
+// bases here, as it does for the walk, which has reported it (fs701).
 async function derivesFrom(ctx: Ctx, o: SchemaNode, other: SchemaNode): Promise<boolean> {
-  const target = other.owner;
-  if (target === undefined) return false;
-  if (o.owner === target) return true;
-  let from = o.owner;
-  let url = from?.base;
-  for (let depth = 0; url !== undefined && depth < MAX_SCHEMA_PATH_STEPS; depth++) {
-    const schema = await ctx.resolve(url, from);
-    if (schema === undefined) return false;
-    if (schema === target) return true;
-    from = schema;
-    url = schema.base;
-  }
-  return false;
+  if (other.owner === undefined || o.owner === undefined) return false;
+  return (await basesOfSchema(ctx, o.owner)).chain.includes(other.owner);
 }
 
 // A slice stated again constrains the slice that is there:
@@ -5585,16 +5560,11 @@ async function basedOn(
   const definition = target.derivation === 'constraint' ? await ctx.resolve(type, target) : target;
   if (definition && definition.abstract !== true) return false;
   if (ctx.config.interfaces.has(type)) return undefined;
-  let cur: FHIRSchema | undefined = await ctx.resolve(resourceType, target);
-  // By the definition itself: two versions of one url are two definitions.
-  const seen = new Set<FHIRSchema>();
-  while (cur && !seen.has(cur)) {
-    if (cur.type === type) return true;
-    if (!cur.base) return false;
-    seen.add(cur);
-    cur = await ctx.resolve(cur.base, cur);
-  }
-  return undefined;
+  const resource = await ctx.resolve(resourceType, target);
+  if (!resource) return undefined;
+  const { chain, end } = await basesOfSchema(ctx, resource);
+  if (chain.some((s) => s.type === type)) return true;
+  return end === 'root' ? false : undefined;
 }
 
 // Once per target and validation. A skipped rule reports nothing, so it must not use up

@@ -368,6 +368,7 @@ describe('the ports are called as methods', () => {
   // An application may give its own `fhirschema`: an object that reads `this`.
   const NAMED = 'http://example.org/StructureDefinition/named-thing';
   const DERIVED = 'http://example.org/StructureDefinition/derived-thing';
+  const OTHER = 'http://example.org/StructureDefinition/other-thing';
   const LINKED: StructureDefinition[] = [
     DEFINITIONS[0] as StructureDefinition,
     DEFINITIONS[1] as StructureDefinition,
@@ -377,6 +378,7 @@ describe('the ports are called as methods', () => {
     } as SdRows),
     sd({ type: 'Thing', url: NAMED, base: 'Thing' }, {} as SdRows),
     sd({ type: 'Thing', url: DERIVED, base: NAMED }, {} as SdRows),
+    sd({ type: 'Thing', url: OTHER, base: 'Thing' }, {} as SdRows),
   ];
   const linked = async (profiles: string[]) => {
     const fcm = await memory(LINKED);
@@ -405,9 +407,18 @@ describe('the ports are called as methods', () => {
     // profile its target claims (is the derived profile the named one?).
     const { ctx } = await linked([DERIVED]);
     expect(brief(await ctx.validator.validate(data))).toEqual([]);
-    const other = await linked(['urn:other']);
+    // A profile whose bases are all here and are not the named one: told, a finding.
+    const other = await linked([OTHER]);
     expect(brief(await other.ctx.validator.validate(data))).toEqual([
       'fs1007 error owner.reference',
+    ]);
+    // A profile the port has no definition of: not known, so not a finding.
+    const unknown = await (await linked(['urn:other'])).ctx.validator.validate(data);
+    expect([brief(unknown), unknown.notChecked?.map((n) => n.reason)]).toEqual([
+      [],
+      [
+        'whether the target has a required profile is not known: the profile urn:other is not found',
+      ],
     ]);
   });
 });

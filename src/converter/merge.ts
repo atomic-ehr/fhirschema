@@ -1,3 +1,4 @@
+import { basesOfSync, MAX_BASES } from './bases.js';
 import { versionOfDefinition } from './core-url.js';
 import { extensionSlicesAsSlicing } from './extension-slices.js';
 import { buildSliceMatch, isEmptyMatch } from './slice-match.js';
@@ -374,24 +375,20 @@ export function resolveFHIRSchemaChain(
   schema: FHIRSchema,
   context: SnapshotSchemaContext,
 ): FHIRSchema[] {
-  const maxDepth = context.maxDepth ?? 32;
-  const chain: FHIRSchema[] = [schema];
-  const visited = new Set<string>([schema.url]);
-  let current = schema;
-  while (current.base) {
-    if (chain.length > maxDepth) {
-      throw new Error(
-        `Base chain depth exceeded maxDepth=${maxDepth} while resolving ${schema.url}`,
-      );
-    }
-    const next = resolvePinned(context, current.base, current);
-    if (!next) throw new Error(`Unable to resolve base: ${current.base}`);
-    if (visited.has(next.url)) throw new Error(`Circular base chain detected at ${next.url}`);
-    visited.add(next.url);
-    chain.unshift(next);
-    current = next;
+  const maxDepth = context.maxDepth ?? MAX_BASES;
+  const { chain, end, missing, again } = basesOfSync(schema, {
+    baseOf: (s) => s.base,
+    resolve: (base, from) => resolvePinned(context, base, from),
+    limit: maxDepth,
+    // A resolver of the converter may answer with a new object every time: by the url.
+    key: (s) => s.url,
+  });
+  if (end === 'missing') throw new Error(`Unable to resolve base: ${missing}`);
+  if (end === 'loop') throw new Error(`Circular base chain detected at ${again?.url}`);
+  if (end === 'long') {
+    throw new Error(`Base chain depth exceeded maxDepth=${maxDepth} while resolving ${schema.url}`);
   }
-  return chain;
+  return chain.reverse();
 }
 
 // The "snapshot schema": a schema merged with everything it inherits through `base`.

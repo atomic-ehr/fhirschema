@@ -287,6 +287,25 @@ describe('resolveFHIRSchemaChain', () => {
     const a = schema('A', { base: 'http://example.org/StructureDefinition/B' });
     const b = schema('B', { base: 'http://example.org/StructureDefinition/A' });
     expect(() => resolveFHIRSchemaChain(a, context(a, b))).toThrow('Circular base chain');
+    // A resolver that answers with a new object every time: the same url is the same schema.
+    const copies = { resolve: (ref: string) => ({ ...(ref === a.url ? a : b) }) };
+    expect(() => resolveFHIRSchemaChain(a, copies)).toThrow(
+      'Circular base chain detected at http://example.org/StructureDefinition/A',
+    );
+  });
+
+  it('`maxDepth` is how many bases a schema may have', () => {
+    const mid = schema('Mid', { base: BASE });
+    const top = schema('Top', { base: MID });
+    const known = context(thing, mid);
+    expect(resolveFHIRSchemaChain(top, { ...known, maxDepth: 2 }).map((s) => s.name)).toEqual([
+      'Thing',
+      'Mid',
+      'Top',
+    ]);
+    expect(() => resolveFHIRSchemaChain(top, { ...known, maxDepth: 1 })).toThrow(
+      'Base chain depth exceeded maxDepth=1 while resolving http://example.org/StructureDefinition/Top',
+    );
   });
 
   it('mergeFHIRSchemaChain rejects an empty list', () => {

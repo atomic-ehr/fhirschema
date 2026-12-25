@@ -6,6 +6,7 @@
 // infers on its own (an extension's `url`, `value[x]` 0..0 next to sub-extensions, the
 // sum of required slices, values implied by a profile) is inferred here too;
 // docs/fsh-corner-cases.md lists where and why it differs.
+import { basesOfSync, MAX_BASES } from '../converter/bases.js';
 import { mergeFHIRSchemaChain, resolveFHIRSchemaChain } from '../converter/merge.js';
 import { extensionSlices } from '../converter/apply-actions.js';
 import { extensionSlicesAsSlicing } from '../converter/extension-slices.js';
@@ -628,7 +629,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   function isA(ref: string, target: string): boolean {
     const name = coreNameOf(target) ?? target;
     let current: string | undefined = ref;
-    for (let depth = 0; current && depth < 32; depth++) {
+    for (let depth = 0; current && depth < MAX_BASES; depth++) {
       const mine = byName.get(current);
       if (mine && structures.includes(mine.entity)) {
         if (mine.url === target || mine.entity.name === name) return true;
@@ -1429,6 +1430,9 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     return instanceByName.get(String((value as Json).reference));
   }
 
+  // A schema and the schemas it is based on, the nearest first, and how the walk ended.
+  const basesOfSchema = (schema: FHIRSchema) =>
+    basesOfSync(schema, { baseOf: (s) => s.base, resolve: (base, from) => schemaOf(base, from) });
   const isResourceType = (type: string) => schemaOf(type)?.kind === 'resource';
 
   // An abstract type as a target (`Reference(Resource)`) allows the types based on it. It
@@ -1438,15 +1442,10 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   function basedOn(type: string, target: FHIRSchema): boolean {
     const definition = target.derivation === 'constraint' ? schemaOf(target.type) : target;
     if (definition && definition.abstract !== true) return false;
-    let cur = schemaOf(type);
-    const seen = new Set<FHIRSchema>();
-    while (cur && !seen.has(cur)) {
-      if (cur.type === target.type) return true;
-      if (!cur.base) return false;
-      seen.add(cur);
-      cur = schemaOf(cur.base, cur);
-    }
-    return true;
+    const resource = schemaOf(type);
+    if (!resource) return true;
+    const { chain, end } = basesOfSchema(resource);
+    return chain.some((s) => s.type === target.type) || end !== 'root';
   }
 
   // What the profile fixes on the elements the Instance has, or must have: SUSHI fills

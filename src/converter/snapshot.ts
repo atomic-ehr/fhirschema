@@ -1,4 +1,5 @@
 import { translate } from './index.js';
+import { basesOf, MAX_BASES } from './bases.js';
 import { mergeFHIRSchema, mergeFHIRSchemaChain } from './merge.js';
 import { toStructureDefinition } from './to-structure-definition.js';
 import type {
@@ -166,47 +167,29 @@ function structureDefinitionKey(sd: StructureDefinition): string {
   return `${sd.url}|${sd.version || ''}`;
 }
 
+// The `baseDefinition` chain of a definition, the root first, the definition itself last.
 async function buildBaseDefinitionChain(
   leaf: StructureDefinition,
   resolver: StructureDefinitionResolver,
   maxDepth: number,
 ): Promise<StructureDefinition[]> {
-  const chain: StructureDefinition[] = [];
-  const visited = new Set<string>();
-
-  let current: StructureDefinition | undefined = leaf;
-  let depth = 0;
-
-  while (current) {
-    if (depth > maxDepth) {
-      throw new Error(
-        `Base chain depth exceeded maxDepth=${maxDepth} while resolving ${leaf.url || leaf.name}`,
-      );
-    }
-
-    const key = current.url || current.name;
-    if (visited.has(key)) {
-      throw new Error(`Circular baseDefinition chain detected at ${key}`);
-    }
-
-    visited.add(key);
-    chain.unshift(ensureDifferential(current));
-
-    const baseCanonical = current.baseDefinition;
-    if (!baseCanonical) {
-      break;
-    }
-
-    const next = await resolveByCanonical(resolver, baseCanonical, current);
-    if (!next) {
-      throw new Error(`Unable to resolve baseDefinition: ${baseCanonical}`);
-    }
-
-    current = next;
-    depth += 1;
+  const nameOf = (sd: StructureDefinition) => sd.url || sd.name;
+  const { chain, end, missing, again } = await basesOf(leaf, {
+    baseOf: (sd) => sd.baseDefinition,
+    resolve: (base, from) => resolveByCanonical(resolver, base, from),
+    limit: maxDepth,
+    key: nameOf,
+  });
+  if (end === 'missing') throw new Error(`Unable to resolve baseDefinition: ${missing}`);
+  if (end === 'loop') {
+    throw new Error(`Circular baseDefinition chain detected at ${again && nameOf(again)}`);
   }
-
-  return chain;
+  if (end === 'long') {
+    throw new Error(
+      `Base chain depth exceeded maxDepth=${maxDepth} while resolving ${nameOf(leaf)}`,
+    );
+  }
+  return chain.reverse().map(ensureDifferential);
 }
 
 async function buildResolvedBaseChain(
@@ -796,7 +779,8 @@ export async function generateSnapshot(
   structureDefinition: StructureDefinition,
   options: SnapshotGenerationOptions,
 ): Promise<StructureDefinition> {
-  const maxDepth = options.maxDepth ?? 32;
+  // One limit for both: how many bases a definition may have, how deep types are expanded.
+  const maxDepth = options.maxDepth ?? MAX_BASES;
   const typeSchemas = new Map<string, FHIRSchemaElement | undefined>();
   const chain = await buildResolvedBaseChain(structureDefinition, options.resolver, maxDepth);
   const schemas = chain.map((sd) =>

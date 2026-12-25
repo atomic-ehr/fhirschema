@@ -168,6 +168,34 @@ describe('Snapshot generation via FHIRSchema merge', () => {
         },
       }),
     ).rejects.toThrow('Circular baseDefinition chain detected');
+    // A resolver that answers with a new object every time: the same url is the same
+    // definition.
+    await expect(generateSnapshot(cyclic, { resolver: () => ({ ...cyclic }) })).rejects.toThrow(
+      `Circular baseDefinition chain detected at ${cyclic.url}`,
+    );
+  });
+
+  it('`maxDepth` is how many bases a definition may have', async () => {
+    const U = 'http://example.org/fhir/StructureDefinition/';
+    const root = createSD({ url: `${U}Root`, name: 'Root', type: 'Patient', elements: [] });
+    const profile = (name: string, base: string) =>
+      createSD({
+        url: U + name,
+        name,
+        type: 'Patient',
+        baseDefinition: U + base,
+        derivation: 'constraint',
+        elements: [{ path: 'Patient.active', type: [{ code: 'boolean' }] }],
+      });
+    const mid = profile('Mid', 'Root');
+    const top = profile('Top', 'Mid');
+    const resolver = { [root.url]: root, [mid.url]: mid };
+    const paths = async (maxDepth: number) =>
+      (await generateSnapshot(top, { resolver, maxDepth })).snapshot?.element.map((e) => e.path);
+    expect(await paths(2)).toEqual(['Patient', 'Patient.active']);
+    await expect(paths(1)).rejects.toThrow(
+      `Base chain depth exceeded maxDepth=1 while resolving ${top.url}`,
+    );
   });
 
   it('supports resolver object contract (canonical-manager style)', async () => {

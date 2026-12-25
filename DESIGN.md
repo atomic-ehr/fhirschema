@@ -1104,7 +1104,8 @@ docs/canonical-versions.md.
     of the target (§5.10) are not among the claimed ones. A fragment (`#x`), a
     `urn:` and a reference to an entry of the same Bundle are never deferred.
   - the definitions to follow `base` come from the same `ctx.fhirschema` (§11.2): a
-    target that claims a profile derived from a required one has it.
+    target that claims a profile derived from a required one has it. A claimed profile
+    whose bases cannot be walked to the end is not judged (§12).
 - `now?: Date` — the moment the validation is made at; the default is the
   clock. A limit a profile counts from now (§5.11) is counted from it. Give it
   to get the same result on another day. Not a date — `validate()` throws.
@@ -1591,7 +1592,7 @@ nothing more.)
 |---|---|
 | at hand | validated against each profile of the list on the side (`conformsTo`, §10.1); conforms to none → `fs1007`, rule `reference`, `expected` — the profiles as the list writes them. What the target claims in `meta.profile` is not asked: one that conforms and claims nothing passes, one that claims and does not conform fails — and has its own errors too |
 | at hand, and a target of the list has no schema | `fs1006` instead: it may conform to that one |
-| elsewhere | deferred (§12) with `targetProfiles`; a resolver that says which profiles the target claims gets it answered — none of them is a required profile or derived from one → `fs1007` |
+| elsewhere | deferred (§12) with `targetProfiles`; a resolver that says which profiles the target claims gets it answered — none of them is a required profile or derived from one → `fs1007`; when that cannot be told for one of them (no definition, a base not found, bases in a circle) → no finding, the rule is listed as not checked with the reason |
 
 One trial per target and profile in a validation, however many references
 point to it; two resources that require each other's profile do not loop (the
@@ -2153,9 +2154,22 @@ extension stands: a modifier definition in `extension`, or one that is not a mod
 the slot), for every extension with a definition, a nested one with an absolute url too
 (`extension.0.extension.0`) — Java's `EXTENSION_EXT_MODIFIER_Y` / `_N`. A profile of an extension
 that does not restate `isModifier` keeps the one of the nearest base that states it. When a base
-of the chain is not found or the chain loops, whether it is a modifier is not known: no `fs1108`,
-the rule is listed as not checked (reason `the base of the extension is not found`); the missing
-base itself is `fs701`. Not a modifier — only when the chain ends normally.
+of the chain is not found, the chain loops or has more bases than `MAX_BASES`, whether it is a
+modifier is not known: no `fs1108`, the rule is listed as not checked (reason `the base of the
+extension is not found`); the missing base itself is `fs701`. Not a modifier — only when the
+chain ends normally.
+
+**One walk along the bases.** Every question about what a definition is based on — is the
+extension a modifier, what does the base say about this element, does this profile derive
+from that one, the chain a snapshot is merged from — is asked of one walk
+(`src/converter/bases.ts`, `basesOf` / `basesOfSync`). It returns the chain, the definition
+itself first, and how it ended: `root` (the last definition names no base), `missing` (a base
+is named and not found), `loop` (a base is a definition of the chain already) or `long` (more
+than `MAX_BASES`, 32). Only `root` proves that something is NOT among the bases; after any
+other end the answer is "not known", and each caller says what it does with that — an error
+for the converter, a reason in `notChecked` for a check, "not refused" for FSH. Whether a
+type is the type of a resource is not such a question: the definition of the type says it
+itself (`kind: resource`).
 
 An extension of HL7 that is real is not let through by an address: its definition is
 loaded. The default packages of a FHIR version — `defaultPackages` of `DEFAULT_CONFIG` —
@@ -3344,7 +3358,11 @@ Rules of the answering:
   `{ verdict: 'resolved', profiles }` has them compared — a claimed profile is a
   required one or derived from it (`base`, followed with `engines.resolve`), a
   version counts when both sides state one — and `fs1007` is the finding. A
-  bare verdict leaves the profile unchecked.
+  bare verdict leaves the profile unchecked. `fs1007` needs it told for every
+  claimed profile: its bases were walked to the one that has no base. A claimed
+  profile without a definition, with a base that is not found or with bases in a
+  circle — and any claimed profile that is not a required one when no `resolve`
+  was given — is not told: the check goes to `notChecked` with the reason.
 - A contained resource and a Bundle entry defer with paths from the root.
 - **A check is self-contained.** Why its rule applied (`schemaPaths`, §5.8) is
   written on it at collection, so a result stored as JSON and answered later — by

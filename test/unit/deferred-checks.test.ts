@@ -602,4 +602,29 @@ describe('resolveDeferred: what an engine cannot tell is not checked, with its r
     expect(found).toEqual([]);
     expect(unanswered.map((u) => u.reason)).toEqual(['the reference resolver cannot tell']);
   });
+
+  it('without `resolve` a claimed profile that is not a required one cannot be told', async () => {
+    const { settle } = await import('../../src/validator/deferred.js');
+    const item = {
+      type: 'reference' as const,
+      path: ['subject'],
+      reference: 'Patient/1',
+      targetProfiles: [['http://example.org/required']],
+      rule: { rule: 'reference' as const, schema: 'http://example.org/T', path: 'subject' },
+    };
+    const claims = (profile: string) =>
+      settle([item as never], {
+        referenceResolver: { resolve: () => ({ verdict: 'resolved', profiles: [profile] }) },
+      });
+    // The required one itself needs no definitions: answered, nothing found.
+    const same = await claims('http://example.org/required');
+    expect(same.found.map((f) => f.issues)).toEqual([[]]);
+    expect(same.unanswered).toEqual([]);
+    // Another one is not said to lack it (no fs1007): it is not known.
+    const other = await claims('http://example.org/other');
+    expect(other.found.map((f) => f.issues)).toEqual([[]]);
+    expect(other.unanswered.map((u) => u.reason)).toEqual([
+      'whether the target has a required profile is not known: no definitions were given to follow the bases of the profile http://example.org/other',
+    ]);
+  });
 });

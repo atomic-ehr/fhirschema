@@ -90,6 +90,13 @@ const DEFINITIONS: StructureDefinition[] = [
   sd({ type: 'Thing', url: `${U}very-named-thing`, base: NAMED }),
   // narrows `loose` of the base: its list is a rule of its own
   sd({ type: 'Thing', url: `${U}tight-thing`, base: THING }, { 'Thing.loose': to(NAMED) }),
+  // profiles of Thing that are not based on NAMED: their bases are all here
+  sd({ type: 'Thing', url: `${U}other-profile`, base: THING }),
+  sd({ type: 'Thing', url: `${U}unrelated`, base: THING }),
+  // its base is not loaded; two whose bases go in a circle
+  sd({ type: 'Thing', url: `${U}cut`, base: `${U}cut-base` }),
+  sd({ type: 'Thing', url: `${U}loop-a`, base: `${U}loop-b` }),
+  sd({ type: 'Thing', url: `${U}loop-b`, base: `${U}loop-a` }),
   // a Thing with a name whose owner is such a Thing too
   sd(
     { type: 'Thing', url: LINKED, base: THING },
@@ -122,6 +129,9 @@ const refs = (r: { deferred?: Array<Record<string, unknown>> }) =>
     .filter((d) => d.type === 'reference')
     .map((d) => `${d.reference} ${JSON.stringify(d.targetProfiles ?? null)}`);
 const short = (s: string) => s.replaceAll(U, '…/');
+const notChecked = (r: { notChecked?: Array<Record<string, unknown>> }) =>
+  (r.notChecked ?? []).map((n) => short(`${n.rule} ${n.path} x${n.count}: ${n.reason}`));
+const NOT_KNOWN = 'whether the target has a required profile is not known';
 
 const thing = (more: Record<string, unknown> = {}) => ({ resourceType: 'Thing', ...more });
 const ref = (reference: string) => ({ reference });
@@ -504,7 +514,57 @@ describe('a target that is elsewhere: deferred with the profiles required of it'
 
   it('a profile derived from the required one has it', async () => {
     const derived = { verdict: 'resolved', profiles: [`${U}very-named-thing`] } as const;
-    expect(brief(await answered(derived))).toEqual([]);
+    const r = await answered(derived);
+    expect({ issues: brief(r), notChecked: notChecked(r) }).toEqual({ issues: [], notChecked: [] });
+  });
+
+  // "Not based on it" is told only by bases walked to the one that has no base. Anything
+  // else is not a finding against the target: the check is listed as not made, with why.
+  it('a claimed profile whose bases cannot be walked to the end is not judged', async () => {
+    const claimed = async (...profiles: string[]) => {
+      const r = await answered({ verdict: 'resolved', profiles: profiles.map((p) => U + p) });
+      return { issues: brief(r).map(short), notChecked: notChecked(r), valid: r.valid };
+    };
+    expect(await claimed('nowhere')).toEqual({
+      issues: [],
+      notChecked: [`reference owner x1: ${NOT_KNOWN}: the profile …/nowhere is not found`],
+      valid: true,
+    });
+    expect(await claimed('cut')).toEqual({
+      issues: [],
+      notChecked: [
+        `reference owner x1: ${NOT_KNOWN}: the base …/cut-base of the profile …/cut is not found`,
+      ],
+      valid: true,
+    });
+    expect(await claimed('loop-a')).toEqual({
+      issues: [],
+      notChecked: [
+        `reference owner x1: ${NOT_KNOWN}: the bases of the profile …/loop-a go in a circle`,
+      ],
+      valid: true,
+    });
+    // One that is told (not based on it) beside one that is not: still not known — the
+    // reason is that of the first that could not be told.
+    expect(await claimed('unrelated', 'cut', 'nowhere')).toEqual({
+      issues: [],
+      notChecked: [
+        `reference owner x1: ${NOT_KNOWN}: the base …/cut-base of the profile …/cut is not found`,
+      ],
+      valid: true,
+    });
+    // One that has it settles it, whatever the others are.
+    expect(await claimed('cut', 'very-named-thing')).toEqual({
+      issues: [],
+      notChecked: [],
+      valid: true,
+    });
+    // Told for every claimed profile: the finding.
+    expect(await claimed('unrelated', 'other-profile')).toEqual({
+      issues: ['fs1007 error owner.reference expected ["…/named-thing"] got "Thing/1"'],
+      notChecked: [],
+      valid: false,
+    });
   });
 
   it('a version on one side only means any version; on both — that one', async () => {
@@ -597,10 +657,14 @@ describe('resolveDeferred: the same answers, later', () => {
     const result = await check(data);
     const derived = claims(`${U}very-named-thing`);
     expect(brief(await later(result, derived))).toEqual([]);
-    // Without them only the claimed profiles themselves are compared.
-    expect(brief(await later(result, derived, async () => undefined)).map(short)).toEqual([
-      'fs1007 error owner.reference expected ["…/named-thing"] got "Thing/1"',
-    ]);
+    // Without them it is not known what a claimed profile is based on: not a finding.
+    const without = await later(result, derived, async () => undefined);
+    expect({ issues: brief(without), notChecked: notChecked(without) }).toEqual({
+      issues: [],
+      notChecked: [`reference owner x1: ${NOT_KNOWN}: the profile …/very-named-thing is not found`],
+    });
+    // The required profile itself needs no definition.
+    expect(brief(await later(result, claims(NAMED), async () => undefined))).toEqual([]);
   });
 });
 
@@ -659,9 +723,13 @@ describe('resolveDeferred: a derived profile, asked as the walk asks', () => {
       if (url === `${U}middle`) return { url: `${U}middle`, base: `${NAMED}|1.0.0` } as FHIRSchema;
       return undefined;
     };
-    expect(brief(await later(result, claims(P), noVersion)).map(short)).toEqual([
-      'fs1007 error pinned.reference expected ["…/named-thing|1.0.0"] got "Thing/1"',
-    ]);
+    const cut = await later(result, claims(P), noVersion);
+    expect({ issues: brief(cut), notChecked: notChecked(cut) }).toEqual({
+      issues: [],
+      notChecked: [
+        `reference pinned x1: ${NOT_KNOWN}: the base …/middle|1.0.0 of the profile …/derived-p is not found`,
+      ],
+    });
     // The same chain with the version said: it is followed, and the target is reached.
     const versioned: DefinitionResolver = async (url) => {
       if (url === P) return { url: P, base: `${U}middle|1.0.0` } as FHIRSchema;

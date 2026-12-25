@@ -2,6 +2,38 @@
 
 What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
+## Unreleased
+
+### Fixed: validator
+
+- **A reference target that claims a profile whose bases cannot be walked to the end is no
+  longer said to lack the required profile.** `resolveDeferred` compares the profiles a target
+  claims with the profiles required of it by following `base`. A claimed profile that has no
+  definition here, one with a base that is not found, and one whose bases go in a circle all
+  ended the same way as a profile that is told not to be based on the required one: `fs1007`.
+  Now `fs1007` is reported only when it is told for every claimed profile — its bases were
+  walked to the definition that has no base. Otherwise the check is listed in `notChecked`
+  with the reason (`whether the target has a required profile is not known: the base <url> of
+  the profile <url> is not found`), and the result stays as valid as it was. Engines without
+  `resolve` (`settle` called directly) get the same answer for a claimed profile that is not a
+  required one, instead of `fs1007`.
+
+### Changed
+
+- **The bases of a definition are walked in one place** (`src/converter/bases.ts`): the
+  converter, the snapshot generator, the validator and FSH used eight walks of their own, each
+  with its own end on a missing base, on a circle and on a chain that is too long. The limit
+  is one number, `MAX_BASES` (32). The messages of `resolveFHIRSchemaChain` and
+  `generateSnapshot` are the same as before. An extension with more bases than the limit is
+  listed as not checked (`the extension has more than 32 bases`) instead of being walked
+  without end by a resolver that answers with a new definition every time.
+- **A type is a resource type when its own definition says so (`kind: resource`)** — the
+  validator no longer asks the bases of the type as well, and tells it the way FSH does. A
+  specialization and a profile of a resource state the kind themselves; in the 36 packages
+  the default replacements were checked against (4519 definitions) the bases would decide
+  for three definitions, none of them the type of an element (R4 `MetadataResource`, a
+  logical model, and two example profiles of `Composition` published as `complex-type`).
+
 ## 0.1.0
 
 > **Migrating:** [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md) says, side by side, what

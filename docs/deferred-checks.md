@@ -146,14 +146,16 @@ await resolveDeferred(ctx, results);
 |---|---|
 | a required profile, or one derived from it (`base`) | nothing |
 | the required url with another version, both sides stating one | `fs1007` |
-| none of the required profiles | `fs1007`, error; `expected` — the list |
+| none of the required profiles, and each claimed profile is told not to be based on one: its bases were walked to the definition that has no base | `fs1007`, error; `expected` — the list |
+| none of the required profiles, and for a claimed one it cannot be told: it has no definition here, a base of it is not found, its bases go in a circle | no finding; listed in `notChecked` — `whether the target has a required profile is not known: <why>` |
 | the resolver answers with a bare verdict, or without `profiles` | not checked |
 
 `resolve` is the schema registry: it is what follows `base`. `validate` passes
-its own; `resolveDeferred` needs it among the engines, and without it compares
-the claimed profiles themselves only. This is a check of the **claim** — the
-resolver does not hand over the resource. A target that is at hand is validated
-instead (DESIGN.md §5.10).
+its own; `resolveDeferred` needs it among the engines. Without it a claimed
+profile that is not a required one cannot be told to be based on none: the check
+is listed in `notChecked`, not reported as `fs1007`. This is a check of the
+**claim** — the resolver does not hand over the resource. A target that is at
+hand is validated instead (DESIGN.md §5.10).
 
 - The same question is asked **once**: a code in a value set however many
   elements hold it, a reference however many times it is written.
@@ -238,7 +240,8 @@ written to (check its permissions).
 | `'not-in'` to a `code` check | `fs505`, error — the code is not in its system |
 | `{ verdict: 'not-in', valueSetAsSystem }` to a `code` check | `fs507`, error at `….system` — the system is a value set |
 | `'unresolved'` | `fs1002`, warning |
-| `'resolved'` with `profiles` that hold none of the required ones | `fs1007`, error |
+| `'resolved'` with `profiles` that hold none of the required ones, each told not to be based on one | `fs1007`, error |
+| `'resolved'` with `profiles` of which one cannot be told (no definition, a base not found, bases in a circle) | none — listed in `notChecked` with the reason |
 | `'in'`, `'resolved'` | none |
 | `'unknown'` (with its `reason`) | none — listed in `notChecked` with the `reason` |
 

@@ -41,6 +41,8 @@ const DEFINITIONS = [
   }),
   // A profile of `mod` that does not restate isModifier: still a modifier.
   definition('mod-profile', `${T}mod`, { short: 'a profile of mod' }),
+  // One that states it itself: the nearest statement is the one that counts.
+  definition('restated', `${T}mod`, { isModifier: false }),
 ];
 
 async function codes(data: Record<string, unknown>): Promise<string[]> {
@@ -65,6 +67,21 @@ describe.skipIf(!packageAvailable('hl7.fhir.r4.core'))('fs1108: the modifier slo
         modifierExtension: [{ url: `${T}mod-profile`, valueString: 'x' }],
       }),
     ).toEqual([]);
+  });
+
+  it('the nearest definition that states isModifier decides, not a base behind it', async () => {
+    expect(
+      await codes({
+        resourceType: 'Patient',
+        extension: [{ url: `${T}restated`, valueString: 'x' }],
+      }),
+    ).toEqual([]);
+    expect(
+      await codes({
+        resourceType: 'Patient',
+        modifierExtension: [{ url: `${T}restated`, valueString: 'x' }],
+      }),
+    ).toEqual(['fs1108 error modifierExtension.0']);
   });
 
   it('a nested extension with an absolute url is judged too', async () => {

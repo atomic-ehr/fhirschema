@@ -5,7 +5,9 @@
 // engines it is given: each distinct question once, in one call when the engine takes a
 // batch. DESIGN.md §12, docs/deferred-checks.md.
 
+import { basesOf, MAX_BASES } from '../converter/bases.js';
 import { versionOfDefinition } from '../converter/core-url.js';
+import type { FHIRSchema } from '../converter/types.js';
 import type { RuleAddress } from './config.js';
 import { FS } from './errors.js';
 import type {
@@ -86,8 +88,9 @@ export interface DeferredEngines {
   referenceResolver?: ReferenceResolver;
   /**
    * Where definitions come from, to follow `base`: a target that claims a profile DERIVED
-   * from a required one has it. Without it only the claimed profiles themselves are
-   * compared. The same function validate was given (`ctx.resolve`): one resolve for all.
+   * from a required one has it. Without it a claimed profile that is not a required one
+   * cannot be told to be based on none, and the check is left unanswered. The same function
+   * validate was given (`ctx.resolve`): one resolve for all.
    */
   resolve?: DefinitionResolver;
 }
@@ -152,10 +155,9 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
         unanswered.push({ item, reason: 'the reference resolver cannot tell' });
         continue;
       }
-      found.push({
-        item,
-        issues: await referenceIssues(item, answers.get(item.reference), engines.resolve),
-      });
+      const { issues, unknown } = await referenceIssues(item, answer, engines.resolve);
+      found.push({ item, issues });
+      for (const reason of unknown) unanswered.push({ item, reason });
     }
   }
   return { found, left, unanswered };
@@ -326,27 +328,42 @@ function codeIssues(item: DeferredCode, answer: TerminologyResult | undefined): 
   ];
 }
 
+// What the answer about a reference makes: the issues, and — `unknown` — what of it could not
+// be told, with the reason.
 async function referenceIssues(
   item: DeferredReference,
   answer: ReferenceAnswer | undefined,
   resolve: DeferredEngines['resolve'],
-): Promise<ValidationIssue[]> {
-  if (answer === undefined) return [];
+): Promise<{ issues: ValidationIssue[]; unknown: string[] }> {
+  const issues: ValidationIssue[] = [];
+  const unknown: string[] = [];
+  if (answer === undefined) return { issues, unknown };
   const { verdict, profiles } = typeof answer === 'string' ? { verdict: answer } : answer;
   const base = { path: item.path, rule: item.rule, got: item.reference };
   if (verdict === 'unresolved') {
-    return [{ ...base, code: FS.UNRESOLVED_REFERENCE, severity: item.severity ?? 'warning' }];
+    issues.push({ ...base, code: FS.UNRESOLVED_REFERENCE, severity: item.severity ?? 'warning' });
+    return { issues, unknown };
   }
   // The profiles the target claims, against the profiles required of it. A resolver that
   // does not say what the target claims leaves this unchecked.
-  if (verdict !== 'resolved' || !Array.isArray(profiles)) return [];
-  const issues: ValidationIssue[] = [];
+  if (verdict !== 'resolved' || !Array.isArray(profiles)) return { issues, unknown };
   for (const required of item.targetProfiles ?? []) {
     let has = false;
+    // Why a claimed profile could not be compared: then the target is not said to lack one.
+    let why: string | undefined;
     for (const target of required) {
-      for (const p of profiles) if (!has && (await derivesFrom(p, target, resolve))) has = true;
+      for (const p of profiles) {
+        if (has) break;
+        const derives = await derivesFrom(p, target, resolve);
+        if (derives === true) has = true;
+        else if (derives !== false) why ??= derives;
+      }
     }
     if (has) continue;
+    if (why !== undefined) {
+      unknown.push(`whether the target has a required profile is not known: ${why}`);
+      continue;
+    }
     issues.push({
       ...base,
       code: FS.REFERENCE_TARGET_PROFILE,
@@ -354,49 +371,54 @@ async function referenceIssues(
       expected: required,
     });
   }
-  return issues;
+  return { issues, unknown };
 }
 
-const MAX_BASE_STEPS = 32;
-
-// Is `profile` the required one, or derived from it? `url|version` on both sides means
-// that version; a side without a version means any.
+// Is `profile` the required one, or based on it? `url|version` on both sides means that
+// version; a side without a version means any. `false` only when it is told: the bases of the
+// profile were walked to the one that has no base (src/converter/bases.ts) and the required
+// one is not among them. A string — the reason — when it cannot be told: the profile has no
+// definition here, a base of it is not found, or its bases do not end.
 async function derivesFrom(
   profile: string,
   required: string,
   resolve: DeferredEngines['resolve'],
-): Promise<boolean> {
-  let current: string | undefined = profile;
-  // The package of the definition that names `current`: its base is asked there, as the walk
-  // asks a reference in the package it is written in.
-  let within: { name: string; version: string } | undefined;
-  for (let step = 0; current !== undefined && step < MAX_BASE_STEPS; step++) {
-    if (sameCanonical(current, required)) return true;
-    if (!resolve) return false;
-    const question = refOfQuestion(current);
+): Promise<boolean | string> {
+  if (sameCanonical(profile, required)) return true;
+  // The required url in another version, both sides stating one: not that one.
+  if (refOfQuestion(profile).url === refOfQuestion(required).url) return false;
+  if (!resolve) return `no definitions were given to follow the bases of the profile ${profile}`;
+  // A base is asked in the package of the definition that names it, as the walk asks a
+  // reference in the package it is written in. An answer of another version, or of none, is
+  // not the definition that was asked for (the rule of the walk).
+  const ask = async (ref: string, from?: FHIRSchema): Promise<FHIRSchema | undefined> => {
+    const question = refOfQuestion(ref);
     const answer = await resolve(question.url, {
       ...(question.version ? { version: question.version } : {}),
-      ...(within ? { sourceContext: { package: within } } : {}),
+      ...(from?.package_name && from.package_version
+        ? { sourceContext: { package: { name: from.package_name, version: from.package_version } } }
+        : {}),
     });
-    // An answer of another version, or of none, is not the definition that was asked for
-    // (the rule of the walk): the chain ends there.
-    const def =
-      answer && question.version && versionOfDefinition(answer) !== question.version
-        ? undefined
-        : answer;
-    // The answer with the version it is of: B|1 is not the B|2 that is required.
-    if (def?.url && current !== profile) {
-      const version = versionOfDefinition(def);
-      const answered = version ? `${def.url}|${version}` : def.url;
-      if (sameCanonical(answered, required)) return true;
-    }
-    within =
-      def?.package_name && def.package_version
-        ? { name: def.package_name, version: def.package_version }
-        : undefined;
-    current = def?.base;
-  }
-  return false;
+    return answer && question.version && versionOfDefinition(answer) !== question.version
+      ? undefined
+      : answer;
+  };
+  const claimed = await ask(profile);
+  if (!claimed) return `the profile ${profile} is not found`;
+  let derived = false;
+  const { end, missing } = await basesOf(claimed, {
+    baseOf: (s) => s.base,
+    // The required one ends the walk: its own bases are not asked for.
+    resolve: (base, from) => {
+      derived = sameCanonical(base, required);
+      return derived ? undefined : ask(base, from);
+    },
+  });
+  if (derived) return true;
+  if (end === 'root') return false;
+  if (end === 'missing') return `the base ${missing} of the profile ${profile} is not found`;
+  if (end === 'loop') return `the bases of the profile ${profile} go in a circle`;
+  return `the profile ${profile} has more than ${MAX_BASES} bases`;
 }
 
 function sameCanonical(a: string, b: string): boolean {
