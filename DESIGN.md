@@ -1540,10 +1540,15 @@ not found, and another loaded version does not answer for it.
 every resource type that has it among its bases: the validator walks `base` of the
 type in the reference. No type is named in the code — `Resource` allows any
 resource because every resource is based on it, and `DomainResource` does not
-allow a `Bundle` or a `Binary`, which are not. Two cases cannot be told and are
-not judged: the type in the reference has no definition here (its bases are not
-known), and the target is an interface (`settings.interfaces`: `CanonicalResource`,
-`MetadataResource` — abstract, but no resource names one as its base).
+allow a `Bundle` or a `Binary`, which are not. A type is refused only when that is
+told: the walk reached the definition that has no base and the target was not on
+the way. What cannot be told is not judged: the type in the reference has no
+definition here, one of its bases is not found, or its bases go in a circle (the
+walk did not reach the end); and the target is an interface (`settings.interfaces`:
+`CanonicalResource`, `MetadataResource` — abstract, but no resource names one as its
+base). A target that is a profile of a type without a definition is asked the same
+way — whether its type is abstract is not known, the bases of the type in the
+reference still tell.
 
 | the type in the reference | result |
 | --- | --- |

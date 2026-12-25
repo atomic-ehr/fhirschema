@@ -31,6 +31,9 @@ const SCHEMAS: FHIRSchema[] = [
   // A profile on the abstract type: as a target it allows what the type allows.
   type('AnyNarrated', 'Narrated', { type: 'Narrated', derivation: 'constraint' }),
   type('Orphan', undefined, { type: 'Lost', derivation: 'constraint' }),
+  // bases that cannot be walked to the end: one is not found, one is its own base
+  type('Cut', 'Missing'),
+  type('Loop', 'Loop'),
   type('Reference', undefined, {
     kind: 'complex-type',
     elements: { reference: { type: 'string' } },
@@ -43,6 +46,7 @@ const SCHEMAS: FHIRSchema[] = [
       profiled: to('AnyNarrated'),
       note: to('Note'),
       unknown: to('Nowhere'),
+      orphan: to('Orphan'),
     },
   }),
 ];
@@ -120,5 +124,26 @@ describe('FSH: a reference to an Instance, by the targets of the element', () =>
     expect(about('Orphan', 'note')).toEqual([
       `6 The type "Reference(Lost)" does not match any of the allowed types: Reference(${X}Note)`,
     ]);
+  });
+
+  test('bases not walked to the end — one is not found, they go in a circle — refuse nothing', () => {
+    for (const of of ['Cut', 'Loop']) {
+      const own = about(of, 'any');
+      expect(own).toHaveLength(1);
+      expect(own[0]).toStartWith(`1 InstanceOf ${of} cannot be built on: `);
+      expect(about(of, 'narrated')).toEqual(own);
+      expect(about(of, 'profiled')).toEqual(own);
+      expect(about(of, 'orphan')).toEqual(own);
+      // a type that is not abstract allows itself only, whatever the bases
+      expect(about(of, 'note')).toEqual([
+        ...own,
+        `6 The type "Reference(${of})" does not match any of the allowed types: Reference(${X}Note)`,
+      ]);
+    }
+  });
+
+  // Whether `Lost` is abstract is not known; `Plain` is based on `Root` alone, and that is told.
+  test('a target that is a profile of a type without a definition: bases walked to the end tell', () => {
+    expect(errors('orphan', 'P')).toEqual(refused('Plain', 'Orphan'));
   });
 });

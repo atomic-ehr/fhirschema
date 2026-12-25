@@ -1053,8 +1053,10 @@ Version 11 and the validator change that came with it remove the last of this ki
   whose type is abstract allows the resource types based on it (`base`, walked up), so
   `Reference(Resource)` allows any resource as before, and `Reference(DomainResource)` no
   longer allows a `Bundle`, a `Binary` or a `Parameters` — `fs1001` (no base definition of
-  R4 to R6 has such a target). Not judged: a type in the reference that has no definition,
-  and a target that is an interface (`settings.interfaces`). An element holds a resource when
+  R4 to R6 has such a target). A type is refused only when its bases were walked to the one
+  that has no base. Not judged: a type in the reference that has no definition, a base of it
+  that is not found, bases that go in a circle, and a target that is an interface
+  (`settings.interfaces`). An element holds a resource when
   the definition of its type, or of a base of it, is a resource: with `Resource` itself not
   loaded the element is of a type that is not found (`fs701`) and what is in it is not
   walked as a resource. The FSH compiler follows the same rule for `Reference(<Instance>)`

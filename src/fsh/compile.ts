@@ -1431,20 +1431,22 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
 
   const isResourceType = (type: string) => schemaOf(type)?.kind === 'resource';
 
-  // An abstract type as a target (`Reference(Resource)`) allows the types based on it. A
-  // type without a definition has no bases to look at: it is not refused.
+  // An abstract type as a target (`Reference(Resource)`) allows the types based on it. It
+  // refuses only what is told: the target is not abstract, or the bases of the type were
+  // walked to the one that has no base and the target is not among them. A type without a
+  // definition, a base that is not found, bases in a circle: not told, not refused.
   function basedOn(type: string, target: FHIRSchema): boolean {
     const definition = target.derivation === 'constraint' ? schemaOf(target.type) : target;
-    if (definition?.abstract !== true) return false;
+    if (definition && definition.abstract !== true) return false;
     let cur = schemaOf(type);
-    if (!cur) return true;
     const seen = new Set<FHIRSchema>();
     while (cur && !seen.has(cur)) {
       if (cur.type === target.type) return true;
+      if (!cur.base) return false;
       seen.add(cur);
-      cur = cur.base ? schemaOf(cur.base, cur) : undefined;
+      cur = schemaOf(cur.base, cur);
     }
-    return false;
+    return true;
   }
 
   // What the profile fixes on the elements the Instance has, or must have: SUSHI fills

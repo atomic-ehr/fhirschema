@@ -24,6 +24,11 @@ const definitions: StructureDefinition[] = [
   sd({ type: 'DomainResource', abstract: true, base: 'Resource' }),
   // based on DomainResource, and so on Resource; the five above are based on Resource alone
   sd({ type: 'Narrated', base: 'DomainResource' }),
+  // bases that cannot be walked to the end: one is not found, one is its own base
+  sd({ type: 'Odd', base: 'Missing' }),
+  sd({ type: 'Loop', base: 'Loop' }),
+  // a profile of a type that has no definition: whether the type is abstract is not known
+  sd({ type: 'Gone', url: 'http://test/gone-profile', base: 'Gone' }),
   // an interface (`settings.interfaces`): abstract, and the base of nothing
   sd({ type: 'CanonicalResource', abstract: true, base: 'DomainResource' }),
   sd({ type: 'Patient', url: `${UC}us-core-patient`, version: '7.0.0', base: 'Patient' }),
@@ -47,6 +52,7 @@ const definitions: StructureDefinition[] = [
     // an abstract type that is not the base of every resource, beside a type of its own
     'Thing.narrated': { min: 0, max: '1', ...ref(`${H}DomainResource`, `${H}Device`) },
     'Thing.canon': { min: 0, max: '1', ...ref(`${H}CanonicalResource`) },
+    'Thing.gone': { min: 0, max: '1', ...ref('http://test/gone-profile') },
     // a target that is a profile
     'Thing.owner': { min: 0, max: '1', ...ref(`${UC}us-core-patient`) },
     // a target that names a version of the profile
@@ -164,12 +170,25 @@ describe('a target allows the resource type of its schema', () => {
     ]);
   });
 
-  it('what cannot be told is not judged: a resource type without a definition, an interface', async () => {
+  it('what cannot be told is not judged: a type without a definition, bases not walked to the end, an interface', async () => {
     expect((await check('about', 'Unheard/1')).issues).toEqual([]);
     expect((await check('narrated', 'Unheard/1')).issues).toEqual([]);
     // against a type that is not abstract its name is enough
     expect((await check('owner', 'Unheard/1')).issues).toEqual([
       'fs1001 error owner.reference <- Thing owner | ["Patient"]',
+    ]);
+    // a base that is not found, bases in a circle: the walk did not reach the end
+    for (const reference of ['Odd/1', 'Loop/1']) {
+      expect((await check('about', reference)).issues).toEqual([]);
+      expect((await check('narrated', reference)).issues).toEqual([]);
+      expect((await check('gone', reference)).issues).toEqual([]);
+      expect((await check('owner', reference)).issues).toEqual([
+        'fs1001 error owner.reference <- Thing owner | ["Patient"]',
+      ]);
+    }
+    // a profile of a type without a definition: bases walked to the end still tell
+    expect((await check('gone', 'Patient/1')).issues).toEqual([
+      'fs1001 error gone.reference <- Thing gone | ["Gone"]',
     ]);
     // no resource names an interface as its base
     expect((await check('canon', 'Narrated/1')).issues).toEqual([]);

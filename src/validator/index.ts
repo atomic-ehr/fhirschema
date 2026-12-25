@@ -5541,7 +5541,7 @@ async function checkTargetList(
     }
     if (type !== targetType) {
       // An abstract type (`Resource`, `DomainResource`) allows what is based on it; an
-      // interface, and a type that has no definition here, cannot be told.
+      // interface, and a type whose bases are not all here, cannot be told.
       if ((await basedOn(ctx, targetType, type, schema)) !== false) return undefined;
       allowed.add(type);
       continue;
@@ -5569,29 +5569,32 @@ async function checkTargetList(
   return undefined;
 }
 
-// Is the resource type based on the abstract type a target names? `false` for a type that
-// is not abstract (nothing is based on `Patient`) and for a resource type that has another
-// base; `undefined` when it cannot be told: an interface (`settings.interfaces`) is no base
-// of anything, and a resource type without a definition has no bases to look at.
+// Is the resource type based on the abstract type a target names? `false` when it is told
+// that it is not: the type of the target is not abstract (nothing is based on `Patient`), or
+// the bases of the resource type were walked to the one that has no base and the type is not
+// among them. `undefined` when it cannot be told: an interface (`settings.interfaces`) is no
+// base of anything, the resource type has no definition, a base of it is not found, or its
+// bases go in a circle.
 async function basedOn(
   ctx: Ctx,
   resourceType: string,
   type: string,
   target: FHIRSchema,
 ): Promise<boolean | undefined> {
+  // A profile whose type has no definition: abstract or not is not known, the bases still tell.
   const definition = target.derivation === 'constraint' ? await ctx.resolve(type, target) : target;
-  if (definition?.abstract !== true) return false;
+  if (definition && definition.abstract !== true) return false;
   if (ctx.config.interfaces.has(type)) return undefined;
   let cur: FHIRSchema | undefined = await ctx.resolve(resourceType, target);
-  if (!cur) return undefined;
   // By the definition itself: two versions of one url are two definitions.
   const seen = new Set<FHIRSchema>();
   while (cur && !seen.has(cur)) {
     if (cur.type === type) return true;
+    if (!cur.base) return false;
     seen.add(cur);
-    cur = cur.base ? await ctx.resolve(cur.base, cur) : undefined;
+    cur = await ctx.resolve(cur.base, cur);
   }
-  return false;
+  return undefined;
 }
 
 // Once per target and validation. A skipped rule reports nothing, so it must not use up
