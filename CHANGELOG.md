@@ -2,7 +2,12 @@
 
 What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
-## Unreleased
+## 0.2.0
+
+> **Migrating from `0.1.0`:** one option is renamed — `createContext({ referenceResolver })` is
+> `createContext({ references })` — and the exported types of the converter say `unknown` where
+> they said `any`; the table is in [docs/migrating-to-ctx.md](docs/migrating-to-ctx.md),
+> "From `0.1.0`".
 
 ### Breaking: validator
 
@@ -21,6 +26,19 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   `references` was never an option of `validate` and is not read there — move the engine to
   the context instead of renaming the key. The message of a resolver that answers the wrong
   number of verdicts names `references.resolveMany`.
+
+### Breaking: TypeScript types of the converter
+
+- **The exported types of the converter have no `any`** (`src/converter/types.ts`). Nothing
+  changes at run time; TypeScript code that read these without saying a type no longer
+  compiles. `StructureDefinitionElement`: a key it has no field for (the index signature —
+  `pattern[x]`, `fixed[x]` and the rest), `patternCodeableConcept` and the items of `mapping`
+  and `example` are `unknown`; so are the items of `StructureDefinition.context`. Say the type
+  or check it before reading: `const s: string = el.patternCodeableConcept` was accepted and is
+  now `Type 'unknown' is not assignable to type 'string'`. `PathComponent.slicing` and `.slice`
+  (and the same two on the `exit-slice` action) have a type — `PathSlicing`, `PathSlice` — so a
+  key they do not name is an error. `ConversionContext.package_meta` is a record, as
+  `translate` took it.
 
 ### Fixed: validator
 
@@ -77,13 +95,6 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   `id`, the `Type/id` an engine's `resolve()` looks up in a Bundle and the `Type/id` by which
   FSH finds its own Instances were three copies of the same characters and length. Nothing
   is accepted or refused that was not before.
-- **Types of the converter without `any`** (`src/converter/types.ts`). A row of a
-  differential keeps what it has no field for as `unknown` (`StructureDefinitionElement`:
-  the index signature, `mapping`, `example`, `patternCodeableConcept`; `StructureDefinition.context`),
-  so TypeScript code that read such a key without saying its type now has to say it. The
-  slicing a path carries has a type (`PathSlicing`, `PathSlice` on `PathComponent` and on the
-  `exit-slice` action), and `ConversionContext.package_meta` is a record, as `translate` took
-  it. Nothing changes at run time.
 - **`defined({ … })` leaves out the keys that have no value** (`src/converter/defined.ts`,
   internal) where the code wrote `...(x !== undefined ? { x } : {})` by hand. The package a
   schema says it is from is read by one function (`packageRefOf`), not by three copies.

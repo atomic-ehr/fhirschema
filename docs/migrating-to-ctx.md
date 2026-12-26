@@ -56,7 +56,7 @@ const result = await validate(ctx, resource);
   `{ code, path, message, … }` with a stable `fsNNN` code (DESIGN.md §13). For the old
   `outcome`, call `toOperationOutcome(result)`.
 - You give **StructureDefinitions**, not translated schemas: to fcm in memory
-  (`createMemoryManager`) or as installed packages (`CanonicalManager`). `translate` is still
+  (`createMemoryManager`) or as installed packages (`createCanonicalManager`). `translate` is still
   exported for converting one definition; the validator calls it itself.
 - The type is read from `resourceType`; profiles are named by url in `options.profiles` (and
   read from `meta.profile`). Base types, datatypes and extensions are asked of fcm when the
@@ -108,6 +108,7 @@ const ctx = createContext({
 | `createContext({ fcm, referenceResolver })`, `provideValidator({ referenceResolver })` | `createContext({ fcm, references })`, `provideValidator({ references })` — the same engine (`ReferenceResolver`) under the name of its pair `terminology`. The old option throws and says the new one. `resolveReference` keeps its name |
 | `ctx.referenceResolver`, `DeferredEngines.referenceResolver` (what `settle` takes) | `ctx.references`, `DeferredEngines.references`. Nothing throws here: TypeScript names the field that is gone, JavaScript reads `undefined` |
 | `validate(ctx, resource, { referenceResolver })` — already refused in `0.1.0` | `createContext({ fcm, references })`. Do not rename the key in the options of `validate`: `references` is not an option there and is not read — the engine belongs to the context |
+| TypeScript that reads a `StructureDefinitionElement` key without a type — `const s: string = el.patternCodeableConcept`, `el.fixedCode`, an item of `el.mapping`, `el.example` or `sd.context` — or a key of `PathComponent.slicing` / `.slice` that is not named | Say the type or check it first: `const p = el.patternCodeableConcept as CodeableConcept`, `typeof el.fixedCode === 'string'`. These are `unknown` now (they were `any`); `PathComponent.slicing` is `PathSlicing`, `.slice` is `PathSlice`. Nothing changes at run time, and JavaScript is not affected |
 
 ## Tests
 
