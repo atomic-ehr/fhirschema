@@ -7,14 +7,20 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 ### Breaking: validator
 
 - **`referenceResolver` is `references`** — the option of `createContext` and of
-  `provideValidator`, and the field of the context (`ctx.references`). It is the engine that
-  answers the reference checks of `resolveDeferred`, named like its pair `terminology`; the
-  old name read like `resolveReference`, which is another thing (what `resolve()` of an
-  invariant finds) and keeps its name — it is the name of the shared contract of
-  `@atomic-ehr/core`. The type `ReferenceResolver` is the same. The old name is an error that
-  says the new one (`createContext({ referenceResolver }) was renamed — it is
-  createContext({ references })`), so an engine is not dropped without a word. The message of
-  a resolver that answers the wrong number of verdicts names `references.resolveMany`.
+  `provideValidator`, the field of the context (`ctx.references`) and the field of the
+  exported type `DeferredEngines` (what `settle` takes). It is the engine that answers the
+  reference checks of `resolveDeferred`, named like its pair `terminology`; the old name read
+  like `resolveReference`, which is another thing (what `resolve()` of an invariant finds) and
+  keeps its name — it is the name of the shared contract of `@atomic-ehr/core`. The type
+  `ReferenceResolver` is the same. The old name given as an option of `createContext` or of
+  `provideValidator` is an error that says the new one (`createContext({ referenceResolver })
+  was renamed — it is createContext({ references })`), so an engine is not dropped without a
+  word. Only the option is refused: reading `ctx.referenceResolver` in JavaScript is
+  `undefined`, and TypeScript names the field that is gone. `validate` still refuses its
+  removed option `referenceResolver` and now points to `createContext({ references })`;
+  `references` was never an option of `validate` and is not read there — move the engine to
+  the context instead of renaming the key. The message of a resolver that answers the wrong
+  number of verdicts names `references.resolveMany`.
 
 ### Fixed: validator
 
@@ -44,7 +50,8 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   changes for a caller.
 - **The FSH compiler is functions over one state instead of one function of fourteen hundred
   lines.** What `compileFsh` kept in its closure is the object `createCompilation(docs,
-  options)` makes; every function that was inside takes it first. The functions are in eight
+  options)` makes; the functions that were inside and need it take it first (twenty-seven do,
+  fifteen need no state). The functions are in eight
   files by topic (`compile-structures.ts`, `compile-elements.ts`, `compile-instances.ts`, …)
   that `src/fsh/compile.ts`, the entry, lists. The text of the functions is the same apart
   from the state they take, and `src/fsh/compile.ts` exports what it did.

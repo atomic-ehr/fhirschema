@@ -105,7 +105,9 @@ const ctx = createContext({
 
 | you wrote | write now |
 | --- | --- |
-| `createContext({ fcm, referenceResolver })`, `provideValidator({ referenceResolver })`, `ctx.referenceResolver` | `createContext({ fcm, references })`, `provideValidator({ references })`, `ctx.references` — the same engine (`ReferenceResolver`) under the name of its pair `terminology`. The old name throws and says the new one. `resolveReference` keeps its name |
+| `createContext({ fcm, referenceResolver })`, `provideValidator({ referenceResolver })` | `createContext({ fcm, references })`, `provideValidator({ references })` — the same engine (`ReferenceResolver`) under the name of its pair `terminology`. The old option throws and says the new one. `resolveReference` keeps its name |
+| `ctx.referenceResolver`, `DeferredEngines.referenceResolver` (what `settle` takes) | `ctx.references`, `DeferredEngines.references`. Nothing throws here: TypeScript names the field that is gone, JavaScript reads `undefined` |
+| `validate(ctx, resource, { referenceResolver })` — already refused in `0.1.0` | `createContext({ fcm, references })`. Do not rename the key in the options of `validate`: `references` is not an option there and is not read — the engine belongs to the context |
 
 ## Tests
 
