@@ -49,7 +49,9 @@ the verdict is the same, not that the reason is.
 
 ## Where we are
 
-fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
+fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs. Measured on
+fhirschema 0.2.0 with the rule `unique-id` (fs217) added, with `--tx` and
+`--fetch-canonicals`.
 
 | | Runs |
 |---|---|
@@ -57,16 +59,16 @@ fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs.
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1179 — 79.7 %** |
-| Match | 1025 — 69 % |
-| Both clean | 787 |
-| Both with errors | 392 (the same number in 238) |
-| We report an error, Java none | 15 |
-| Java reports an error, we none | 286 |
+| **Agree** | **1186 — 80.1 %** |
+| Match | 1032 — 69.7 % |
+| Both clean | 788 |
+| Both with errors | 398 (the same number in 244) |
+| We report an error, Java none | 14 |
+| Java reports an error, we none | 280 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 1022 | 258 | 11 |
+| the resource against its type (`base`) | 1291 | 1029 | 252 | 10 |
 | against the profile of the case (`profile`) | 189 | 157 | 28 | 4 |
 
 **The runner sets the validator up as the Java suite does.** An unknown extension is an
@@ -99,15 +101,15 @@ run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 934 | 752 |
-| R5 (5.0) | 482 | 376 |
+| R4 (4.0) | 934 | 758 |
+| R5 (5.0) | 482 | 378 |
 | STU3 (3.0) | 55 | 41 |
 | R4B (4.3) | 9 | 9 |
 
 | Suite | Compared | Agree |
 |---|---|---|
-| profile | 422 | 359 |
-| general | 203 | 193 |
+| profile | 422 | 360 |
+| general | 203 | 195 |
 | tx | 136 | 107 |
 | questionnaire | 119 | 50 |
 | tx-knowledge | 95 | 95 |
@@ -118,16 +120,16 @@ run. 96 of them agreed then; 147 of 189 do now.
 | references | 48 | 41 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
-| measure | 34 | 24 |
+| measure | 34 | 25 |
 | dsig | 23 | 21 |
 | cdshooks | 20 | 0 |
-| xver | 17 | 13 |
+| xver | 17 | 16 |
 | invariants | 15 | 11 |
 | package-versioning | 12 | 12 |
 | api | 11 | 5 |
 | security, shc | 7 each | 4, 5 |
 | logical, tx-advanced | 5 each | 2, 2 |
-| v2, cda, versions, scoring | 4, 3, 2, 1 | 3, 0, 2, 1 |
+| v2, cda, versions, scoring | 4, 3, 2, 1 | 4, 0, 2, 1 |
 
 **The errors we do not report.** Sorted by the text of Java's messages — a rough sort
 by pattern, not a reviewed one — for the 443 of R4 and R5 as they were at the first
@@ -159,8 +161,8 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 | `custom-resource` (`fs201`) | the definition of the new resource type comes as a snapshot only, with no differential — the one such definition of the 277 in the suite. The converter reads the differential | a limit |
 | `multi-profile-same-resource` (`fs1006`) | the target profiles of the reference are `#pract1` / `#pract2` — profiles contained in the profile itself. Such a target is not found | a limit |
 | `viewdefinition-profile-definition` (base), `-derived` (base and profile) (`fs201`) | a resource of an additional type (package sql-on-fhir, built on R6) names its definition in a property `resourceDefinition`; we do not know that property | a limit |
-| `v2-structure` (`Structure-profile-2`) | the FHIRPath engine evaluates the argument of a function from the focus of the function, not from `$this`: `path.substring(path.indexOf('.')+1)` is empty | the engine |
-| `bundle-resolve-deep` | an invariant of a Bundle profile that resolves `#id` written in an entry (DESIGN.md §5.13) | the engine, fixed in its next release |
+| `patient-translated-codes` (profile, `fs504`) | the base binding still applies, and the server reports the display the profile's own value set accepts | a known difference |
+| `standards-status-r4` (`fs1103`) | Java takes the definition of the extension from the R4 core, we from the extensions package, whose contexts differ | a known difference |
 
 **Since the first run** (1425 compared, 956 agree — R4 and R5 only):
 
@@ -263,7 +265,7 @@ It does not:
   is not among the files of the case stays deferred and the case is a miss. With
   `--tx https://tx-dev.fhir.org` (the server of the Java tests) the case files are asked
   first, then the server (`r3`, `r4` — also for R4B —, `r5`), through an answer cache on
-  disk (`--tx-cache <dir>`, default `.cache/tx`; or `--tx-cache <file.json>` — one file per FHIR version, read into memory): 1168 of 1480 runs agree, 298 misses (a `Coding` no binding asks about is checked against its code system as well — DESIGN.md §5.21).
+  disk (`--tx-cache <dir>`, default `.cache/tx`; or `--tx-cache <file.json>` — one file per FHIR version, read into memory): the numbers above are with it (a `Coding` no binding asks about is checked against its code system as well — DESIGN.md §5.21).
   Two known differences: `patient-translated-codes` (profile) — the base binding
   still applies and the server reports the display the profile's own value set accepts;
   `ext-context1` — a code system version the server does not have is unknown here, an

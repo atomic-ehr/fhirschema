@@ -2504,6 +2504,45 @@ Tests: `test/unit/code-system-check.test.ts`.
 
 ---
 
+### 5.22 An id is unique within its resource
+
+FHIR ("Internal Id Scope", on the page of `Element`): "The id SHALL be unique within a
+given resource. The uniqueness boundary extends into contained resources, i.e. a contained
+resource cannot have the same id as any element in the resource that contains it or any
+other contained resource. The uniqueness boundary is broken at Bundle.entry.resource and
+Parameters.parameter.resource".
+
+Checked in code once the resource is walked (`checkIdsAreUnique`,
+`src/validator/resource.ts`). A resource has one set of ids: the `id` of each of its
+elements — what `_field` says of a primitive is the id of the element at `field` —, the
+`id` of each of its contained resources, and the ids of the elements of those. The second
+holder of an id, and each later one, is `fs217` at its own path, with the id as `got` and
+the path of the first holder in the message. The rule is `{ rule: 'unique-id' }`, without
+an address; `skip` turns it off.
+
+| Case | Result |
+|---|---|
+| the `id` of the resource itself | not in the set: `Patient.id = "p"` and an element with the id `p` are fine |
+| a resource that is carried and not contained — an entry of a Bundle, a parameter, any element of a resource type | a set of its own, checked when that resource is walked |
+| an element named `contained` that is not the `contained` of a resource | carries resources, as the row above |
+| a place named in `settings.idScopes` | what it holds has a set of its own; the element at the place itself is outside |
+
+`DEFAULT_CONFIG.idScopes` is `['StructureDefinition.snapshot']`: a snapshot repeats the ids
+of the differential, in every published definition. A place is written as a context writes
+one: the type of the resource the element is in (for a contained resource its own type),
+then the names — no indexes, no `[x]`.
+
+Compared with the Java validator (its source, `InstanceValidator`): it empties its ids at
+`StructureDefinition.snapshot` for the same reason ("a known issue in the spec, that ids
+are duplicated in snapshot and differential") and does not count the id of the resource
+itself. It keeps the ids of contained resources apart from those of elements, so a
+contained resource with the id of an element of its container passes there; the
+specification says one set, and we report it. In the official suite the rule speaks in
+five runs, the five where Java reports a duplicate id (`contained-resource-duplicate`,
+`patient-dupl-id-1`, `mr-single-two-groups`, `patient-duplicate-contained`,
+`mni-patientOverview-bundle-example1b`); no other run of the 1480 changed, and none of the
+586 examples.
+
 ## 6. Primitives
 
 FHIR R6 primitive set is **hardcoded**. The translator silently drops
@@ -3478,6 +3517,7 @@ Literal validation (JSON type correct, value invalid):
 | fs214 | value-too-short | A primitive value has fewer characters than `minLength` (the extension `minLength` of the row, §5.11). Rule `value-limit` |
 | fs215 | attachment-size-mismatch | `Attachment.size` is not the number of bytes of `Attachment.data`, or is below zero (§5.17). Rule `attachment` |
 | fs216 | attachment-hash-mismatch | `Attachment.hash` is not the SHA-1 of `Attachment.data` (§5.17). Rule `attachment` |
+| fs217 | duplicate-id | An `id` is the id of another element or contained resource of the same resource (§5.22). Rule `unique-id` |
 
 ### fs3xx — Cardinality
 

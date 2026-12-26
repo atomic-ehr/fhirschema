@@ -17,6 +17,7 @@ export async function walkResource(
 ): Promise<void> {
   await walkObject(ctx, schemaSet, data, [], true);
   checkContainedAreReferenced(ctx, data);
+  checkIdsAreUnique(ctx, data);
 }
 
 const INTERNAL_REFERENCE_TYPES = new Set(['uri', 'url', 'canonical', 'oid', 'uuid']);
@@ -183,6 +184,74 @@ function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
       });
     }
   }
+}
+
+// The `id` of an element is unique within its resource, and the resources it contains are
+// inside that boundary: a contained resource cannot have the `id` of an element of its
+// container or of another contained resource (FHIR, "Internal Id Scope"). A resource
+// carried another way — an entry of a Bundle, a parameter — is a boundary of its own, and
+// so is checked when it is walked. The `id` of the resource itself is its logical id, not
+// the id of an element. What is under a place of `idScopes` has ids of its own
+// (DEFAULT_CONFIG: the snapshot of a StructureDefinition repeats those of its differential).
+function checkIdsAreUnique(ctx: Ctx, data: unknown): void {
+  // A contained resource is inside the boundary of its container.
+  if (ctx.container || !isObject(data)) return;
+  type Path = (string | number)[];
+  type Scope = Map<string, Path>;
+  const note = (scope: Scope, id: unknown, path: Path): void => {
+    if (typeof id !== 'string') return;
+    const before = scope.get(id);
+    if (!before) {
+      scope.set(id, path);
+      return;
+    }
+    addIssue(ctx, {
+      code: FS.DUPLICATE_ID,
+      path,
+      rule: { rule: 'unique-id' },
+      got: id,
+      message: `The id '${id}' is the id of ${before.join('.')} too`,
+    });
+  };
+  // `place` is the element as a context writes it: the type of the resource, then the names.
+  const element = (value: unknown, path: Path, place: string, scope: Scope): void => {
+    if (Array.isArray(value)) {
+      for (const [i, item] of value.entries()) element(item, [...path, i], place, scope);
+      return;
+    }
+    // A resource that is not contained is a boundary of its own.
+    if (!isObject(value) || typeof value.resourceType === 'string') return;
+    note(scope, value.id, path);
+    children(value, path, place, ctx.config.idScopes.has(place) ? new Map() : scope, false);
+  };
+  const children = (
+    object: Record<string, unknown>,
+    path: Path,
+    place: string,
+    scope: Scope,
+    resource: boolean,
+  ): void => {
+    for (const [key, child] of Object.entries(object)) {
+      // What is said of a primitive in `_field` is said of the element at `field`.
+      const name = key.startsWith('_') ? key.slice(1) : key;
+      if (resource && key === 'contained' && Array.isArray(child)) {
+        child.forEach((item, i) => {
+          if (!isObject(item)) return;
+          note(scope, item.id, [...path, name, i]);
+          children(item, [...path, name, i], typeOf(item), scope, true);
+        });
+      } else {
+        element(child, [...path, name], `${place}.${name}`, scope);
+      }
+    }
+  };
+  const typeOf = (resource: Record<string, unknown>) =>
+    typeof resource.resourceType === 'string' ? resource.resourceType : '';
+  children(data, [], typeOf(data), new Map(), true);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 // Re-validate a nested object that fills a Resource-typed slot and carries its

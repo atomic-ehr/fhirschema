@@ -59,6 +59,9 @@ export const FS = {
   // `Attachment.size` / `Attachment.hash` are not those of `Attachment.data`.
   ATTACHMENT_SIZE_MISMATCH: 'fs215',
   ATTACHMENT_HASH_MISMATCH: 'fs216',
+  // An `id` of an element, or of a contained resource, that another one in the same
+  // resource already has.
+  DUPLICATE_ID: 'fs217',
 
   // fs3xx — cardinality
   REQUIRED: 'fs301',

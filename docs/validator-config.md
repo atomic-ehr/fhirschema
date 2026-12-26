@@ -123,6 +123,7 @@ What "not run" means for each type:
 | `bundle` | the Bundle integrity pass is not run |
 | `attachment` | the data of an attachment is not measured and not hashed |
 | `narrative` | the text is not read; with a `key` (`syntax`, `content`, `url`, `link`, `empty`) only that kind of finding is not made |
+| `unique-id` | an `id` held twice in a resource is not reported |
 | `type`, `empty`, `value-limit`, `slicing`, `primitive-extension`, `unknown-element`, `profile` | the check is cheap and still runs; its issue is not reported |
 
 ## `severity`
@@ -205,6 +206,7 @@ Every issue code belongs to exactly one type.
 | `bundle` | fs1003–fs1005, fs1008, fs1202 | Bundle integrity: `fullUrl` (absolute; the address of the resource in the entry when it reads as one on a server), references between entries, the first entry of a document or message | — |
 | `attachment` | fs215, fs216 | `Attachment.size` and `Attachment.hash` against `Attachment.data` (DESIGN.md §5.17) | — |
 | `narrative` | fs123–fs127 | the XHTML of a narrative: read as XML (fs123), what HTML may be in it (fs124), its addresses (fs125), its links into the resource (fs126), not empty (fs127) — DESIGN.md §5.19 | key: `syntax`, `content`, `url`, `link`, `empty` |
+| `unique-id` | fs217 | an `id` held twice in one resource: its elements and its contained resources are one set (DESIGN.md §5.22) | — |
 | `extension-slice` | fs1106 | a slice of `extension` / `modifierExtension` whose `url` no layer states — skipped by default (DESIGN.md §3.8) | schema, path, key (slice name) |
 | `extension` | fs1101–fs1105, fs1107, fs1108 | a nested extension whose relative `url` no slice of the definition around it names (fs1107, as Java; DESIGN.md §3.8); extension definition (fs1101 — a warning; an error with `errorOnUnknownExtension`, DESIGN.md §5.18), understood modifiers; where the extension may be used — the `context`, `contextInvariant` and FHIR versions of its definition (fs1103, fs1104, fs1105; DESIGN.md §5.18) | key (extension URL) |
 
@@ -322,6 +324,10 @@ the settings, and a list is a list — a string where a list is expected (`value
   (`CanonicalResource`, `MetadataResource`): a context that names one is not judged and is
   listed in `notChecked`. Add the interface of a newer FHIR version or of your own model
   here; `[]` judges such a context like any other type.
+- `idScopes` — places whose content has ids of its own, apart from the rest of the resource
+  (rule `unique-id`): `StructureDefinition.snapshot`, which repeats the ids of the
+  differential. Written as a context writes a place — the type of the resource, then the
+  names; `[]` holds the whole resource to one set of ids.
 - `formatOverrides` — an element checked by another format than its definition states:
   `Resource.id` as an `id` where it is declared a `string` (R4), `ElementDefinition.id` as
   a `string` where it is declared an `id` (R4B). The entry holds only where the declared
@@ -344,6 +350,7 @@ bindingExceptions: []
 extensionContexts: []      # every extension definition read as written
 freeExtensionPlaces: []    # an extension on an example, a pattern or a fixed value is checked too
 interfaces: []             # a context that names an interface is judged like any other type
+idScopes: []               # a snapshot and its differential may not repeat an id either
 formatOverrides: []        # every element checked by the format it is declared with
 codeChecks: []             # every invariant evaluated by its own expression
 defaultPackages:

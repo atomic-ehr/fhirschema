@@ -41,7 +41,10 @@ const profile = (rows: SdRows) =>
 const context = (profiles: StructureDefinition[] = [], options: Record<string, unknown> = {}) =>
   testContext([Thing, Part, ...profiles], { fhirpath: false, ...options });
 
+// An id is unique within a resource: each element that has one has its own.
 const ext = { id: 'x' };
+const ext2 = { id: 'y' };
+const ext3 = { id: 'z' };
 const run = async (
   data: Record<string, unknown>,
   profiles: StructureDefinition[] = [],
@@ -66,8 +69,8 @@ const run = async (
 describe('a repeating primitive: element i is `field[i]` + `_field[i]`', () => {
   it('null fills the half an element does not have', async () => {
     expect(await run({ tags: ['a', null], _tags: [null, ext] })).toEqual([]);
-    expect(await run({ tags: [null, null], _tags: [ext, ext] })).toEqual([]);
-    expect(await run({ _tags: [ext, ext] })).toEqual([]);
+    expect(await run({ tags: [null, null], _tags: [ext, ext2] })).toEqual([]);
+    expect(await run({ _tags: [ext, ext2] })).toEqual([]);
     expect(await run({ tags: ['a', 'b'] })).toEqual([]);
   });
 
@@ -82,7 +85,7 @@ describe('a repeating primitive: element i is `field[i]` + `_field[i]`', () => {
       'fs402 tags.0',
       'fs402 tags.1',
     ]);
-    expect(await run({ tags: ['a'], _tags: [ext, null, ext] })).toEqual(['fs402 tags.1']);
+    expect(await run({ tags: ['a'], _tags: [ext, null, ext2] })).toEqual(['fs402 tags.1']);
   });
 
   it('arrays of different length are fine while no element is empty', async () => {
@@ -117,9 +120,9 @@ describe('the number of elements is the number of pairs', () => {
 
   it('min and max count positions, whichever array is longer', async () => {
     expect(await run({ tags: ['a'], _tags: [null, ext] }, [two])).toEqual([]);
-    expect(await run({ _tags: [ext, ext] }, [two])).toEqual([]);
+    expect(await run({ _tags: [ext, ext2] }, [two])).toEqual([]);
     expect(await run({ _tags: [ext] }, [two])).toEqual(['fs303 tags']);
-    expect(await run({ _tags: [ext, ext, ext] }, [two])).toEqual(['fs302 tags']);
+    expect(await run({ _tags: [ext, ext2, ext3] }, [two])).toEqual(['fs302 tags']);
     expect(await run({ tags: ['a', 'b'], _tags: [null, null, ext] }, [two])).toEqual([
       'fs302 tags',
     ]);

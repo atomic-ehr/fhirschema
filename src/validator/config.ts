@@ -35,6 +35,7 @@ export const RULE_TYPES = [
   'bundle',
   'attachment',
   'narrative',
+  'unique-id',
   'extension',
   'extension-slice',
   'code',
@@ -125,6 +126,11 @@ export interface ValidatorConfig {
    * that names one is not judged.
    */
   interfaces?: string[];
+  /**
+   * Places whose content has ids of its own: an `id` under one is unique among those under
+   * it, not within the whole resource. Written as a context writes a place, without `[x]`.
+   */
+  idScopes?: string[];
   /** Elements whose value is checked by another format than the type they state. */
   formatOverrides?: FormatOverride[];
   /** Invariants checked by a named check of the validator instead of their expression. */
@@ -340,6 +346,7 @@ export const DEFAULT_CONFIG: {
   extensionContexts: ExtensionContextAddition[];
   freeExtensionPlaces: string[];
   interfaces: string[];
+  idScopes: string[];
   formatOverrides: FormatOverride[];
   codeChecks: CodeCheck[];
 } = {
@@ -450,6 +457,10 @@ export const DEFAULT_CONFIG: {
   // The interfaces of R5: which resources are one is said by an extension of their
   // definitions the schemas do not keep, so a context that names an interface is not judged.
   interfaces: ['CanonicalResource', 'MetadataResource'],
+  // The snapshot of a StructureDefinition repeats the ids of its differential: the id of an
+  // element definition is its path, said once in each (the Java validator 7.0.10 starts
+  // the ids anew there too — "a known issue in the spec").
+  idScopes: ['StructureDefinition.snapshot'],
   // `Resource.id` is an id in every FHIR version; R4 alone states it as a string (its text
   // still gives the rule of an id). `ElementDefinition.id` is the path of the element with
   // its slice names (`Patient.name:official.given`), never an id by format; R4B alone states
@@ -688,6 +699,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.NARRATIVE_URL]: 'narrative',
   [FS.NARRATIVE_LINK]: 'narrative',
   [FS.NARRATIVE_EMPTY]: 'narrative',
+  [FS.DUPLICATE_ID]: 'unique-id',
   [FS.UNKNOWN_EXTENSION]: 'extension',
   [FS.MODIFIER_EXTENSION_NOT_UNDERSTOOD]: 'extension',
   [FS.EXTENSION_NOT_ALLOWED_HERE]: 'extension',
@@ -739,6 +751,7 @@ export interface CompiledConfig {
   extensionContexts: ExtensionContextAddition[];
   freeExtensionPlaces: Set<string>;
   interfaces: Set<string>;
+  idScopes: Set<string>;
   formatOverrides: FormatOverride[];
   codeChecks: CodeCheck[];
 }
@@ -785,6 +798,7 @@ const ADDRESS_FIELDS: Record<RuleType, readonly ('schema' | 'path' | 'key')[]> =
   attachment: [],
   // syntax | content | url | link | empty
   narrative: ['key'],
+  'unique-id': [],
   extension: ['key'],
   'extension-slice': ['schema', 'path', 'key'],
   code: [],
@@ -812,6 +826,7 @@ const SETTINGS_KEYS = new Set<string>([
   'extensionContexts',
   'freeExtensionPlaces',
   'interfaces',
+  'idScopes',
   'formatOverrides',
   'codeChecks',
 ]);
@@ -900,6 +915,7 @@ async function build(
       'freeExtensionPlaces',
     ),
     interfaces: compileNames(given(s.interfaces, DEFAULT_CONFIG.interfaces), 'interfaces'),
+    idScopes: compileNames(given(s.idScopes, DEFAULT_CONFIG.idScopes), 'idScopes'),
     formatOverrides: compileFormatOverrides(
       given(s.formatOverrides, DEFAULT_CONFIG.formatOverrides),
     ),

@@ -286,14 +286,14 @@ describe('issue.rule — the address of the broken rule', () => {
     ]);
   });
 
-  it('every issue code belongs to exactly one of the 23 rule types', () => {
+  it('every issue code belongs to exactly one rule type, and every rule type has a code', () => {
     const perType = new Map<string, number>();
     for (const code of Object.values(FS)) {
       const type = ruleOfCode(code);
       expect(RULE_TYPES).toContain(type);
       perType.set(type, (perType.get(type) ?? 0) + 1);
     }
-    expect(RULE_TYPES).toHaveLength(25);
+    expect(RULE_TYPES).toHaveLength(26);
     expect([...perType.keys()].sort()).toEqual([...RULE_TYPES].sort());
     expect(perType.get('type')).toBe(6);
     expect(perType.get('format')).toBe(19);
@@ -331,6 +331,7 @@ describe('default configuration', () => {
       'extensionContexts',
       'freeExtensionPlaces',
       'interfaces',
+      'idScopes',
       'formatOverrides',
       'codeChecks',
       'skip',

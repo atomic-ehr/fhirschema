@@ -2,6 +2,22 @@
 
 What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
+## Unreleased
+
+### Added: validator
+
+- **An `id` held twice in one resource is an error: `fs217`, rule `unique-id`.** FHIR says
+  the id of an element is unique within its resource, contained resources included
+  ("Internal Id Scope"); until now nothing compared them. The ids of the elements of a
+  resource (also what `_field` says of a primitive) and of its contained resources are one
+  set; a resource carried by a Bundle entry or a parameter has its own; the `id` of the
+  resource itself is not counted. **A resource that repeats an id was valid and is not
+  now** — `skip: [{ rule: 'unique-id' }]` turns the check off. New setting `idScopes`:
+  places whose content has ids of its own, by default `StructureDefinition.snapshot`,
+  which repeats the ids of the differential. DESIGN.md §5.22. Measured: none of the 586
+  examples changed; in the official suite five runs changed, the five where the Java
+  validator reports a duplicate id — 1186 of 1480 runs agree (were 1183).
+
 ## 0.2.0
 
 > **Migrating from `0.1.0`:** one option is renamed — `createContext({ referenceResolver })` is

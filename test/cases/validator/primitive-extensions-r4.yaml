@@ -258,7 +258,7 @@ tests:
           _given:
             - id: test
             - null
-            - id: test
+            - id: test2
     issues:
       - code: fs402
         path:
