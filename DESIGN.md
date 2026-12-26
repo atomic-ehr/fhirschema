@@ -751,7 +751,9 @@ Match semantics in §10.
 
 ## 5. Validator: data-driven, single-pass
 
-Implementation: [src/validator/index.ts](src/validator/index.ts).
+Implementation: [src/validator/](src/validator/). `index.ts` is the entry — what the package
+gives of the validator — and lists the files beside it by what they check (`walk.ts`,
+`slicing.ts`, `references.ts`, …).
 
 ### 5.1 Contract
 
@@ -3678,7 +3680,7 @@ implementation.
 
 ## 15. Out of scope / known gaps
 
-Not yet implemented in [src/validator/index.ts](src/validator/index.ts), in
+Not yet implemented in the validator ([src/validator/](src/validator/)), in
 priority order:
 
 - **A result that checked nothing.** With `strict: false` an unknown
@@ -4024,7 +4026,8 @@ cannot (§16).
   - Translator helpers — [src/converter/](src/converter/)
   - Reverse, merge, snapshot — [to-structure-definition.ts](src/converter/to-structure-definition.ts),
     [merge.ts](src/converter/merge.ts), [snapshot.ts](src/converter/snapshot.ts)
-  - Validator entry point — [src/validator/index.ts](src/validator/index.ts)
+  - Validator entry point — [src/validator/index.ts](src/validator/index.ts); it lists the
+    files of the validator by topic
   - Validator configuration — [src/validator/config.ts](src/validator/config.ts)
   - Validator primitives — [src/validator/primitives.ts](src/validator/primitives.ts)
   - Type definitions — [src/converter/types.ts](src/converter/types.ts)

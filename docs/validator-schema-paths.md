@@ -11,8 +11,10 @@ Why a rule applied to a piece of data: the chain of schemas that led to it.
 - [How it works](#how-it-works)
 - [Limits](#limits)
 
-Implementation: [`src/validator/index.ts`](../src/validator/index.ts) (schema-set
-model). Tests: [`test/unit/validator-schema-paths.test.ts`](../test/unit/validator-schema-paths.test.ts).
+Implementation: the schema-set model of the validator —
+[`src/validator/state.ts`](../src/validator/state.ts) (`SchemaNode`),
+[`src/validator/profiles.ts`](../src/validator/profiles.ts) (`collectSchemaSet`) and
+[`src/validator/schema-path.ts`](../src/validator/schema-path.ts). Tests: [`test/unit/validator-schema-paths.test.ts`](../test/unit/validator-schema-paths.test.ts).
 
 ## The question it answers
 

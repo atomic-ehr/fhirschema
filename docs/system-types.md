@@ -290,6 +290,7 @@ Taken with the user while this was done:
 - `src/converter/element-transformer.ts` (`buildElementType`), `src/converter/index.ts`
   (the `value` row of a primitive), `src/converter/to-structure-definition.ts`
   (`buildType`).
-- `src/validator/index.ts` — `fhirTypeOf`, and `fs403` where `_field` is handled.
+- `src/validator/element-types.ts` — `fhirTypeOf`; `src/validator/walk.ts` — `fs403` where
+  `_field` is handled.
 - `test/unit/system-types.test.ts` (22 tests); `test/cases/roundtrip/header.yaml`
   ("a primitive type definition with its value row").

@@ -296,6 +296,6 @@ Taken with the user while this was done:
   `src/converter/choice-handler.ts` (`withDeclaredMark`),
   `src/converter/to-structure-definition.ts` (`buildType`, `writeTargets`),
   `src/converter/snapshot.ts` (the type-slice row of a variant).
-- `src/validator/index.ts` — `checkTargetList`.
+- `src/validator/references.ts` — `checkTargetList`.
 - `test/unit/type-entries.test.ts` (27 tests); `test/cases/translator/types.yaml` and
   `test/cases/roundtrip/profiles.yaml` (two cases each).
