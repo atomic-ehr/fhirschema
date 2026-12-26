@@ -2523,6 +2523,7 @@ an address; `skip` turns it off.
 | Case | Result |
 |---|---|
 | the `id` of the resource itself | not in the set: `Patient.id = "p"` and an element with the id `p` are fine |
+| an object under a property no schema names (`fs201`), `contained` of a resource that has none included | not an element: its `id` is not compared. Only what the walk took for an element counts |
 | a resource that is carried and not contained — an entry of a Bundle, a parameter, any element of a resource type | a set of its own, checked when that resource is walked |
 | an element named `contained` that is not the `contained` of a resource | carries resources, as the row above |
 | a place named in `settings.idScopes` | what it holds has a set of its own; the element at the place itself is outside |

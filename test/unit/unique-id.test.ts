@@ -48,6 +48,8 @@ const MODEL: StructureDefinition[] = [
     'Patient.nick': typed('string', '*'),
   }),
   resource('Doctor', { 'Doctor.name': typed('HumanName', '*') }),
+  // A resource that is not a DomainResource: it has no contained resources.
+  sd({ type: 'Bare', base: 'Resource' }, { 'Bare.name': typed('HumanName', '*') }),
   resource('Folder', { 'Folder.item': typed('Resource', '*') }),
   // Shaped as the definition of a structure: the same elements said twice.
   resource('StructureDefinition', {
@@ -122,6 +124,39 @@ describe('an id is unique within its resource (fs217)', () => {
     expect(
       await said(patient({ active: true, _active: { id: 'x', extension: [ext('x')] } })),
     ).toEqual(['fs217 @active.extension.0 x']);
+  });
+
+  it('an object under a property no schema names is not an element: its id is not compared', async () => {
+    const data = patient({ extra: [{ id: 'a' }, { id: 'a' }], name: [name('a')] });
+    // The property is reported on its own, and that is all there is to say.
+    expect((await run(data)).issues.map((i) => `${i.code} @${i.path.join('.')}`)).toEqual([
+      'fs201 @extra',
+    ]);
+    expect((await run(data, { skip: [{ rule: 'unknown-element' }] })).issues).toEqual([]);
+    // Inside a contained resource too.
+    expect(
+      await said(patient({ contained: [doctor('d', { extra: { id: 'a' } })], name: [name('a')] }), {
+        skip: [{ rule: 'unknown-element' }],
+      }),
+    ).toEqual([]);
+    // `contained` of a resource that has none is such a property.
+    expect(
+      await said(
+        { resourceType: 'Bare', contained: [doctor('a'), doctor('a')], name: [name('a')] },
+        { skip: [{ rule: 'unknown-element' }] },
+      ),
+    ).toEqual([]);
+  });
+
+  it('`_field` of a primitive is an element also when Element has no definition here', async () => {
+    const ctx = await testContext(MODEL.filter((d) => d.type !== 'Element'));
+    const result = await validate(
+      ctx,
+      patient({ name: [name('x')], active: true, _active: { id: 'x' } }),
+    );
+    expect(result.issues.filter((i) => i.code === 'fs217').map((i) => i.path.join('.'))).toEqual([
+      'active',
+    ]);
   });
 
   // Java: the same (general/5.0/patient-dupl-id-2 of its tests).

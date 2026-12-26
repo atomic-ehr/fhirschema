@@ -213,6 +213,9 @@ function checkIdsAreUnique(ctx: Ctx, data: unknown): void {
       message: `The id '${id}' is the id of ${before.join('.')} too`,
     });
   };
+  // An element is what the walk took for one: an object under a property no schema names
+  // (reported on its own, fs201) has no id to compare.
+  const walked = (value: object) => ctx.nodesOf.has(value) || ctx.shadowOf.has(value);
   // `place` is the element as a context writes it: the type of the resource, then the names.
   const element = (value: unknown, path: Path, place: string, scope: Scope): void => {
     if (Array.isArray(value)) {
@@ -221,6 +224,7 @@ function checkIdsAreUnique(ctx: Ctx, data: unknown): void {
     }
     // A resource that is not contained is a boundary of its own.
     if (!isObject(value) || typeof value.resourceType === 'string') return;
+    if (!walked(value)) return;
     note(scope, value.id, path);
     children(value, path, place, ctx.config.idScopes.has(place) ? new Map() : scope, false);
   };
@@ -236,7 +240,7 @@ function checkIdsAreUnique(ctx: Ctx, data: unknown): void {
       const name = key.startsWith('_') ? key.slice(1) : key;
       if (resource && key === 'contained' && Array.isArray(child)) {
         child.forEach((item, i) => {
-          if (!isObject(item)) return;
+          if (!isObject(item) || !walked(item)) return;
           note(scope, item.id, [...path, name, i]);
           children(item, [...path, name, i], typeOf(item), scope, true);
         });
