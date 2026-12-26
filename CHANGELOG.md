@@ -99,6 +99,10 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   archive with npm too (fcm `CHANGELOG.md`, `docs/migrating-to-ctx.md`, `docs/cli-reference.md`).
   fhirschema itself called none of what was removed. Measured: the unit tests, the 586
   examples and the 1548 runs of the official suite give the same issues as on fcm 0.3.0.
+- **`@atomic-ehr/fhir-canonical-manager` 0.4.1.** Inside fcm only: its manager is functions
+  over one state, in twelve files by topic; the exports, their types and what the manager does
+  are the same. No changes to fhirschema calls are needed. Measured: the unit tests, the 586
+  examples and the 1548 runs of the official suite give the same issues as on fcm 0.4.0.
 
 ## 0.1.0
 
