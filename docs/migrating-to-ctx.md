@@ -14,7 +14,7 @@ The code blocks marked *now* are compiled by `bun run typecheck`
 import { createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import { createContext, resolveDeferred, validate } from '@atomic-ehr/fhirschema';
 
-const fcm = createMemoryManager(structureDefinitions); // or CanonicalManager({ packages, workingDir })
+const fcm = createMemoryManager(structureDefinitions); // or createCanonicalManager({ packages, workingDir })
 await fcm.init();
 
 const ctx = createContext({ fcm });

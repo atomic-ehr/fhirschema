@@ -26,11 +26,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import {
+  type CanonicalManager,
   createCanonicalManager,
   createMemoryManager,
   createXverResolver,
   type ReportEntry,
-  type TCanonicalManager as CanonicalManager,
   xverTargetTypesOf,
 } from '@atomic-ehr/fhir-canonical-manager';
 import type { FHIRSchema, StructureDefinition } from '../src/converter/types';

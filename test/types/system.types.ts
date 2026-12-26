@@ -2,7 +2,7 @@
 // the steps of a system is a matter of types — a step that needs a port not given yet does
 // not compile — and what the system builds is the context fhirschema takes.
 
-import { CanonicalManager, createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
+import { createCanonicalManager, createMemoryManager } from '@atomic-ehr/fhir-canonical-manager';
 import {
   type Context,
   createCache,
@@ -17,7 +17,7 @@ import {
 const cache = () => ({ cache: createCache() });
 const memory = () => ({ fcm: createMemoryManager([]) });
 // The package manager of fcm — in memory or over packages on disk — is the `fcm` of a step.
-const onDisk = () => ({ fcm: CanonicalManager({ packages: [], workingDir: 'tmp/none' }) });
+const onDisk = () => ({ fcm: createCanonicalManager({ packages: [], workingDir: 'tmp/none' }) });
 
 export async function inOrder(): Promise<void> {
   const { ctx } = await system()

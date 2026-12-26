@@ -33,7 +33,7 @@ declare const resource: unknown;
 declare const profileUrl: string;
 
 export async function theShapeNow(): Promise<void> {
-  const fcm = createMemoryManager(structureDefinitions); // or CanonicalManager({ packages, workingDir })
+  const fcm = createMemoryManager(structureDefinitions); // or createCanonicalManager({ packages, workingDir })
   await fcm.init();
 
   const ctx = createContext({ fcm });

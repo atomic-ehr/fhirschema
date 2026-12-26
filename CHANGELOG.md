@@ -80,6 +80,18 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 - **`defined({ … })` leaves out the keys that have no value** (`src/converter/defined.ts`,
   internal) where the code wrote `...(x !== undefined ? { x } : {})` by hand. The package a
   schema says it is from is read by one function (`packageRefOf`), not by three copies.
+- **`@atomic-ehr/fhir-canonical-manager` 0.4.0.** Breaking in fcm, for code that makes the
+  manager it gives to `createContext`: `CanonicalManager(config)` and `ReferenceManager()` are
+  no longer functions — the manager is made with `createCanonicalManager(config)` (the names
+  are types only, `TCanonicalManager` is `CanonicalManager`); the options `preprocessPackage`
+  and `ignorePackageIndex` are refused with what to give instead (`patches`, `packageIndex`);
+  a `null` or a name that is not one in `packageIndex`, `choice` and `packageManager` is
+  `INVALID_CONFIG`. The installer fcm starts (bun or npm) no longer reads the user's
+  `~/.npmrc` and `~/.bunfig.toml`, keeps its cache under the working directory and runs no
+  install scripts; a user name and a password in the address of the registry reach the
+  archive with npm too (fcm `CHANGELOG.md`, `docs/migrating-to-ctx.md`, `docs/cli-reference.md`).
+  fhirschema itself called none of what was removed. Measured: the unit tests, the 586
+  examples and the 1548 runs of the official suite give the same issues as on fcm 0.3.0.
 
 ## 0.1.0
 
