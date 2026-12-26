@@ -42,6 +42,10 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   `references.ts`, `bindings.ts`, …). Every declaration moved as it was — nothing was
   rewritten — and what `src/validator/index.ts` and the package export is the same, so nothing
   changes for a caller.
+- **The FSH compiler is functions over one state instead of one function of fourteen hundred
+  lines.** What `compileFsh` kept in its closure is the object `createCompilation(docs,
+  options)` makes; every function that was inside takes it first. The text of the functions
+  is the same apart from that, and `src/fsh/compile.ts` exports what it did.
 - **The bases of a definition are walked in one place** (`src/converter/bases.ts`): the
   converter, the snapshot generator, the validator and FSH used eight walks of their own, each
   with its own end on a missing base, on a circle and on a chain that is too long. The limit

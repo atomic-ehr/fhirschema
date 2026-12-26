@@ -115,13 +115,16 @@ interface Build {
   nodes: Map<string, Node>;
 }
 
-export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResult {
+const at = (rule: { sourceInfo?: Rule['sourceInfo'] } | undefined) => ({
+  file: rule?.sourceInfo?.file,
+  line: rule?.sourceInfo?.location?.startLine,
+});
+
+// The state of one compilation: what the FSH has, what was compiled of it, and how a
+// definition is found. Every function below that needs it takes it first.
+function createCompilation(docs: FshDoc[], options: CompileOptions) {
   const errors: CompileMessage[] = [];
   const warnings: CompileMessage[] = [];
-  const at = (rule: { sourceInfo?: Rule['sourceInfo'] } | undefined) => ({
-    file: rule?.sourceInfo?.file,
-    line: rule?.sourceInfo?.location?.startLine,
-  });
   const error = (message: string, rule?: { sourceInfo?: Rule['sourceInfo'] }) =>
     errors.push({ message, ...at(rule) });
   const warn = (message: string, rule?: { sourceInfo?: Rule['sourceInfo'] }) =>
@@ -169,7 +172,7 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
   const lastDiscriminator = new WeakMap<object, number>();
   const schemaOf = (ref: string, from?: FHIRSchema): FHIRSchema | undefined => {
     const mine = byName.get(ref);
-    if (mine && structures.includes(mine.entity)) return compileStructure(mine.entity);
+    if (mine && structures.includes(mine.entity)) return compileStructure(run, mine.entity);
     // A definition the FSH does not have is the resolver's (the packages): a miss is an
     // error of the rule that names it ("Parent Base is not found"), not a schema made up.
     return options.resolve(ref, from) ?? options.resolve(`${SD}${ref}`, from);
@@ -241,1285 +244,75 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
     reference: (target) => {
       const instance = instanceByName.get(target);
       if (!instance) return target;
-      return `${resourceTypeOf(instance) ?? 'Resource'}/${instance.id ?? instance.name}`;
+      return `${resourceTypeOf(run, instance) ?? 'Resource'}/${instance.id ?? instance.name}`;
     },
     canonical: (name) => byName.get(name)?.url ?? schemaOf(name)?.url,
   };
 
   const inProgress = new Set<Entity>();
   const written = new Map<Entity, Json>();
-  function compileStructure(entity: Entity): FHIRSchema | undefined {
-    // Asked while it is being compiled: no schema yet. A Parent that asks says so.
-    if (compiled.has(entity)) return compiled.get(entity);
-    inProgress.add(entity);
-    compiled.set(entity, undefined);
-    try {
-      const tree = buildStructure(entity);
-      if (!tree) return undefined;
-      // The parent tells which names are choices (`value` is `value[x]`) and variants.
-      const parentRef =
-        entity.parent ?? (entity.constructorName === 'Extension' ? 'Extension' : undefined);
-      const baseRoot = parentRef ? merged(parentRef) : undefined;
-      const sd = toDifferential(tree, {
-        fhirVersion: options.fhirVersion,
-        baseAt: (path) => (baseRoot ? elementAt(baseRoot, splitPath(path), merged) : undefined),
-      });
-      let schema: FHIRSchema;
-      try {
-        schema = translate(sd as never);
-      } catch (e) {
-        error(`${entity.name}: ${(e as Error).message}`, entity);
-        return undefined;
-      }
-      written.set(entity, sd);
-      compiled.set(entity, schema);
-      return schema;
-    } finally {
-      inProgress.delete(entity);
-    }
-  }
-
-  function buildStructure(entity: Entity): FHIRSchema | undefined {
-    const isExtension = entity.constructorName === 'Extension';
-    const parentRef = entity.parent ?? (isExtension ? 'Extension' : undefined);
-    if (!parentRef) {
-      error(`${entity.name}: no Parent`, entity);
-      return undefined;
-    }
-    const parent = schemaOf(parentRef);
-    const baseRoot = merged(parentRef);
-    if (!parent) {
-      const own = whyNotGiven(parentRef);
-      error(
-        own
-          ? `${entity.name}: Parent ${parentRef} cannot be built on: ${own}`
-          : `${entity.name}: Parent ${parentRef} is not found`,
-        entity,
-      );
-      return undefined;
-    }
-    if (!baseRoot) {
-      error(`${entity.name}: Parent ${parentRef} cannot be built on: ${why(parentRef)}`, entity);
-      return undefined;
-    }
-    const url = urlOf(entity.name);
-    if (entity.constructorName === 'Logical' || entity.constructorName === 'Resource') {
-      return buildDefinition(entity, parent, url);
-    }
-    const schema: FHIRSchema = {
-      name: entity.name,
-      type: parent.type,
-      kind: parent.kind,
-      class: isExtension || parent.class === 'extension' ? 'extension' : 'profile',
-      url,
-      derivation: 'constraint',
-      base: parent.url,
-    } as FHIRSchema;
-    if (isExtension) {
-      const contexts = entity.contexts?.length
-        ? entity.contexts.map((c) => ({ type: 'element', expression: c.value }))
-        : contextCarets(entity.rules);
-      schema.context = (
-        contexts.length ? contexts : [{ type: 'element', expression: 'Element' }]
-      ) as FHIRSchema['context'];
-    }
-    const build: Build = {
-      root: schema as unknown as Build['root'],
-      base: (parts) => elementAt(baseRoot, parts, merged),
-      cards: new Map(),
-      nodes: new Map(),
-    };
-    if (isExtension) {
-      applyExtensionDefaults(build, [], url, entity.rules);
-    }
-    for (const rule of entity.rules) applyRule(build, rule);
-    finishCards(build);
-    finishSlices(build.root);
-    return schema;
-  }
-
-  // `Logical:` and `Resource:` define new elements (`* name 1..1 string "Short" "Def"`)
-  // on top of their parent (Base, DomainResource): a specialization, not a constraint.
-  function buildDefinition(entity: Entity, parent: FHIRSchema, url: string): FHIRSchema {
-    const logical = entity.constructorName === 'Logical';
-    const schema = {
-      name: entity.name,
-      type: logical ? url : (entity.id ?? entity.name),
-      kind: logical ? 'logical' : 'resource',
-      class: logical ? 'logical' : 'resource',
-      url,
-      derivation: 'specialization',
-      base: parent.url,
-    } as FHIRSchema;
-    const baseRoot = merged(entity.parent ?? '') as Node;
-    const build: Build = {
-      root: schema as unknown as Build['root'],
-      base: (parts) => elementAt(baseRoot, parts, merged),
-      cards: new Map(),
-      nodes: new Map(),
-    };
-    for (const rule of entity.rules) {
-      if (rule.constructorName === 'AddElementRule') addElement(build, rule);
-      else applyRule(build, rule);
-    }
-    finishCards(build);
-    finishSlices(build.root);
-    return schema;
-  }
-
-  function addElement(b: Build, rule: Rule) {
-    const parts = splitPath(rule.path);
-    const last = parts[parts.length - 1];
-    if (!last) return;
-    let owner: Node = b.root;
-    for (const part of parts.slice(0, -1)) {
-      const next = owner.elements?.[part.name];
-      if (!next) {
-        error(`The element or path you referenced does not exist: ${rule.path}`, rule);
-        return;
-      }
-      owner = next;
-    }
-    const types = rule.types ?? [];
-    const node: Node = {};
-    if (types.length > 1 || last.choice) {
-      warn(`${rule.path}: a new element of several types is not compiled yet`, rule);
-    }
-    const first = types[0];
-    if (first?.isReference || first?.isCanonical) {
-      node.type = first.isReference ? 'Reference' : 'canonical';
-      node.refers = types.map((t) => ({ profile: urlOf(t.type) })) as Node['refers'];
-    } else if (first) {
-      node.type = first.type;
-    }
-    if (rule.short) node.short = rule.short;
-    const max = rule.max ?? '1';
-    if (max === '*' || Number(max) >= 2) {
-      node.array = true;
-      if (max !== '*') node.max = Number(max);
-      if ((rule.min ?? 0) > 0) node.min = rule.min;
-    }
-    if ((rule.min ?? 0) > 0) owner.required = unique([...(owner.required ?? []), last.name]);
-    owner.elements = { ...(owner.elements ?? {}), [last.name]: node };
-  }
-
-  // An extension states its url and either a value or sub-extensions: SUSHI writes
-  // `url` fixed, `extension` 0..0 when the value is constrained, `value[x]` 0..0 when
-  // there are sub-extensions. `prefix` — the path of a sub-extension.
-  function applyExtensionDefaults(b: Build, prefix: PathPart[], url: string, rules: Rule[]) {
-    const here = (p: string) => samePrefix(splitPath(p), prefix);
-    const relative = rules
-      .filter((r) => here(r.path))
-      .map((r) => splitPath(r.path).slice(prefix.length));
-    const urlNode = nodeAt(b, [...prefix, { name: 'url' }]);
-    if (urlNode) urlNode.fixed = { type: 'uri', value: url };
-    const touchesValue = relative.some((p) => p[0]?.name.startsWith('value'));
-    const hasChildren = rules.some(
-      (r) =>
-        r.constructorName === 'ContainsRule' &&
-        samePath(splitPath(r.path), [...prefix, { name: 'extension' }]),
-    );
-    if (hasChildren) {
-      const value = nodeAt(b, [...prefix, { name: 'value', choice: true }]);
-      if (value) value.choices = [];
-    } else if (touchesValue) {
-      setCard(b, [...prefix, { name: 'extension' }], undefined, '0');
-    }
-  }
-
-  function applyRule(b: Build, rule: Rule) {
-    const parts = splitPath(rule.path);
-    switch (rule.constructorName) {
-      case 'CardRule':
-        // `1..` and `..1` keep the other side of the base (min null, max "").
-        setCard(b, parts, rule.min ?? undefined, rule.max || undefined, rule);
-        return;
-      case 'FlagRule': {
-        const base = b.base(parts);
-        const ms = rule.mustSupport && !base?.mustSupport;
-        const su = rule.summary && !base?.isSummary;
-        const mo = rule.modifier && !base?.isModifier;
-        // A flag the base already has changes nothing: SUSHI writes no row for it.
-        if (!ms && !su && !mo) return;
-        const node = nodeAt(b, parts, rule);
-        if (!node) return;
-        if (ms) node.mustSupport = true;
-        if (su) node.isSummary = true;
-        if (mo) node.isModifier = true;
-        return;
-      }
-      case 'OnlyRule':
-        applyOnly(b, parts, rule);
-        return;
-      case 'BindingRule': {
-        const node = nodeAt(b, singleVariant(b, parts), rule);
-        if (!node || !rule.valueSet) return;
-        node.binding = { strength: rule.strength ?? 'required', valueSet: urlOf(rule.valueSet) };
-        return;
-      }
-      case 'AssignmentRule': {
-        const node = nodeAt(b, parts, rule);
-        if (!node) return;
-        const type = node.type ?? b.base(parts)?.type;
-        const value = fhirValue(rule.value, type, names) as FHIRValue;
-        if (rule.exactly) node.fixed = { type: type ?? 'string', value };
-        else {
-          node.pattern = { type: type ?? 'string', value };
-          if (!node.type && type) node.type = type;
-        }
-        return;
-      }
-      case 'ContainsRule':
-        applyContains(b, parts, rule);
-        return;
-      case 'CaretValueRule':
-        applyCaret(b, parts, rule);
-        return;
-      case 'ObeysRule': {
-        const inv = rule.invariant ? invariants.get(rule.invariant) : undefined;
-        if (!inv || !rule.invariant) {
-          error(`Invariant ${rule.invariant} is not found`, rule);
-          return;
-        }
-        const node = parts.length === 0 ? b.root : nodeAt(b, parts, rule);
-        if (!node) return;
-        const constraint = (node.constraint ?? {}) as NonNullable<FHIRSchema['constraint']>;
-        // An Invariant may state its fields as rules too (`* expression = "…"`).
-        const field = (key: string): unknown =>
-          inv.rules.find((r) => r.constructorName === 'AssignmentRule' && r.path === key)?.value;
-        const severity = (field('severity') as { code?: string } | undefined)?.code;
-        constraint[inv.name] = {
-          expression: inv.expression ?? (field('expression') as string | undefined) ?? '',
-          human: inv.description ?? (field('human') as string | undefined) ?? '',
-          severity: inv.severity?.code ?? severity ?? 'error',
-        } as (typeof constraint)[string];
-        node.constraint = constraint;
-        return;
-      }
-      default:
-        warn(`${rule.constructorName} is not compiled yet`, rule);
-    }
-  }
-
-  function applyOnly(b: Build, parts: PathPart[], rule: Rule) {
-    const types = rule.types ?? [];
-    const last = parts[parts.length - 1];
-    if (!last) return;
-    if (!onlyFits(b, parts, rule, types, last)) return;
-    const references = types.filter((t) => t.isReference || t.isCanonical);
-    const plain = types.filter((t) => !t.isReference && !t.isCanonical);
-    const typeOf = (name: string) => {
-      const schema = schemaOf(name);
-      return {
-        type: schema?.type ?? name,
-        profile: schema?.derivation === 'constraint' ? schema.url : undefined,
-      };
-    };
-    const decorate = (node: Node, typeName: string, profile?: string) => {
-      node.type = typeName;
-      if (profile) node.profiles = [{ schema: profile }];
-      if (typeName === 'Reference' || typeName === 'canonical') {
-        const refs = references.map((t) => ({ profile: urlOf(t.type) }));
-        if (refs.length) node.refers = refs as Node['refers'];
-      }
-    };
-    const variants = [
-      ...plain.map((t) => typeOf(t.type)),
-      ...(references.some((t) => t.isReference) ? [{ type: 'Reference', profile: undefined }] : []),
-      ...(references.some((t) => t.isCanonical) ? [{ type: 'canonical', profile: undefined }] : []),
-    ];
-    if (last.choice) {
-      const choice = nodeAt(b, parts, rule);
-      if (!choice) return;
-      choice.choices = variants.map((v) => last.name + upperFirst(v.type));
-      for (const v of variants) {
-        const variantParts = [...parts.slice(0, -1), { name: last.name + upperFirst(v.type) }];
-        variantByOnly = true;
-        const variant = nodeAt(b, variantParts, rule);
-        variantByOnly = false;
-        if (variant) decorate(variant, v.type, v.profile);
-      }
-      return;
-    }
-    const node = nodeAt(b, parts, rule);
-    const v = variants[0];
-    if (node && v) decorate(node, v.type, v.profile);
-  }
-
-  // An `only` names known types, each one the element of the parent allows: one of its
-  // types (or a profile or a specialization of it), a reference target its targets allow.
-  function onlyFits(
-    b: Build,
-    parts: PathPart[],
-    rule: Rule,
-    types: NonNullable<Rule['types']>,
-    last: PathPart,
-  ): boolean {
-    // An element only this profile defines (a sub-extension in place) has no base to fit.
-    const base = b.base(parts);
-    if (!base) return true;
-    // An earlier `only` of this profile has narrowed the element already: the next one
-    // must fit what is left, not what the parent allowed.
-    const own = ownNode(b.root, parts);
-    const variantType = (c: string) =>
-      ownNode(b.root, [...parts.slice(0, -1), { name: c }])?.type ??
-      b.base([...parts.slice(0, -1), { name: c }])?.type ??
-      c.slice(last.name.length).toLowerCase();
-    // The types of a choice are told by its variants (`valueString` → string).
-    const allowed: string[] = last.choice
-      ? (own?.choices ?? base.choices ?? []).map(variantType)
-      : (own?.type ?? base.type)
-        ? [(own?.type ?? base.type) as string]
-        : [];
-    const allowedTypes = allowed.join(', ');
-    let fits = true;
-    for (const t of types) {
-      if (!byName.has(t.type) && !schemaOf(t.type)) {
-        if (isPrimitiveType(t.type) && !t.isReference && !t.isCanonical) {
-          // Primitive types are not schemas of their own.
-          if (!allowed.some((a) => a.toLowerCase() === t.type.toLowerCase())) {
-            error(
-              `The type "${t.type}" does not match any of the allowed types: ${allowedTypes}`,
-              rule,
-            );
-            fits = false;
-          }
-          continue;
-        }
-        error(`No definition for the type "${t.type}" could be found.`, rule);
-        fits = false;
-        continue;
-      }
-      const typeName = t.isReference ? 'Reference' : t.isCanonical ? 'canonical' : undefined;
-      if (typeName) {
-        // A choice keeps its targets on the variant (`medicationReference`), not on `[x]`.
-        const at = last.choice
-          ? [...parts.slice(0, -1), { name: last.name + upperFirst(typeName) }]
-          : parts;
-        const ownAt = last.choice ? ownNode(b.root, at) : own;
-        const baseAt = last.choice ? b.base(at) : base;
-        const targets = ownAt?.refers?.length ? ownAt.refers : baseAt?.refers;
-        const ok =
-          allowed.some((a) => a.toLowerCase() === typeName.toLowerCase()) &&
-          (!targets?.length || targets.some((r) => isA(t.type, r.profile)));
-        if (!ok) {
-          error(
-            `The type "${typeName}(${t.type})" does not match any of the allowed types: ${allowedTypes}${targets?.length ? ` (${targets.map((r) => r.profile).join(', ')})` : ''}`,
-            rule,
-          );
-          fits = false;
-        }
-        continue;
-      }
-      if (!allowed.some((a) => isA(t.type, a))) {
-        error(
-          `The type "${t.type}" does not match any of the allowed types: ${allowedTypes}`,
-          rule,
-        );
-        fits = false;
-      }
-    }
-    return fits;
-  }
-
-  // The type named `ref` is `target` (a type name or a url) or is built on it — a profile
-  // of it or a specialization, down to Resource / DomainResource / Element: `HumanName` is
-  // not a Resource. Profiles of this FSH are followed by their Parent, not compiled: a
-  // profile may name itself (`hasMember only Reference(ThisProfile)`).
-  function isA(ref: string, target: string): boolean {
-    const name = coreNameOf(target) ?? target;
-    let current: string | undefined = ref;
-    for (let depth = 0; current && depth < MAX_BASES; depth++) {
-      const mine = byName.get(current);
-      if (mine && structures.includes(mine.entity)) {
-        if (mine.url === target || mine.entity.name === name) return true;
-        current =
-          mine.entity.parent ??
-          (mine.entity.constructorName === 'Extension' ? 'Extension' : undefined);
-        continue;
-      }
-      const s = schemaOf(current);
-      if (!s) return false;
-      if (s.url === target || s.name === name) return true;
-      if (s.derivation !== 'constraint' && s.type?.toLowerCase() === name.toLowerCase())
-        return true;
-      current = s.base;
-    }
-    return false;
-  }
-
-  function applyContains(b: Build, parts: PathPart[], rule: Rule) {
-    const node = nodeAt(b, parts, rule);
-    if (!node) return;
-    const last = parts[parts.length - 1];
-    const isExtension = last?.name === 'extension' || last?.name === 'modifierExtension';
-    const slicing = (node.slicing ?? {}) as Slicing;
-    const ownerType = parts.length === 1 ? b.root.type : b.base(parts.slice(0, -1))?.type;
-    if (isExtension && !slicing.discriminator && ownerType !== 'Extension') {
-      slicing.discriminator = [{ type: 'value', path: 'url' }];
-      slicing.ordered = false;
-      slicing.rules = 'open';
-    }
-    slicing.slices = slicing.slices ?? {};
-    node.slicing = slicing;
-    for (const item of rule.items ?? []) {
-      const slice: Slice = { match: {}, schema: {} };
-      slicing.slices[item.name] = slice;
-      const sliceParts = [...parts.slice(0, -1), { ...(last as PathPart), slice: item.name }];
-      if (isExtension && item.type) {
-        (slice.schema as Node).type = 'Extension';
-        (slice.schema as Node).url = urlOf(item.type);
-      } else if (isExtension) {
-        // A sub-extension defined in place: its url is its name.
-        applyExtensionDefaults(b, sliceParts, item.name, entityRules(b));
-      }
-      if (!isExtension && !slicing.discriminator && !b.base(parts)?.slicing?.discriminator) {
-        error(`${rule.path} is not sliced: add ^slicing rules before contains`, rule);
-      }
-      const base = b.base(parts);
-      b.cards.set(key(sliceParts), {
-        parent: node,
-        name: item.name,
-        node: slice.schema as Node,
-        slice,
-        base: { min: 0, max: base?.array ? '*' : '1' },
-      });
-    }
-  }
-
-  // The rules of the entity being compiled — for sub-extensions defined in place.
-  let currentRules: Rule[] = [];
-  const entityRules = (_b: Build) => currentRules;
-
-  function applyCaret(b: Build, parts: PathPart[], rule: Rule) {
-    const caret = rule.caretPath ?? '';
-    if (!caret.startsWith('slicing')) {
-      if (parts.length === 0) return; // metadata of the definition (title, status, …)
-      applyElementCaret(b, parts, rule, caret);
-      return;
-    }
-    const node = nodeAt(b, parts, rule);
-    if (!node) return;
-    const slicing = (node.slicing ?? {}) as Slicing & Json;
-    node.slicing = slicing;
-    const value = plainValue(rule.value, names);
-    const path = caret.split('.').slice(1);
-    if (path[0]?.startsWith('discriminator')) {
-      const list = (slicing.discriminator ?? []) as Array<Record<string, string>>;
-      // `[n]`, `[+]` (the next one) and `[=]` (the last one written), as in Instances.
-      const said = /\[(\d+|\+|=)\]/.exec(path[0])?.[1] ?? '0';
-      const last = lastDiscriminator.get(slicing) ?? -1;
-      const index = said === '+' ? last + 1 : said === '=' ? Math.max(last, 0) : Number(said);
-      lastDiscriminator.set(slicing, index);
-      const entry = list[index] ?? ({} as Record<string, string>);
-      list[index] = entry;
-      if (path[1]) entry[path[1]] = String(value);
-      slicing.discriminator = list as Slicing['discriminator'];
-    } else if (path[0]) {
-      slicing[path[0]] = value;
-    }
-  }
-
-  // `* name ^maxLength = 10`: a field of the ElementDefinition, said directly. What the
-  // validator reads goes into the schema as translate() would write it; documentation is
-  // left out, as translate() leaves it.
-  function applyElementCaret(b: Build, parts: PathPart[], rule: Rule, caret: string) {
-    const value = plainValue(rule.value, names);
-    const typed = /^(fixed|pattern|minValue|maxValue)([A-Z]\w*)$/.exec(caret);
-    if (DOC_CARETS.has(caret)) {
-      if (caret !== 'short') return;
-      const node = nodeAt(b, parts, rule);
-      if (node) node.short = String(value);
-      return;
-    }
-    if (caret === 'min' || caret === 'max') {
-      if (caret === 'min') setCard(b, parts, Number(value), undefined, rule);
-      else setCard(b, parts, undefined, String(value), rule);
-      return;
-    }
-    if (caret === 'mustSupport' || caret === 'isModifier' || caret === 'isSummary') {
-      const base = b.base(parts) as Json | undefined;
-      if (Boolean(base?.[caret]) === Boolean(value)) return;
-      const node = nodeAt(b, parts, rule);
-      if (node) (node as Json)[caret] = value;
-      return;
-    }
-    if (caret === 'binding.strength' || caret === 'binding.valueSet') {
-      const node = nodeAt(b, singleVariant(b, parts), rule);
-      if (!node) return;
-      const base = b.base(parts)?.binding;
-      const binding = { ...(base ?? {}), ...(node.binding ?? {}) } as NonNullable<Node['binding']>;
-      if (caret === 'binding.strength') binding.strength = String(value) as never;
-      else binding.valueSet = urlOf(String(value));
-      node.binding = binding;
-      return;
-    }
-    const node = nodeAt(b, parts, rule);
-    if (!node) return;
-    if (caret === 'maxLength') {
-      (node as Json).maxLength = Number(value);
-      return;
-    }
-    if (typed) {
-      const [, kind, typeName] = typed as unknown as [string, string, string];
-      const type = typeName.charAt(0).toLowerCase() + typeName.slice(1);
-      const fhir = fhirValue(rule.value, node.type ?? b.base(parts)?.type ?? type, names);
-      if (kind === 'fixed' || kind === 'pattern') {
-        node[kind] = { type: node.type ?? b.base(parts)?.type ?? type, value: fhir as FHIRValue };
-      } else (node as Json)[caret] = fhir;
-      return;
-    }
-    warn(`^${caret} on an element is not compiled yet`, rule);
-  }
-
-  // The node of the profile at `parts`, made on the way. A slice part goes into the
-  // slice's schema; a choice variant (`valueQuantity`) is a node of its own, typed.
-  function nodeAt(b: Build, parts: PathPart[], rule?: Rule): Node | undefined {
-    let node: Node = b.root;
-    const baseChoices = (i: number): string[] | undefined => {
-      const choiceOf = b.base(parts.slice(0, i + 1))?.choiceOf;
-      return choiceOf ? b.base([...parts.slice(0, i), { name: choiceOf }])?.choices : undefined;
-    };
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i] as PathPart;
-      const soFar = parts.slice(0, i + 1);
-      const base = b.base(soFar);
-      const name = part.name;
-      const elements = (node.elements ?? {}) as Record<string, Node>;
-      node.elements = elements;
-      if (!elements[name]) {
-        if (!base && !isVariantOfOwnChoice(node, name)) {
-          error(missing(rule?.path, b.base(parts.slice(0, i))), rule);
-          if (Object.keys(elements).length === 0) delete node.elements;
-          return undefined;
-        }
-        const fresh: Node = {};
-        if (base?.choiceOf) {
-          fresh.type = base.type;
-          fresh.choiceOf = base.choiceOf;
-          // Naming a variant in a path (`valueQuantity.system`) makes SUSHI slice the
-          // choice by type and write the variant as a slice of at most one.
-          if (!variantByOnly) typeSliceChoice(elements, base.choiceOf, fresh, baseChoices(i));
-        }
-        elements[name] = fresh;
-      } else if (!variantByOnly && base?.choiceOf && !elements[name]?.max) {
-        typeSliceChoice(elements, base.choiceOf, elements[name] as Node, baseChoices(i));
-      }
-      let child = elements[name] as Node;
-      if (part.slice) {
-        // The sliced element of the base, not the slice: its slices are what can be named.
-        const sliced = b.base([...parts.slice(0, i), { ...part, slice: undefined }]);
-        part.slice = sliceName(child, sliced, part.slice);
-        const slice = slicesOf(child)?.[part.slice];
-        if (slice) child = slice.schema as Node;
-        else if (slicesOf(sliced)?.[part.slice]) {
-          // A slice of the parent profile constrained further: it is restated here.
-          const slicing = (child.slicing ?? {}) as Slicing;
-          slicing.slices = slicing.slices ?? {};
-          const restated: Slice = { match: {}, schema: {} };
-          slicing.slices[part.slice] = restated;
-          child.slicing = slicing;
-          child = restated.schema as Node;
-        } else {
-          error(`No slice ${part.slice} at ${rule?.path}`, rule);
-          return undefined;
-        }
-      }
-      node = child;
-    }
-    return node;
-  }
-
-  function typeSliceChoice(
-    elements: Record<string, Node>,
-    choice: string,
-    variant: Node,
-    inherited?: string[],
-  ) {
-    // A choice narrowed to one type (here or in a base): SUSHI treats `valueCode` as
-    // `value[x]` itself.
-    if ((elements[choice]?.choices ?? inherited)?.length === 1) return;
-    elements[choice] = elements[choice] ?? {};
-    const owner = elements[choice];
-    owner.slicing ??= {
-      discriminator: [{ type: 'type', path: '$this' }],
-      ordered: false,
-      rules: 'open',
-    } as Slicing;
-    variant.max = 1;
-  }
-
-  // Set while an only rule writes its variants: those are types, not type slices.
-  let variantByOnly = false;
-
-  // `extension[us-core-birthsex]`: an extension slice may be named by the name, id or
-  // url of its extension, not only by the slice name.
-  function sliceName(own: Node, base: Node | undefined, name: string): string {
-    const slices = { ...(slicesOf(base) ?? {}), ...(slicesOf(own) ?? {}) };
-    if (slices[name]) return name;
-    // An alias in brackets (`extension[USCoreRace]`) is not resolved by the parser.
-    const ref = aliases.get(name) ?? name;
-    const url = byName.get(ref)?.url ?? schemaOf(ref)?.url ?? ref;
-    for (const [sliceName, slice] of Object.entries(slices)) {
-      if ((slice.schema as Node | undefined)?.url === url) return sliceName;
-    }
-    return name;
-  }
-
-  // `value[x]` narrowed to one type (here or in a base): SUSHI writes the rule on that
-  // type, and translate() puts it on the variant (`valueCodeableConcept`).
-  function singleVariant(b: Build, parts: PathPart[]): PathPart[] {
-    const last = parts[parts.length - 1];
-    if (!last?.choice) return parts;
-    const own = parts.length === 1 ? b.root : undefined;
-    const choices =
-      (own?.elements?.[last.name]?.choices as string[] | undefined) ?? b.base(parts)?.choices;
-    if (choices?.length !== 1) return parts;
-    return [...parts.slice(0, -1), { name: choices[0] as string }];
-  }
-
-  const cardMax = (max: string) => (max === '*' ? Number.POSITIVE_INFINITY : Number(max));
-
-  function isVariantOfOwnChoice(node: Node, name: string): boolean {
-    return Object.values(node.elements ?? {}).some((e) => e.choices?.includes(name));
-  }
-
-  function setCard(b: Build, parts: PathPart[], min?: number, max?: string, rule?: Rule) {
-    const last = parts[parts.length - 1];
-    if (!last) return;
-    // A variant of a choice with one type is the choice itself (SUSHI: value[x]).
-    const parentParts = parts.slice(0, -1);
-    const parentNode = parentParts.length ? nodeAt(b, parentParts, rule) : b.root;
-    if (!parentNode) return;
-    const choiceOwner = Object.entries(parentNode.elements ?? {}).find(
-      ([, e]) => e.choices?.length === 1 && e.choices[0] === last.name,
-    );
-    const target = choiceOwner ? [...parentParts, { name: choiceOwner[0], choice: true }] : parts;
-    const k = key(target);
-    let card = b.cards.get(k);
-    if (!card) {
-      const lastPart = target[target.length - 1] as PathPart;
-      const base = b.base(target);
-      const baseParent = b.base(target.slice(0, -1));
-      const required = baseParent?.required?.includes(lastPart.name);
-      const excluded = baseParent?.excluded?.includes(lastPart.name);
-      const baseMin = required ? (base?.min ?? 1) : 0;
-      const baseMax = excluded ? '0' : base?.array ? String(base?.max ?? '*') : '1';
-      if (max === '0') {
-        // nodeAt is not asked here, so whether the element exists is checked here.
-        if (!base && !parentNode.elements?.[lastPart.name]) {
-          error(missing(rule?.path, baseParent), rule);
-          return;
-        }
-        card = {
-          parent: parentNode,
-          name: lastPart.name,
-          node: {},
-          base: { min: baseMin, max: baseMax },
-        };
-      } else {
-        const node = nodeAt(b, target, rule);
-        if (!node) return;
-        card = {
-          parent: parentNode,
-          name: lastPart.name,
-          node,
-          base: { min: baseMin, max: baseMax },
-        };
-      }
-      b.cards.set(k, card);
-    }
-    // A profile only narrows: the new cardinality must fit in what the parent and the
-    // earlier rules of this profile allow (SUSHI's messages).
-    const curMin = card.min ?? card.base.min;
-    const curMax = card.max ?? card.base.max;
-    const newMin = min === undefined ? curMin : Number(min);
-    const newMax = max === undefined ? curMax : max;
-    if (cardMax(newMax) < newMin) {
-      error(`The min must be <= max, but min ${newMin} is > max ${newMax}.`, rule);
-      return;
-    }
-    if (newMin < curMin || cardMax(newMax) > cardMax(curMax)) {
-      error(
-        `Cannot constrain cardinality to ${newMin}..${newMax}, as it does not fit within the original ${curMin}..${curMax} cardinality.`,
-        rule,
-      );
-      return;
-    }
-    if (min !== undefined) card.min = Number(min);
-    if (max !== undefined) card.max = max;
-  }
-
-  function finishCards(b: Build) {
-    // A required slice raises the minimum of the sliced element (SUSHI does the same).
-    const sliceMins = new Map<Node, number>();
-    for (const card of b.cards.values()) {
-      if (!card.slice) continue;
-      const sliced = card.parent.elements?.[sliceOwnerName(card)] ?? card.parent;
-      sliceMins.set(sliced, (sliceMins.get(sliced) ?? 0) + (card.min ?? 0));
-    }
-    for (const [k, card] of b.cards) {
-      if (card.slice) {
-        if (card.min) card.slice.min = card.min;
-        if (card.max !== undefined && card.max !== '*') card.slice.max = Number(card.max);
-        if (card.max === '*' || (card.max && Number(card.max) >= 2)) card.node.array = true;
-        if (card.node.url) {
-          card.node.min = card.min ?? 0;
-          if (card.max !== undefined && card.max !== '*') card.node.max = Number(card.max);
-        }
-        continue;
-      }
-      const sum = sliceMins.get(card.node);
-      if (sum && sum > (card.min ?? card.base.min)) card.min = sum;
-      sliceMins.delete(card.node);
-      writeCard(card);
-      void k;
-    }
-    // Sliced elements without a card rule of their own.
-    for (const [node, sum] of sliceMins) {
-      const owner = findOwner(b.root, node);
-      if (!owner || sum <= 0) continue;
-      writeCard({ ...owner, node, base: { min: 0, max: '*' }, min: sum });
-    }
-  }
-
-  function sliceOwnerName(card: Card): string {
-    for (const [name, e] of Object.entries(card.parent.elements ?? {})) {
-      if (Object.values(slicesOf(e) ?? {}).includes(card.slice as Slice)) return name;
-    }
-    return '';
-  }
-
-  function findOwner(root: Node, target: Node): { parent: Node; name: string } | undefined {
-    for (const [name, e] of Object.entries(root.elements ?? {})) {
-      if (e === target) return { parent: root, name };
-      const inner = findOwner(e, target);
-      if (inner) return inner;
-      for (const s of Object.values(slicesOf(e) ?? {})) {
-        const inSlice = findOwner(s.schema as Node, target);
-        if (inSlice) return inSlice;
-      }
-    }
-    return undefined;
-  }
-
-  // The cardinality of one element as `translate()` reads a differential row: only
-  // what differs from the base is stated.
-  function writeCard(card: Card) {
-    const min = card.min !== undefined && card.min !== card.base.min ? card.min : undefined;
-    const max = card.max !== undefined && card.max !== card.base.max ? card.max : undefined;
-    const { parent, name, node } = card;
-    if (min !== undefined && min > 0) parent.required = unique([...(parent.required ?? []), name]);
-    if (max === '0') {
-      parent.excluded = unique([...(parent.excluded ?? []), name]);
-      return;
-    }
-    const isArray = max === '*' || (min ?? 0) >= 2 || (max !== undefined && Number(max) >= 2);
-    if (isArray) {
-      node.array = true;
-      if (min !== undefined && min > 0) node.min = min;
-      if (max !== undefined && max !== '*') node.max = Number(max);
-    } else if (max !== undefined) {
-      node.max = Number(max);
-    }
-    if (node.slicing?.discriminator && min !== undefined && min > 0) {
-      (node.slicing as Slicing & { min?: number }).min = min;
-    }
-  }
-
-  // Matches of the slices, from the discriminators and what the slices state; the slices of
-  // `extension` / `modifierExtension` in their own form (DESIGN.md §3.8), as translate()
-  // writes them.
-  function finishSlices(node: Node) {
-    for (const [name, child] of Object.entries(node.elements ?? {})) {
-      finishSlices(child);
-      const slicing = child.slicing as Slicing | undefined;
-      if (!slicing?.slices) continue;
-      for (const slice of Object.values(slicing.slices)) {
-        finishSlices(slice.schema as Node);
-        slice.match = buildSliceMatch(
-          slicing.discriminator,
-          slice.schema as Record<string, unknown>,
-        ) as FHIRValue;
-      }
-      if (EXTENSION_SLOTS.has(name) && node.elements) {
-        node.elements[name] = extensionSlices(child as Record<string, unknown>) as Node;
-      }
-    }
-  }
-
-  // --- terminology ----------------------------------------------------------------------
-  function compileValueSet(entity: Entity): Json {
-    const include: Json[] = [];
-    const exclude: Json[] = [];
-    for (const rule of entity.rules) {
-      if (rule.constructorName === 'CaretValueRule') continue;
-      const list = rule.inclusion === false ? exclude : include;
-      const from = rule.from ?? {};
-      const system = from.system ? names.system(from.system) : undefined;
-      const valueSet = (from.valueSets ?? []).map((v) => byName.get(v)?.url ?? v);
-      if (rule.constructorName === 'ValueSetConceptComponentRule') {
-        for (const concept of rule.concepts ?? []) {
-          const s = concept.system ? names.system(concept.system) : system;
-          let entry = list.find((e) => e.system === s && Array.isArray(e.concept));
-          if (!entry) {
-            entry = { system: s, concept: [] };
-            if (valueSet.length) entry.valueSet = valueSet;
-            list.push(entry);
-          }
-          const c: Json = { code: concept.code };
-          if (concept.display !== undefined) c.display = concept.display;
-          (entry.concept as Json[]).push(c);
-        }
-      } else if (rule.constructorName === 'ValueSetFilterComponentRule') {
-        const entry: Json = {};
-        if (system) entry.system = system;
-        if (valueSet.length) entry.valueSet = valueSet;
-        if (rule.filters?.length) {
-          entry.filter = rule.filters.map((f) => ({
-            property: f.property,
-            op: f.operator,
-            value: String(plainValue(f.value, names)),
-          }));
-        }
-        list.push(entry);
-      } else warn(`${rule.constructorName} in a ValueSet is not compiled yet`, rule);
-    }
-    const compose: Json = { include };
-    if (exclude.length) compose.exclude = exclude;
-    return {
-      resourceType: 'ValueSet',
-      name: entity.name,
-      id: entity.id,
-      url: urlOf(entity.name),
-      compose,
-    };
-  }
-
-  function compileCodeSystem(entity: Entity): Json {
-    const concepts: Json[] = [];
-    const byCode = new Map<string, Json>();
-    let count = 0;
-    for (const rule of entity.rules) {
-      if (rule.constructorName !== 'ConceptRule' || !rule.code) continue;
-      const c: Json = { code: rule.code };
-      if (rule.display !== undefined) c.display = rule.display;
-      if (rule.definition !== undefined) c.definition = rule.definition;
-      const parentCode = rule.hierarchy?.[rule.hierarchy.length - 1];
-      const parent = parentCode ? byCode.get(parentCode) : undefined;
-      if (parent) parent.concept = [...((parent.concept as Json[]) ?? []), c];
-      else concepts.push(c);
-      byCode.set(rule.code, c);
-      count++;
-    }
-    return {
-      resourceType: 'CodeSystem',
-      content: 'complete',
-      name: entity.name,
-      id: entity.id,
-      url: urlOf(entity.name),
-      concept: concepts,
-      count,
-    };
-  }
-
-  // --- instances ------------------------------------------------------------------------
-  function resourceTypeOf(instance: Entity): string | undefined {
-    const of = instance.instanceOf ? schemaOf(instance.instanceOf) : undefined;
-    return of?.type;
-  }
 
   const builtInstances = new Map<Entity, Json>();
   const building = new Set<Entity>();
-  function buildInstance(entity: Entity): Json {
-    const done = builtInstances.get(entity);
-    if (done) return done;
-    if (building.has(entity)) {
-      error(`${entity.name}: circular Instance`, entity);
-      return {};
-    }
-    building.add(entity);
-    const of = entity.instanceOf ? schemaOf(entity.instanceOf) : undefined;
-    const root = entity.instanceOf ? filled(entity.instanceOf) : undefined;
-    const json: Json = {};
-    if (!of) {
-      const own = whyNotGiven(entity.instanceOf ?? '');
-      error(
-        own
-          ? `InstanceOf ${entity.instanceOf} cannot be built on: ${own}`
-          : `InstanceOf ${entity.instanceOf} is not found`,
-        entity,
-      );
-    } else if (!root) {
-      error(
-        `InstanceOf ${entity.instanceOf} cannot be built on: ${why(entity.instanceOf ?? '')}`,
-        entity,
-      );
-    } else {
-      const isResource = of.kind === 'resource';
-      if (isResource) {
-        json.resourceType = of.type;
-        json.id = entity.id ?? entity.name;
-        if (of.derivation === 'constraint') json.meta = { profile: [of.url] };
-        // SUSHI gives a definition its canonical url when the resource has one.
-        if (entity.usage === 'Definition' && root.elements?.url && options.canonical) {
-          json.url = `${options.canonical}/${of.type}/${json.id}`;
-        }
-      }
-      const state: InstanceState = { root, last: new Map(), slices: new WeakMap() };
-      preloadSlices(json, root, state, namedSlices(entity.rules));
-      for (const rule of entity.rules) {
-        if (rule.constructorName !== 'AssignmentRule') {
-          if (rule.constructorName !== 'CaretValueRule') {
-            warn(`${rule.constructorName} in an Instance is ignored`, rule);
-          }
-          continue;
-        }
-        assign(json, splitPath(rule.path), rule, state);
-      }
-      implied(json, root, state);
-      pointReferencesToContained(json);
-    }
-    building.delete(entity);
-    builtInstances.set(entity, json);
-    return json;
-  }
 
-  interface InstanceState {
-    root: Node;
-    // `[+]` / `[=]`: the last index used under a path.
-    last: Map<string, number>;
-    // Which items of an array were put there for which slice.
-    slices: WeakMap<unknown[], Map<string, number[]>>;
-  }
+  const run = {
+    options,
+    errors,
+    warnings,
+    error,
+    warn,
+    structures,
+    valueSets,
+    codeSystems,
+    invariants,
+    instances,
+    aliases,
+    byName,
+    instanceByName,
+    compiled,
+    lastDiscriminator,
+    schemaOf,
+    whyNotGiven,
+    urlOf,
+    unusable,
+    needed,
+    told,
+    why,
+    missing,
+    merged,
+    filled,
+    names,
+    inProgress,
+    written,
+    builtInstances,
+    building,
+    // The rules of the entity being compiled — for sub-extensions defined in place.
+    currentRules: [] as Rule[],
+    // Set while an only rule writes its variants: those are types, not type slices.
+    variantByOnly: false,
+  };
+  return run;
+}
 
-  function assign(json: Json, path: PathPart[], rule: Rule, state: InstanceState) {
-    const parts = path.map((p) => ({ ...p }));
-    let cursor: Json = json;
-    let prefix = '';
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i] as PathPart;
-      if (part.slice) part.slice = instanceSlice(state.root, parts.slice(0, i), part);
-      const isLast = i === parts.length - 1;
-      const element = elementAt(state.root, parts.slice(0, i + 1), filled);
-      const owner = i ? elementAt(state.root, parts.slice(0, i), filled) : state.root;
-      if (!element || prohibited(owner, part.name, element)) {
-        error(missing(rule.path, element ? undefined : owner), rule);
-        return;
-      }
-      const isArray = element.array || part.index !== undefined || part.slice !== undefined;
-      // An element its owner only restates is said to repeat by the type of the owner: with
-      // a type that cannot be used that is not known, and the rule that sets it is told.
-      if (!isArray && element.array === undefined && owner?.type && unusable.has(owner.type)) {
-        error(missing(rule.path, owner), rule);
-        return;
-      }
-      const value = isLast ? instanceValue(rule, element.type, element) : undefined;
-      if (isLast && value === undefined) return;
-      // Under a primitive (`supportedProfile[0].extension`) the children live in `_name`.
-      const primitive = !isLast && isPrimitiveType(element.type);
-      const name = primitive ? `_${part.name}` : part.name;
-      if (!isArray) {
-        if (isLast) cursor[name] = mergeValue(cursor[name], value);
-        else {
-          if (!isObject(cursor[name])) cursor[name] = {};
-          cursor = cursor[name] as Json;
-        }
-        prefix += `.${name}`;
-        continue;
-      }
-      if (!Array.isArray(cursor[name])) {
-        cursor[name] = cursor[name] === undefined ? [] : [cursor[name]];
-      }
-      const list = cursor[name] as unknown[];
-      const arrayPath = `${prefix}.${part.name}`;
-      let index: number;
-      if (part.slice) {
-        let bySlice = state.slices.get(list);
-        if (!bySlice) {
-          bySlice = new Map();
-          state.slices.set(list, bySlice);
-        }
-        const items = bySlice.get(part.slice) ?? [];
-        bySlice.set(part.slice, items);
-        // `[+]` / `[=]` count from the last index the rules used, not from the items
-        // preloaded for the slice (SUSHI resolves soft indexing before preloading).
-        const sliceKey = `${prefix}.${part.name}[${part.slice}]`;
-        const lastNth = state.last.get(sliceKey);
-        const nth =
-          typeof part.index === 'number'
-            ? part.index
-            : part.index === '+'
-              ? (lastNth ?? -1) + 1
-              : (lastNth ?? 0);
-        state.last.set(sliceKey, nth);
-        let at = items[nth];
-        if (at === undefined) {
-          at = list.length;
-          const slice = slicesOf(element)?.[part.slice];
-          list.push(
-            slice ? sliceItem(slice.schema as Node, slice) : newSliceItem(element, part.slice),
-          );
-          items[nth] = at;
-        }
-        index = at;
-      } else {
-        const last = state.last.get(arrayPath);
-        index =
-          part.index === '+'
-            ? (last ?? -1) + 1
-            : part.index === '='
-              ? (last ?? 0)
-              : (part.index ?? 0);
-      }
-      state.last.set(arrayPath, index);
-      if (primitive) for (let k = 0; k < index; k++) list[k] ??= null;
-      if (isLast) list[index] = mergeValue(list[index], value);
-      else {
-        if (!isObject(list[index])) list[index] = {};
-        cursor = list[index] as Json;
-      }
-      prefix = `${arrayPath}[${index}]`;
-    }
-  }
+type Compilation = ReturnType<typeof createCompilation>;
 
-  // The slice a rule of an Instance names: by slice name, or an extension by its name, id,
-  // alias or url (`extension[USCoreRace]`, `extension[condition-assertedDate]`) — the slice
-  // of the profile with that url, or the url itself for an extension the profile lacks.
-  function instanceSlice(root: Node, before: PathPart[], part: PathPart): string {
-    const name = part.slice as string;
-    const sliced = elementAt(root, [...before, { ...part, slice: undefined }], filled);
-    if (!sliced || slicesOf(sliced)?.[name]) return name;
-    const found = sliceName(sliced, undefined, name);
-    if (found !== name || sliced.type !== 'Extension') return found;
-    const ref = aliases.get(name) ?? name;
-    return byName.get(ref)?.url ?? schemaOf(ref)?.url ?? ref;
-  }
-
-  function newSliceItem(element: Node, sliceName: string): Json {
-    if (element.type === 'Extension') {
-      const url = (element.url as string | undefined) ?? sliceName;
-      return { url };
-    }
-    return {};
-  }
-
-  // A new item of a slice: what tells it apart (the url of an extension, the match).
-  function sliceItem(schema: Node, _slice?: Slice): Json {
-    const url = schema.url ?? schema.elements?.url?.fixed?.value;
-    if (url !== undefined) return { url };
-    const own = (schema.fixed ?? schema.pattern)?.value;
-    return isObject(own) ? (structuredClone(own) as Json) : {};
-  }
-
-  // A fixed or pattern value somewhere in the schema: an item of it is not empty.
-  function hasValues(schema: Node | undefined): boolean {
-    if (!schema) return false;
-    if (schema.fixed || schema.pattern || schema.url) return true;
-    return Object.values(schema.elements ?? {}).some((e) => hasValues(e as Node));
-  }
-
-  // How many items of each top-level slice the rules of an Instance name
-  // (`component[gene-studied][1]` → 2), as SUSHI counts them (determineKnownSlices).
-  function namedSlices(rules: Rule[]): Map<string, number> {
-    const counts = new Map<string, number>();
-    const last = new Map<string, number>();
-    for (const rule of rules) {
-      if (rule.constructorName !== 'AssignmentRule' || !rule.path) continue;
-      const first = splitPath(rule.path)[0];
-      if (!first?.slice) continue;
-      const key = `${first.name}[${first.slice}]`;
-      const before = last.get(key) ?? -1;
-      const index =
-        first.index === '+'
-          ? before + 1
-          : first.index === '='
-            ? Math.max(before, 0)
-            : (first.index ?? 0);
-      last.set(key, index);
-      counts.set(key, Math.max(index + 1, counts.get(key) ?? 0));
-    }
-    return counts;
-  }
-
-  // Slice items take the first places of the top-level arrays, in the order of the slices,
-  // before any rule of the Instance — the default of SUSHI (no manualSliceOrdering): the
-  // required ones, and the ones the rules name when the slice has values of its own (a
-  // pattern code). A rule on `component[diastolic]` then fills the second item, and
-  // `component.code = …` before `component[gene-studied]…` lands in that slice's item.
-  function preloadSlices(json: Json, root: Node, state: InstanceState, named: Map<string, number>) {
-    const order = [...named.keys()];
-    for (const [name, element] of Object.entries(root.elements ?? {})) {
-      const slices = slicesOf(element);
-      if (!slices) continue;
-      const list: unknown[] = [];
-      const bySlice = new Map<string, number[]>();
-      const wanted = (sliceName: string, slice: Slice) =>
-        Math.max(
-          slice.min ?? 0,
-          hasValues(slice.schema as Node) ? (named.get(`${name}[${sliceName}]`) ?? 0) : 0,
-        );
-      // Required slices first, in the order of the slices; then the named ones in the
-      // order the rules first name them (SUSHI sorts the implied paths so).
-      const rank = (sliceName: string, slice: Slice) =>
-        (slice.min ?? 0) > 0 ? -1 : order.indexOf(`${name}[${sliceName}]`);
-      const entries = Object.entries(slices)
-        .map(([n, sl], i) => ({ n, sl, i, r: rank(n, sl) }))
-        .sort((a, b) => a.r - b.r || a.i - b.i);
-      for (const { n: sliceName, sl: slice } of entries) {
-        const items: number[] = [];
-        const count = wanted(sliceName, slice);
-        for (let i = 0; i < count; i++) {
-          items.push(list.length);
-          list.push(sliceItem(slice.schema as Node, slice));
-        }
-        if (items.length) bySlice.set(sliceName, items);
-      }
-      if (list.length === 0) continue;
-      json[name] = list;
-      state.slices.set(list, bySlice);
-    }
-  }
-
-  function instanceValue(rule: Rule, type: string | undefined, element?: Node): unknown {
-    // An Instance named `39252` parses as a number: SUSHI looks it up by the raw text.
-    // The parser does not mark it as an Instance then; a resource element says it is one.
-    const raw = String(rule.rawValue ?? rule.value);
-    const instanceName =
-      rule.isInstance ||
-      (type && isResourceType(type) && typeof rule.value !== 'object' && instanceByName.has(raw))
-        ? raw
-        : undefined;
-    if (instanceName !== undefined) {
-      const target = instanceByName.get(instanceName);
-      if (!target) {
-        error(`Instance ${instanceName} is not found`, rule);
-        return undefined;
-      }
-      const built = structuredClone(buildInstance(target));
-      if (resourceTypeOf(target) && type && !isResourceType(type)) {
-        delete built.resourceType;
-        delete built.id;
-      }
-      return built;
-    }
-    const value = fhirValue(rule.value, type, names);
-    const target = referencedInstance(rule.value);
-    // An Instance whose type is not found has its own error: its type is not judged here.
-    const targetType = target ? resourceTypeOf(target) : undefined;
-    if (targetType && element?.refers?.length) {
-      const allowed = element.refers.some((r) => {
-        const of = r.profile ? schemaOf(r.profile) : undefined;
-        return of?.type === undefined || of.type === targetType || basedOn(targetType, of);
-      });
-      if (!allowed) {
-        error(
-          `The type "Reference(${targetType})" does not match any of the allowed types: ${element.refers.map((r) => `Reference(${r.profile})`).join(', ')}`,
-          rule,
-        );
-        return undefined;
-      }
-    }
-    return value;
-  }
-
-  function referencedInstance(value: unknown): Entity | undefined {
-    if (value === null || typeof value !== 'object' || value.constructor?.name !== 'FshReference') {
-      return undefined;
-    }
-    return instanceByName.get(String((value as Json).reference));
-  }
-
-  // A schema and the schemas it is based on, the nearest first, and how the walk ended.
-  const basesOfSchema = (schema: FHIRSchema) =>
-    basesOfSync(schema, { baseOf: (s) => s.base, resolve: (base, from) => schemaOf(base, from) });
-  const isResourceType = (type: string) => schemaOf(type)?.kind === 'resource';
-
-  // An abstract type as a target (`Reference(Resource)`) allows the types based on it. It
-  // refuses only what is told: the target is not abstract, or the bases of the type were
-  // walked to the one that has no base and the target is not among them. A type without a
-  // definition, a base that is not found, bases in a circle: not told, not refused.
-  function basedOn(type: string, target: FHIRSchema): boolean {
-    const definition = target.derivation === 'constraint' ? schemaOf(target.type) : target;
-    if (definition && definition.abstract !== true) return false;
-    const resource = schemaOf(type);
-    if (!resource) return true;
-    const { chain, end } = basesOfSchema(resource);
-    return chain.some((s) => s.type === target.type) || end !== 'root';
-  }
-
-  // What the profile fixes on the elements the Instance has, or must have: SUSHI fills
-  // these in by itself (`setImpliedPropertiesOnInstance`).
-  function implied(json: Json, node: Node, state: InstanceState) {
-    for (const [name, element] of Object.entries(node.elements ?? {})) {
-      const required = node.required?.includes(name);
-      const assigned = (element.fixed ?? element.pattern)?.value;
-      // A slice or a profile restates an element without `array`: the type still says it.
-      // Asked only where the answer is used: an element nothing is filled in needs no type,
-      // nor does one a rule already made a list of.
-      const isArray = () =>
-        element.array ??
-        (Array.isArray(json[name]) ||
-          (node.type ? filled(node.type)?.elements?.[name]?.array : undefined));
-      if (assigned !== undefined && (required || json[name] !== undefined)) {
-        if (isArray()) {
-          json[name] = json[name] ?? [];
-          const list = json[name] as unknown[];
-          if (list.length === 0) list.push(structuredClone(assigned));
-          else for (let i = 0; i < list.length; i++) list[i] = fillIn(list[i], assigned);
-        } else json[name] = fillIn(json[name], assigned);
-      }
-      const slices = slicesOf(element);
-      if (slices) {
-        json[name] = json[name] ?? [];
-        const list = json[name] as unknown[];
-        const bySlice = state.slices.get(list) ?? new Map<string, number[]>();
-        state.slices.set(list, bySlice);
-        for (const [sliceName, slice] of Object.entries(slices)) {
-          const items = bySlice.get(sliceName) ?? [];
-          const schema = slice.schema as Node;
-          while (items.length < (slice.min ?? 0)) {
-            const item = sliceItem(schema, slice);
-            items.push(list.length);
-            list.push(item);
-          }
-          bySlice.set(sliceName, items);
-          const own = (schema.fixed ?? schema.pattern)?.value;
-          for (const at of items) {
-            if (own !== undefined) list[at] = fillIn(list[at], own);
-            const item = list[at] as Json;
-            const inner = schema.url ? merged(String(schema.url)) : schema;
-            if (inner) implied(item, inner, state);
-          }
-        }
-        if (list.length === 0) delete json[name];
-      }
-      if (json[name] === undefined && required && element.elements) {
-        // A required element the profile says something inside: SUSHI makes it.
-        const made: Json = {};
-        implied(made, element, state);
-        if (Object.keys(made).length) json[name] = isArray() ? [made] : made;
-      }
-      const value = json[name];
-      if (value && typeof value === 'object' && element.elements) {
-        for (const item of Array.isArray(value) ? value : [value]) {
-          if (item && typeof item === 'object') implied(item as Json, element, state);
-        }
-      }
-    }
-  }
+export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResult {
+  const run = createCompilation(docs, options);
 
   // --- run ------------------------------------------------------------------------------
   const structureDefinitions: Json[] = [];
-  for (const entity of structures) {
-    currentRules = entity.rules;
-    compileStructure(entity);
-    const sd = written.get(entity);
+  for (const entity of run.structures) {
+    run.currentRules = entity.rules;
+    compileStructure(run, entity);
+    const sd = run.written.get(entity);
     if (sd) structureDefinitions.push(sd);
   }
-  const terminology = [...valueSets.map(compileValueSet), ...codeSystems.map(compileCodeSystem)];
-  const out: CompiledInstance[] = instances.map((entity) => {
-    const of = entity.instanceOf ? schemaOf(entity.instanceOf) : undefined;
+  const terminology = [
+    ...run.valueSets.map((x) => compileValueSet(run, x)),
+    ...run.codeSystems.map((x) => compileCodeSystem(run, x)),
+  ];
+  const out: CompiledInstance[] = run.instances.map((entity) => {
+    const of = entity.instanceOf ? run.schemaOf(entity.instanceOf) : undefined;
     return {
       name: entity.name,
       usage: entity.usage ?? 'Example',
@@ -1527,11 +320,1305 @@ export function compileFsh(docs: FshDoc[], options: CompileOptions): CompileResu
       // instead of passing an empty resource.
       instanceOf: of?.url ?? entity.instanceOf,
       ...at(entity),
-      resource: buildInstance(entity),
+      resource: buildInstance(run, entity),
     };
   });
-  for (const ref of needed) if (!told.has(ref)) error(`${ref} cannot be used: ${why(ref)}`);
-  return { structureDefinitions, terminology, instances: out, errors, warnings };
+  for (const ref of run.needed)
+    if (!run.told.has(ref)) run.error(`${ref} cannot be used: ${run.why(ref)}`);
+  return {
+    structureDefinitions,
+    terminology,
+    instances: out,
+    errors: run.errors,
+    warnings: run.warnings,
+  };
+}
+
+// --- structures -------------------------------------------------------------------------
+function compileStructure(run: Compilation, entity: Entity): FHIRSchema | undefined {
+  // Asked while it is being compiled: no schema yet. A Parent that asks says so.
+  if (run.compiled.has(entity)) return run.compiled.get(entity);
+  run.inProgress.add(entity);
+  run.compiled.set(entity, undefined);
+  try {
+    const tree = buildStructure(run, entity);
+    if (!tree) return undefined;
+    // The parent tells which names are choices (`value` is `value[x]`) and variants.
+    const parentRef =
+      entity.parent ?? (entity.constructorName === 'Extension' ? 'Extension' : undefined);
+    const baseRoot = parentRef ? run.merged(parentRef) : undefined;
+    const sd = toDifferential(tree, {
+      fhirVersion: run.options.fhirVersion,
+      baseAt: (path) => (baseRoot ? elementAt(baseRoot, splitPath(path), run.merged) : undefined),
+    });
+    let schema: FHIRSchema;
+    try {
+      schema = translate(sd as never);
+    } catch (e) {
+      run.error(`${entity.name}: ${(e as Error).message}`, entity);
+      return undefined;
+    }
+    run.written.set(entity, sd);
+    run.compiled.set(entity, schema);
+    return schema;
+  } finally {
+    run.inProgress.delete(entity);
+  }
+}
+
+function buildStructure(run: Compilation, entity: Entity): FHIRSchema | undefined {
+  const isExtension = entity.constructorName === 'Extension';
+  const parentRef = entity.parent ?? (isExtension ? 'Extension' : undefined);
+  if (!parentRef) {
+    run.error(`${entity.name}: no Parent`, entity);
+    return undefined;
+  }
+  const parent = run.schemaOf(parentRef);
+  const baseRoot = run.merged(parentRef);
+  if (!parent) {
+    const own = run.whyNotGiven(parentRef);
+    run.error(
+      own
+        ? `${entity.name}: Parent ${parentRef} cannot be built on: ${own}`
+        : `${entity.name}: Parent ${parentRef} is not found`,
+      entity,
+    );
+    return undefined;
+  }
+  if (!baseRoot) {
+    run.error(
+      `${entity.name}: Parent ${parentRef} cannot be built on: ${run.why(parentRef)}`,
+      entity,
+    );
+    return undefined;
+  }
+  const url = run.urlOf(entity.name);
+  if (entity.constructorName === 'Logical' || entity.constructorName === 'Resource') {
+    return buildDefinition(run, entity, parent, url);
+  }
+  const schema: FHIRSchema = {
+    name: entity.name,
+    type: parent.type,
+    kind: parent.kind,
+    class: isExtension || parent.class === 'extension' ? 'extension' : 'profile',
+    url,
+    derivation: 'constraint',
+    base: parent.url,
+  } as FHIRSchema;
+  if (isExtension) {
+    const contexts = entity.contexts?.length
+      ? entity.contexts.map((c) => ({ type: 'element', expression: c.value }))
+      : contextCarets(entity.rules);
+    schema.context = (
+      contexts.length ? contexts : [{ type: 'element', expression: 'Element' }]
+    ) as FHIRSchema['context'];
+  }
+  const build: Build = {
+    root: schema as unknown as Build['root'],
+    base: (parts) => elementAt(baseRoot, parts, run.merged),
+    cards: new Map(),
+    nodes: new Map(),
+  };
+  if (isExtension) {
+    applyExtensionDefaults(run, build, [], url, entity.rules);
+  }
+  for (const rule of entity.rules) applyRule(run, build, rule);
+  finishCards(build);
+  finishSlices(build.root);
+  return schema;
+}
+
+// `Logical:` and `Resource:` define new elements (`* name 1..1 string "Short" "Def"`)
+// on top of their parent (Base, DomainResource): a specialization, not a constraint.
+function buildDefinition(
+  run: Compilation,
+  entity: Entity,
+  parent: FHIRSchema,
+  url: string,
+): FHIRSchema {
+  const logical = entity.constructorName === 'Logical';
+  const schema = {
+    name: entity.name,
+    type: logical ? url : (entity.id ?? entity.name),
+    kind: logical ? 'logical' : 'resource',
+    class: logical ? 'logical' : 'resource',
+    url,
+    derivation: 'specialization',
+    base: parent.url,
+  } as FHIRSchema;
+  const baseRoot = run.merged(entity.parent ?? '') as Node;
+  const build: Build = {
+    root: schema as unknown as Build['root'],
+    base: (parts) => elementAt(baseRoot, parts, run.merged),
+    cards: new Map(),
+    nodes: new Map(),
+  };
+  for (const rule of entity.rules) {
+    if (rule.constructorName === 'AddElementRule') addElement(run, build, rule);
+    else applyRule(run, build, rule);
+  }
+  finishCards(build);
+  finishSlices(build.root);
+  return schema;
+}
+
+function addElement(run: Compilation, b: Build, rule: Rule) {
+  const parts = splitPath(rule.path);
+  const last = parts[parts.length - 1];
+  if (!last) return;
+  let owner: Node = b.root;
+  for (const part of parts.slice(0, -1)) {
+    const next = owner.elements?.[part.name];
+    if (!next) {
+      run.error(`The element or path you referenced does not exist: ${rule.path}`, rule);
+      return;
+    }
+    owner = next;
+  }
+  const types = rule.types ?? [];
+  const node: Node = {};
+  if (types.length > 1 || last.choice) {
+    run.warn(`${rule.path}: a new element of several types is not compiled yet`, rule);
+  }
+  const first = types[0];
+  if (first?.isReference || first?.isCanonical) {
+    node.type = first.isReference ? 'Reference' : 'canonical';
+    node.refers = types.map((t) => ({ profile: run.urlOf(t.type) })) as Node['refers'];
+  } else if (first) {
+    node.type = first.type;
+  }
+  if (rule.short) node.short = rule.short;
+  const max = rule.max ?? '1';
+  if (max === '*' || Number(max) >= 2) {
+    node.array = true;
+    if (max !== '*') node.max = Number(max);
+    if ((rule.min ?? 0) > 0) node.min = rule.min;
+  }
+  if ((rule.min ?? 0) > 0) owner.required = unique([...(owner.required ?? []), last.name]);
+  owner.elements = { ...(owner.elements ?? {}), [last.name]: node };
+}
+
+// An extension states its url and either a value or sub-extensions: SUSHI writes
+// `url` fixed, `extension` 0..0 when the value is constrained, `value[x]` 0..0 when
+// there are sub-extensions. `prefix` — the path of a sub-extension.
+function applyExtensionDefaults(
+  run: Compilation,
+  b: Build,
+  prefix: PathPart[],
+  url: string,
+  rules: Rule[],
+) {
+  const here = (p: string) => samePrefix(splitPath(p), prefix);
+  const relative = rules
+    .filter((r) => here(r.path))
+    .map((r) => splitPath(r.path).slice(prefix.length));
+  const urlNode = nodeAt(run, b, [...prefix, { name: 'url' }]);
+  if (urlNode) urlNode.fixed = { type: 'uri', value: url };
+  const touchesValue = relative.some((p) => p[0]?.name.startsWith('value'));
+  const hasChildren = rules.some(
+    (r) =>
+      r.constructorName === 'ContainsRule' &&
+      samePath(splitPath(r.path), [...prefix, { name: 'extension' }]),
+  );
+  if (hasChildren) {
+    const value = nodeAt(run, b, [...prefix, { name: 'value', choice: true }]);
+    if (value) value.choices = [];
+  } else if (touchesValue) {
+    setCard(run, b, [...prefix, { name: 'extension' }], undefined, '0');
+  }
+}
+
+function applyRule(run: Compilation, b: Build, rule: Rule) {
+  const parts = splitPath(rule.path);
+  switch (rule.constructorName) {
+    case 'CardRule':
+      // `1..` and `..1` keep the other side of the base (min null, max "").
+      setCard(run, b, parts, rule.min ?? undefined, rule.max || undefined, rule);
+      return;
+    case 'FlagRule': {
+      const base = b.base(parts);
+      const ms = rule.mustSupport && !base?.mustSupport;
+      const su = rule.summary && !base?.isSummary;
+      const mo = rule.modifier && !base?.isModifier;
+      // A flag the base already has changes nothing: SUSHI writes no row for it.
+      if (!ms && !su && !mo) return;
+      const node = nodeAt(run, b, parts, rule);
+      if (!node) return;
+      if (ms) node.mustSupport = true;
+      if (su) node.isSummary = true;
+      if (mo) node.isModifier = true;
+      return;
+    }
+    case 'OnlyRule':
+      applyOnly(run, b, parts, rule);
+      return;
+    case 'BindingRule': {
+      const node = nodeAt(run, b, singleVariant(b, parts), rule);
+      if (!node || !rule.valueSet) return;
+      node.binding = { strength: rule.strength ?? 'required', valueSet: run.urlOf(rule.valueSet) };
+      return;
+    }
+    case 'AssignmentRule': {
+      const node = nodeAt(run, b, parts, rule);
+      if (!node) return;
+      const type = node.type ?? b.base(parts)?.type;
+      const value = fhirValue(rule.value, type, run.names) as FHIRValue;
+      if (rule.exactly) node.fixed = { type: type ?? 'string', value };
+      else {
+        node.pattern = { type: type ?? 'string', value };
+        if (!node.type && type) node.type = type;
+      }
+      return;
+    }
+    case 'ContainsRule':
+      applyContains(run, b, parts, rule);
+      return;
+    case 'CaretValueRule':
+      applyCaret(run, b, parts, rule);
+      return;
+    case 'ObeysRule': {
+      const inv = rule.invariant ? run.invariants.get(rule.invariant) : undefined;
+      if (!inv || !rule.invariant) {
+        run.error(`Invariant ${rule.invariant} is not found`, rule);
+        return;
+      }
+      const node = parts.length === 0 ? b.root : nodeAt(run, b, parts, rule);
+      if (!node) return;
+      const constraint = (node.constraint ?? {}) as NonNullable<FHIRSchema['constraint']>;
+      // An Invariant may state its fields as rules too (`* expression = "…"`).
+      const field = (key: string): unknown =>
+        inv.rules.find((r) => r.constructorName === 'AssignmentRule' && r.path === key)?.value;
+      const severity = (field('severity') as { code?: string } | undefined)?.code;
+      constraint[inv.name] = {
+        expression: inv.expression ?? (field('expression') as string | undefined) ?? '',
+        human: inv.description ?? (field('human') as string | undefined) ?? '',
+        severity: inv.severity?.code ?? severity ?? 'error',
+      } as (typeof constraint)[string];
+      node.constraint = constraint;
+      return;
+    }
+    default:
+      run.warn(`${rule.constructorName} is not compiled yet`, rule);
+  }
+}
+
+function applyOnly(run: Compilation, b: Build, parts: PathPart[], rule: Rule) {
+  const types = rule.types ?? [];
+  const last = parts[parts.length - 1];
+  if (!last) return;
+  if (!onlyFits(run, b, parts, rule, types, last)) return;
+  const references = types.filter((t) => t.isReference || t.isCanonical);
+  const plain = types.filter((t) => !t.isReference && !t.isCanonical);
+  const typeOf = (name: string) => {
+    const schema = run.schemaOf(name);
+    return {
+      type: schema?.type ?? name,
+      profile: schema?.derivation === 'constraint' ? schema.url : undefined,
+    };
+  };
+  const decorate = (node: Node, typeName: string, profile?: string) => {
+    node.type = typeName;
+    if (profile) node.profiles = [{ schema: profile }];
+    if (typeName === 'Reference' || typeName === 'canonical') {
+      const refs = references.map((t) => ({ profile: run.urlOf(t.type) }));
+      if (refs.length) node.refers = refs as Node['refers'];
+    }
+  };
+  const variants = [
+    ...plain.map((t) => typeOf(t.type)),
+    ...(references.some((t) => t.isReference) ? [{ type: 'Reference', profile: undefined }] : []),
+    ...(references.some((t) => t.isCanonical) ? [{ type: 'canonical', profile: undefined }] : []),
+  ];
+  if (last.choice) {
+    const choice = nodeAt(run, b, parts, rule);
+    if (!choice) return;
+    choice.choices = variants.map((v) => last.name + upperFirst(v.type));
+    for (const v of variants) {
+      const variantParts = [...parts.slice(0, -1), { name: last.name + upperFirst(v.type) }];
+      run.variantByOnly = true;
+      const variant = nodeAt(run, b, variantParts, rule);
+      run.variantByOnly = false;
+      if (variant) decorate(variant, v.type, v.profile);
+    }
+    return;
+  }
+  const node = nodeAt(run, b, parts, rule);
+  const v = variants[0];
+  if (node && v) decorate(node, v.type, v.profile);
+}
+
+// An `only` names known types, each one the element of the parent allows: one of its
+// types (or a profile or a specialization of it), a reference target its targets allow.
+function onlyFits(
+  run: Compilation,
+  b: Build,
+  parts: PathPart[],
+  rule: Rule,
+  types: NonNullable<Rule['types']>,
+  last: PathPart,
+): boolean {
+  // An element only this profile defines (a sub-extension in place) has no base to fit.
+  const base = b.base(parts);
+  if (!base) return true;
+  // An earlier `only` of this profile has narrowed the element already: the next one
+  // must fit what is left, not what the parent allowed.
+  const own = ownNode(b.root, parts);
+  const variantType = (c: string) =>
+    ownNode(b.root, [...parts.slice(0, -1), { name: c }])?.type ??
+    b.base([...parts.slice(0, -1), { name: c }])?.type ??
+    c.slice(last.name.length).toLowerCase();
+  // The types of a choice are told by its variants (`valueString` → string).
+  const allowed: string[] = last.choice
+    ? (own?.choices ?? base.choices ?? []).map(variantType)
+    : (own?.type ?? base.type)
+      ? [(own?.type ?? base.type) as string]
+      : [];
+  const allowedTypes = allowed.join(', ');
+  let fits = true;
+  for (const t of types) {
+    if (!run.byName.has(t.type) && !run.schemaOf(t.type)) {
+      if (isPrimitiveType(t.type) && !t.isReference && !t.isCanonical) {
+        // Primitive types are not schemas of their own.
+        if (!allowed.some((a) => a.toLowerCase() === t.type.toLowerCase())) {
+          run.error(
+            `The type "${t.type}" does not match any of the allowed types: ${allowedTypes}`,
+            rule,
+          );
+          fits = false;
+        }
+        continue;
+      }
+      run.error(`No definition for the type "${t.type}" could be found.`, rule);
+      fits = false;
+      continue;
+    }
+    const typeName = t.isReference ? 'Reference' : t.isCanonical ? 'canonical' : undefined;
+    if (typeName) {
+      // A choice keeps its targets on the variant (`medicationReference`), not on `[x]`.
+      const at = last.choice
+        ? [...parts.slice(0, -1), { name: last.name + upperFirst(typeName) }]
+        : parts;
+      const ownAt = last.choice ? ownNode(b.root, at) : own;
+      const baseAt = last.choice ? b.base(at) : base;
+      const targets = ownAt?.refers?.length ? ownAt.refers : baseAt?.refers;
+      const ok =
+        allowed.some((a) => a.toLowerCase() === typeName.toLowerCase()) &&
+        (!targets?.length || targets.some((r) => isA(run, t.type, r.profile)));
+      if (!ok) {
+        run.error(
+          `The type "${typeName}(${t.type})" does not match any of the allowed types: ${allowedTypes}${targets?.length ? ` (${targets.map((r) => r.profile).join(', ')})` : ''}`,
+          rule,
+        );
+        fits = false;
+      }
+      continue;
+    }
+    if (!allowed.some((a) => isA(run, t.type, a))) {
+      run.error(
+        `The type "${t.type}" does not match any of the allowed types: ${allowedTypes}`,
+        rule,
+      );
+      fits = false;
+    }
+  }
+  return fits;
+}
+
+// The type named `ref` is `target` (a type name or a url) or is built on it — a profile
+// of it or a specialization, down to Resource / DomainResource / Element: `HumanName` is
+// not a Resource. Profiles of this FSH are followed by their Parent, not compiled: a
+// profile may name itself (`hasMember only Reference(ThisProfile)`).
+function isA(run: Compilation, ref: string, target: string): boolean {
+  const name = coreNameOf(target) ?? target;
+  let current: string | undefined = ref;
+  for (let depth = 0; current && depth < MAX_BASES; depth++) {
+    const mine = run.byName.get(current);
+    if (mine && run.structures.includes(mine.entity)) {
+      if (mine.url === target || mine.entity.name === name) return true;
+      current =
+        mine.entity.parent ??
+        (mine.entity.constructorName === 'Extension' ? 'Extension' : undefined);
+      continue;
+    }
+    const s = run.schemaOf(current);
+    if (!s) return false;
+    if (s.url === target || s.name === name) return true;
+    if (s.derivation !== 'constraint' && s.type?.toLowerCase() === name.toLowerCase()) return true;
+    current = s.base;
+  }
+  return false;
+}
+
+function applyContains(run: Compilation, b: Build, parts: PathPart[], rule: Rule) {
+  const node = nodeAt(run, b, parts, rule);
+  if (!node) return;
+  const last = parts[parts.length - 1];
+  const isExtension = last?.name === 'extension' || last?.name === 'modifierExtension';
+  const slicing = (node.slicing ?? {}) as Slicing;
+  const ownerType = parts.length === 1 ? b.root.type : b.base(parts.slice(0, -1))?.type;
+  if (isExtension && !slicing.discriminator && ownerType !== 'Extension') {
+    slicing.discriminator = [{ type: 'value', path: 'url' }];
+    slicing.ordered = false;
+    slicing.rules = 'open';
+  }
+  slicing.slices = slicing.slices ?? {};
+  node.slicing = slicing;
+  for (const item of rule.items ?? []) {
+    const slice: Slice = { match: {}, schema: {} };
+    slicing.slices[item.name] = slice;
+    const sliceParts = [...parts.slice(0, -1), { ...(last as PathPart), slice: item.name }];
+    if (isExtension && item.type) {
+      (slice.schema as Node).type = 'Extension';
+      (slice.schema as Node).url = run.urlOf(item.type);
+    } else if (isExtension) {
+      // A sub-extension defined in place: its url is its name.
+      applyExtensionDefaults(run, b, sliceParts, item.name, run.currentRules);
+    }
+    if (!isExtension && !slicing.discriminator && !b.base(parts)?.slicing?.discriminator) {
+      run.error(`${rule.path} is not sliced: add ^slicing rules before contains`, rule);
+    }
+    const base = b.base(parts);
+    b.cards.set(key(sliceParts), {
+      parent: node,
+      name: item.name,
+      node: slice.schema as Node,
+      slice,
+      base: { min: 0, max: base?.array ? '*' : '1' },
+    });
+  }
+}
+
+function applyCaret(run: Compilation, b: Build, parts: PathPart[], rule: Rule) {
+  const caret = rule.caretPath ?? '';
+  if (!caret.startsWith('slicing')) {
+    if (parts.length === 0) return; // metadata of the definition (title, status, …)
+    applyElementCaret(run, b, parts, rule, caret);
+    return;
+  }
+  const node = nodeAt(run, b, parts, rule);
+  if (!node) return;
+  const slicing = (node.slicing ?? {}) as Slicing & Json;
+  node.slicing = slicing;
+  const value = plainValue(rule.value, run.names);
+  const path = caret.split('.').slice(1);
+  if (path[0]?.startsWith('discriminator')) {
+    const list = (slicing.discriminator ?? []) as Array<Record<string, string>>;
+    // `[n]`, `[+]` (the next one) and `[=]` (the last one written), as in Instances.
+    const said = /\[(\d+|\+|=)\]/.exec(path[0])?.[1] ?? '0';
+    const last = run.lastDiscriminator.get(slicing) ?? -1;
+    const index = said === '+' ? last + 1 : said === '=' ? Math.max(last, 0) : Number(said);
+    run.lastDiscriminator.set(slicing, index);
+    const entry = list[index] ?? ({} as Record<string, string>);
+    list[index] = entry;
+    if (path[1]) entry[path[1]] = String(value);
+    slicing.discriminator = list as Slicing['discriminator'];
+  } else if (path[0]) {
+    slicing[path[0]] = value;
+  }
+}
+
+// `* name ^maxLength = 10`: a field of the ElementDefinition, said directly. What the
+// validator reads goes into the schema as translate() would write it; documentation is
+// left out, as translate() leaves it.
+function applyElementCaret(
+  run: Compilation,
+  b: Build,
+  parts: PathPart[],
+  rule: Rule,
+  caret: string,
+) {
+  const value = plainValue(rule.value, run.names);
+  const typed = /^(fixed|pattern|minValue|maxValue)([A-Z]\w*)$/.exec(caret);
+  if (DOC_CARETS.has(caret)) {
+    if (caret !== 'short') return;
+    const node = nodeAt(run, b, parts, rule);
+    if (node) node.short = String(value);
+    return;
+  }
+  if (caret === 'min' || caret === 'max') {
+    if (caret === 'min') setCard(run, b, parts, Number(value), undefined, rule);
+    else setCard(run, b, parts, undefined, String(value), rule);
+    return;
+  }
+  if (caret === 'mustSupport' || caret === 'isModifier' || caret === 'isSummary') {
+    const base = b.base(parts) as Json | undefined;
+    if (Boolean(base?.[caret]) === Boolean(value)) return;
+    const node = nodeAt(run, b, parts, rule);
+    if (node) (node as Json)[caret] = value;
+    return;
+  }
+  if (caret === 'binding.strength' || caret === 'binding.valueSet') {
+    const node = nodeAt(run, b, singleVariant(b, parts), rule);
+    if (!node) return;
+    const base = b.base(parts)?.binding;
+    const binding = { ...(base ?? {}), ...(node.binding ?? {}) } as NonNullable<Node['binding']>;
+    if (caret === 'binding.strength') binding.strength = String(value) as never;
+    else binding.valueSet = run.urlOf(String(value));
+    node.binding = binding;
+    return;
+  }
+  const node = nodeAt(run, b, parts, rule);
+  if (!node) return;
+  if (caret === 'maxLength') {
+    (node as Json).maxLength = Number(value);
+    return;
+  }
+  if (typed) {
+    const [, kind, typeName] = typed as unknown as [string, string, string];
+    const type = typeName.charAt(0).toLowerCase() + typeName.slice(1);
+    const fhir = fhirValue(rule.value, node.type ?? b.base(parts)?.type ?? type, run.names);
+    if (kind === 'fixed' || kind === 'pattern') {
+      node[kind] = { type: node.type ?? b.base(parts)?.type ?? type, value: fhir as FHIRValue };
+    } else (node as Json)[caret] = fhir;
+    return;
+  }
+  run.warn(`^${caret} on an element is not compiled yet`, rule);
+}
+
+// The node of the profile at `parts`, made on the way. A slice part goes into the
+// slice's schema; a choice variant (`valueQuantity`) is a node of its own, typed.
+function nodeAt(run: Compilation, b: Build, parts: PathPart[], rule?: Rule): Node | undefined {
+  let node: Node = b.root;
+  const baseChoices = (i: number): string[] | undefined => {
+    const choiceOf = b.base(parts.slice(0, i + 1))?.choiceOf;
+    return choiceOf ? b.base([...parts.slice(0, i), { name: choiceOf }])?.choices : undefined;
+  };
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as PathPart;
+    const soFar = parts.slice(0, i + 1);
+    const base = b.base(soFar);
+    const name = part.name;
+    const elements = (node.elements ?? {}) as Record<string, Node>;
+    node.elements = elements;
+    if (!elements[name]) {
+      if (!base && !isVariantOfOwnChoice(node, name)) {
+        run.error(run.missing(rule?.path, b.base(parts.slice(0, i))), rule);
+        if (Object.keys(elements).length === 0) delete node.elements;
+        return undefined;
+      }
+      const fresh: Node = {};
+      if (base?.choiceOf) {
+        fresh.type = base.type;
+        fresh.choiceOf = base.choiceOf;
+        // Naming a variant in a path (`valueQuantity.system`) makes SUSHI slice the
+        // choice by type and write the variant as a slice of at most one.
+        if (!run.variantByOnly) typeSliceChoice(elements, base.choiceOf, fresh, baseChoices(i));
+      }
+      elements[name] = fresh;
+    } else if (!run.variantByOnly && base?.choiceOf && !elements[name]?.max) {
+      typeSliceChoice(elements, base.choiceOf, elements[name] as Node, baseChoices(i));
+    }
+    let child = elements[name] as Node;
+    if (part.slice) {
+      // The sliced element of the base, not the slice: its slices are what can be named.
+      const sliced = b.base([...parts.slice(0, i), { ...part, slice: undefined }]);
+      part.slice = sliceName(run, child, sliced, part.slice);
+      const slice = slicesOf(child)?.[part.slice];
+      if (slice) child = slice.schema as Node;
+      else if (slicesOf(sliced)?.[part.slice]) {
+        // A slice of the parent profile constrained further: it is restated here.
+        const slicing = (child.slicing ?? {}) as Slicing;
+        slicing.slices = slicing.slices ?? {};
+        const restated: Slice = { match: {}, schema: {} };
+        slicing.slices[part.slice] = restated;
+        child.slicing = slicing;
+        child = restated.schema as Node;
+      } else {
+        run.error(`No slice ${part.slice} at ${rule?.path}`, rule);
+        return undefined;
+      }
+    }
+    node = child;
+  }
+  return node;
+}
+
+function typeSliceChoice(
+  elements: Record<string, Node>,
+  choice: string,
+  variant: Node,
+  inherited?: string[],
+) {
+  // A choice narrowed to one type (here or in a base): SUSHI treats `valueCode` as
+  // `value[x]` itself.
+  if ((elements[choice]?.choices ?? inherited)?.length === 1) return;
+  elements[choice] = elements[choice] ?? {};
+  const owner = elements[choice];
+  owner.slicing ??= {
+    discriminator: [{ type: 'type', path: '$this' }],
+    ordered: false,
+    rules: 'open',
+  } as Slicing;
+  variant.max = 1;
+}
+
+// `extension[us-core-birthsex]`: an extension slice may be named by the name, id or
+// url of its extension, not only by the slice name.
+function sliceName(run: Compilation, own: Node, base: Node | undefined, name: string): string {
+  const slices = { ...(slicesOf(base) ?? {}), ...(slicesOf(own) ?? {}) };
+  if (slices[name]) return name;
+  // An alias in brackets (`extension[USCoreRace]`) is not resolved by the parser.
+  const ref = run.aliases.get(name) ?? name;
+  const url = run.byName.get(ref)?.url ?? run.schemaOf(ref)?.url ?? ref;
+  for (const [sliceName, slice] of Object.entries(slices)) {
+    if ((slice.schema as Node | undefined)?.url === url) return sliceName;
+  }
+  return name;
+}
+
+// `value[x]` narrowed to one type (here or in a base): SUSHI writes the rule on that
+// type, and translate() puts it on the variant (`valueCodeableConcept`).
+function singleVariant(b: Build, parts: PathPart[]): PathPart[] {
+  const last = parts[parts.length - 1];
+  if (!last?.choice) return parts;
+  const own = parts.length === 1 ? b.root : undefined;
+  const choices =
+    (own?.elements?.[last.name]?.choices as string[] | undefined) ?? b.base(parts)?.choices;
+  if (choices?.length !== 1) return parts;
+  return [...parts.slice(0, -1), { name: choices[0] as string }];
+}
+
+const cardMax = (max: string) => (max === '*' ? Number.POSITIVE_INFINITY : Number(max));
+
+function isVariantOfOwnChoice(node: Node, name: string): boolean {
+  return Object.values(node.elements ?? {}).some((e) => e.choices?.includes(name));
+}
+
+function setCard(
+  run: Compilation,
+  b: Build,
+  parts: PathPart[],
+  min?: number,
+  max?: string,
+  rule?: Rule,
+) {
+  const last = parts[parts.length - 1];
+  if (!last) return;
+  // A variant of a choice with one type is the choice itself (SUSHI: value[x]).
+  const parentParts = parts.slice(0, -1);
+  const parentNode = parentParts.length ? nodeAt(run, b, parentParts, rule) : b.root;
+  if (!parentNode) return;
+  const choiceOwner = Object.entries(parentNode.elements ?? {}).find(
+    ([, e]) => e.choices?.length === 1 && e.choices[0] === last.name,
+  );
+  const target = choiceOwner ? [...parentParts, { name: choiceOwner[0], choice: true }] : parts;
+  const k = key(target);
+  let card = b.cards.get(k);
+  if (!card) {
+    const lastPart = target[target.length - 1] as PathPart;
+    const base = b.base(target);
+    const baseParent = b.base(target.slice(0, -1));
+    const required = baseParent?.required?.includes(lastPart.name);
+    const excluded = baseParent?.excluded?.includes(lastPart.name);
+    const baseMin = required ? (base?.min ?? 1) : 0;
+    const baseMax = excluded ? '0' : base?.array ? String(base?.max ?? '*') : '1';
+    if (max === '0') {
+      // nodeAt is not asked here, so whether the element exists is checked here.
+      if (!base && !parentNode.elements?.[lastPart.name]) {
+        run.error(run.missing(rule?.path, baseParent), rule);
+        return;
+      }
+      card = {
+        parent: parentNode,
+        name: lastPart.name,
+        node: {},
+        base: { min: baseMin, max: baseMax },
+      };
+    } else {
+      const node = nodeAt(run, b, target, rule);
+      if (!node) return;
+      card = {
+        parent: parentNode,
+        name: lastPart.name,
+        node,
+        base: { min: baseMin, max: baseMax },
+      };
+    }
+    b.cards.set(k, card);
+  }
+  // A profile only narrows: the new cardinality must fit in what the parent and the
+  // earlier rules of this profile allow (SUSHI's messages).
+  const curMin = card.min ?? card.base.min;
+  const curMax = card.max ?? card.base.max;
+  const newMin = min === undefined ? curMin : Number(min);
+  const newMax = max === undefined ? curMax : max;
+  if (cardMax(newMax) < newMin) {
+    run.error(`The min must be <= max, but min ${newMin} is > max ${newMax}.`, rule);
+    return;
+  }
+  if (newMin < curMin || cardMax(newMax) > cardMax(curMax)) {
+    run.error(
+      `Cannot constrain cardinality to ${newMin}..${newMax}, as it does not fit within the original ${curMin}..${curMax} cardinality.`,
+      rule,
+    );
+    return;
+  }
+  if (min !== undefined) card.min = Number(min);
+  if (max !== undefined) card.max = max;
+}
+
+function finishCards(b: Build) {
+  // A required slice raises the minimum of the sliced element (SUSHI does the same).
+  const sliceMins = new Map<Node, number>();
+  for (const card of b.cards.values()) {
+    if (!card.slice) continue;
+    const sliced = card.parent.elements?.[sliceOwnerName(card)] ?? card.parent;
+    sliceMins.set(sliced, (sliceMins.get(sliced) ?? 0) + (card.min ?? 0));
+  }
+  for (const [k, card] of b.cards) {
+    if (card.slice) {
+      if (card.min) card.slice.min = card.min;
+      if (card.max !== undefined && card.max !== '*') card.slice.max = Number(card.max);
+      if (card.max === '*' || (card.max && Number(card.max) >= 2)) card.node.array = true;
+      if (card.node.url) {
+        card.node.min = card.min ?? 0;
+        if (card.max !== undefined && card.max !== '*') card.node.max = Number(card.max);
+      }
+      continue;
+    }
+    const sum = sliceMins.get(card.node);
+    if (sum && sum > (card.min ?? card.base.min)) card.min = sum;
+    sliceMins.delete(card.node);
+    writeCard(card);
+    void k;
+  }
+  // Sliced elements without a card rule of their own.
+  for (const [node, sum] of sliceMins) {
+    const owner = findOwner(b.root, node);
+    if (!owner || sum <= 0) continue;
+    writeCard({ ...owner, node, base: { min: 0, max: '*' }, min: sum });
+  }
+}
+
+function sliceOwnerName(card: Card): string {
+  for (const [name, e] of Object.entries(card.parent.elements ?? {})) {
+    if (Object.values(slicesOf(e) ?? {}).includes(card.slice as Slice)) return name;
+  }
+  return '';
+}
+
+function findOwner(root: Node, target: Node): { parent: Node; name: string } | undefined {
+  for (const [name, e] of Object.entries(root.elements ?? {})) {
+    if (e === target) return { parent: root, name };
+    const inner = findOwner(e, target);
+    if (inner) return inner;
+    for (const s of Object.values(slicesOf(e) ?? {})) {
+      const inSlice = findOwner(s.schema as Node, target);
+      if (inSlice) return inSlice;
+    }
+  }
+  return undefined;
+}
+
+// The cardinality of one element as `translate()` reads a differential row: only
+// what differs from the base is stated.
+function writeCard(card: Card) {
+  const min = card.min !== undefined && card.min !== card.base.min ? card.min : undefined;
+  const max = card.max !== undefined && card.max !== card.base.max ? card.max : undefined;
+  const { parent, name, node } = card;
+  if (min !== undefined && min > 0) parent.required = unique([...(parent.required ?? []), name]);
+  if (max === '0') {
+    parent.excluded = unique([...(parent.excluded ?? []), name]);
+    return;
+  }
+  const isArray = max === '*' || (min ?? 0) >= 2 || (max !== undefined && Number(max) >= 2);
+  if (isArray) {
+    node.array = true;
+    if (min !== undefined && min > 0) node.min = min;
+    if (max !== undefined && max !== '*') node.max = Number(max);
+  } else if (max !== undefined) {
+    node.max = Number(max);
+  }
+  if (node.slicing?.discriminator && min !== undefined && min > 0) {
+    (node.slicing as Slicing & { min?: number }).min = min;
+  }
+}
+
+// Matches of the slices, from the discriminators and what the slices state; the slices of
+// `extension` / `modifierExtension` in their own form (DESIGN.md §3.8), as translate()
+// writes them.
+function finishSlices(node: Node) {
+  for (const [name, child] of Object.entries(node.elements ?? {})) {
+    finishSlices(child);
+    const slicing = child.slicing as Slicing | undefined;
+    if (!slicing?.slices) continue;
+    for (const slice of Object.values(slicing.slices)) {
+      finishSlices(slice.schema as Node);
+      slice.match = buildSliceMatch(
+        slicing.discriminator,
+        slice.schema as Record<string, unknown>,
+      ) as FHIRValue;
+    }
+    if (EXTENSION_SLOTS.has(name) && node.elements) {
+      node.elements[name] = extensionSlices(child as Record<string, unknown>) as Node;
+    }
+  }
+}
+
+// --- terminology ----------------------------------------------------------------------
+function compileValueSet(run: Compilation, entity: Entity): Json {
+  const include: Json[] = [];
+  const exclude: Json[] = [];
+  for (const rule of entity.rules) {
+    if (rule.constructorName === 'CaretValueRule') continue;
+    const list = rule.inclusion === false ? exclude : include;
+    const from = rule.from ?? {};
+    const system = from.system ? run.names.system(from.system) : undefined;
+    const valueSet = (from.valueSets ?? []).map((v) => run.byName.get(v)?.url ?? v);
+    if (rule.constructorName === 'ValueSetConceptComponentRule') {
+      for (const concept of rule.concepts ?? []) {
+        const s = concept.system ? run.names.system(concept.system) : system;
+        let entry = list.find((e) => e.system === s && Array.isArray(e.concept));
+        if (!entry) {
+          entry = { system: s, concept: [] };
+          if (valueSet.length) entry.valueSet = valueSet;
+          list.push(entry);
+        }
+        const c: Json = { code: concept.code };
+        if (concept.display !== undefined) c.display = concept.display;
+        (entry.concept as Json[]).push(c);
+      }
+    } else if (rule.constructorName === 'ValueSetFilterComponentRule') {
+      const entry: Json = {};
+      if (system) entry.system = system;
+      if (valueSet.length) entry.valueSet = valueSet;
+      if (rule.filters?.length) {
+        entry.filter = rule.filters.map((f) => ({
+          property: f.property,
+          op: f.operator,
+          value: String(plainValue(f.value, run.names)),
+        }));
+      }
+      list.push(entry);
+    } else run.warn(`${rule.constructorName} in a ValueSet is not compiled yet`, rule);
+  }
+  const compose: Json = { include };
+  if (exclude.length) compose.exclude = exclude;
+  return {
+    resourceType: 'ValueSet',
+    name: entity.name,
+    id: entity.id,
+    url: run.urlOf(entity.name),
+    compose,
+  };
+}
+
+function compileCodeSystem(run: Compilation, entity: Entity): Json {
+  const concepts: Json[] = [];
+  const byCode = new Map<string, Json>();
+  let count = 0;
+  for (const rule of entity.rules) {
+    if (rule.constructorName !== 'ConceptRule' || !rule.code) continue;
+    const c: Json = { code: rule.code };
+    if (rule.display !== undefined) c.display = rule.display;
+    if (rule.definition !== undefined) c.definition = rule.definition;
+    const parentCode = rule.hierarchy?.[rule.hierarchy.length - 1];
+    const parent = parentCode ? byCode.get(parentCode) : undefined;
+    if (parent) parent.concept = [...((parent.concept as Json[]) ?? []), c];
+    else concepts.push(c);
+    byCode.set(rule.code, c);
+    count++;
+  }
+  return {
+    resourceType: 'CodeSystem',
+    content: 'complete',
+    name: entity.name,
+    id: entity.id,
+    url: run.urlOf(entity.name),
+    concept: concepts,
+    count,
+  };
+}
+
+// --- instances ------------------------------------------------------------------------
+function resourceTypeOf(run: Compilation, instance: Entity): string | undefined {
+  const of = instance.instanceOf ? run.schemaOf(instance.instanceOf) : undefined;
+  return of?.type;
+}
+function buildInstance(run: Compilation, entity: Entity): Json {
+  const done = run.builtInstances.get(entity);
+  if (done) return done;
+  if (run.building.has(entity)) {
+    run.error(`${entity.name}: circular Instance`, entity);
+    return {};
+  }
+  run.building.add(entity);
+  const of = entity.instanceOf ? run.schemaOf(entity.instanceOf) : undefined;
+  const root = entity.instanceOf ? run.filled(entity.instanceOf) : undefined;
+  const json: Json = {};
+  if (!of) {
+    const own = run.whyNotGiven(entity.instanceOf ?? '');
+    run.error(
+      own
+        ? `InstanceOf ${entity.instanceOf} cannot be built on: ${own}`
+        : `InstanceOf ${entity.instanceOf} is not found`,
+      entity,
+    );
+  } else if (!root) {
+    run.error(
+      `InstanceOf ${entity.instanceOf} cannot be built on: ${run.why(entity.instanceOf ?? '')}`,
+      entity,
+    );
+  } else {
+    const isResource = of.kind === 'resource';
+    if (isResource) {
+      json.resourceType = of.type;
+      json.id = entity.id ?? entity.name;
+      if (of.derivation === 'constraint') json.meta = { profile: [of.url] };
+      // SUSHI gives a definition its canonical url when the resource has one.
+      if (entity.usage === 'Definition' && root.elements?.url && run.options.canonical) {
+        json.url = `${run.options.canonical}/${of.type}/${json.id}`;
+      }
+    }
+    const state: InstanceState = { root, last: new Map(), slices: new WeakMap() };
+    preloadSlices(json, root, state, namedSlices(entity.rules));
+    for (const rule of entity.rules) {
+      if (rule.constructorName !== 'AssignmentRule') {
+        if (rule.constructorName !== 'CaretValueRule') {
+          run.warn(`${rule.constructorName} in an Instance is ignored`, rule);
+        }
+        continue;
+      }
+      assign(run, json, splitPath(rule.path), rule, state);
+    }
+    implied(run, json, root, state);
+    pointReferencesToContained(json);
+  }
+  run.building.delete(entity);
+  run.builtInstances.set(entity, json);
+  return json;
+}
+
+interface InstanceState {
+  root: Node;
+  // `[+]` / `[=]`: the last index used under a path.
+  last: Map<string, number>;
+  // Which items of an array were put there for which slice.
+  slices: WeakMap<unknown[], Map<string, number[]>>;
+}
+
+function assign(run: Compilation, json: Json, path: PathPart[], rule: Rule, state: InstanceState) {
+  const parts = path.map((p) => ({ ...p }));
+  let cursor: Json = json;
+  let prefix = '';
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as PathPart;
+    if (part.slice) part.slice = instanceSlice(run, state.root, parts.slice(0, i), part);
+    const isLast = i === parts.length - 1;
+    const element = elementAt(state.root, parts.slice(0, i + 1), run.filled);
+    const owner = i ? elementAt(state.root, parts.slice(0, i), run.filled) : state.root;
+    if (!element || prohibited(owner, part.name, element)) {
+      run.error(run.missing(rule.path, element ? undefined : owner), rule);
+      return;
+    }
+    const isArray = element.array || part.index !== undefined || part.slice !== undefined;
+    // An element its owner only restates is said to repeat by the type of the owner: with
+    // a type that cannot be used that is not known, and the rule that sets it is told.
+    if (!isArray && element.array === undefined && owner?.type && run.unusable.has(owner.type)) {
+      run.error(run.missing(rule.path, owner), rule);
+      return;
+    }
+    const value = isLast ? instanceValue(run, rule, element.type, element) : undefined;
+    if (isLast && value === undefined) return;
+    // Under a primitive (`supportedProfile[0].extension`) the children live in `_name`.
+    const primitive = !isLast && isPrimitiveType(element.type);
+    const name = primitive ? `_${part.name}` : part.name;
+    if (!isArray) {
+      if (isLast) cursor[name] = mergeValue(cursor[name], value);
+      else {
+        if (!isObject(cursor[name])) cursor[name] = {};
+        cursor = cursor[name] as Json;
+      }
+      prefix += `.${name}`;
+      continue;
+    }
+    if (!Array.isArray(cursor[name])) {
+      cursor[name] = cursor[name] === undefined ? [] : [cursor[name]];
+    }
+    const list = cursor[name] as unknown[];
+    const arrayPath = `${prefix}.${part.name}`;
+    let index: number;
+    if (part.slice) {
+      let bySlice = state.slices.get(list);
+      if (!bySlice) {
+        bySlice = new Map();
+        state.slices.set(list, bySlice);
+      }
+      const items = bySlice.get(part.slice) ?? [];
+      bySlice.set(part.slice, items);
+      // `[+]` / `[=]` count from the last index the rules used, not from the items
+      // preloaded for the slice (SUSHI resolves soft indexing before preloading).
+      const sliceKey = `${prefix}.${part.name}[${part.slice}]`;
+      const lastNth = state.last.get(sliceKey);
+      const nth =
+        typeof part.index === 'number'
+          ? part.index
+          : part.index === '+'
+            ? (lastNth ?? -1) + 1
+            : (lastNth ?? 0);
+      state.last.set(sliceKey, nth);
+      let at = items[nth];
+      if (at === undefined) {
+        at = list.length;
+        const slice = slicesOf(element)?.[part.slice];
+        list.push(
+          slice ? sliceItem(slice.schema as Node, slice) : newSliceItem(element, part.slice),
+        );
+        items[nth] = at;
+      }
+      index = at;
+    } else {
+      const last = state.last.get(arrayPath);
+      index =
+        part.index === '+'
+          ? (last ?? -1) + 1
+          : part.index === '='
+            ? (last ?? 0)
+            : (part.index ?? 0);
+    }
+    state.last.set(arrayPath, index);
+    if (primitive) for (let k = 0; k < index; k++) list[k] ??= null;
+    if (isLast) list[index] = mergeValue(list[index], value);
+    else {
+      if (!isObject(list[index])) list[index] = {};
+      cursor = list[index] as Json;
+    }
+    prefix = `${arrayPath}[${index}]`;
+  }
+}
+
+// The slice a rule of an Instance names: by slice name, or an extension by its name, id,
+// alias or url (`extension[USCoreRace]`, `extension[condition-assertedDate]`) — the slice
+// of the profile with that url, or the url itself for an extension the profile lacks.
+function instanceSlice(run: Compilation, root: Node, before: PathPart[], part: PathPart): string {
+  const name = part.slice as string;
+  const sliced = elementAt(root, [...before, { ...part, slice: undefined }], run.filled);
+  if (!sliced || slicesOf(sliced)?.[name]) return name;
+  const found = sliceName(run, sliced, undefined, name);
+  if (found !== name || sliced.type !== 'Extension') return found;
+  const ref = run.aliases.get(name) ?? name;
+  return run.byName.get(ref)?.url ?? run.schemaOf(ref)?.url ?? ref;
+}
+
+function newSliceItem(element: Node, sliceName: string): Json {
+  if (element.type === 'Extension') {
+    const url = (element.url as string | undefined) ?? sliceName;
+    return { url };
+  }
+  return {};
+}
+
+// A new item of a slice: what tells it apart (the url of an extension, the match).
+function sliceItem(schema: Node, _slice?: Slice): Json {
+  const url = schema.url ?? schema.elements?.url?.fixed?.value;
+  if (url !== undefined) return { url };
+  const own = (schema.fixed ?? schema.pattern)?.value;
+  return isObject(own) ? (structuredClone(own) as Json) : {};
+}
+
+// A fixed or pattern value somewhere in the schema: an item of it is not empty.
+function hasValues(schema: Node | undefined): boolean {
+  if (!schema) return false;
+  if (schema.fixed || schema.pattern || schema.url) return true;
+  return Object.values(schema.elements ?? {}).some((e) => hasValues(e as Node));
+}
+
+// How many items of each top-level slice the rules of an Instance name
+// (`component[gene-studied][1]` → 2), as SUSHI counts them (determineKnownSlices).
+function namedSlices(rules: Rule[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  const last = new Map<string, number>();
+  for (const rule of rules) {
+    if (rule.constructorName !== 'AssignmentRule' || !rule.path) continue;
+    const first = splitPath(rule.path)[0];
+    if (!first?.slice) continue;
+    const key = `${first.name}[${first.slice}]`;
+    const before = last.get(key) ?? -1;
+    const index =
+      first.index === '+'
+        ? before + 1
+        : first.index === '='
+          ? Math.max(before, 0)
+          : (first.index ?? 0);
+    last.set(key, index);
+    counts.set(key, Math.max(index + 1, counts.get(key) ?? 0));
+  }
+  return counts;
+}
+
+// Slice items take the first places of the top-level arrays, in the order of the slices,
+// before any rule of the Instance — the default of SUSHI (no manualSliceOrdering): the
+// required ones, and the ones the rules name when the slice has values of its own (a
+// pattern code). A rule on `component[diastolic]` then fills the second item, and
+// `component.code = …` before `component[gene-studied]…` lands in that slice's item.
+function preloadSlices(json: Json, root: Node, state: InstanceState, named: Map<string, number>) {
+  const order = [...named.keys()];
+  for (const [name, element] of Object.entries(root.elements ?? {})) {
+    const slices = slicesOf(element);
+    if (!slices) continue;
+    const list: unknown[] = [];
+    const bySlice = new Map<string, number[]>();
+    const wanted = (sliceName: string, slice: Slice) =>
+      Math.max(
+        slice.min ?? 0,
+        hasValues(slice.schema as Node) ? (named.get(`${name}[${sliceName}]`) ?? 0) : 0,
+      );
+    // Required slices first, in the order of the slices; then the named ones in the
+    // order the rules first name them (SUSHI sorts the implied paths so).
+    const rank = (sliceName: string, slice: Slice) =>
+      (slice.min ?? 0) > 0 ? -1 : order.indexOf(`${name}[${sliceName}]`);
+    const entries = Object.entries(slices)
+      .map(([n, sl], i) => ({ n, sl, i, r: rank(n, sl) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i);
+    for (const { n: sliceName, sl: slice } of entries) {
+      const items: number[] = [];
+      const count = wanted(sliceName, slice);
+      for (let i = 0; i < count; i++) {
+        items.push(list.length);
+        list.push(sliceItem(slice.schema as Node, slice));
+      }
+      if (items.length) bySlice.set(sliceName, items);
+    }
+    if (list.length === 0) continue;
+    json[name] = list;
+    state.slices.set(list, bySlice);
+  }
+}
+
+function instanceValue(
+  run: Compilation,
+  rule: Rule,
+  type: string | undefined,
+  element?: Node,
+): unknown {
+  // An Instance named `39252` parses as a number: SUSHI looks it up by the raw text.
+  // The parser does not mark it as an Instance then; a resource element says it is one.
+  const raw = String(rule.rawValue ?? rule.value);
+  const instanceName =
+    rule.isInstance ||
+    (type &&
+      isResourceType(run, type) &&
+      typeof rule.value !== 'object' &&
+      run.instanceByName.has(raw))
+      ? raw
+      : undefined;
+  if (instanceName !== undefined) {
+    const target = run.instanceByName.get(instanceName);
+    if (!target) {
+      run.error(`Instance ${instanceName} is not found`, rule);
+      return undefined;
+    }
+    const built = structuredClone(buildInstance(run, target));
+    if (resourceTypeOf(run, target) && type && !isResourceType(run, type)) {
+      delete built.resourceType;
+      delete built.id;
+    }
+    return built;
+  }
+  const value = fhirValue(rule.value, type, run.names);
+  const target = referencedInstance(run, rule.value);
+  // An Instance whose type is not found has its own error: its type is not judged here.
+  const targetType = target ? resourceTypeOf(run, target) : undefined;
+  if (targetType && element?.refers?.length) {
+    const allowed = element.refers.some((r) => {
+      const of = r.profile ? run.schemaOf(r.profile) : undefined;
+      return of?.type === undefined || of.type === targetType || basedOn(run, targetType, of);
+    });
+    if (!allowed) {
+      run.error(
+        `The type "Reference(${targetType})" does not match any of the allowed types: ${element.refers.map((r) => `Reference(${r.profile})`).join(', ')}`,
+        rule,
+      );
+      return undefined;
+    }
+  }
+  return value;
+}
+
+function referencedInstance(run: Compilation, value: unknown): Entity | undefined {
+  if (value === null || typeof value !== 'object' || value.constructor?.name !== 'FshReference') {
+    return undefined;
+  }
+  return run.instanceByName.get(String((value as Json).reference));
+}
+
+// A schema and the schemas it is based on, the nearest first, and how the walk ended.
+const basesOfSchema = (run: Compilation, schema: FHIRSchema) =>
+  basesOfSync(schema, { baseOf: (s) => s.base, resolve: (base, from) => run.schemaOf(base, from) });
+const isResourceType = (run: Compilation, type: string) => run.schemaOf(type)?.kind === 'resource';
+
+// An abstract type as a target (`Reference(Resource)`) allows the types based on it. It
+// refuses only what is told: the target is not abstract, or the bases of the type were
+// walked to the one that has no base and the target is not among them. A type without a
+// definition, a base that is not found, bases in a circle: not told, not refused.
+function basedOn(run: Compilation, type: string, target: FHIRSchema): boolean {
+  const definition = target.derivation === 'constraint' ? run.schemaOf(target.type) : target;
+  if (definition && definition.abstract !== true) return false;
+  const resource = run.schemaOf(type);
+  if (!resource) return true;
+  const { chain, end } = basesOfSchema(run, resource);
+  return chain.some((s) => s.type === target.type) || end !== 'root';
+}
+
+// What the profile fixes on the elements the Instance has, or must have: SUSHI fills
+// these in by itself (`setImpliedPropertiesOnInstance`).
+function implied(run: Compilation, json: Json, node: Node, state: InstanceState) {
+  for (const [name, element] of Object.entries(node.elements ?? {})) {
+    const required = node.required?.includes(name);
+    const assigned = (element.fixed ?? element.pattern)?.value;
+    // A slice or a profile restates an element without `array`: the type still says it.
+    // Asked only where the answer is used: an element nothing is filled in needs no type,
+    // nor does one a rule already made a list of.
+    const isArray = () =>
+      element.array ??
+      (Array.isArray(json[name]) ||
+        (node.type ? run.filled(node.type)?.elements?.[name]?.array : undefined));
+    if (assigned !== undefined && (required || json[name] !== undefined)) {
+      if (isArray()) {
+        json[name] = json[name] ?? [];
+        const list = json[name] as unknown[];
+        if (list.length === 0) list.push(structuredClone(assigned));
+        else for (let i = 0; i < list.length; i++) list[i] = fillIn(list[i], assigned);
+      } else json[name] = fillIn(json[name], assigned);
+    }
+    const slices = slicesOf(element);
+    if (slices) {
+      json[name] = json[name] ?? [];
+      const list = json[name] as unknown[];
+      const bySlice = state.slices.get(list) ?? new Map<string, number[]>();
+      state.slices.set(list, bySlice);
+      for (const [sliceName, slice] of Object.entries(slices)) {
+        const items = bySlice.get(sliceName) ?? [];
+        const schema = slice.schema as Node;
+        while (items.length < (slice.min ?? 0)) {
+          const item = sliceItem(schema, slice);
+          items.push(list.length);
+          list.push(item);
+        }
+        bySlice.set(sliceName, items);
+        const own = (schema.fixed ?? schema.pattern)?.value;
+        for (const at of items) {
+          if (own !== undefined) list[at] = fillIn(list[at], own);
+          const item = list[at] as Json;
+          const inner = schema.url ? run.merged(String(schema.url)) : schema;
+          if (inner) implied(run, item, inner, state);
+        }
+      }
+      if (list.length === 0) delete json[name];
+    }
+    if (json[name] === undefined && required && element.elements) {
+      // A required element the profile says something inside: SUSHI makes it.
+      const made: Json = {};
+      implied(run, made, element, state);
+      if (Object.keys(made).length) json[name] = isArray() ? [made] : made;
+    }
+    const value = json[name];
+    if (value && typeof value === 'object' && element.elements) {
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item && typeof item === 'object') implied(run, item as Json, element, state);
+      }
+    }
+  }
 }
 
 // What a schema says about the element at `parts`, the types followed: the element of
