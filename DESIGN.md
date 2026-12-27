@@ -2522,7 +2522,14 @@ component:
   chain of bases of the type, not by a list of names. An unknown unit is `fs505` at the
   Quantity; a relative system is `fs506` at `….system`. The Java validator does this for
   an element whose type is `Quantity` itself (`checkQuantity`); we do it for the types
-  based on it as well. A Quantity with a `code` and no `system` is not asked.
+  based on it as well. A Quantity with a `code` and no `system` is not asked. For a
+  `Coding` and a `Quantity` the name of the type is enough; the definition of a type is
+  read only to learn what another type is based on.
+- **A binding judges a place, not an object.** What a binding judges is noted by its place
+  in the resource (the path), for the resource being walked. The same object written at
+  two places — a program may build a resource that way — is left to the binding only
+  where the binding is, and is asked about its code system at the other place; so are the
+  codings of a CodeableConcept written both under a binding and beside it.
 - **How.** `createTerminology` asks `POST <url>/CodeSystem/$validate-code` with the
   `coding` alone (no `url`); in a batch, a `validation` without `url` in
   `ValueSet/$batch-validate-code` (both checked by running against tx-dev.fhir.org,

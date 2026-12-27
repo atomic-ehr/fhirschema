@@ -146,7 +146,6 @@ async function validateOnce(
     shadowOf: new WeakMap(),
     narratives: new Map(),
     ruleNodes: new WeakMap(),
-    boundValues: new WeakSet(),
     bundleIndexes: new WeakMap(),
     carriedIndexes: new WeakMap(),
     resolveIndexes: new WeakMap(),

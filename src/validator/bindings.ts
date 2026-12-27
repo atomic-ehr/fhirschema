@@ -7,7 +7,6 @@ import type { Deferred, DeferredCode } from './deferred.js';
 import { fhirTypeOf, pickType } from './element-types.js';
 import { FS } from './errors.js';
 import { fhirVersionOf } from './extensions.js';
-import { valueAt } from './primitive-fields.js';
 import { basesOfSchema, pinned } from './profiles.js';
 import { defer } from './run.js';
 import { inheritedPart } from './slicing.js';
@@ -104,7 +103,9 @@ export async function deferBindings(
       defer(ctx, item);
       // An additional binding is "in addition": alone it does not make the value a bound
       // one, so a Coding under it is still asked about its own code system.
-      if (!one.additional && value && typeof value === 'object') ctx.boundValues.add(value);
+      if (!one.additional && value && typeof value === 'object') {
+        ctx.own.bound.add(JSON.stringify(path));
+      }
     }
   }
 }
@@ -185,11 +186,14 @@ export async function codedValue(
   const node = schemaSet.find((o) => o.el.type);
   const named = node ? fhirTypeOf(node.el) : undefined;
   if (!node || named === undefined) return undefined;
-  const schema = await ctx.resolve(named, node.owner);
-  if (!schema) return undefined;
-  // The chain starts with the type itself.
-  const { chain } = await basesOfSchema(ctx, schema);
-  if (!chain.some((base) => base.type !== undefined && CODED.has(base.type))) return undefined;
+  // The name is enough for a Coding and a Quantity; the definition is read only to learn
+  // what another type is based on.
+  if (!CODED.has(named)) {
+    const schema = await ctx.resolve(named, node.owner);
+    if (!schema) return undefined;
+    const { chain } = await basesOfSchema(ctx, schema);
+    if (!chain.some((base) => base.type !== undefined && CODED.has(base.type))) return undefined;
+  }
   return { value: held, system, code };
 }
 
@@ -209,11 +213,10 @@ export function checkCodeSystemAddress(ctx: Ctx, coded: Coded, path: (string | n
 }
 
 export function deferCode(ctx: Ctx, coded: Coded, path: (string | number)[]): void {
-  if (ctx.boundValues.has(coded.value)) return;
-  // A coding of a CodeableConcept a binding judges.
+  // A binding judges the value at this place, or the CodeableConcept this coding is in.
+  if (ctx.own.bound.has(JSON.stringify(path))) return;
   if (path.length >= 2 && path[path.length - 2] === 'coding') {
-    const concept = valueAt(ctx.resource, path.slice(0, -2));
-    if (concept && typeof concept === 'object' && ctx.boundValues.has(concept)) return;
+    if (ctx.own.bound.has(JSON.stringify(path.slice(0, -2)))) return;
   }
   const rule: RuleAddress = { rule: 'code' };
   if (ruleOff(ctx, rule)) return;

@@ -55,6 +55,14 @@ const Thing = sd(
       binding: { strength: 'required', valueSet: 'urn:vs:units' },
     },
     'Thing.tagged': t('Tagged'),
+    'Thing.boundCodings': {
+      ...t('Coding', '*'),
+      binding: { strength: 'required', valueSet: 'urn:vs:letters' },
+    },
+    'Thing.boundHolder': {
+      ...t('Holder'),
+      binding: { strength: 'required', valueSet: 'urn:vs:letters' },
+    },
   },
 );
 const UCUM = 'http://unitsofmeasure.org';
@@ -72,6 +80,10 @@ const TYPES: StructureDefinition[] = [
   complex('Tagged', {
     'Tagged.system': t('uri'),
     'Tagged.code': t('code'),
+  }),
+  // Holds Codings in a list that is not the `coding` of a CodeableConcept.
+  complex('Holder', {
+    'Holder.items': t('Coding', '*'),
   }),
   complex('Coding', {
     'Coding.system': t('uri'),
@@ -91,11 +103,12 @@ const check = async (
   options: {
     settings?: ValidateSettings;
     profiles?: StructureDefinition[];
+    types?: StructureDefinition[];
   } & Partial<Pick<DeferredEngines, 'terminology'>> = {},
   answer = true,
 ) => {
-  const { profiles = [], settings, terminology } = options;
-  const ctx = await testContext([...TYPES, ...profiles], {
+  const { profiles = [], settings, terminology, types = TYPES } = options;
+  const ctx = await testContext([...types, ...profiles], {
     fhirpath: false,
     ...(settings ? { settings } : {}),
     ...(terminology ? { terminology } : {}),
@@ -243,6 +256,68 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
   it('… under a binding only the binding is asked', async () => {
     const r = await collect(thing({ boundAmount: { value: 1, system: UCUM, code: 'cm' } }));
     expect(r.asked).toEqual(['binding boundAmount urn:vs:units']);
+  });
+
+  // The place is bound, not the object: a program may write one object at two places.
+  it('the same object under a binding and beside it: asked where no binding is', async () => {
+    const q = { value: 1, system: UCUM, code: 'cm' };
+    const first = await collect(thing({ boundAmount: q, amount: q }));
+    expect(first.asked).toEqual(['binding boundAmount urn:vs:units', `code amount ${UCUM}|cm`]);
+    const second = await collect(thing({ amount: q, boundAmount: q }));
+    expect(second.asked).toEqual([`code amount ${UCUM}|cm`, 'binding boundAmount urn:vs:units']);
+    const c = height();
+    const coding = await collect(thing({ bound: c, coded: c }));
+    expect(coding.asked).toEqual(['binding bound urn:vs:letters', `code coded ${LOINC}|8302-2`]);
+  });
+
+  it('… and the same CodeableConcept: its codings are asked where no binding is', async () => {
+    const concept = { coding: [height()] };
+    const r = await collect(thing({ boundConcept: concept, concept }));
+    expect(r.asked).toEqual([
+      'binding boundConcept urn:vs:letters',
+      `code concept.coding.0 ${LOINC}|8302-2`,
+    ]);
+    // The coding alone, in a bound concept and at a place of its own.
+    const c = height();
+    const shared = await collect(thing({ boundConcept: { coding: [c] }, coded: c }));
+    expect(shared.asked).toEqual([
+      'binding boundConcept urn:vs:letters',
+      `code coded ${LOINC}|8302-2`,
+    ]);
+  });
+
+  it('each item of a bound list is bound at its own place', async () => {
+    const r = await collect(thing({ boundCodings: [height(), height('x')], codings: [height()] }));
+    expect(r.asked).toEqual([
+      'binding boundCodings.0 urn:vs:letters',
+      'binding boundCodings.1 urn:vs:letters',
+      `code codings.0 ${LOINC}|8302-2`,
+    ]);
+  });
+
+  // Only the codings of a CodeableConcept are what the binding of the value above judges.
+  it('a Coding inside a bound value that is not a CodeableConcept is asked about', async () => {
+    const r = await collect(thing({ boundHolder: { items: [height()] } }));
+    expect(r.asked).toEqual([
+      'binding boundHolder urn:vs:letters',
+      `code boundHolder.items.0 ${LOINC}|8302-2`,
+    ]);
+  });
+
+  // The name of the type is enough: the definition of Coding or Quantity need not be given.
+  it('a Coding and a Quantity whose definitions are not given are asked all the same', async () => {
+    // … and a type that is neither, with no definition to say what it is based on, is not.
+    const types = TYPES.filter((d) => !['Coding', 'Quantity', 'Tagged'].includes(d.type));
+    const data = thing({
+      coded: height(),
+      amount: { system: UCUM, code: 'cm' },
+      tagged: { system: UCUM, code: 'cm' },
+    });
+    const r = await check(data, { types }, false);
+    expect(r.deferred?.filter((d) => d.type === 'code').map((d) => d.path.join('.'))).toEqual([
+      'coded',
+      'amount',
+    ]);
   });
 
   it('a type with a system and a code that is neither a Coding nor a Quantity: not asked', async () => {
@@ -505,6 +580,20 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
   it('a Quantity without a system has no address to judge', async () => {
     const r = await run(thing({ amount: { value: 1, code: 'cm' }, age: { value: 3, code: 'a' } }));
     expect(brief(r)).toEqual([]);
+  });
+
+  it('… also when the definition of the type is not given', async () => {
+    const types = TYPES.filter((d) => d.type !== 'Coding' && d.type !== 'Quantity');
+    const data = thing({
+      coded: { system: 'rel', code: 'x' },
+      amount: { system: 'u', code: 'cm' },
+    });
+    const r = await check(data, { types }, false);
+    expect(brief(r).filter((line) => line.startsWith('fs506'))).toEqual([
+      'fs506 error coded.system',
+      'fs506 error amount.system',
+    ]);
+    expect((r.deferred ?? []).filter((d) => d.type === 'code')).toEqual([]);
   });
 
   it('a type that is not a coded one says nothing of a relative system', async () => {

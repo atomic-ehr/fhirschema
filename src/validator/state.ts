@@ -118,14 +118,12 @@ export interface Ctx {
   // is kept by the module: the same resource validated again, or changed in between, is
   // read again. One for the whole validation — inner walks and trials share it.
   //   ruleNodes       — the schema node(s) an address was taken from (`addressOf`)
-  //   boundValues     — the values a binding judges: a Coding, or a CodeableConcept
   //   bundleIndexes   — the entries of a Bundle by fullUrl and by type and id
   //   carriedIndexes  — the resources a resource carries, by type and id (`null`: several)
   //   resolveIndexes  — the same, as `resolve()` of an invariant reads it
   //   linkTargets     — what a link inside a narrative can point to, by resource
   //   slicesWithoutUrl — extension slices without a url already reported, by issue list
   ruleNodes: WeakMap<RuleAddress, SchemaNode[]>;
-  boundValues: WeakSet<object>;
   bundleIndexes: WeakMap<object, BundleIndex>;
   carriedIndexes: WeakMap<object, Promise<Map<string, Record<string, unknown> | null>>>;
   resolveIndexes: WeakMap<object, ResolveIndex>;
@@ -197,6 +195,10 @@ type ResourceState = {
     def: ConstraintDef;
     key: string;
   }>;
+  // The places of the values a binding judges — a Coding, a Quantity, a CodeableConcept —
+  // as `JSON.stringify(path)`. A place, not the object: the same object written at two
+  // places of a resource is bound only where a binding is.
+  bound: Set<string>;
   // A value that was reported and not walked — one value where a list is expected. What
   // it refers to is not known, so `refs` is not all of them.
   partial?: true;
@@ -204,7 +206,11 @@ type ResourceState = {
 
 // The state of a resource whose walk begins: the root, a resource it carries or contains,
 // and a resource walked on trial.
-export const resourceState = (): ResourceState => ({ refs: new Set(), ids: new Map() });
+export const resourceState = (): ResourceState => ({
+  refs: new Set(),
+  ids: new Map(),
+  bound: new Set(),
+});
 
 // Single issue-emission point — also the natural hook for logging.
 //

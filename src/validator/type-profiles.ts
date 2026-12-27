@@ -60,11 +60,10 @@ class Over<K extends object, V> extends WeakMap<K, V> {
   }
 }
 
-// The state a trial does not share with the walk around it. A value a binding of the trial
-// judged is not judged for the walk: what the trial deferred is dropped, so the walk would
-// leave the code unasked.
+// The state a trial does not share with the walk around it. (A place a binding of the trial
+// judged is not judged for the walk either — what the trial deferred is dropped, so the
+// walk would leave the code unasked: that is in `own`, which a trial has of its own.)
 export const trialState = (ctx: Ctx) => ({
-  boundValues: new WeakSet<object>(),
   nodesOf: new Over(ctx.nodesOf),
   shadowOf: new Over(ctx.shadowOf),
 });
