@@ -65,8 +65,9 @@ export async function checkReferenceTarget(
   }
 
   // Deferred: does the target exist, and does it have the profiles required of it? Not
-  // asked for a fragment or a URN, nor for an entry of the same Bundle — that one is here.
-  if (ref.startsWith('#') || ref.startsWith('urn:') || inRootBundle(ctx, ref)) return;
+  // asked for a fragment or a URN, nor for a resource carried beside this one or an entry
+  // of the same Bundle — that one is here.
+  if (ref.startsWith('#') || ref.startsWith('urn:') || carriedHere(ctx, ref)) return;
   const item: DeferredReference = { type: 'reference', path: refPath, reference: ref, rule };
   if (required.length > 0) item.targetProfiles = required;
   const level = levelFor(ctx.config, rule);
@@ -193,15 +194,70 @@ function bundleEntry(ctx: Ctx, ref: string): Record<string, unknown> | null | un
   return entries.length === 1 ? (entries[0] as BundleEntry).resource : null;
 }
 
-// Is the reference to a resource carried by the Bundle being validated?
-function inRootBundle(ctx: Ctx, ref: string): boolean {
-  return bundleEntry(ctx, ref) !== undefined;
+// The resources a resource carries without containing them — the parameters of a
+// `Parameters` — by `Type/id`; `null` where several of them have that type and id. What
+// its `contained` holds is not carried, and what a carried resource carries is its own.
+function carriedBy(ctx: Ctx, carrier: object): Map<string, Record<string, unknown> | null> {
+  const known = ctx.carriedIndexes.get(carrier);
+  if (known) return known;
+  const index = new Map<string, Record<string, unknown> | null>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    const object = value as Record<string, unknown>;
+    if (typeof object.resourceType !== 'string') {
+      for (const inner of Object.values(object)) visit(inner);
+      return;
+    }
+    if (typeof object.id !== 'string') return;
+    const key = `${object.resourceType}/${object.id}`;
+    const other = index.get(key);
+    index.set(key, other === undefined || other === object ? object : null);
+  };
+  for (const [name, value] of Object.entries(carrier)) {
+    if (name !== 'contained') visit(value);
+  }
+  ctx.carriedIndexes.set(carrier, index);
+  return index;
+}
+
+// The resource carried beside the one the reference is written in, when the reference is
+// its `Type/id` as written (FHIR, Parameters: "references … may be resolved between
+// parameters"; the Java validator looks there first too). `null`: several are; `undefined`:
+// none is, or the carrier is a Bundle — that one finds its entries by `fullUrl` (above).
+function carriedBeside(ctx: Ctx, ref: string): Record<string, unknown> | null | undefined {
+  const carrier = carrierByTypeAndId(ctx);
+  return carrier ? carriedBy(ctx, carrier).get(ref) : undefined;
+}
+
+// The carrier of the resource being walked, when what it carries is found by type and id:
+// any but a Bundle.
+function carrierByTypeAndId(ctx: Ctx): object | undefined {
+  const carrier = ctx.carrier;
+  return carrier && !ctx.bundles.includes(carrier) ? carrier : undefined;
+}
+
+// Is this resource carried beside the one being walked?
+export function carriedTogether(ctx: Ctx, resource: object): boolean {
+  const carrier = carrierByTypeAndId(ctx);
+  if (!carrier) return false;
+  for (const carried of carriedBy(ctx, carrier).values()) if (carried === resource) return true;
+  return false;
+}
+
+// Is the reference to a resource that is part of what is being validated — carried beside
+// the one it is written in, or by the Bundle being validated?
+function carriedHere(ctx: Ctx, ref: string): boolean {
+  return carriedBeside(ctx, ref) !== undefined || bundleEntry(ctx, ref) !== undefined;
 }
 
 // The referenced resource, when it is part of what is being validated: a contained
-// resource (`#id`) or an entry of the root Bundle.
+// resource (`#id`), a resource carried beside this one, or an entry of the root Bundle.
 export function targetAtHand(ctx: Ctx, ref: string): Record<string, unknown> | undefined {
-  if (!ref.startsWith('#')) return bundleEntry(ctx, ref) ?? undefined;
+  if (!ref.startsWith('#')) return carriedBeside(ctx, ref) ?? bundleEntry(ctx, ref) ?? undefined;
   const id = ref.slice(1);
   const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
   if (id === '' || holder === null || typeof holder !== 'object') return undefined;

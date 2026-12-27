@@ -105,8 +105,9 @@ an engine that takes a batch is called once.
 | a `Coding` that no `required` / `extensible` / `preferred` binding asks about | deferred as a check of its code system (`type: 'code'`): does the code exist, is the display right — DESIGN.md §5.21 |
 | the referenced resource exists (`fs1002`) | deferred |
 | the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — from the target itself when it is at hand, else from the text of the reference |
-| the referenced resource conforms to a **profile** required of it (`fs1007`) | at hand (contained, an entry of the same Bundle) — by the walk, which validates it against the profile; elsewhere — deferred, with `targetProfiles` |
+| the referenced resource conforms to a **profile** required of it (`fs1007`) | at hand (contained, carried by the same resource, an entry of the same Bundle) — by the walk, which validates it against the profile; elsewhere — deferred, with `targetProfiles` |
 | a reference to a fragment (`#id`) or a URN | not deferred: nothing to look up |
+| a relative reference (`Patient/1`) to a resource the same resource carries — in `Parameters`, the resource of another parameter | not deferred: the target is here, found by its type and id (DESIGN.md §5.10) |
 | a reference to an entry of the Bundle being validated | not deferred: the target is here. An entry is found by its `fullUrl`; a relative reference takes the base of the `fullUrl` of the entry it is written in |
 | a slice told apart only by a required binding | not recognised; listed in `notChecked` (the answer would be needed during the walk) |
 

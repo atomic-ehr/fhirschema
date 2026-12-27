@@ -74,6 +74,11 @@ export interface Ctx {
   // The resource that CONTAINS the one being walked, when that one is in `contained`:
   // where its `#id` references point.
   container?: unknown;
+  // The nearest resource that CARRIES the one being walked without containing it — a
+  // `Parameters` around its parameters, a Bundle around its entries. A contained resource
+  // has the carrier of its container. Where a `Type/id` reference of a carried resource
+  // finds the resource carried beside it (`carriedBeside`).
+  carrier?: object;
   // The place the resource being walked sits in (`Patient.contained`, `Bundle.entry.resource`):
   // the schema nodes of that place, and the resource the place belongs to. An invariant
   // written ON the place is the outer resource's — its `%resource` and `%rootResource`
@@ -108,12 +113,14 @@ export interface Ctx {
   //   ruleNodes       — the schema node(s) an address was taken from (`addressOf`)
   //   boundValues     — the values a binding judges: a Coding, or a CodeableConcept
   //   bundleIndexes   — the entries of a Bundle by fullUrl and by type and id
+  //   carriedIndexes  — the resources a resource carries, by type and id (`null`: several)
   //   resolveIndexes  — the same, as `resolve()` of an invariant reads it
   //   linkTargets     — what a link inside a narrative can point to, by resource
   //   slicesWithoutUrl — extension slices without a url already reported, by issue list
   ruleNodes: WeakMap<RuleAddress, SchemaNode[]>;
   boundValues: WeakSet<object>;
   bundleIndexes: WeakMap<object, BundleIndex>;
+  carriedIndexes: WeakMap<object, Map<string, Record<string, unknown> | null>>;
   resolveIndexes: WeakMap<object, ResolveIndex>;
   linkTargets: WeakMap<object, LinkTargets>;
   slicesWithoutUrl: WeakMap<object, Set<string>>;

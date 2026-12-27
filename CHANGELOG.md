@@ -18,6 +18,19 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   examples changed; in the official suite five runs changed, the five where the Java
   validator reports a duplicate id — 1186 of 1480 runs agree (were 1183).
 
+### Changed: validator
+
+- **A reference to a resource carried beside is resolved in place.** In a `Parameters` the
+  resource of one parameter that refers by `Type/id` to the resource of another used to be
+  deferred: the resolver was asked whether `Patient/1` exists, and the target itself was
+  never looked at. Now that resource is the target at hand, as a contained resource or a
+  Bundle entry is — its type and the profiles required of it are checked by the walk
+  (`fs1001`, `fs1006`, `fs1007`) and the resolver is not asked. **A `fs1002` for such a
+  reference goes away, and a wrong target that passed before is reported now.** It holds
+  for any resource that carries others and is not a Bundle; a Bundle finds its entries by
+  `fullUrl`, as before. DESIGN.md §5.10, "A resource carried beside". Measured: none of the
+  586 examples changed.
+
 ## 0.2.0
 
 > **Migrating from `0.1.0`:** one option is renamed — `createContext({ referenceResolver })` is

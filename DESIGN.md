@@ -1578,6 +1578,7 @@ validated:
 | Reference | The target |
 |---|---|
 | `#id` | the contained resource with that id, in the resource that holds the `contained` list (a contained resource refers to its siblings the same way) |
+| relative (`Patient/1`), written in a resource that another resource carries without being a Bundle (`Parameters`: a `parameter.resource`) | the resource of that type and id which the same carrier carries — see "A resource carried beside" below. None there → as the next rows say |
 | absolute (`http://e.org/fhir/Patient/1`, `urn:uuid:…`) | the entry of the root Bundle with that `fullUrl` |
 | relative (`Patient/1`) | made absolute with the base of the `fullUrl` of the entry it is written in (`http://e.org/fhir/Observation/7` → `http://e.org/fhir/`), then as above. Written in an entry whose `fullUrl` is a URN or absent, it means nothing inside the Bundle |
 
@@ -1585,6 +1586,28 @@ So a `urn:uuid:` reference to an entry that holds an Organization is a type
 error, though no type is in its text. An entry is found by its `fullUrl` only,
 never by the `Type/id` of its resource — FHIR, "Resolving references in
 Bundles", and what the Java validator does.
+
+**A resource carried beside.** A resource that carries others without being a
+Bundle — `Parameters` with its `parameter.resource` — has no `fullUrl` to find
+them by. FHIR says of it that a reference is resolved between the parameters
+first and the general way after ("Parameters", References). So a relative
+reference, as it is written (`Patient/1`: no version, no address), finds the
+resource of that type and id among those the same carrier carries:
+
+| Among the carried | The reference |
+|---|---|
+| one resource of that type and id | it is the target at hand: its type and its profile are checked, and the reference is not deferred |
+| several | none of them is the target — which one is meant cannot be told — and the resolver is not asked either: the target is here. The type is that of the text, and a profile required of the target is not checked (a limit) |
+| none | deferred, as a reference to anything outside |
+
+Carried means: under any property of the carrier, at any depth — but not its
+`contained` (those are found by `#id`), and not what a carried resource carries
+itself (that is its own). A contained resource has the carrier of its container.
+`#id` does not cross from one carried resource to another: a fragment is of the
+resource it is written in. The carried resources are read from the JSON of the
+carrier, not through its schema, so a resource under a property the schema does
+not name counts too (and has its `fs201`). Java does this for `Parameters` only;
+here it is any carrier that is not a Bundle — nothing in the code names the type.
 
 **A type allowed only through profiles.** `us-core-observation-lab` says
 `subject` is a `Reference(us-core-patient)`: a Patient is allowed, but not any
@@ -3398,7 +3421,7 @@ Rules of the answering:
   check; the value set carries the version of the manifest.
 - **The walk keeps what it can tell itself**: the type of a referenced resource
   against the allowed targets (`fs1001`, `fs1006`), and — for a target that is
-  at hand, contained or an entry of the same Bundle — whether it conforms to
+  at hand, contained, carried beside or an entry of the same Bundle — whether it conforms to
   the profiles required of it (`fs1007`, §5.10). A fragment, a URN and an entry
   of the Bundle being validated are not deferred.
 - **A target that is elsewhere** is deferred with `targetProfiles`: one list per

@@ -255,6 +255,7 @@ export async function tryInnerResource(
     rootResource: container ?? obj,
     currentResourceType: obj.resourceType,
     container,
+    carrier: container ? ctx.carrier : (ctx.resource as object),
     bundles: bundlesAround(ctx),
     slot: { nodes: new Set(schemaSet), resource: ctx.resource, rootResource: ctx.rootResource },
   };

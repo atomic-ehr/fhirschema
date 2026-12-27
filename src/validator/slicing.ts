@@ -7,7 +7,7 @@ import { bindingOf } from './bindings.js';
 import { nodesOfProfileElement, placeOf } from './element-types.js';
 import { FS } from './errors.js';
 import { addSchemas, basesOfSchema, splitCanonical } from './profiles.js';
-import { targetAtHand } from './references.js';
+import { carriedTogether, targetAtHand } from './references.js';
 import { bundlesAround, walkResource } from './resource.js';
 import type { Ctx, SchemaNode } from './state.js';
 import { addIssue, addressOf, noteNotChecked, resourceState } from './state.js';
@@ -590,6 +590,9 @@ export async function conformsTo(
     resource,
     rootResource: container ?? resource,
     container,
+    // A resource contained here or carried beside this one has this one's carrier; one
+    // found any other way (an entry of the Bundle) is not among what that carrier carries.
+    carrier: container || carriedTogether(ctx, resource) ? ctx.carrier : undefined,
     bundles,
     slot: undefined,
     currentResourceType: resource.resourceType as string,
