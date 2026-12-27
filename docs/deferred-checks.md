@@ -167,6 +167,11 @@ hand is validated instead (DESIGN.md §5.10).
   question, asked with the strength of the binding met first, and each binding
   reads the answer at its own level. An engine must not answer differently by
   `strength`.
+- An **additional binding** of an element (`binding.additional`) is one more check of
+  the same shape, with the value set of the entry and the strength its `purpose` says:
+  `maximum` and `required` are asked as `required`, `extensible` and `preferred` as
+  themselves; the other purposes are not rules for an instance. An entry with a `usage`
+  context is not asked — nothing tells the validator the context. DESIGN.md §5.23.
 - `validateCodes` / `resolveMany` are optional. When an engine has one, it gets
   every distinct question in **one call** and answers in the same order; an
   answer of another length throws. Without it the questions are asked one at a

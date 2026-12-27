@@ -1,5 +1,6 @@
 // Bindings: which coded values are asked of terminology.
 
+import { additionalBindings } from '../converter/binding.js';
 import type { RuleAddress } from './config.js';
 import { levelFor } from './config.js';
 import type { Deferred, DeferredCode } from './deferred.js';
@@ -7,7 +8,7 @@ import { fhirTypeOf, pickType } from './element-types.js';
 import { FS } from './errors.js';
 import { fhirVersionOf } from './extensions.js';
 import { valueAt } from './primitive-fields.js';
-import { pinned } from './profiles.js';
+import { basesOfSchema, pinned } from './profiles.js';
 import { defer } from './run.js';
 import { inheritedPart } from './slicing.js';
 import type { Ctx, SchemaNode } from './state.js';
@@ -17,7 +18,24 @@ import { addIssue, addressOf, ruleOff } from './state.js';
 
 // ─── terminology bindings ────────────────────────────────────────────────
 
-type Binding = { strength?: string; valueSet?: string };
+type Binding = { strength?: string; valueSet?: string; additional?: unknown; extension?: unknown };
+type Strength = 'required' | 'extensible' | 'preferred';
+
+// Examples are never validated; a strength that is none of the four says nothing.
+const isStrength = (strength: unknown): strength is Strength =>
+  strength === 'required' || strength === 'extensible' || strength === 'preferred';
+
+// The purpose of an additional binding that is a rule for an instance, and the strength it
+// is checked with (FHIR, additional-binding-purpose: maximum is "a required binding, for
+// use when the binding strength is extensible or preferred"; required, extensible and
+// preferred are bindings of that strength "in addition to the base binding"). The other
+// purposes — minimum, candidate, current, ui, starter, component — say nothing of a value.
+const ADDITIONAL_STRENGTH: Record<string, Strength> = {
+  maximum: 'required',
+  required: 'required',
+  extensible: 'extensible',
+  preferred: 'preferred',
+};
 
 export const bindingOf = (node: SchemaNode): Binding | undefined =>
   (node.el as { binding?: Binding }).binding;
@@ -45,31 +63,75 @@ export async function deferBindings(
 ): Promise<void> {
   for (const o of schemaSet) {
     const b = await effectiveBinding(ctx, schemaSet, o);
-    if (!b?.valueSet || !b.strength) continue;
-    // Examples are never validated; a strength that is none of the four says nothing.
-    if (b.strength !== 'required' && b.strength !== 'extensible' && b.strength !== 'preferred') {
-      continue;
+    if (!b) continue;
+    const asked: { valueSet: string; strength: Strength; additional?: true }[] = [];
+    if (b.valueSet && isStrength(b.strength)) {
+      asked.push({ valueSet: b.valueSet, strength: b.strength });
     }
+    for (const entry of await additionalOf(ctx, schemaSet, o)) asked.push(entry);
+    if (asked.length === 0) continue;
     const rule = addressOf(ctx, 'binding', o);
     if (ruleOff(ctx, rule)) continue;
-    if (await bindingExcepted(ctx, o, b.valueSet, value)) continue;
-    const item: Deferred = {
-      type: 'terminology',
-      path,
-      value,
-      // The manifest (`settings.versions`) may say which version of the value set is meant.
-      valueSet: pinned(ctx.config.versions, b.valueSet),
-      strength: b.strength,
-      rule,
-    };
-    const valueType = fhirTypeOf(o.el) ?? pickType(schemaSet);
-    if (valueType) item.valueType = valueType;
-    if (o.source) item.schema = o.source;
-    const level = levelFor(ctx.config, rule);
-    if (level) item.severity = level;
-    defer(ctx, item);
-    if (value && typeof value === 'object') ctx.boundValues.add(value);
+    for (const one of asked) {
+      if (await bindingExcepted(ctx, o, one.valueSet, value)) continue;
+      const item: Deferred = {
+        type: 'terminology',
+        path,
+        value,
+        // The manifest (`settings.versions`) may say which version of the value set is meant.
+        valueSet: pinned(ctx.config.versions, one.valueSet),
+        strength: one.strength,
+        rule,
+      };
+      const valueType = fhirTypeOf(o.el) ?? pickType(schemaSet);
+      if (valueType) item.valueType = valueType;
+      if (o.source) item.schema = o.source;
+      const level = levelFor(ctx.config, rule);
+      if (level) item.severity = level;
+      defer(ctx, item);
+      // An additional binding is "in addition": alone it does not make the value a bound
+      // one, so a Coding under it is still asked about its own code system.
+      if (!one.additional && value && typeof value === 'object') ctx.boundValues.add(value);
+    }
   }
+}
+
+// The additional bindings of a node that are checked: with a value set, a purpose that is
+// a rule for an instance, and no usage context — whether a context applies is "usually
+// outside the resource" (FHIR), so a binding for a context is not checked. `any` is not
+// read. An entry with a key that a schema derived from this one states again for the same
+// value — at the element, or at a slice of it the value is in — is replaced by that one
+// (as the snapshot merge does), not checked beside it.
+async function additionalOf(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  o: SchemaNode,
+): Promise<{ valueSet: string; strength: Strength; additional: true }[]> {
+  const out: { valueSet: string; strength: Strength; additional: true }[] = [];
+  for (const entry of additionalBindings(bindingOf(o))) {
+    const { purpose, valueSet, usage, key } = entry;
+    if (typeof valueSet !== 'string' || typeof purpose !== 'string') continue;
+    if (!Object.hasOwn(ADDITIONAL_STRENGTH, purpose)) continue;
+    if (Array.isArray(usage) && usage.length > 0) continue;
+    if (typeof key === 'string' && (await replaced(ctx, schemaSet, o, key))) continue;
+    out.push({ valueSet, strength: ADDITIONAL_STRENGTH[purpose] as Strength, additional: true });
+  }
+  return out;
+}
+
+async function replaced(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  o: SchemaNode,
+  key: string,
+): Promise<boolean> {
+  if (!o.owner) return false;
+  for (const node of schemaSet) {
+    if (!node.owner || node.owner === o.owner) continue;
+    if (!additionalBindings(bindingOf(node)).some((entry) => entry.key === key)) continue;
+    if ((await basesOfSchema(ctx, node.owner)).chain.includes(o.owner)) return true;
+  }
+  return false;
 }
 
 // A Coding no binding judges — none, or an example one — is checked against its own code

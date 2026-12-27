@@ -6,6 +6,23 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ### Added: validator
 
+- **Additional bindings are checked.** An entry of `ElementDefinition.binding.additional`
+  with the purpose `maximum`, `required`, `extensible` or `preferred` is asked beside the
+  main binding, as a binding of that strength (`maximum` is a required one); until now
+  the validator did not read them. A resource that passed may get `fs501` — a code outside
+  the max value set of an extensible binding is the common case — or `fs502` / `fs503`.
+  The entry is one more deferred check under the rule `binding` of its element. An entry
+  with a `usage` context is not asked: nothing tells the validator the context. The
+  cross-version extension of R4 / R4B profiles
+  (`extension-ElementDefinition.binding.additional`) is read as well. DESIGN.md §5.23.
+  A max value set is asked under a `preferred` main binding too, as FHIR says ("for use
+  when the binding strength is 'extensible' or 'preferred'"); the Java validator checks it
+  under `extensible` only, so here R4 `Patient.communication.language` outside
+  `all-languages` — or written as a text with no coding — is an error it does not report.
+  In the official suite 1198 of 1480 runs agree (were 1194):
+  `additional-bindings-observation-1`, `additional-bindings-observation-2`,
+  `observation-maxvs-text`, `observation-maxvs-wrong`; `ips-link` and `ips-link-xml` get
+  the finding on `communication.language`.
 - **An `id` held twice in one resource is an error: `fs217`, rule `unique-id`.** FHIR says
   the id of an element is unique within its resource, contained resources included
   ("Internal Id Scope"); until now nothing compared them. The ids of the elements of a

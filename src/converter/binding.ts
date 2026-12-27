@@ -10,6 +10,10 @@ type Additional = Record<string, unknown>;
 
 const HL7 = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-';
 const ADDITIONAL_BINDING = 'http://hl7.org/fhir/tools/StructureDefinition/additional-binding';
+// R5 `ElementDefinition.binding.additional` written in an R4 / R4B definition with the
+// cross-version extension: the same parts as the tools extension.
+const ADDITIONAL_BINDING_R5 =
+  'http://hl7.org/fhir/5.0/StructureDefinition/extension-ElementDefinition.binding.additional';
 
 // Extensions of ElementDefinition.binding that are a plain field of the schema binding.
 const EXTENSION_FIELDS = [
@@ -50,7 +54,13 @@ function additionalFromExtension(extension: StructureDefinitionExtension): Addit
       ? { purpose: valueSet.purpose, valueSet: extension.valueCanonical }
       : undefined;
   }
-  if (extension.url !== ADDITIONAL_BINDING || !isPlain(extension)) return undefined;
+  return extension.url === ADDITIONAL_BINDING ? entryOfParts(extension) : undefined;
+}
+
+// An extension of parts (`purpose`, `valueSet`, …) -> the R6 entry, or `undefined` when a
+// part is not one the entry has.
+function entryOfParts(extension: StructureDefinitionExtension): Additional | undefined {
+  if (!isPlain(extension)) return undefined;
   const parts = extension.extension;
   if (!Array.isArray(parts)) return undefined;
   const out: Additional = {};
@@ -62,6 +72,23 @@ function additionalFromExtension(extension: StructureDefinitionExtension): Addit
     else out[part.url] = part[known.value];
   }
   return out.purpose !== undefined && out.valueSet !== undefined ? out : undefined;
+}
+
+// Every additional binding a schema binding states: the entries of `additional`, and the
+// ones an R4 / R4B definition wrote with the cross-version extension. Those stay under
+// `extension` in the schema — the definition is given back as it was written — so a reader
+// of the rules takes them from here.
+export function additionalBindings(
+  binding: { additional?: unknown; extension?: unknown } | undefined,
+): Additional[] {
+  const out: Additional[] = Array.isArray(binding?.additional) ? [...binding.additional] : [];
+  const extensions = Array.isArray(binding?.extension) ? binding.extension : [];
+  for (const extension of extensions as StructureDefinitionExtension[]) {
+    if (extension?.url !== ADDITIONAL_BINDING_R5) continue;
+    const entry = entryOfParts(extension);
+    if (entry) out.push(entry);
+  }
+  return out;
 }
 
 // The R4 way to write one `additional` entry. A bare maximum / minimum is the HL7

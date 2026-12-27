@@ -2640,6 +2640,68 @@ five runs, the five where Java reports a duplicate id (`contained-resource-dupli
 `mni-patientOverview-bundle-example1b`); no other run of the 1480 changed, and none of the
 586 examples.
 
+---
+
+### 5.23 Additional bindings
+
+An element may carry, beside its binding, a list of additional ones
+(`ElementDefinition.binding.additional`): "Additional bindings do not replace the main
+binding but provide more information and/or context". Each has a `purpose`, and the
+purposes that are rules for an instance are asked beside the main binding, as a binding
+of the strength the purpose says:
+
+| `purpose` | asked as | FHIR (CodeSystem `additional-binding-purpose`) |
+|---|---|---|
+| `maximum` | `required` | "A required binding, for use when the binding strength is 'extensible' or 'preferred'" |
+| `required` | `required` | "This value set is used as a required binding (in addition to the base binding (not a replacement), usually in a particular usage context)" |
+| `extensible` | `extensible` | "This value set is used as an extensible binding (in addition to the base binding (not a replacement), usually in a particular usage context)" |
+| `preferred` | `preferred` | "This value set is preferred in a given context" |
+| `minimum`, `candidate`, `current`, `ui`, `starter`, `component` | not asked | they say what a system supports or shows, not what an instance may hold |
+
+The table is `ADDITIONAL_STRENGTH` in `src/validator/bindings.ts`; it is the table of the
+Java validator (`convertPurposeToStrength`). An entry becomes one more deferred check of
+the same shape as the main binding (§12): the same rule `binding` of the same element, so
+`skip`, `severity`, `bindingExceptions` and the `versions` manifest reach it; the same
+findings — `fs501`, `fs502`, `fs503` — with the value set of the entry as `expected`.
+The main binding does not have to be one that is asked: an `example` binding with a
+`required` additional one asks the additional one only.
+
+- **An entry with a `usage` is not asked.** FHIR: "The information to decide whether a
+  usege context applies is usually outside the resource, determined by context… This
+  specification does not define exactly how the context is determined". Nothing here
+  tells the validator the context, so such an entry is left out rather than guessed. The
+  Java validator takes the context from a setting of the run, and by a convention of its
+  own from the resource; in the official suite five runs differ for this.
+- **`any` is not read** — every repeat is asked; the Java validator does not read it
+  either.
+- **`maximum` is asked whatever the main binding is.** FHIR: "The maximum allowable value
+  set, for use when the binding strength is 'extensible' or 'preferred'… This defines a
+  'required' binding over the top of the extensible binding". The Java validator checks it
+  only under an `extensible` main binding, and only when the value is not in the main
+  value set; here it is a required binding of its own. So a value under a `preferred`
+  binding with a max value set is an error when it is outside the max value set — in R4
+  `Patient.communication.language` (preferred `languages`, max `all-languages`) is such an
+  element. A CodeableConcept that holds a text and no coding is judged as under any
+  required binding: by the engine that answers (a terminology server says it is not in the
+  value set). In the official suite `ips-link` and `ips-link-xml` get this finding
+  (`communication.language` is `{ "text": "en-NZ" }`); Java does not report it.
+- **A `key` replaces.** An entry with a `key`, stated again with the same key by a schema
+  that derives from the one that stated it, is replaced, as `mergeAdditionalBindings` does
+  for a snapshot: only the entry of the derived schema is asked. A slice of the derived
+  schema replaces it for the items of the slice. Entries without a key are all asked.
+- **The cross-version extension is read.** A profile of R4 / R4B may write an entry as
+  `http://hl7.org/fhir/5.0/StructureDefinition/extension-ElementDefinition.binding.additional`
+  (parts `purpose`, `valueSet`, …). The converter keeps it as the extension it is, so that
+  schema → StructureDefinition gives it back unchanged; `additionalBindings(binding)` in
+  `src/converter/binding.ts` reads the entries of both spellings, and the validator asks
+  that.
+- **An additional binding alone does not make the value a bound one.** A Coding under an
+  `example` binding with an additional one is still asked about its own code system
+  (§5.21): the additional binding is "in addition", it judges membership in its value set
+  and nothing else.
+
+Tests: `test/unit/additional-bindings.test.ts`.
+
 ## 6. Primitives
 
 FHIR R6 primitive set is **hardcoded**. The translator silently drops
