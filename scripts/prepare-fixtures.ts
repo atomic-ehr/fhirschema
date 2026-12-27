@@ -37,7 +37,7 @@ export type Pkg = {
 const ROOT = join(import.meta.dir, '..');
 const FIXTURES_ROOT = join(ROOT, 'test', 'fixtures');
 const TMP = join(ROOT, '.tmp-fhir-packages');
-const TARBALLS = join(ROOT, '.cache', 'fhir-packages');
+export const TARBALLS = join(ROOT, '.cache', 'fhir-packages');
 
 const PACKAGES: Pkg[] = [
   {

@@ -2530,8 +2530,11 @@ component:
   The Java validator asks about every coding of a concept (`checkCodedElement`) and
   sends the display only when the binding did not pass
   (`validateBindingCodeableConcept`); limit: when a binding says `in` we do not ask
-  about the codings again — the server found the code in the value set, and asking
-  would double the questions. A `Coding` or a `Quantity` under a binding of its own is
+  about the codings again — asking would double the questions. A server that says `in`
+  knows the code system; an engine that answers from the value set alone
+  (`localTerminology` over a list of codes) says `in` for a code the list names and its
+  system does not have, and nothing reports that code then (`no.gastronet` of the
+  official suite). A `Coding` or a `Quantity` under a binding of its own is
   left to that binding, as in Java. A code its system describes by a pattern — `NNxxx`
   of `v2-0203`, where `xxx` is a country code — is not a code of the system as the
   server sees it (`NNFIN`), so it is `fs505`; the Java validator accepts such codes by a

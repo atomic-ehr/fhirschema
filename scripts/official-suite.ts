@@ -62,6 +62,7 @@ import {
 import { fhirXmlToJson } from '../test/support/fhir-xml';
 import { localTerminology } from '../src/validator/local-terminology';
 import { loadPackageFixtures, packageFixturesAvailable } from '../test/test-helpers';
+import { TARBALLS } from './prepare-fixtures';
 
 type Json = Record<string, unknown>;
 
@@ -110,6 +111,8 @@ export type RunResult = {
   missingPackages?: string[];
   /** Packages a loaded package depends on that we have no fixtures for. */
   missingDependencies?: string[];
+  /** Packages loaded from fixtures whose tarball is not kept: their value sets and code systems are not there. */
+  missingTerminology?: string[];
   ms?: number;
 };
 
@@ -400,18 +403,54 @@ type ShippedPackage = {
   dependencies: string[];
 };
 let unpackedAt: string | undefined;
+let unpackedCount = 0;
+// The `package` directory of a tarball, unpacked for this run.
+function unpacked(tgz: string): string | undefined {
+  if (!existsSync(tgz)) return undefined;
+  unpackedAt ??= mkdtempSync(join(tmpdir(), 'official-suite-'));
+  const dir = join(unpackedAt, String(++unpackedCount));
+  mkdirSync(dir, { recursive: true });
+  if (Bun.spawnSync(['tar', 'xzf', tgz, '-C', dir]).exitCode !== 0) return undefined;
+  const root = join(dir, 'package');
+  return existsSync(root) ? root : undefined;
+}
+
+// The ValueSets and CodeSystems of a package we have as a fixture. A fixture holds the
+// StructureDefinitions only, so they are read from the tarball prepare-fixtures keeps
+// (.cache/fhir-packages). No tarball: undefined, and the run names the package in
+// `missingTerminology`.
+const fixtureTerms = new Map<string, Json[] | undefined>();
+function fixtureTerminology(fixture: string): Json[] | undefined {
+  if (fixtureTerms.has(fixture)) return fixtureTerms.get(fixture);
+  fixtureTerms.set(fixture, undefined);
+  const path = join(FIXTURES, fixture, 'package.json');
+  if (!existsSync(path)) return undefined;
+  const { name, version } = JSON.parse(readFileSync(path, 'utf8')) as Json;
+  const root = unpacked(join(TARBALLS, `${name}@${version}.tgz`));
+  if (!root) return undefined;
+  const terminology: Json[] = [];
+  for (const file of readdirSync(root).sort()) {
+    if (!file.endsWith('.json') || file === 'package.json') continue;
+    let resource: Json;
+    try {
+      resource = JSON.parse(readFileSync(join(root, file), 'utf8')) as Json;
+    } catch {
+      continue;
+    }
+    if (resource.resourceType === 'ValueSet' || resource.resourceType === 'CodeSystem') {
+      terminology.push(resource);
+    }
+  }
+  fixtureTerms.set(fixture, terminology);
+  return terminology;
+}
+
 const shipped = new Map<string, ShippedPackage | undefined>();
 function shippedPackage(file: string): ShippedPackage | undefined {
   if (shipped.has(file)) return shipped.get(file);
   shipped.set(file, undefined);
-  const tgz = join(DIR, file);
-  if (!existsSync(tgz)) return undefined;
-  unpackedAt ??= mkdtempSync(join(tmpdir(), 'official-suite-'));
-  const dir = join(unpackedAt, String(shipped.size));
-  mkdirSync(dir, { recursive: true });
-  if (Bun.spawnSync(['tar', 'xzf', tgz, '-C', dir]).exitCode !== 0) return undefined;
-  const root = join(dir, 'package');
-  if (!existsSync(root)) return undefined;
+  const root = unpacked(join(DIR, file));
+  if (!root) return undefined;
   const schemas: FHIRSchema[] = [];
   const terminology: Json[] = [];
   let packageJson: Json | undefined;
@@ -526,6 +565,7 @@ async function runOne(
   const packageTerminology: Json[] = [];
   const missing: string[] = [];
   const missingDependencies: string[] = [];
+  const missingTerminology: string[] = [];
   const files = (test['package-map'] ?? {}) as Record<string, string>;
   const added = new Set<string>();
   // The packages every run starts from (DEFAULT_CONFIG.defaultPackages, with the version
@@ -556,12 +596,16 @@ async function runOne(
     }
     for (const dependency of fixtureDependencies(fixture)) add(dependency, true);
     layers.push(packageMap(fixture));
+    const terminology = fixtureTerminology(fixture);
+    if (terminology) packageTerminology.unshift(...terminology);
+    else missingTerminology.push(pkg);
   };
   for (const pkg of [...(test.packages ?? []), ...((run === 'profile' && test.profile?.packages) || [])]) {
     add(pkg, false);
   }
   if (missing.length > 0) result.missingPackages = missing;
   if (missingDependencies.length > 0) result.missingDependencies = missingDependencies;
+  if (missingTerminology.length > 0) result.missingTerminology = missingTerminology;
 
   const local: FHIRSchema[] = [];
   // The value sets and code systems the case brings: the only terminology there is.

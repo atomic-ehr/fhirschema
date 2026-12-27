@@ -223,7 +223,12 @@ It does:
   `package-map` of the case, or among the fixtures);
 - apply the profile of the case in the `profile` run;
 - answer the deferred bindings from the ValueSets and CodeSystems of the case itself —
-  its `supporting` files and its shipped packages — and from nothing else
+  its `supporting` files and the packages it names: one the suite ships as a `.tgz`, and
+  one loaded from fixtures, whose ValueSets and CodeSystems are read from its tarball in
+  `.cache/fhir-packages` (a fixture holds the StructureDefinitions only), with the
+  dependencies of both — and from nothing else. The packages loaded for every run
+  (`defaultPackages`) give none. A package named by a case whose tarball is not there is
+  listed in `missingTerminology` of the run (`hl7.fhir.test.verA`, 6 runs)
   (`src/validator/local-terminology.ts`: a value set that is whole code systems or lists
   of codes; anything else stays unanswered — also a value set or a code system given in
   several versions when the reference names none);
@@ -254,6 +259,19 @@ It does not:
 | `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
 | `validateContains` | 2 | checks contained resources, or ignores them |
 
+- **A binding a derived profile states again.** The validator asks the binding of every
+  profile in the chain (DESIGN.md §5.4: "both report"); Java reads the snapshot, where
+  the derived profile's binding is the only one. They differ when the value set of the
+  derived profile is not within the one of its base: in `no.gastronet`
+  `colonoscopyreport-current-medication-gastronet` binds `medication[x]` to
+  `no-colonoscopy-current-medication`, its base to `no-colonoscopy-medication`, and the
+  two share no code — two `fs501` Java does not report. The verdict of the run agrees.
+- **A code a value set of a package lists.** With the value sets of a package answered
+  locally, a concept whose code the value set lists is `in`, and its codings are not
+  asked about their code system (DESIGN.md §5.21, the limit). Java asks and reports
+  `Unknown code` and `Wrong Display Name` for SNOMED codes the package lists and the
+  server does not have: three findings of `no.gastronet` the runner had before it read
+  the package and has no more. The verdict of the run agrees.
 - **`standards-status` in R4.** The R4 core has its own definition of
   `structuredefinition-standards-status` (context `Element`); the extensions package
   `5.3.0-ballot` has a newer one whose contexts do not include `CodeSystem`. Java takes

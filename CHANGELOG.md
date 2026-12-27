@@ -114,6 +114,15 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   server had reported a code Java never asked about. `pas-diagnosis-type-b-notx` does not
   agree any more: it agreed only by that same finding, and Java's error there is of a
   binding the runner does not reach. `docs/official-test-suite.md`.
+- `bun run official-suite` answers bindings from the ValueSets and CodeSystems of the
+  packages a case names also when the package is loaded from fixtures: they are read from
+  the tarball in `.cache/fhir-packages` (a fixture holds the StructureDefinitions only).
+  A named package with no tarball is listed in `missingTerminology` of the run. 1214 of
+  1480 runs agree (were 1213): `pas-diagnosis-type-b-notx`, whose value set and code
+  system are both in `davinci-pas`. In `no.gastronet` the count of findings changes and
+  the verdict does not: two `fs501` of a binding of a base profile Java does not report,
+  and three findings of the server fewer, for SNOMED codes a value set of the package
+  lists — both described in `docs/official-test-suite.md`.
 
 ### Fixed: validator
 
