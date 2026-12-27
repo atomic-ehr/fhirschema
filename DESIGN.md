@@ -2563,6 +2563,7 @@ absent or `true` leaves them in, as before.
 | active | everything else — `deprecated` too ("deprecated does not mean inactive") |
 | the CodeSystem is given with content `complete` | its inactive codes are out: of a whole system and of a list of codes alike (`not-in`, `fs501` for a required binding) |
 | the CodeSystem is not given, or not complete | a listed code is not judged: `unknown` with the reason, so the next engine is asked or the binding is in `result.notChecked` |
+| the CodeSystem states no version and the coding names one | a listed code is not judged either — which codes are active was read from that CodeSystem, and whether it is the version named is not known; a code not listed is `not-in` all the same |
 
 This is the rule of the Java validator (`CodeSystemUtilities.isInactive`), except that the
 extension `structuredefinition-standards-status` = `withdrawn` on a concept, which Java

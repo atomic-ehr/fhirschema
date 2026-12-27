@@ -45,6 +45,11 @@ type Codes = {
   ofSystem: boolean;
   /** The value set takes only active codes and which codes of the system are is not known. */
   unsure: boolean;
+  /**
+   * The codes whose being active was read from the CodeSystem given: in or out, they are
+   * judged by that CodeSystem, not by the list of the value set alone.
+   */
+  sifted: Set<string>;
 };
 /** Every resource given under one url, in the order given. */
 type Held = Map<string, Json[]>;
@@ -138,9 +143,12 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
     } else whole = true;
     // Which codes are inactive only the CodeSystem says: given complete, they are taken out;
     // not given so, a code of the list may be one of them.
-    if (activeOnly && complete)
+    const sifted = new Set<string>();
+    if (activeOnly && complete) {
+      for (const c of codes) sifted.add(c);
       for (const c of conceptsOf(complete, (concept) => isInactive(complete, concept)))
         codes.delete(fold(c, folded));
+    }
     // The same for every include of one system and version: they are of one CodeSystem.
     const unsure = activeOnly && !complete;
     const had = systems.get(include.system);
@@ -152,6 +160,7 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
         version,
         ofSystem,
         unsure,
+        sifted,
       });
       continue;
     }
@@ -160,6 +169,7 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
     if (ofSystem) had.ofSystem = true;
     if (whole) had.whole = true;
     for (const code of codes) had.codes.add(code);
+    for (const code of sifted) had.sifted.add(code);
   }
   return systems.size > 0 ? systems : undefined;
 }
@@ -174,6 +184,11 @@ const activeNotKnown = (system: string): TerminologyResult => ({
   reason: `whether the code is active in ${system} is not known here: the value set takes only active codes, and no CodeSystem of it with content complete was given`,
 });
 
+const activeInVersionNotKnown = (system: string, version: string): TerminologyResult => ({
+  verdict: 'unknown',
+  reason: `whether the code is active in version ${version} of ${system} is not known here: the value set takes only active codes, and the CodeSystem given states no version`,
+});
+
 const verdictOf = (result: TerminologyResult): TerminologyVerdict =>
   typeof result === 'string' ? result : result.verdict;
 
@@ -184,11 +199,15 @@ function coding(systems: Map<string, Codes>, value: Json): TerminologyResult {
   // A coding of another version of the system than the include is of is not judged by it.
   // Nor is one that names a version judged by the concepts of a CodeSystem that states
   // none: whether that list is the list of the version named is not known. A list the value
-  // set writes itself is its own, whatever the version.
+  // set writes itself is its own, whatever the version — but which of its codes are active
+  // was read from that CodeSystem, so a listed code is not judged either; one not listed is
+  // out all the same.
   const asked = named(value.version);
   if (asked !== undefined) {
     if (included.version !== undefined && asked !== included.version) return 'unknown';
     if (included.version === undefined && included.ofSystem) return 'unknown';
+    if (included.version === undefined && included.sifted.has(fold(value.code, included.fold)))
+      return activeInVersionNotKnown(value.system, asked);
   }
   if (included.codes.has(fold(value.code, included.fold)))
     return included.unsure ? activeNotKnown(value.system) : 'in';

@@ -520,4 +520,48 @@ describe('a value set that takes only active codes (compose.inactive: false)', (
       reason: activeNotKnown.reason.replace(A, B),
     });
   });
+
+  it('a listed code whose being active was read from a CodeSystem that states no version is not judged for a coding that names one', () => {
+    const inVersion = (version: string) => ({
+      verdict: 'unknown',
+      reason: `whether the code is active in version ${version} of ${A} is not known here: the value set takes only active codes, and the CodeSystem given states no version`,
+    });
+    const at = (resources: unknown[], code: string, version: string) =>
+      ask(resources, 'v', { system: A, version, code });
+    const given = [listed(false, 'active', 'retired'), codeSystem()];
+    // Active or retired in the CodeSystem given — of version 2 neither is known.
+    expect(at(given, 'active', '2')).toEqual(inVersion('2'));
+    expect(at(given, 'retired', '2')).toEqual(inVersion('2'));
+    // Not listed: out whatever the version.
+    expect(at(given, 'other', '2')).toBe('not-in');
+    // No version named: the CodeSystem given is the one.
+    expect(of(given, 'active')).toBe('in');
+    expect(of(given, 'retired')).toBe('not-in');
+    // The CodeSystem states its version: a coding of it is judged, of another is not.
+    const versioned = [listed(false, 'active', 'retired'), codeSystem({ version: '1' })];
+    expect(at(versioned, 'active', '1')).toBe('in');
+    expect(at(versioned, 'retired', '1')).toBe('not-in');
+    expect(at(versioned, 'active', '2')).toBe('unknown');
+    // Nothing was read from the CodeSystem: the list is its own, whatever the version.
+    expect(at([listed(true, 'active', 'retired'), codeSystem()], 'retired', '2')).toBe('in');
+    // However the code is written, when the system does not tell case.
+    const folded = [listed(false, 'Active'), codeSystem({ caseSensitive: false })];
+    expect(at(folded, 'ACTIVE', '2')).toEqual(inVersion('2'));
+    // Two lists of one system: the codes of both were read from it.
+    const two = valueSet('v', {
+      inactive: false,
+      include: [
+        { system: A, concept: [{ code: 'active' }] },
+        { system: A, concept: [{ code: 'retired' }] },
+      ],
+    });
+    expect(at([two, codeSystem()], 'retired', '2')).toEqual(inVersion('2'));
+    expect(at([two, codeSystem()], 'active', '2')).toEqual(inVersion('2'));
+    // A list and the whole of the system: of the code system, as without `inactive`.
+    const both = valueSet('v', {
+      inactive: false,
+      include: [{ system: A, concept: [{ code: 'active' }] }, { system: A }],
+    });
+    expect(at([both, codeSystem()], 'active', '2')).toBe('unknown');
+  });
 });
