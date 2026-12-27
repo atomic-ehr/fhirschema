@@ -123,6 +123,12 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   the verdict does not: two `fs501` of a binding of a base profile Java does not report,
   and three findings of the server fewer, for SNOMED codes a value set of the package
   lists — both described in `docs/official-test-suite.md`.
+- `bun run official-suite` gives `resolve()` of an invariant the files of the suite, as
+  the fetcher of the Java tests does (`Practitioner/1` → `practitioner-1.json`): it is
+  the `resolveReference` of the context of every case. `fhirpath-good` loses the `fs601`
+  of `ctm-1` Java does not report; its `fs1001` stays (the type in the text of a relative
+  reference, which Java checks only with `assumeValidRestReferences`), so the count of
+  runs that agree is the same, 1214 of 1480.
 
 ### Fixed: validator
 

@@ -155,7 +155,7 @@ Questionnaire and a document Bundle 1 each. R4B: 1.
 
 | Runs | Why | Whose |
 |---|---|---|
-| `fhirpath-good`, `matchetype-pattern-1`, `contained-resource-bad-id-ignore`, `type-ref-unchecked` | the case runs with a setting the runner does not have: a fetcher for `resolve()`, `matchetype`, `validateContains: IGNORE`; and Java checks the type in the text of a relative reference only with `assumeValidRestReferences`, we always do (`fs1001`) | the runner / a setting |
+| `fhirpath-good`, `matchetype-pattern-1`, `contained-resource-bad-id-ignore`, `type-ref-unchecked` | the case runs with a setting the validator does not have: `matchetype`, `validateContains: IGNORE`; and Java checks the type in the text of a relative reference only with `assumeValidRestReferences`, we always do (`fs1001` — the one finding left in `fhirpath-good` and in `type-ref-unchecked`) | a setting |
 | `narrative-binary`, `narrative-binary-bad` (`fs104`) | `data` is `MEKH....SD/Z`. Java counts letters, digits and `/ = +`, passes over anything else and asks only for a multiple of four. We hold base64 to RFC 4648 | on purpose |
 | `ext-target-version-specific-media-r5` (`fs1006`) | a target profile that does not exist in this FHIR version: an error by decision | on purpose |
 | `custom-resource` (`fs201`) | the definition of the new resource type comes as a snapshot only, with no differential — the one such definition of the 277 in the suite. The converter reads the differential | a limit |
@@ -236,6 +236,11 @@ It does:
 - follow `no-tx` of a case (32 cases): with `--tx` the server is not asked for it, as the
   Java tests run it with no terminology server; the value sets and code systems of the
   case still answer;
+- give `resolve()` of an invariant the files of the suite, for every case: the FHIRPath
+  host of Java, when a reference is not found inside the resource, asks the fetcher of
+  its tests whatever `validateReference` says, and that fetcher answers with the file the
+  reference names (`Practitioner/1` → `practitioner-1.json` or `.xml`, `Patient/test` → an
+  empty Patient). The runner passes the same answer as `resolveReference` of the context;
 - leave out a finding whose invariant key the case names in `suppress`;
 - follow `validateReference` of a case (26 cases), as far as existence goes: whether the
   target of a reference exists is answered as the fetcher of the Java suite answers it —

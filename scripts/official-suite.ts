@@ -44,6 +44,7 @@ import {
   fileTerminologyCache,
   jsonTerminologyCache,
   type ReferenceResolver,
+  type ResolveReference,
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
@@ -482,6 +483,22 @@ function shippedPackage(file: string): ShippedPackage | undefined {
   return found;
 }
 
+/**
+ * What `resolve()` of an invariant finds outside the resource: the file of the suite the
+ * fetcher of the Java tests reads (ValidationTests.fetch). The FHIRPath host of Java asks
+ * the fetcher whatever `validateReference` of the case says, so this is given to every case.
+ */
+function targetsOf(core: Map<string, FHIRSchema>): ResolveReference {
+  return ({ reference }) => {
+    if (typeof reference !== 'string') return undefined;
+    if (reference === ALWAYS_THERE) return { resourceType: 'Patient' };
+    const file = targetFileOf(reference);
+    if (!file) return undefined;
+    const target = readResource(relative(DIR, file), core);
+    return typeof target === 'string' ? undefined : target;
+  };
+}
+
 function readResource(file: string, core: Map<string, FHIRSchema>): Json | string {
   const path = join(DIR, file);
   if (!existsSync(path)) return `file not found: ${file}`;
@@ -686,6 +703,7 @@ async function runOne(
       // A context made by hand over the definitions of one case: its own cache.
       cache: createCache(),
       settings,
+      resolveReference: targetsOf(core),
       ...(references ? { references } : {}),
       ...(chain.length > 0
         ? {
