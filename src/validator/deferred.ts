@@ -174,7 +174,11 @@ export async function settle(
       const within = item.within;
       return resultsOf(item).some((result) => judged.has(place(result, within)));
     };
-    const second = coded.filter((item) => waits(item) && !covered(item));
+    // One question is asked once: a coding that waited and asks what was already
+    // answered — the same code written where no binding is — takes that answer.
+    const second = coded.filter(
+      (item) => waits(item) && !covered(item) && !answers.has(codedKey(item)),
+    );
     if (second.length > 0) {
       for (const [key, answer] of await askTerminology(engines.terminology, second)) {
         answers.set(key, answer);

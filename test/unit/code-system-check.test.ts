@@ -684,6 +684,48 @@ describe('the codings of a concept under a binding: asked when no binding says i
     expect(passed).toEqual([[`- ${JSON.stringify(height())}`, binding].sort()]);
   });
 
+  it('a coding that waited and asks what was already answered is not asked again', async () => {
+    // The same code where no binding is and in a concept whose binding did not pass: one
+    // question, one answer for both — an engine that would answer otherwise the second
+    // time is not asked a second time.
+    const calls: string[][] = [];
+    let times = 0;
+    const engines: Pick<DeferredEngines, 'terminology'> = {
+      terminology: {
+        validateCode: () => {
+          throw new Error('not asked one by one');
+        },
+        validateCodes(requests) {
+          calls.push(requests.map((q) => `${q.valueSet ?? '-'} ${JSON.stringify(q.value)}`).sort());
+          return requests.map((q) => {
+            if (q.valueSet !== undefined) return 'not-in';
+            times += 1;
+            return times === 1 ? 'in' : 'not-in';
+          });
+        },
+      },
+    };
+    const data = thing({ coded: height(), boundConcept: concept(height()) });
+    const r = await check(data, engines);
+    expect(calls).toEqual([
+      [`- ${JSON.stringify(height())}`, `${LETTERS} ${JSON.stringify(concept(height()))}`].sort(),
+    ]);
+    expect(brief(r)).toEqual(['fs502 information boundConcept']);
+    expect(r.deferred).toBeUndefined();
+    expect(r.notChecked).toBeUndefined();
+    // The answer taken is the first one, whatever it is: an unknown code is found at both.
+    const unknown = { system: LOINC, code: 'nope' };
+    const both = await check(
+      thing({ coded: unknown, boundConcept: concept(unknown) }),
+      loinc([], { [LETTERS]: 'not-in' }),
+    );
+    expect(brief(both).sort()).toEqual([
+      'fs502 information boundConcept',
+      'fs505 error boundConcept.coding.0',
+      'fs505 error coded',
+    ]);
+  });
+
   it('only a binding speaks for a concept: a code found at the place named does not', async () => {
     const ctx = await testContext(TYPES, { fhirpath: false, ...loinc() });
     const r = await validate(ctx, thing({ coded: height() }), { profiles: [Thing.url] });
