@@ -162,45 +162,54 @@ async function replaced(
 // A Coding no binding judges — none, or an example one — is checked against its own code
 // system: the code is there, the display is one the system has for it. As the Java
 // validator does (checkCodedElement): a CodeableConcept is judged through its codings.
-// Coding.system has to be an absolute reference: http:, https: or urn:, as the Java
-// validator has it (TERMINOLOGY_TX_SYSTEM_RELATIVE). Checked in the walk, bound or not; a
-// coding with a relative system is not asked about. DESIGN.md §5.21.
-export function checkCodeSystemAddress(
+// A Quantity names a code of a code system the same way, by `system` and `code` — a unit
+// of UCUM, a currency — and is asked about it too (Java: checkQuantity). Its `unit` is how
+// a person reads the amount, not a display of the code: it is not part of the question.
+// DESIGN.md §5.21.
+const CODED = new Set(['Coding', 'Quantity']);
+
+type Coded = { value: Record<string, unknown>; system: string; code: string };
+
+// The value as a code of a code system: it has a system and a code, and its type is one of
+// CODED or is based on one (Age, Duration, Count and Distance are Quantities). Without a
+// code there is nothing to look up, and Java says nothing either.
+export async function codedValue(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   value: unknown,
-  path: (string | number)[],
-): boolean {
-  if (pickType(schemaSet) !== 'Coding' || !value || typeof value !== 'object') return true;
-  const { system, code } = value as { system?: unknown; code?: unknown };
-  // Without a code there is nothing to look up, and Java says nothing either.
-  if (typeof system !== 'string' || typeof code !== 'string') return true;
-  if (/^(https?|urn):/.test(system)) return true;
+): Promise<Coded | undefined> {
+  if (!value || typeof value !== 'object') return undefined;
+  const held = value as Record<string, unknown>;
+  const { system, code } = held;
+  if (typeof system !== 'string' || typeof code !== 'string') return undefined;
+  const node = schemaSet.find((o) => o.el.type);
+  const named = node ? fhirTypeOf(node.el) : undefined;
+  if (!node || named === undefined) return undefined;
+  const schema = await ctx.resolve(named, node.owner);
+  if (!schema) return undefined;
+  // The chain starts with the type itself.
+  const { chain } = await basesOfSchema(ctx, schema);
+  if (!chain.some((base) => base.type !== undefined && CODED.has(base.type))) return undefined;
+  return { value: held, system, code };
+}
+
+// The system has to be an absolute reference: http:, https: or urn:, as the Java validator
+// has it (TERMINOLOGY_TX_SYSTEM_RELATIVE). Checked in the walk, bound or not; a value with
+// a relative system is not asked about. DESIGN.md §5.21.
+export function checkCodeSystemAddress(ctx: Ctx, coded: Coded, path: (string | number)[]): boolean {
+  if (/^(https?|urn):/.test(coded.system)) return true;
   addIssue(ctx, {
     code: FS.RELATIVE_CODE_SYSTEM,
     path: [...path, 'system'],
     rule: { rule: 'code' },
     expected: 'an absolute reference (http:, https:, urn:)',
-    got: system,
+    got: coded.system,
   });
   return false;
 }
 
-export function deferCode(
-  ctx: Ctx,
-  schemaSet: SchemaNode[],
-  value: unknown,
-  path: (string | number)[],
-): void {
-  if (pickType(schemaSet) !== 'Coding' || !value || typeof value !== 'object') return;
-  const coding = value as {
-    system?: unknown;
-    code?: unknown;
-    version?: unknown;
-    display?: unknown;
-  };
-  if (typeof coding.system !== 'string' || typeof coding.code !== 'string') return;
-  if (ctx.boundValues.has(value)) return;
+export function deferCode(ctx: Ctx, coded: Coded, path: (string | number)[]): void {
+  if (ctx.boundValues.has(coded.value)) return;
   // A coding of a CodeableConcept a binding judges.
   if (path.length >= 2 && path[path.length - 2] === 'coding') {
     const concept = valueAt(ctx.resource, path.slice(0, -2));
@@ -208,9 +217,10 @@ export function deferCode(
   }
   const rule: RuleAddress = { rule: 'code' };
   if (ruleOff(ctx, rule)) return;
-  const asked: DeferredCode['value'] = { system: coding.system, code: coding.code };
-  if (typeof coding.version === 'string') asked.version = coding.version;
-  if (typeof coding.display === 'string') asked.display = coding.display;
+  const asked: DeferredCode['value'] = { system: coded.system, code: coded.code };
+  const { version, display } = coded.value;
+  if (typeof version === 'string') asked.version = version;
+  if (typeof display === 'string') asked.display = display;
   const item: DeferredCode = { type: 'code', path, value: asked, rule };
   const level = levelFor(ctx.config, rule);
   if (level) item.severity = level;

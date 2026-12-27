@@ -2514,6 +2514,15 @@ component:
   check of its own kind: `{ type: 'code', path, value: { system, code, version?,
   display? }, rule: { rule: 'code' } }` — no address, so `skip` and `severity` of the
   rule `code` apply to it as a whole.
+- **A Quantity too.** A `Quantity` names a code of a code system the same way, by its
+  `system` and `code` — a unit of UCUM, a currency — and is asked the same question when
+  no binding of the element judges it: `{ system, code }`. Its `unit` is how a person
+  reads the amount, not a display of the code, and is not part of the question. The type
+  is `Quantity` or one based on it (`Age`, `Duration`, `Count`, `Distance`…), told by the
+  chain of bases of the type, not by a list of names. An unknown unit is `fs505` at the
+  Quantity; a relative system is `fs506` at `….system`. The Java validator does this for
+  an element whose type is `Quantity` itself (`checkQuantity`); we do it for the types
+  based on it as well. A Quantity with a `code` and no `system` is not asked.
 - **How.** `createTerminology` asks `POST <url>/CodeSystem/$validate-code` with the
   `coding` alone (no `url`); in a batch, a `validation` without `url` in
   `ValueSet/$batch-validate-code` (both checked by running against tx-dev.fhir.org,

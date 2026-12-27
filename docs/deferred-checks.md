@@ -104,6 +104,7 @@ an engine that takes a batch is called once.
 | a `CodeableConcept` with no `coding` under a `required` binding (the main one, or an additional `required` / `maximum`) | during the walk: `fs501`, no engine needed — text is not a substitute for the required code (DESIGN.md §5.23) |
 | an `example` binding | not as a binding; the `Coding` is asked against its code system, as one without a binding |
 | a `Coding` that no `required` / `extensible` / `preferred` binding asks about | deferred as a check of its code system (`type: 'code'`): does the code exist, is the display right — DESIGN.md §5.21 |
+| a `Quantity` (or a type based on it) with a `system` and a `code` that no binding of the element asks about | deferred the same way (`type: 'code'`, `{ system, code }`): does the code exist — the `unit` is not asked as a display. DESIGN.md §5.21 |
 | the referenced resource exists (`fs1002`) | deferred |
 | the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — from the target itself when it is at hand, else from the text of the reference |
 | the referenced resource conforms to a **profile** required of it (`fs1007`) | at hand (contained, carried by the same resource, an entry of the same Bundle) — by the walk, which validates it against the profile; elsewhere — deferred, with `targetProfiles` |

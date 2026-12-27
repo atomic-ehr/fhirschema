@@ -49,8 +49,15 @@ const Thing = sd(
     },
     'Thing.codings': t('Coding', '*'),
     'Thing.amount': t('Quantity'),
+    'Thing.age': t('Age'),
+    'Thing.boundAmount': {
+      ...t('Quantity'),
+      binding: { strength: 'required', valueSet: 'urn:vs:units' },
+    },
+    'Thing.tagged': t('Tagged'),
   },
 );
+const UCUM = 'http://unitsofmeasure.org';
 const TYPES: StructureDefinition[] = [
   Thing,
   complex('Quantity', {
@@ -58,6 +65,13 @@ const TYPES: StructureDefinition[] = [
     'Quantity.unit': t('string'),
     'Quantity.system': t('uri'),
     'Quantity.code': t('code'),
+  }),
+  // A type of its own, based on Quantity, as Age, Duration, Count and Distance are.
+  sd({ type: 'Age', url: `${CORE}Age`, kind: 'complex-type', base: 'Quantity' }),
+  // Has a system and a code, and is neither a Coding nor a Quantity.
+  complex('Tagged', {
+    'Tagged.system': t('uri'),
+    'Tagged.code': t('code'),
   }),
   complex('Coding', {
     'Coding.system': t('uri'),
@@ -198,11 +212,49 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
     expect(r.notChecked).toEqual([{ rule: 'code', count: 2 }]);
   });
 
-  it('a Quantity has a system and a code, yet it is not a Coding: not asked', async () => {
+  it('a Quantity names a code of a code system too: asked, without its unit', async () => {
+    const r = await check(
+      thing({ amount: { value: 1, unit: 'centimetre', system: UCUM, code: 'cm' } }),
+      {},
+      false,
+    );
+    expect(r.deferred).toEqual([
+      {
+        type: 'code',
+        path: ['amount'],
+        value: { system: UCUM, code: 'cm' },
+        rule: { rule: 'code' },
+      },
+    ]);
+  });
+
+  it('… a type based on Quantity is one', async () => {
+    const r = await collect(thing({ age: { value: 3, unit: 'years', system: UCUM, code: 'a' } }));
+    expect(r.asked).toEqual([`code age ${UCUM}|a`]);
+  });
+
+  it('… without a system or without a code it is not asked', async () => {
     const r = await collect(
-      thing({ amount: { value: 1, unit: 'cm', system: 'http://unitsofmeasure.org', code: 'cm' } }),
+      thing({ amount: { value: 1, unit: 'cm', system: UCUM }, age: { value: 3, code: 'a' } }),
     );
     expect(r.asked).toEqual([]);
+  });
+
+  it('… under a binding only the binding is asked', async () => {
+    const r = await collect(thing({ boundAmount: { value: 1, system: UCUM, code: 'cm' } }));
+    expect(r.asked).toEqual(['binding boundAmount urn:vs:units']);
+  });
+
+  it('a type with a system and a code that is neither a Coding nor a Quantity: not asked', async () => {
+    const r = await collect(thing({ tagged: { system: UCUM, code: 'cm' } }));
+    expect(r.asked).toEqual([]);
+  });
+
+  it('a Coding keeps its version and its display in the question', async () => {
+    const r = await check(thing({ coded: { ...height('Height'), version: '2.77' } }), {}, false);
+    expect(r.deferred?.map((d) => (d.type === 'code' ? d.value : d))).toEqual([
+      { system: LOINC, code: '8302-2', version: '2.77', display: 'Height' },
+    ]);
   });
 
   it('severity of the rule `code` travels with the question', async () => {
@@ -243,6 +295,17 @@ describe('answered: a wrong display is fs504, an unknown code fs505', () => {
     const r = await run(thing({ concept: { coding: [{ system: LOINC, code: '0000-0' }] } }));
     expect(brief(r)).toEqual(['fs505 error concept.coding.0']);
     expect(r.issues[0]).toMatchObject({ expected: LOINC, got: '0000-0', rule: { rule: 'code' } });
+  });
+
+  it('a unit the system does not have — fs505 at the Quantity', async () => {
+    const asked: string[] = [];
+    const r = await check(
+      thing({ amount: { value: 1, unit: 'tablet', system: LOINC, code: 'tbl' } }),
+      loinc(asked),
+    );
+    expect(brief(r)).toEqual(['fs505 error amount']);
+    expect(r.issues[0]).toMatchObject({ expected: LOINC, got: 'tbl', rule: { rule: 'code' } });
+    expect(asked).toEqual([`- Coding ${JSON.stringify({ system: LOINC, code: 'tbl' })}`]);
   });
 
   it('a system the engine does not know — no finding', async () => {
@@ -423,6 +486,30 @@ describe('the system of a Coding: relative (fs506) or a value set (fs507)', () =
       const r = await run(thing({ coded: { system, code: 'a' } }));
       expect(brief(r)).toEqual([]);
     }
+  });
+
+  it('a Quantity with a relative system is fs506 too, and is not asked', async () => {
+    const asked: string[] = [];
+    const r = await run(
+      thing({
+        amount: { value: 1, system: 'ucum', code: 'cm' },
+        age: { system: 'ucum', code: 'a' },
+      }),
+      undefined,
+      asked,
+    );
+    expect(brief(r)).toEqual(['fs506 error amount.system', 'fs506 error age.system']);
+    expect(asked).toEqual([]);
+  });
+
+  it('a Quantity without a system has no address to judge', async () => {
+    const r = await run(thing({ amount: { value: 1, code: 'cm' }, age: { value: 3, code: 'a' } }));
+    expect(brief(r)).toEqual([]);
+  });
+
+  it('a type that is not a coded one says nothing of a relative system', async () => {
+    const r = await run(thing({ tagged: { system: 'ucum', code: 'cm' } }));
+    expect(brief(r)).toEqual([]);
   });
 
   it('skip of the rule `code` drops fs506', async () => {

@@ -6,6 +6,15 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ### Added: validator
 
+- **The code of a Quantity is checked against its code system.** A `Quantity` (and a type
+  based on it: `Age`, `Duration`…) with a `system` and a `code` that no binding judges is
+  asked about like a `Coding` no binding judges: a unit the system does not have is
+  `fs505` at the Quantity (`fmm[Hg]`, `tbl` in UCUM), a `system` that is not absolute is `fs506`
+  at `….system`. The `unit` is not asked as a display. Until now only a `Coding` was
+  asked, so a resource that passed may get these findings when a terminology engine is
+  given. `skip` and `severity` of the rule `code` apply. DESIGN.md §5.21. In the official
+  suite 1201 of 1480 runs agree (were 1198): `bundle-ref`, `bundle-ref-2` and
+  `observation-ucum`; `bug824-resource` gets the two unknown units Java reports too.
 - **Additional bindings are checked.** An entry of `ElementDefinition.binding.additional`
   with the purpose `maximum`, `required`, `extensible` or `preferred` is asked beside the
   main binding, as a binding of that strength (`maximum` is a required one); until now

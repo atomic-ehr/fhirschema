@@ -2,7 +2,7 @@
 
 import { isSystemType } from '../converter/system-types.js';
 import { checkAbsentSlices, walkArrayItems } from './arrays.js';
-import { checkCodeSystemAddress, deferBindings, deferCode } from './bindings.js';
+import { checkCodeSystemAddress, codedValue, deferBindings, deferCode } from './bindings.js';
 import {
   checkChoiceGroups,
   checkNarrowedResourceSlots,
@@ -168,9 +168,8 @@ export async function walk(
 
   // Terminology bindings (fs5xx): collected here, answered after the walk.
   await deferBindings(ctx, resolvedSchemas, value, path);
-  if (checkCodeSystemAddress(ctx, resolvedSchemas, value, path)) {
-    deferCode(ctx, resolvedSchemas, value, path);
-  }
+  const coded = await codedValue(ctx, resolvedSchemas, value);
+  if (coded && checkCodeSystemAddress(ctx, coded, path)) deferCode(ctx, coded, path);
 
   // primitive / null / object
   const type = pickType(resolvedSchemas);
