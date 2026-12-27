@@ -228,6 +228,9 @@ It does:
   of codes; anything else stays unanswered — also a value set or a code system given in
   several versions when the reference names none);
 - read a `supporting5` file with the R5 schemas;
+- follow `no-tx` of a case (32 cases): with `--tx` the server is not asked for it, as the
+  Java tests run it with no terminology server; the value sets and code systems of the
+  case still answer;
 - leave out a finding whose invariant key the case names in `suppress`;
 - follow `validateReference` of a case (26 cases), as far as existence goes: whether the
   target of a reference exists is answered as the fetcher of the Java suite answers it —

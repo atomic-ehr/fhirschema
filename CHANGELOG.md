@@ -18,9 +18,10 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   time when codings waited. DESIGN.md §5.21, `docs/deferred-checks.md`. In the official
   suite 1211 of 1480 runs agree (were 1201): `bad-display` and three
   `discriminator-type-example-*` cases of STU3, four `pas-diagnosis-type-*` cases and
-  `obs-hgvs-bad` agree now. Three `pas-diagnosis-type-*-notx` cases stopped agreeing: the
-  suite says to run them without a terminology server, and `bun run official-suite` does
-  not read that flag yet. A code a system describes by a pattern is unknown to the server
+  `obs-hgvs-bad` agree now. Three `pas-diagnosis-type-*-notx` cases stopped agreeing with
+  it: the suite says to run them without a terminology server, a flag
+  `bun run official-suite` did not read then (it does now, see "Changed: validator"
+  below). A code a system describes by a pattern is unknown to the server
   as written (`NNFIN` for `NNxxx` of `v2-0203`) and is `fs505`; the Java validator accepts
   such codes by a rule of its own.
 - **The code of a Quantity is checked against its code system.** A `Quantity` (and a type
@@ -106,6 +107,13 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   suite named by the reference), and a missing target is an error. With both changes 1188
   of 1480 runs agree (were 1186): `reference-bad` and `parameters-reference-bad`.
   `docs/official-test-suite.md`.
+- `bun run official-suite` follows `no-tx` of a case (32 cases): with `--tx` the server is
+  not asked for such a case, as the Java tests run it with no terminology server; the
+  value sets and code systems of the case still answer. 1213 of 1480 runs agree (were
+  1211): `pas-diagnosis-type-a-notx`, `-ab-notx` and `-ba-notx` agree again, where the
+  server had reported a code Java never asked about. `pas-diagnosis-type-b-notx` does not
+  agree any more: it agreed only by that same finding, and Java's error there is of a
+  binding the runner does not reach. `docs/official-test-suite.md`.
 
 ### Fixed: validator
 

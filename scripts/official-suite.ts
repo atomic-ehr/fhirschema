@@ -154,6 +154,13 @@ function txFor(version: string): TerminologyEvaluator | undefined {
   return engine;
 }
 
+// `no-tx` of a case: the Java tests run it with no terminology server
+// (`setNoTerminologyServer`), so only the value sets and code systems of the case answer.
+// The manifest writes it as the string "true" and as a boolean; Java reads both.
+function withoutServer(test: ManifestTest): boolean {
+  return String(test['no-tx']) === 'true';
+}
+
 // A case with `"fetch-canonicals": true` gives the Java validator a fetcher: a profile in
 // `meta.profile` that no package of the case has is downloaded. With --fetch-canonicals
 // the runner does the same through the package manager — @atomic-ehr/fhir-canonical-manager
@@ -624,7 +631,7 @@ async function runOne(
     const fcm = await caseFcm(version, settings, test['fetch-canonicals'] === true);
     const resolve = fcm === CASE_ONLY ? fromSchemas(lookup) : firstOf(fromSchemas(lookup), fromFcm(fcm));
     const terminology = [...ownTerminology, ...packageTerminology];
-    const server = txFor(version);
+    const server = withoutServer(test) ? undefined : txFor(version);
     // The case first — it knows its own value sets; then the server, if there is one.
     const chain: TerminologyEvaluator[] = [];
     if (terminology.length > 0) chain.push(localTerminology(terminology));
