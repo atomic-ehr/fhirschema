@@ -22,6 +22,9 @@ const SAMPLES = 'urn:vs:samples';
 const R5 =
   'http://hl7.org/fhir/5.0/StructureDefinition/extension-ElementDefinition.binding.additional';
 
+const MAX = 'http://hl7.org/fhir/StructureDefinition/elementdefinition-maxValueSet';
+const TOOLS = 'http://hl7.org/fhir/tools/StructureDefinition/additional-binding';
+
 const example = { strength: 'example', valueSet: SAMPLES };
 const entry = (purpose: unknown, valueSet?: string, more: Record<string, unknown> = {}) => ({
   purpose,
@@ -102,6 +105,45 @@ const DEFINITIONS = [
     'Thing.written': {
       ...t('code'),
       binding: { ...example, extension: [crossVersion('required', 'urn:vs:letters')] },
+    },
+    // The same three ways to write an entry, each with an `id` — which keeps the extension
+    // an extension in the schema.
+    'Thing.maxid': {
+      ...t('code'),
+      binding: {
+        strength: 'preferred',
+        valueSet: 'urn:vs:states',
+        extension: [{ url: MAX, valueCanonical: 'urn:vs:letters', id: 'ab' }],
+      },
+    },
+    'Thing.writtenid': {
+      ...t('code'),
+      binding: {
+        ...example,
+        extension: [{ ...crossVersion('required', 'urn:vs:letters'), id: 'ab' }],
+      },
+    },
+    'Thing.toolsid': {
+      ...t('code'),
+      binding: {
+        ...example,
+        extension: [{ ...crossVersion('required', 'urn:vs:letters'), url: TOOLS, id: 'ab' }],
+      },
+    },
+    'Thing.partid': {
+      ...t('code'),
+      binding: {
+        ...example,
+        extension: [
+          {
+            url: R5,
+            extension: [
+              { url: 'purpose', valueCode: 'required', id: 'p' },
+              { url: 'valueSet', valueCanonical: 'urn:vs:letters', id: 'v' },
+            ],
+          },
+        ],
+      },
     },
     'Thing.unread': {
       ...t('code'),
@@ -373,6 +415,18 @@ describe('the cross-version extension of R4 / R4B', () => {
     ]);
   });
 
+  // An id keeps the extension an extension in the schema; the rule it states is the same.
+  it('an id on the extension, or on its parts, does not switch the check off', async () => {
+    const data = thing({ maxid: 'x', writtenid: 'x', toolsid: 'x', partid: 'x' });
+    expect(what((await check(data)).deferred)).toEqual([
+      'maxid in urn:vs:states (preferred)',
+      'maxid in urn:vs:letters (required)',
+      'writtenid in urn:vs:letters (required)',
+      'toolsid in urn:vs:letters (required)',
+      'partid in urn:vs:letters (required)',
+    ]);
+  });
+
   it('with a part the entry does not have it is not read', async () => {
     expect(what((await check(thing({ unread: 'x' }))).deferred)).toEqual([]);
   });
@@ -386,20 +440,40 @@ describe('the cross-version extension of R4 / R4B', () => {
         crossVersion('required', 'urn:vs:b', [{ url: 'key', valueId: 'k' }]),
         // Not an entry: no value set.
         { url: R5, extension: [{ url: 'purpose', valueCode: 'required' }] },
-        // Not plain: an id beside url and extension.
-        { ...crossVersion('required', 'urn:vs:c'), id: 'x' },
+        // An id beside url and extension, and on a part: read all the same.
+        {
+          ...crossVersion('required', 'urn:vs:c', [{ url: 'key', valueId: 'c', id: 'p' }]),
+          id: 'x',
+        },
         // The same parts under another url.
         { ...crossVersion('required', 'urn:vs:d'), url: 'urn:another' },
+        // A max / min value set and a tools extension the converter kept for their id.
+        { url: MAX, valueCanonical: 'urn:vs:e', id: 'x' },
+        { url: MAX.replace('max', 'min'), valueCanonical: 'urn:vs:f', id: 'x' },
+        { ...crossVersion('preferred', 'urn:vs:g'), url: TOOLS, id: 'x' },
+        // Not an id: another field beside the value keeps it unread.
+        { url: MAX, valueCanonical: 'urn:vs:h', _valueCanonical: { id: 'x' } },
+        null,
       ],
     };
     const both = [
       { purpose: 'maximum', valueSet: 'urn:vs:a' },
       { purpose: 'required', valueSet: 'urn:vs:b', key: 'k' },
+      { purpose: 'required', valueSet: 'urn:vs:c', key: 'c' },
+      { purpose: 'maximum', valueSet: 'urn:vs:e' },
+      { purpose: 'minimum', valueSet: 'urn:vs:f' },
+      { purpose: 'preferred', valueSet: 'urn:vs:g' },
     ];
     expect(additionalBindings(binding)).toEqual(both);
     // The list of the schema is not the one that is filled.
     expect(binding.additional).toEqual([{ purpose: 'maximum', valueSet: 'urn:vs:a' }]);
     expect(additionalBindings(binding)).toEqual(both);
+    // Reading takes the ids off a copy: the extensions of the schema keep theirs.
+    expect(binding.extension[3]).toEqual({
+      ...crossVersion('required', 'urn:vs:c', [{ url: 'key', valueId: 'c', id: 'p' }]),
+      id: 'x',
+    });
+    expect(binding.extension[5]).toEqual({ url: MAX, valueCanonical: 'urn:vs:e', id: 'x' });
     expect(additionalBindings(undefined)).toEqual([]);
     expect(additionalBindings({ additional: 'no', extension: 'no' })).toEqual([]);
   });
@@ -413,5 +487,20 @@ describe('the cross-version extension of R4 / R4B', () => {
     const schema = bindingToSchema(binding as never);
     expect(schema).toEqual(binding as never);
     expect(bindingToFhir(schema, '4.0.1')).toEqual(binding as never);
+  });
+
+  it('an extension with an id is kept as it was written, and is not made an entry', () => {
+    const binding = {
+      strength: 'preferred' as const,
+      valueSet: SAMPLES,
+      extension: [
+        { url: MAX, valueCanonical: 'urn:vs:letters', id: 'ab' },
+        { ...crossVersion('required', 'urn:vs:letters'), url: TOOLS, id: 'cd' },
+      ],
+    };
+    const schema = bindingToSchema(binding as never);
+    expect(schema).toEqual(binding as never);
+    expect(bindingToFhir(schema, '4.0.1')).toEqual(binding as never);
+    expect(binding.extension[0]).toEqual({ url: MAX, valueCanonical: 'urn:vs:letters', id: 'ab' });
   });
 });

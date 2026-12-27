@@ -2695,6 +2695,12 @@ The main binding does not have to be one that is asked: an `example` binding wit
   schema → StructureDefinition gives it back unchanged; `additionalBindings(binding)` in
   `src/converter/binding.ts` reads the entries of both spellings, and the validator asks
   that.
+- **An `id` on the extension does not switch the rule off.** A max / min value set or a
+  tools `additional-binding` extension that carries an `id` (on itself or on a part) is
+  kept by the converter as the extension it is — an entry has no place for the id — and
+  so is not in `additional`. `additionalBindings` reads those too, without the ids: the
+  id says nothing about the rule. Another field beside the value (`_valueCanonical`, a
+  part the entry does not have) still leaves the extension unread.
 - **An additional binding alone does not make the value a bound one.** A Coding under an
   `example` binding with an additional one is still asked about its own code system
   (§5.21): the additional binding is "in addition", it judges membership in its value set

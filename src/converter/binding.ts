@@ -74,18 +74,36 @@ function entryOfParts(extension: StructureDefinitionExtension): Additional | und
   return out.purpose !== undefined && out.valueSet !== undefined ? out : undefined;
 }
 
+// The extension without its `id` and without the `id` of its parts. An id is why the
+// converter keeps the extension as it is (an entry has no place for it); it changes
+// nothing in what the extension says.
+function withoutIds(extension: StructureDefinitionExtension): StructureDefinitionExtension {
+  const bare = (value: StructureDefinitionExtension) =>
+    Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'id'));
+  const out = bare(extension) as StructureDefinitionExtension;
+  if (Array.isArray(out.extension)) {
+    out.extension = (out.extension as StructureDefinitionExtension[]).map((part) =>
+      part && typeof part === 'object' ? (bare(part) as StructureDefinitionExtension) : part,
+    );
+  }
+  return out;
+}
+
 // Every additional binding a schema binding states: the entries of `additional`, and the
-// ones an R4 / R4B definition wrote with the cross-version extension. Those stay under
-// `extension` in the schema — the definition is given back as it was written — so a reader
-// of the rules takes them from here.
+// ones still written as extensions — the cross-version extension of an R4 / R4B
+// definition, and a max / min value set or a tools extension that carries an `id`. Those
+// stay under `extension` in the schema — the definition is given back as it was written —
+// so a reader of the rules takes them from here.
 export function additionalBindings(
   binding: { additional?: unknown; extension?: unknown } | undefined,
 ): Additional[] {
   const out: Additional[] = Array.isArray(binding?.additional) ? [...binding.additional] : [];
   const extensions = Array.isArray(binding?.extension) ? binding.extension : [];
   for (const extension of extensions as StructureDefinitionExtension[]) {
-    if (extension?.url !== ADDITIONAL_BINDING_R5) continue;
-    const entry = entryOfParts(extension);
+    if (!extension || typeof extension !== 'object') continue;
+    const bare = withoutIds(extension);
+    const entry =
+      bare.url === ADDITIONAL_BINDING_R5 ? entryOfParts(bare) : additionalFromExtension(bare);
     if (entry) out.push(entry);
   }
   return out;
