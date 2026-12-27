@@ -43,6 +43,8 @@ type Codes = {
   fold: boolean;
   version: string | undefined;
   ofSystem: boolean;
+  /** The value set takes only active codes and which codes of the system are is not known. */
+  unsure: boolean;
 };
 /** Every resource given under one url, in the order given. */
 type Held = Map<string, Json[]>;
@@ -65,11 +67,38 @@ function held(all: Held, url: string, version: string | undefined): Json | 'none
 
 const fold = (code: string, on: boolean): string => (on ? code.toLowerCase() : code);
 
-function conceptsOf(codeSystem: Json): string[] {
+/**
+ * What makes a concept inactive: the standard property (http://hl7.org/fhir/concept-properties)
+ * and the values of it that say so. `deprecated` is not here — a deprecated code is not an
+ * inactive one (ValueSet.compose.inactive).
+ */
+const CONCEPT_PROPERTIES = 'http://hl7.org/fhir/concept-properties#';
+const INACTIVE: Record<string, string[]> = { inactive: ['true'], status: ['inactive', 'retired'] };
+
+// A property of a concept is the standard one of that name when the CodeSystem declares its
+// code with that uri — or declares no uri for the code, and the code is the name.
+function standardProperty(codeSystem: Json, code: unknown, name: string): boolean {
+  const declared = Array.isArray(codeSystem.property) ? (codeSystem.property as Json[]) : [];
+  const uri = declared.find((p) => p.code === code)?.uri;
+  return typeof uri === 'string' ? uri === CONCEPT_PROPERTIES + name : code === name;
+}
+
+function isInactive(codeSystem: Json, concept: Json): boolean {
+  const properties = Array.isArray(concept.property) ? (concept.property as Json[]) : [];
+  return properties.some((property) =>
+    Object.entries(INACTIVE).some(
+      ([name, values]) =>
+        standardProperty(codeSystem, property.code, name) &&
+        values.includes(String(property.valueBoolean ?? property.valueCode)),
+    ),
+  );
+}
+
+function conceptsOf(codeSystem: Json, only: (concept: Json) => boolean = () => true): string[] {
   const out: string[] = [];
   const walk = (concepts: unknown) => {
     for (const concept of Array.isArray(concepts) ? (concepts as Json[]) : []) {
-      if (typeof concept.code === 'string') out.push(concept.code);
+      if (typeof concept.code === 'string' && only(concept)) out.push(concept.code);
       walk(concept.concept);
     }
   };
@@ -83,6 +112,9 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
   const compose = valueSet.compose as Json | undefined;
   if (!compose) return undefined;
   if (Array.isArray(compose.exclude) && compose.exclude.length > 0) return undefined;
+  // `inactive: false`: the value set takes only the codes its systems hold active. Absent
+  // or true, an inactive code is in as any other.
+  const activeOnly = compose.inactive === false;
   const systems = new Map<string, Codes>();
   for (const include of Array.isArray(compose.include) ? (compose.include as Json[]) : []) {
     if (include.valueSet !== undefined || include.filter !== undefined) return undefined;
@@ -97,12 +129,20 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
     let codes = new Set<string>();
     let whole = false;
     let ofSystem = false;
+    const complete = codeSystem?.content === 'complete' ? codeSystem : undefined;
     if (Array.isArray(include.concept)) {
       codes = new Set((include.concept as Json[]).map((c) => fold(String(c.code), folded)));
-    } else if (codeSystem?.content === 'complete') {
-      codes = new Set(conceptsOf(codeSystem).map((c) => fold(c, folded)));
+    } else if (complete) {
+      codes = new Set(conceptsOf(complete).map((c) => fold(c, folded)));
       ofSystem = true;
     } else whole = true;
+    // Which codes are inactive only the CodeSystem says: given complete, they are taken out;
+    // not given so, a code of the list may be one of them.
+    if (activeOnly && complete)
+      for (const c of conceptsOf(complete, (concept) => isInactive(complete, concept)))
+        codes.delete(fold(c, folded));
+    // The same for every include of one system and version: they are of one CodeSystem.
+    const unsure = activeOnly && !complete;
     const had = systems.get(include.system);
     if (had === undefined) {
       systems.set(include.system, {
@@ -111,6 +151,7 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
         fold: folded,
         version,
         ofSystem,
+        unsure,
       });
       continue;
     }
@@ -126,6 +167,11 @@ function compile(valueSet: Json, codeSystems: Held): Map<string, Codes> | undefi
 const notKnown = (system: string): TerminologyResult => ({
   verdict: 'unknown',
   reason: `the codes of ${system} are not known here: no CodeSystem of it with content complete was given`,
+});
+
+const activeNotKnown = (system: string): TerminologyResult => ({
+  verdict: 'unknown',
+  reason: `whether the code is active in ${system} is not known here: the value set takes only active codes, and no CodeSystem of it with content complete was given`,
 });
 
 const verdictOf = (result: TerminologyResult): TerminologyVerdict =>
@@ -144,19 +190,22 @@ function coding(systems: Map<string, Codes>, value: Json): TerminologyResult {
     if (included.version !== undefined && asked !== included.version) return 'unknown';
     if (included.version === undefined && included.ofSystem) return 'unknown';
   }
-  if (included.codes.has(fold(value.code, included.fold))) return 'in';
+  if (included.codes.has(fold(value.code, included.fold)))
+    return included.unsure ? activeNotKnown(value.system) : 'in';
   return included.whole ? notKnown(value.system) : 'not-in';
 }
 
 // A bare code names no system: it is in when a list has it, out when every system is a
 // list and none has it.
 function code(systems: Map<string, Codes>, value: string): TerminologyResult {
-  let open: string | undefined;
+  let open: TerminologyResult | undefined;
   for (const [system, included] of systems) {
-    if (included.codes.has(fold(value, included.fold))) return 'in';
-    if (included.whole) open ??= system;
+    if (included.codes.has(fold(value, included.fold))) {
+      if (!included.unsure) return 'in';
+      open ??= activeNotKnown(system);
+    } else if (included.whole) open ??= notKnown(system);
   }
-  return open === undefined ? 'not-in' : notKnown(open);
+  return open ?? 'not-in';
 }
 
 function verdict(systems: Map<string, Codes>, value: unknown): TerminologyResult {

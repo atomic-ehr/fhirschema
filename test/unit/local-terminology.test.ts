@@ -390,3 +390,134 @@ describe('a binding to a value set over a system whose codes were not given', ()
     expect(r.notChecked?.map((n) => n.reason)).toEqual([`${why}; engine: cannot tell`]);
   });
 });
+
+describe('a value set that takes only active codes (compose.inactive: false)', () => {
+  const PROPERTIES = 'http://hl7.org/fhir/concept-properties#';
+  const codeSystem = (more: object = {}) => ({
+    resourceType: 'CodeSystem',
+    url: A,
+    content: 'complete',
+    concept: [
+      { code: 'active' },
+      { code: 'off', property: [{ code: 'inactive', valueBoolean: true }] },
+      { code: 'off-as-code', property: [{ code: 'inactive', valueCode: 'true' }] },
+      { code: 'on', property: [{ code: 'inactive', valueBoolean: false }] },
+      { code: 'retired', property: [{ code: 'status', valueCode: 'retired' }] },
+      { code: 'inactive', property: [{ code: 'status', valueCode: 'inactive' }] },
+      { code: 'deprecated', property: [{ code: 'status', valueCode: 'deprecated' }] },
+      {
+        code: 'parent',
+        concept: [{ code: 'child-off', property: [{ code: 'inactive', valueBoolean: true }] }],
+      },
+      { code: 'gone', property: [{ code: 'over', valueBoolean: true }] },
+    ],
+    ...more,
+  });
+  const whole = (inactive?: boolean) =>
+    valueSet('v', { ...(inactive === undefined ? {} : { inactive }), include: [{ system: A }] });
+  const listed = (inactive: boolean, ...codes: string[]) =>
+    valueSet('v', { inactive, include: [{ system: A, concept: codes.map((code) => ({ code })) }] });
+  const of = (resources: unknown[], code: string) => ask(resources, 'v', { system: A, code });
+  const activeNotKnown = {
+    verdict: 'unknown',
+    reason: `whether the code is active in ${A} is not known here: the value set takes only active codes, and no CodeSystem of it with content complete was given`,
+  };
+
+  it('the codes the CodeSystem holds inactive are not in it: inactive true, status inactive or retired', () => {
+    const given = [whole(false), codeSystem()];
+    for (const code of ['active', 'on', 'deprecated', 'parent', 'gone'])
+      expect([code, of(given, code)]).toEqual([code, 'in']);
+    for (const code of ['off', 'off-as-code', 'retired', 'inactive', 'child-off'])
+      expect([code, of(given, code)]).toEqual([code, 'not-in']);
+  });
+
+  it('a code system that does not tell case: an inactive code is out however it is written', () => {
+    const given = [
+      whole(false),
+      codeSystem({
+        caseSensitive: false,
+        concept: [
+          { code: 'Kept' },
+          { code: 'Off', property: [{ code: 'inactive', valueBoolean: true }] },
+        ],
+      }),
+    ];
+    for (const code of ['Kept', 'kept', 'KEPT'])
+      expect([code, of(given, code)]).toEqual([code, 'in']);
+    for (const code of ['Off', 'off', 'OFF'])
+      expect([code, of(given, code)]).toEqual([code, 'not-in']);
+  });
+
+  it('without `inactive`, or with true, an inactive code is in as any other', () => {
+    for (const inactive of [undefined, true])
+      for (const code of ['active', 'off', 'retired', 'inactive', 'child-off'])
+        expect([inactive, code, of([whole(inactive), codeSystem()], code)]).toEqual([
+          inactive,
+          code,
+          'in',
+        ]);
+  });
+
+  it('a concept the value set lists is not in it either when the CodeSystem holds it inactive', () => {
+    const given = [listed(false, 'active', 'off', 'retired'), codeSystem()];
+    expect(of(given, 'active')).toBe('in');
+    expect(of(given, 'off')).toBe('not-in');
+    expect(of(given, 'retired')).toBe('not-in');
+    expect(of([listed(true, 'active', 'off'), codeSystem()], 'off')).toBe('in');
+  });
+
+  it('the property is the standard one by its uri when the CodeSystem declares it, by its code when not', () => {
+    // Declared with another uri: `inactive` and `status` here are not the standard ones.
+    const other = codeSystem({
+      property: [
+        { code: 'inactive', uri: 'http://example.org/other' },
+        { code: 'status', uri: 'http://example.org/other' },
+      ],
+    });
+    for (const code of ['off', 'retired', 'inactive'])
+      expect([code, of([whole(false), other], code)]).toEqual([code, 'in']);
+    // Declared under another code with the standard uri: that code is the property.
+    const renamed = codeSystem({ property: [{ code: 'over', uri: `${PROPERTIES}inactive` }] });
+    expect(of([whole(false), renamed], 'gone')).toBe('not-in');
+    expect(of([whole(false), renamed], 'off')).toBe('not-in');
+    // Declared without a uri: the code is the name.
+    const bare = codeSystem({ property: [{ code: 'inactive' }] });
+    expect(of([whole(false), bare], 'off')).toBe('not-in');
+  });
+
+  it('which codes are inactive only the CodeSystem says: not given complete, a listed code is not judged', () => {
+    const alone = [listed(false, 'active', 'off')];
+    expect(of(alone, 'active')).toEqual(activeNotKnown);
+    expect(of(alone, 'other')).toBe('not-in');
+    expect(ask(alone, 'v', 'active')).toEqual(activeNotKnown);
+    expect(ask(alone, 'v', 'other')).toBe('not-in');
+    expect(
+      of([listed(false, 'active'), { ...codeSystem(), content: 'fragment' }], 'active'),
+    ).toEqual(activeNotKnown);
+    // The whole system, not given: its codes are not known, as with any value set.
+    expect(of([whole(false)], 'active')).toEqual(notKnown(A));
+    // With `inactive` true or absent nothing depends on the CodeSystem.
+    expect(of([listed(true, 'active')], 'active')).toBe('in');
+  });
+
+  it('two includes of a system: one that cannot tell makes the listed codes of the system unsure', () => {
+    const two = valueSet('v', {
+      inactive: false,
+      include: [
+        { system: A, concept: [{ code: 'active' }] },
+        { system: B, concept: [{ code: 'b' }] },
+      ],
+    });
+    expect(ask([two, codeSystem()], 'v', { system: A, code: 'active' })).toBe('in');
+    expect(ask([two, codeSystem()], 'v', { system: B, code: 'b' })).toEqual({
+      ...activeNotKnown,
+      reason: activeNotKnown.reason.replace(A, B),
+    });
+    // A bare code: in for the system that knows, whatever the other cannot tell.
+    expect(ask([two, codeSystem()], 'v', 'active')).toBe('in');
+    expect(ask([two, codeSystem()], 'v', 'b')).toEqual({
+      ...activeNotKnown,
+      reason: activeNotKnown.reason.replace(A, B),
+    });
+  });
+});

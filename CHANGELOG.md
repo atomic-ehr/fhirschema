@@ -39,6 +39,19 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   of 1480 runs agree (were 1186): `reference-bad` and `parameters-reference-bad`.
   `docs/official-test-suite.md`.
 
+### Fixed: validator
+
+- **A value set that takes only active codes no longer accepts an inactive one.**
+  `localTerminology` did not read `ValueSet.compose.inactive`: with `inactive: false` a
+  code its CodeSystem marks inactive (the property `inactive` = `true`, or `status` =
+  `inactive` / `retired`; `deprecated` is still active) passed the binding. It is
+  `not-in` now — `fs501` for a required binding — so a resource that passed may get this
+  error. When the CodeSystem is not given with content `complete`, a listed code of such a
+  value set is not judged: the next engine is asked, or the binding is in
+  `result.notChecked` with the reason. A value set without `compose.inactive`, or with
+  `true`, is as before. DESIGN.md §5.21. In the official suite 1190 of 1480 runs agree
+  (were 1188): `inactive-inactive-active` and `inactive-retired-active`.
+
 ## 0.2.0
 
 > **Migrating from `0.1.0`:** one option is renamed — `createContext({ referenceResolver })` is

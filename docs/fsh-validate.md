@@ -119,7 +119,9 @@ What is checked:
   values, invariants, everything the validator checks;
 - bindings to the ValueSets and CodeSystems of the FSH — locally, by the rules of
   `localTerminology` (an `include` by a list of codes, or by a system whose CodeSystem is
-  given with content `complete`; a filter or an `exclude` stays undecided). A whole system
+  given with content `complete`; a filter or an `exclude` stays undecided; a value set with
+  `compose.inactive: false` leaves out the codes its CodeSystem marks inactive — the
+  property `inactive` = `true`, or `status` = `inactive` / `retired`). A whole system
   whose codes were not given — LOINC, SNOMED CT: they are on a server, not in a package —
   accepts no code on its word alone: the binding is in `result.notChecked` with the system
   named as the reason, unless `terminology` is given and answers. Versions are part of the

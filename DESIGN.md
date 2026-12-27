@@ -2550,6 +2550,25 @@ server does not know them.
 
 Tests: `test/unit/code-system-check.test.ts`.
 
+**A value set that takes only active codes.** `localTerminology` — the engine over the
+ValueSets and CodeSystems given to it, no server — reads `ValueSet.compose.inactive`.
+`false` says the inactive codes of the included systems are not in the value set
+(FHIR: "if inactive = false, the inactive codes will not be included in the expansion");
+absent or `true` leaves them in, as before.
+
+| | |
+|---|---|
+| inactive | a concept with the property `inactive` = `true`, or `status` = `inactive` or `retired` |
+| which property | the code of the property, when the CodeSystem declares it without a `uri`; when it declares a `uri`, that is `http://hl7.org/fhir/concept-properties#inactive` (or `#status`) |
+| active | everything else — `deprecated` too ("deprecated does not mean inactive") |
+| the CodeSystem is given with content `complete` | its inactive codes are out: of a whole system and of a list of codes alike (`not-in`, `fs501` for a required binding) |
+| the CodeSystem is not given, or not complete | a listed code is not judged: `unknown` with the reason, so the next engine is asked or the binding is in `result.notChecked` |
+
+This is the rule of the Java validator (`CodeSystemUtilities.isInactive`), except that the
+extension `structuredefinition-standards-status` = `withdrawn` on a concept, which Java
+takes for inactive as well, is not read. In the official suite `inactive-inactive-active`
+and `inactive-retired-active` agree now. Tests: `test/unit/local-terminology.test.ts`.
+
 ---
 
 ### 5.22 An id is unique within its resource
