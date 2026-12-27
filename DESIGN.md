@@ -1597,8 +1597,8 @@ resource of that type and id among those the same carrier carries:
 | Among the carried | The reference |
 |---|---|
 | exactly one resource of that type and id | it is the target at hand: its type and its profile are checked, and the reference is not deferred |
-| several | none of them is the target — which one is meant cannot be told. An entry of the Bundle around is looked for next (by `fullUrl`, §5.14); without one the type is that of the text and a profile required of the target is not checked (a limit). The resolver is not asked either way: the target is here |
-| none | an entry of the Bundle around, if there is one; else deferred, as a reference to anything outside |
+| several | none of them is the target — which one is meant cannot be told. An entry of the root Bundle is looked for next (by `fullUrl`, §5.14); without one the type is that of the text and a profile required of the target is not checked (a limit). The resolver is not asked either way: the target is here |
+| none | an entry of the root Bundle, if there is one; else deferred, as a reference to anything outside |
 
 Carried means what the walk takes for a resource: an object that says
 `resourceType`, under an element of a resource type that the definition of the
