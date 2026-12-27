@@ -134,6 +134,8 @@ export type TerminologyResult =
       displayMismatch?: { provided: string; canonical: string };
       /** The system of a coding is the url of a value set, not of a code system. */
       valueSetAsSystem?: string;
+      /** The system of a coding is the url of a code system supplement, not of a code system. */
+      supplementAsSystem?: string;
       /** Why the answer is `unknown`: the status of a server, the error of an engine. */
       reason?: string;
     };

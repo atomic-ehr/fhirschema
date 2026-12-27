@@ -318,6 +318,19 @@ function codeIssues(item: DeferredCode, answer: TerminologyResult | undefined): 
       },
     ];
   }
+  // The system is the url of a supplement: a supplement is never the system of a code.
+  if ('supplementAsSystem' in result && result.supplementAsSystem) {
+    return [
+      {
+        ...base,
+        path: [...item.path, 'system'],
+        code: FS.SYSTEM_IS_SUPPLEMENT,
+        severity: item.severity ?? 'error',
+        expected: 'the url of a code system',
+        got: result.supplementAsSystem,
+      },
+    ];
+  }
   return [
     {
       ...base,

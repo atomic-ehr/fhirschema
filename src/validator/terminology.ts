@@ -53,6 +53,8 @@ export interface CachedAnswer {
   displayMismatch?: { provided: string; canonical: string };
   /** The system of the coding is the url of a value set (a question about a code system). */
   valueSetAsSystem?: string;
+  /** The system of the coding is the url of a code system supplement. */
+  supplementAsSystem?: string;
   /** The url of the server, or `engine` for an engine of the chain that is not a server. */
   by: string;
   /** When it was said, in milliseconds since 1970: what `ttlMs` is counted from. */
@@ -349,6 +351,7 @@ function withoutSource(kept: CachedAnswer): TerminologyResult {
   const out: Exclude<TerminologyResult, string> = { verdict: kept.verdict };
   if (kept.displayMismatch) out.displayMismatch = kept.displayMismatch;
   if (kept.valueSetAsSystem) out.valueSetAsSystem = kept.valueSetAsSystem;
+  if (kept.supplementAsSystem) out.supplementAsSystem = kept.supplementAsSystem;
   return out;
 }
 

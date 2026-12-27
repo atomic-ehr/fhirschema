@@ -5,6 +5,7 @@ import {
   type TerminologyEvaluator,
   validate,
 } from '../../src/index';
+import { ruleOfCode } from '../../src/validator/config';
 import { localTerminology } from '../../src/validator/local-terminology';
 import { CORE, sd, testContext } from '../support/sd';
 
@@ -563,5 +564,196 @@ describe('a value set that takes only active codes (compose.inactive: false)', (
       include: [{ system: A, concept: [{ code: 'active' }] }, { system: A }],
     });
     expect(at([both, codeSystem()], 'active', '2')).toBe('unknown');
+  });
+});
+
+describe('a code against its own code system (no value set)', () => {
+  const codeSystem = (more: object = {}) => ({
+    resourceType: 'CodeSystem',
+    url: A,
+    content: 'complete',
+    concept: [{ code: 'top', concept: [{ code: 'child' }] }, { code: 'Mixed' }],
+    ...more,
+  });
+  const about = (resources: unknown[], value: unknown) =>
+    localTerminology(resources as never).validateCode(undefined, value, { strength: 'required' });
+  const displayNotJudged = {
+    verdict: 'unknown',
+    reason: `the code is in ${A}; whether its display is one of the system is not judged here`,
+  };
+
+  it('a code of a system given complete is in; one it does not have is not', () => {
+    expect(about([codeSystem()], { system: A, code: 'top' })).toBe('in');
+    expect(about([codeSystem()], { system: A, code: 'child' })).toBe('in');
+    expect(about([codeSystem()], { system: A, code: 'other' })).toBe('not-in');
+    // Case is told unless the system says it is not.
+    expect(about([codeSystem()], { system: A, code: 'mixed' })).toBe('not-in');
+    expect(about([codeSystem({ caseSensitive: false })], { system: A, code: 'mixed' })).toBe('in');
+    expect(about([codeSystem({ caseSensitive: false })], { system: A, code: 'CHILD' })).toBe('in');
+    expect(about([codeSystem({ caseSensitive: false })], { system: A, code: 'other' })).toBe(
+      'not-in',
+    );
+  });
+
+  it('with a display the code is found, and the display is left to the next engine', () => {
+    expect(about([codeSystem()], { system: A, code: 'top', display: 'Top' })).toEqual(
+      displayNotJudged,
+    );
+    // A code that is not there is not there, display or not.
+    expect(about([codeSystem()], { system: A, code: 'other', display: 'Top' })).toBe('not-in');
+  });
+
+  it('a supplement is never the system of a Coding: by `supplements` or by content', () => {
+    const supplement = { verdict: 'not-in', supplementAsSystem: A };
+    const bySupplements = codeSystem({ supplements: B });
+    const byContent = codeSystem({ content: 'supplement' });
+    // Whether the code is one of the supplement or not.
+    expect(about([bySupplements], { system: A, code: 'top' })).toEqual(supplement);
+    expect(about([bySupplements], { system: A, code: 'other' })).toEqual(supplement);
+    expect(about([byContent], { system: A, code: 'top' })).toEqual(supplement);
+    expect(about([byContent], { system: A, code: 'top', display: 'Top' })).toEqual(supplement);
+    // The system it supplements is judged by its own codes: those of the supplement are not its.
+    const base = {
+      resourceType: 'CodeSystem',
+      url: B,
+      content: 'complete',
+      concept: [{ code: 'b' }],
+    };
+    expect(about([bySupplements, base], { system: B, code: 'b' })).toBe('in');
+    expect(about([bySupplements, base], { system: B, code: 'top' })).toBe('not-in');
+  });
+
+  it('no guess: a system not given, not given complete, or a value that is not a Coding', () => {
+    expect(about([], { system: A, code: 'top' })).toBe('unknown');
+    expect(about([codeSystem()], { system: B, code: 'top' })).toBe('unknown');
+    for (const content of ['not-present', 'example', 'fragment', undefined]) {
+      expect(about([codeSystem({ content })], { system: A, code: 'top' })).toBe('unknown');
+      expect(about([codeSystem({ content })], { system: A, code: 'other' })).toBe('unknown');
+    }
+    expect(about([codeSystem()], { code: 'top' })).toBe('unknown');
+    expect(about([codeSystem()], { system: A })).toBe('unknown');
+    expect(about([codeSystem()], 'top')).toBe('unknown');
+    expect(about([codeSystem()], null)).toBe('unknown');
+  });
+
+  it('the version of the Coding names the code system; several without one named is no verdict', () => {
+    const one = codeSystem({ version: '1', concept: [{ code: 'old' }] });
+    const two = codeSystem({ version: '2', concept: [{ code: 'new' }] });
+    expect(about([one, two], { system: A, code: 'old' })).toBe('unknown');
+    expect(about([one, two], { system: A, code: 'old', version: '1' })).toBe('in');
+    expect(about([one, two], { system: A, code: 'old', version: '2' })).toBe('not-in');
+    expect(about([one, two], { system: A, code: 'new', version: '2' })).toBe('in');
+    expect(about([one, two], { system: A, code: 'old', version: '3' })).toBe('unknown');
+    // One version given and none named: that one.
+    expect(about([one], { system: A, code: 'old' })).toBe('in');
+    // A supplement of one version only.
+    const supplement = codeSystem({ version: '2', supplements: B });
+    expect(about([one, supplement], { system: A, code: 'old', version: '1' })).toBe('in');
+    expect(about([one, supplement], { system: A, code: 'old', version: '2' })).toEqual({
+      verdict: 'not-in',
+      supplementAsSystem: A,
+    });
+  });
+
+  describe('through validate', () => {
+    const t = (code: string) => ({ min: 0, max: '1', type: [{ code }] });
+    const Thing = sd(
+      {
+        type: 'Thing',
+        url: 'http://example.org/StructureDefinition/Thing',
+        derivation: 'specialization',
+      },
+      { 'Thing.id': t('id'), 'Thing.coded': t('Coding') },
+    );
+    const Coding = sd(
+      { type: 'Coding', url: `${CORE}Coding`, kind: 'complex-type' },
+      {
+        'Coding.system': t('uri'),
+        'Coding.version': t('string'),
+        'Coding.code': t('code'),
+        'Coding.display': t('string'),
+      },
+    );
+    const run = async (terminology: TerminologyEvaluator, coded: unknown) => {
+      const ctx = await testContext([Thing, Coding], { fhirpath: false, terminology });
+      const resource = { resourceType: 'Thing', coded };
+      return resolveDeferred(ctx, await validate(ctx, resource, { profiles: [Thing.url] }));
+    };
+    const brief = (r: { issues: Array<{ code: string; severity?: string; path: unknown[] }> }) =>
+      r.issues.map((i) => `${i.code} ${i.severity} ${i.path.join('.')}`);
+    const local = (...resources: unknown[]) => localTerminology(resources as never);
+
+    it('a code the system does not have is fs505 at the Coding', async () => {
+      const r = await run(local(codeSystem()), { system: A, code: 'other' });
+      expect(brief(r)).toEqual(['fs505 error coded']);
+      expect(r.issues[0]).toMatchObject({ expected: A, got: 'other', rule: { rule: 'code' } });
+      expect(brief(await run(local(codeSystem()), { system: A, code: 'child' }))).toEqual([]);
+    });
+
+    it('a supplement as the system is fs508 at the system', async () => {
+      const r = await run(local(codeSystem({ supplements: B })), { system: A, code: 'top' });
+      expect(brief(r)).toEqual(['fs508 error coded.system']);
+      expect(r.issues[0]).toMatchObject({
+        expected: 'the url of a code system',
+        got: A,
+        rule: { rule: 'code' },
+      });
+    });
+
+    it('skip of the rule `code` drops both', async () => {
+      const ctx = await testContext([Thing, Coding], {
+        fhirpath: false,
+        terminology: local(codeSystem({ supplements: B })),
+        settings: { skip: [{ rule: 'code' }] },
+      });
+      const resource = { resourceType: 'Thing', coded: { system: A, code: 'top' } };
+      const r = await resolveDeferred(
+        ctx,
+        await validate(ctx, resource, { profiles: [Thing.url] }),
+      );
+      expect(r.issues).toEqual([]);
+    });
+
+    it('a display goes to the next engine of the chain; without one it is not asked', async () => {
+      const asked: unknown[] = [];
+      const next: TerminologyEvaluator = {
+        validateCode(_valueSet, value) {
+          asked.push(value);
+          return { verdict: 'in', displayMismatch: { provided: 'Wrong', canonical: 'Top' } };
+        },
+      };
+      const chain = () => createTerminology({ servers: [local(codeSystem()), next], cache: false });
+      expect(brief(await run(chain(), { system: A, code: 'top' }))).toEqual([]);
+      expect(asked).toEqual([]);
+      const withDisplay = { system: A, code: 'top', display: 'Wrong' };
+      const r = await run(chain(), withDisplay);
+      expect(asked).toEqual([withDisplay]);
+      expect(r.issues.map((i) => i.code)).toEqual(['fs504']);
+      // A code that is not there is said here: the next engine is not asked.
+      asked.length = 0;
+      expect(brief(await run(chain(), { system: A, code: 'other', display: 'x' }))).toEqual([
+        'fs505 error coded',
+      ]);
+      expect(asked).toEqual([]);
+    });
+
+    it('an answer kept in the cache still says the system is a supplement', async () => {
+      let asked = 0;
+      const counted: TerminologyEvaluator = {
+        validateCode(valueSet, value, options) {
+          asked++;
+          return local(codeSystem({ supplements: B })).validateCode(valueSet, value, options);
+        },
+      };
+      const terminology = createTerminology({ servers: [counted] });
+      const coded = { system: A, code: 'top' };
+      expect(brief(await run(terminology, coded))).toEqual(['fs508 error coded.system']);
+      expect(brief(await run(terminology, coded))).toEqual(['fs508 error coded.system']);
+      expect(asked).toBe(1);
+    });
+
+    it('fs508 is of the rule `code`', () => {
+      expect(ruleOfCode('fs508')).toBe('code');
+    });
   });
 });

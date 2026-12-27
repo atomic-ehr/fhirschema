@@ -671,6 +671,7 @@ const RULE_OF_CODE: Record<string, RuleType> = {
   [FS.UNKNOWN_CODE]: 'code',
   [FS.RELATIVE_CODE_SYSTEM]: 'code',
   [FS.SYSTEM_IS_VALUE_SET]: 'code',
+  [FS.SYSTEM_IS_SUPPLEMENT]: 'code',
   [FS.INVARIANT_VIOLATED]: 'constraint',
   [FS.INVARIANT_NOT_EVALUATED]: 'constraint',
   [FS.PROFILE_NOT_FOUND]: 'profile',

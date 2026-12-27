@@ -26,6 +26,17 @@
 // The same url in the same version given twice is one resource: the first given. A caller
 // that lays its own resources over those of packages gives its own first.
 //
+// A question about a code system — no value set: a Coding no binding judges — is answered
+// from the CodeSystem given under the url of `Coding.system`:
+//
+//  - none given, or several versions and none named: `unknown`, the next engine is asked;
+//  - it is a supplement (content `supplement`, or it has `supplements`): the url of a
+//    supplement is never the system of a Coding — `not-in`, with `supplementAsSystem`;
+//  - content `complete`: a code that is not one of its concepts is `not-in`; one that is, is
+//    `in` — unless the Coding has a display: displays are not looked at here, so whether
+//    this one is right is left to the next engine (`unknown`, and why);
+//  - any other content: `unknown`.
+//
 // Displays are not looked at. Used by scripts/official-suite.ts and the FSH validator through
 // `resolveDeferred`.
 import type { TerminologyEvaluator, TerminologyResult, TerminologyVerdict } from './index.js';
@@ -240,6 +251,31 @@ function verdict(systems: Map<string, Codes>, value: unknown): TerminologyResult
   return each.find((r) => typeof r !== 'string' && r.reason !== undefined) ?? 'unknown';
 }
 
+// FHIR, "Code System Supplements": "The CodeSystem.url for a supplement SHALL never appear
+// in a Coding.system". A supplement is told as the Java validator tells it: by its content,
+// or by naming what it supplements.
+const isSupplement = (codeSystem: Json): boolean =>
+  codeSystem.content === 'supplement' || typeof codeSystem.supplements === 'string';
+
+// A Coding against the CodeSystem given under its system.
+function inSystem(codeSystems: Held, value: unknown): TerminologyResult {
+  if (!value || typeof value !== 'object') return 'unknown';
+  const { system, code, version, display } = value as Json;
+  if (typeof system !== 'string' || typeof code !== 'string') return 'unknown';
+  const codeSystem = held(codeSystems, system, named(version));
+  if (codeSystem === 'none' || codeSystem === 'several') return 'unknown';
+  if (isSupplement(codeSystem)) return { verdict: 'not-in', supplementAsSystem: system };
+  if (codeSystem.content !== 'complete') return 'unknown';
+  const folded = codeSystem.caseSensitive === false;
+  const asked = fold(code, folded);
+  if (!conceptsOf(codeSystem).some((c) => fold(c, folded) === asked)) return 'not-in';
+  if (typeof display !== 'string') return 'in';
+  return {
+    verdict: 'unknown',
+    reason: `the code is in ${system}; whether its display is one of the system is not judged here`,
+  };
+}
+
 /**
  * `resources`: ValueSets and CodeSystems; others are ignored. Their order decides nothing but
  * which of two resources of one url and one version is kept — the first.
@@ -263,8 +299,7 @@ export function localTerminology(resources: Json[]): TerminologyEvaluator {
   const compiled = new Map<Json, Map<string, Codes> | undefined>();
   return {
     validateCode(valueSet, value) {
-      // A question about a code system (no value set) is left to the next engine.
-      if (valueSet === undefined) return 'unknown';
+      if (valueSet === undefined) return inSystem(codeSystems, value);
       const bar = valueSet.indexOf('|');
       const url = bar < 0 ? valueSet : valueSet.slice(0, bar);
       const version = bar < 0 ? undefined : named(valueSet.slice(bar + 1));

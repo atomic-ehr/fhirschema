@@ -2530,7 +2530,10 @@ component:
   `Terminology_TX_System_ValueSet2`) is `fs507` at `….system`. The ids are a setting of the
   server, not of the validator: the engine is built without one. A server that names the
   message otherwise lists its ids; an id it does not list is not read that way, and the
-  answer is then *unknown* — said, not guessed. Both rule `code`; without a `code` nothing is said, as in Java.
+  answer is then *unknown* — said, not guessed. A `system` that is the url of a code system
+supplement is `fs508` at `….system` ("The CodeSystem.url for a supplement SHALL never
+appear in a Coding.system", FHIR, Code System Supplements); the engine says so with
+`supplementAsSystem`. All three rule `code`; without a `code` nothing is said, as in Java.
 - **Once per value.** A display a value has wrong is said once, however many bindings
   (a profile and its base) asked about the value: `fs504` is kept once per path
   (one value has one display written).
@@ -2569,6 +2572,27 @@ This is the rule of the Java validator (`CodeSystemUtilities.isInactive`), excep
 extension `structuredefinition-standards-status` = `withdrawn` on a concept, which Java
 takes for inactive as well, is not read. In the official suite `inactive-inactive-active`
 and `inactive-retired-active` agree now. Tests: `test/unit/local-terminology.test.ts`.
+
+**A code against a code system that was given.** `localTerminology` answers the question
+about a code system too — a Coding no binding asks about — from the CodeSystem given under
+the `system` of the Coding, without a server:
+
+| the CodeSystem under the `system` | answer |
+|---|---|
+| not given, or given in several versions and the Coding names none | `unknown` — the next engine is asked |
+| a supplement: content `supplement`, or it names what it `supplements` | `not-in` with `supplementAsSystem` — `fs508` at `….system` |
+| content other than `complete` | `unknown` |
+| complete, the code is not among its concepts (nested ones too; case folded when `caseSensitive` is `false`) | `not-in` — `fs505` |
+| complete, the code is there, no `display` written | `in` |
+| complete, the code is there, a `display` written | `unknown` with the reason: displays are not looked at here, the next engine judges it (`fs504`) |
+
+A supplement is told as the Java validator tells it (`CodeSystem.content` or
+`CodeSystem.supplements`). A Coding that names a `version` is judged by the CodeSystem of
+that version, and by none when it was not given. Limit: a Coding a binding judges is not
+asked about its code system at all (§5.21, "A Coding no binding asks about"), so a
+supplement as the system of a bound code is not reported. In the official suite
+`supplement-1`, `supplement-1a`, `supplement-1b` and `cs-filter-bad` agree now.
+Tests: `test/unit/local-terminology.test.ts`.
 
 ---
 
@@ -3621,6 +3645,7 @@ Literal validation (JSON type correct, value invalid):
 | fs505 | unknown-code             | error       | The code is not in its code system (rule `code`, §5.21) |
 | fs506 | relative-code-system     | error       | `Coding.system` is not an absolute reference (rule `code`, §5.21) |
 | fs507 | system-is-value-set      | error       | `Coding.system` is the url of a value set, not of a code system (rule `code`, §5.21) |
+| fs508 | system-is-supplement     | error       | `Coding.system` is the url of a code system supplement (rule `code`, §5.21) |
 
 Note: fs504 is emitted as **error**, which is stricter than the HAPI/Java
 reference convention (warning). The Coding-datatype spec uses SHALL

@@ -18,6 +18,21 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   examples changed; in the official suite five runs changed, the five where the Java
   validator reports a duplicate id — 1186 of 1480 runs agree (were 1183).
 
+- **A code is checked against a code system that was given, without a server; a supplement
+  as `Coding.system` is an error: `fs508`, rule `code`.** `localTerminology` answered only
+  about value sets. Now a Coding no binding asks about is also judged by the CodeSystem
+  given under its `system`: a code a `complete` CodeSystem does not have is `fs505`
+  ("unknown code"), and a `system` that is the url of a supplement — content `supplement`,
+  or a CodeSystem that names what it `supplements` — is the new `fs508` at `….system`
+  (FHIR: "The CodeSystem.url for a supplement SHALL never appear in a Coding.system").
+  **A resource that passed with such a code may get these errors now**;
+  `skip: [{ rule: 'code' }]` turns them off. A code that is there and has a `display`
+  written is left to the next engine, which judges the display. New field of an engine's
+  answer: `supplementAsSystem`. DESIGN.md §5.21. In the official suite 1194 of 1480 runs
+  agree (were 1190): `supplement-1`, `supplement-1a`, `supplement-1b`, `cs-filter-bad`.
+  `bug824-resource` gains the unknown code Java reports there (`13` of a system given
+  with the codes 1, 2, 3).
+
 ### Changed: validator
 
 - **A reference to a resource carried beside is resolved in place.** In a `Parameters` the

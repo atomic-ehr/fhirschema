@@ -115,6 +115,8 @@ export const FS = {
   RELATIVE_CODE_SYSTEM: 'fs506',
   // Coding.system is the url of a value set, not of a code system (the server says so).
   SYSTEM_IS_VALUE_SET: 'fs507',
+  // Coding.system is the url of a code system supplement, not of a code system.
+  SYSTEM_IS_SUPPLEMENT: 'fs508',
 
   // fs10xx — references
   INVALID_REFERENCE_TYPE: 'fs1001',

@@ -35,7 +35,7 @@ result.deferred;  // what is left to ask: bindings and references
 ```ts
 // ctx = createContext({ fcm, terminology, references })
 const done = await resolveDeferred(ctx, result);
-done.issues;      // …with fs501–fs507, fs1002, fs1007
+done.issues;      // …with fs501–fs508, fs1002, fs1007
 done.deferred;    // absent
 
 const results = await Promise.all(resources.map((r) => validate(ctx, r)));
@@ -240,6 +240,7 @@ written to (check its permissions).
 | `{ verdict: 'in', displayMismatch }` | `fs504`, error |
 | `'not-in'` to a `code` check | `fs505`, error — the code is not in its system |
 | `{ verdict: 'not-in', valueSetAsSystem }` to a `code` check | `fs507`, error at `….system` — the system is a value set |
+| `{ verdict: 'not-in', supplementAsSystem }` to a `code` check | `fs508`, error at `….system` — the system is a code system supplement |
 | `'unresolved'` | `fs1002`, warning |
 | `'resolved'` with `profiles` that hold none of the required ones, each told not to be based on one | `fs1007`, error |
 | `'resolved'` with `profiles` of which one cannot be told (no definition, a base not found, bases in a circle) | none — listed in `notChecked` with the reason |
