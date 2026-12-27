@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { StructureDefinition } from '../../src/converter/types';
-import { type ReferenceVerdict, resolveDeferred, validate } from '../../src/index';
+import {
+  type ReferenceVerdict,
+  resolveDeferred,
+  type ValidateSettings,
+  validate,
+} from '../../src/index';
 import { type SdRows, sd, testContext } from '../support/sd';
 
 // A reference `Type/id` written in a resource that another resource carries — a parameter
@@ -60,6 +65,8 @@ const MODEL: StructureDefinition[] = [
       'Envelope.item.resource': typed('Resource'),
       'Envelope.item.part': typed('BackboneElement', '*'),
       'Envelope.item.part.resource': typed('Resource'),
+      // An element that only has the name of what a resource contains.
+      'Envelope.item.contained': typed('Resource'),
     },
   ),
   // One that carries and contains.
@@ -78,7 +85,11 @@ const MODEL: StructureDefinition[] = [
 type Said = { issues: string[]; asked: string[] };
 
 // What the validator says, and what it asked of the reference engine.
-async function run(data: unknown, verdict: ReferenceVerdict = 'resolved'): Promise<Said> {
+async function run(
+  data: unknown,
+  verdict: ReferenceVerdict = 'resolved',
+  settings?: ValidateSettings,
+): Promise<Said> {
   const asked: string[] = [];
   const ctx = await testContext(MODEL, {
     references: {
@@ -87,9 +98,11 @@ async function run(data: unknown, verdict: ReferenceVerdict = 'resolved'): Promi
         return verdict;
       },
     },
+    settings,
   });
   const result = await resolveDeferred(ctx, await validate(ctx, data as Record<string, unknown>));
-  expect(result.notChecked ?? []).toEqual([]);
+  // Nothing is left unchecked but what the settings of a test switch off.
+  if (!settings) expect(result.notChecked ?? []).toEqual([]);
   return { issues: result.issues.map((i) => `${i.code} ${i.path.join('.')}`), asked };
 }
 
@@ -170,6 +183,45 @@ describe('a reference to a resource carried beside the one it is written in', ()
   });
 });
 
+describe('one object carried by two resources', () => {
+  // The same patient object in two envelopes; its doctor `Doctor/d` is carried beside it in
+  // each — with the name the patient's profile-bound reference needs in one, without in
+  // the other. Whether the patient conforms is a question about it where it is carried.
+  const holder = { ...patient('1', 'Ann'), doctor: { reference: 'Doctor/d' } };
+  const doctor = (named: boolean) => ({
+    resourceType: 'Doctor',
+    id: 'd',
+    ...(named ? { name: ['Bob'] } : {}),
+  });
+  const carrying = (named: boolean) =>
+    envelope(coverage('holder', 'Patient/1'), holder, doctor(named));
+  const at = (i: number) => `item.${i}.resource.item`;
+
+  it('is judged in each: the resources beside it are those of its carrier', async () => {
+    // The patient itself says fs1007 on its doctor where the doctor has no name, and the
+    // coverage beside it says the holder does not conform — there, and only there.
+    expect(await run(envelope(carrying(false), carrying(true)))).toEqual({
+      issues: [
+        `fs1007 ${at(0)}.0.resource.holder.reference`,
+        `fs1007 ${at(0)}.1.resource.doctor.reference`,
+      ],
+      asked: [],
+    });
+    expect(await run(envelope(carrying(true), carrying(false)))).toEqual({
+      issues: [
+        `fs1007 ${at(1)}.0.resource.holder.reference`,
+        `fs1007 ${at(1)}.1.resource.doctor.reference`,
+      ],
+      asked: [],
+    });
+  });
+
+  it('says the same as two equal objects do', async () => {
+    const data = envelope(carrying(false), carrying(true));
+    expect(await run(data)).toEqual(await run(JSON.parse(JSON.stringify(data))));
+  });
+});
+
 describe('a contained target has the carrier of its container', () => {
   it('its references find what is carried beside the container', async () => {
     // The holder is contained in the coverage; its doctor is carried beside the coverage.
@@ -240,12 +292,51 @@ describe('what is not a resource carried beside', () => {
   it('what a carried resource carries is its own', async () => {
     const data = envelope(coverage('holder', 'Patient/1'), envelope(patient('1')));
     expect((await run(data)).asked).toEqual(['Patient/1']);
+    // Also when the carried one was walked before the reference is met.
+    const walkedFirst = envelope(envelope(patient('1')), coverage('holder', 'Patient/1'));
+    expect((await run(walkedFirst)).asked).toEqual(['Patient/1']);
     // And inside it, the same rule.
     const inner = envelope(envelope(coverage('holder', 'Patient/1'), patient('1')));
     expect(await run(inner)).toEqual({
       issues: ['fs1007 item.0.resource.item.0.resource.holder.reference'],
       asked: [],
     });
+  });
+
+  it('a resource under a property no definition names: the walk does not take it for one', async () => {
+    const quiet: ValidateSettings = { skip: [{ rule: 'unknown-element' }] };
+    const holder = coverage('holder', 'Patient/1');
+    // Beside the real one it changes nothing: the patient without a name is the target.
+    const beside = { ...envelope(holder, patient('1')), extra: patient('1', 'Ann') };
+    expect(await run(beside, 'resolved', quiet)).toEqual({
+      issues: [`fs1007 ${HOLDER_0}.reference`],
+      asked: [],
+    });
+    // Alone it is no target: the reference engine is asked, and nothing is judged here.
+    const alone = { ...envelope(holder), extra: patient('1') };
+    expect(await run(alone, 'resolved', quiet)).toEqual({ issues: [], asked: ['Patient/1'] });
+    // The same inside an element the definition does name.
+    const inside = { resourceType: 'Envelope', item: [{ resource: holder, extra: patient('1') }] };
+    expect(await run(inside, 'resolved', quiet)).toEqual({ issues: [], asked: ['Patient/1'] });
+    // And with the rule on, the unknown property is the only other thing said.
+    expect(await run(alone)).toEqual({ issues: ['fs201 extra'], asked: ['Patient/1'] });
+  });
+
+  it('an object that says `resourceType` where the element is not of a resource type', async () => {
+    const quiet: ValidateSettings = { skip: [{ rule: 'unknown-element' }] };
+    const data = {
+      resourceType: 'Envelope',
+      item: [{ resource: coverage('holder', 'Patient/1') }, { resourceType: 'Patient', id: '1' }],
+    };
+    expect(await run(data, 'resolved', quiet)).toEqual({ issues: [], asked: ['Patient/1'] });
+  });
+
+  it('`contained` is what a resource contains: an element of that name elsewhere carries', async () => {
+    const data = {
+      resourceType: 'Envelope',
+      item: [{ resource: coverage('holder', 'Patient/1'), contained: patient('1') }],
+    };
+    expect(await run(data)).toEqual({ issues: [`fs1007 ${HOLDER_0}.reference`], asked: [] });
   });
 
   it('a resource that nothing carries has nothing beside it', async () => {

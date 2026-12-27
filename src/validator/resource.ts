@@ -229,17 +229,27 @@ function checkIdsAreUnique(ctx: Ctx): void {
 // The outer schemaSet are inherited into the inner walk, so a constraint a
 // Bundle/profile imposes on this resource slot still applies to the inner
 // resource (then re-pathed under the current scope).
+// Is the object a resource in the place of one: the element is of a resource type, and the
+// type the object names has a definition?
+export async function isResourceInPlace(
+  ctx: Ctx,
+  schemaSet: SchemaNode[],
+  obj: Record<string, unknown>,
+): Promise<boolean> {
+  if (typeof obj.resourceType !== 'string') return false;
+  const type = pickType(schemaSet);
+  const owner = schemaSet.find((o) => o.el.type)?.owner;
+  if (!type || !(await isResourceType(ctx, type, owner))) return false;
+  return (await ctx.resolve(obj.resourceType)) !== undefined;
+}
+
 export async function tryInnerResource(
   ctx: Ctx,
   schemaSet: SchemaNode[],
   obj: Record<string, unknown>,
   path: (string | number)[],
 ): Promise<boolean> {
-  if (typeof obj.resourceType !== 'string') return false;
-  const type = pickType(schemaSet);
-  const owner = schemaSet.find((o) => o.el.type)?.owner;
-  if (!type || !(await isResourceType(ctx, type, owner))) return false;
-  if (!(await ctx.resolve(obj.resourceType))) return false;
+  if (!(await isResourceInPlace(ctx, schemaSet, obj))) return false;
 
   // A contained resource is rooted in its container — the resource it is directly in,
   // also when that one is contained itself (dom-2 forbids that; the Java validator roots
@@ -253,7 +263,7 @@ export async function tryInnerResource(
     own: resourceState(),
     resource: obj,
     rootResource: container ?? obj,
-    currentResourceType: obj.resourceType,
+    currentResourceType: obj.resourceType as string,
     container,
     carrier: container ? ctx.carrier : (ctx.resource as object),
     bundles: bundlesAround(ctx),

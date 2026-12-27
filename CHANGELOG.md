@@ -28,8 +28,11 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   (`fs1001`, `fs1006`, `fs1007`) and the resolver is not asked. **A `fs1002` for such a
   reference goes away, and a wrong target that passed before is reported now.** It holds
   for any resource that carries others and is not a Bundle; a Bundle finds its entries by
-  `fullUrl`, as before. DESIGN.md §5.10, "A resource carried beside". Measured: none of the
-  586 examples changed.
+  `fullUrl`, as before. The target is the one resource of that type and id among those the
+  carrier's definition names as resources; with several of them none is, and an entry of
+  the Bundle around is looked for next, as it is with none — only then is the reference
+  deferred. DESIGN.md §5.10, "A resource carried beside". Measured: none of the 586 examples
+  changed.
 - `bun run official-suite` follows `validateReference` of a case: whether the target of a
   reference exists is answered as the fetcher of the Java suite answers it (a file of the
   suite named by the reference), and a missing target is an error. With both changes 1188

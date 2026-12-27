@@ -1596,18 +1596,29 @@ resource of that type and id among those the same carrier carries:
 
 | Among the carried | The reference |
 |---|---|
-| one resource of that type and id | it is the target at hand: its type and its profile are checked, and the reference is not deferred |
-| several | none of them is the target — which one is meant cannot be told — and the resolver is not asked either: the target is here. The type is that of the text, and a profile required of the target is not checked (a limit) |
-| none | deferred, as a reference to anything outside |
+| exactly one resource of that type and id | it is the target at hand: its type and its profile are checked, and the reference is not deferred |
+| several | none of them is the target — which one is meant cannot be told. An entry of the Bundle around is looked for next (by `fullUrl`, §5.14); without one the type is that of the text and a profile required of the target is not checked (a limit). The resolver is not asked either way: the target is here |
+| none | an entry of the Bundle around, if there is one; else deferred, as a reference to anything outside |
 
-Carried means: under any property of the carrier, at any depth — but not its
-`contained` (those are found by `#id`), and not what a carried resource carries
-itself (that is its own). A contained resource has the carrier of its container.
-`#id` does not cross from one carried resource to another: a fragment is of the
-resource it is written in. The carried resources are read from the JSON of the
-carrier, not through its schema, so a resource under a property the schema does
-not name counts too (and has its `fs201`). Java does this for `Parameters` only;
-here it is any carrier that is not a Bundle — nothing in the code names the type.
+Carried means what the walk takes for a resource: an object that says
+`resourceType`, under an element of a resource type that the definition of the
+carrier names — at any depth of the elements written in place (a backbone
+element, and one that refers to it: `parameter.part`). Not carried:
+
+- what the carrier's `contained` holds — those are found by `#id`. An element of
+  that name anywhere else is an element like any other;
+- what a carried resource carries itself — that is its own;
+- a resource under a property no definition names (it has its `fs201`), or
+  where the element is not of a resource type;
+- anything inside the value of a data type: no data type carries a resource, so
+  those are not followed.
+
+A contained resource has the carrier of its container. `#id` does not cross from
+one carried resource to another: a fragment is of the resource it is written
+in. One object carried by two resources is judged in each — the verdict "this
+resource conforms to that profile" is kept per carrier, since the resources
+beside it differ. Java does this for `Parameters` only; here it is any carrier
+that is not a Bundle — nothing in the code names the type.
 
 **A type allowed only through profiles.** `us-core-observation-lab` says
 `subject` is a `Reference(us-core-patient)`: a Patient is allowed, but not any

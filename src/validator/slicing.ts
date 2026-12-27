@@ -462,11 +462,14 @@ async function referenceAlternatives(
 // contained resource, an entry of the root Bundle. `null`: it leads to nothing (no
 // `reference`, or `#id` of no contained resource). `undefined`: to something elsewhere,
 // which the walk cannot look at.
-function referencedAtHand(ctx: Ctx, value: unknown): Record<string, unknown> | null | undefined {
+async function referencedAtHand(
+  ctx: Ctx,
+  value: unknown,
+): Promise<Record<string, unknown> | null | undefined> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const ref = (value as { reference?: unknown }).reference;
   if (typeof ref !== 'string' || ref === '') return null;
-  const target = targetAtHand(ctx, ref);
+  const target = await targetAtHand(ctx, ref);
   if (target) return target;
   return ref.startsWith('#') ? null : undefined;
 }
@@ -523,7 +526,7 @@ async function isResourceOf(
     let value: unknown = item;
     for (const part of at) value = (value as Record<string, unknown> | null | undefined)?.[part];
     if (reference) {
-      const target = referencedAtHand(ctx, value);
+      const target = await referencedAtHand(ctx, value);
       if (target === undefined) elsewhere = true;
       value = target;
     }
@@ -550,17 +553,6 @@ export async function conformsTo(
   profile: FHIRSchema,
 ): Promise<boolean> {
   if (profile.type !== resource.resourceType) return false;
-  let asked = ctx.conformance.get(resource);
-  if (!asked) {
-    asked = new Map();
-    ctx.conformance.set(resource, asked);
-  }
-  // By the profile itself, not by its url: two versions of one url are two profiles, and
-  // the verdict of one is not the verdict of the other.
-  const known = asked.get(profile);
-  // Being answered further up: two resources that require each other's profile.
-  if (known !== undefined) return known === 'asking' ? true : known;
-  asked.set(profile, 'asking');
   // Rooted like the same resource in the walk: in its container when it is one of the
   // contained resources at hand, in itself otherwise.
   const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
@@ -571,6 +563,25 @@ export async function conformsTo(
     holder.contained.includes(resource)
       ? holder
       : undefined;
+  // A resource contained here or carried beside this one has this one's carrier; one
+  // found any other way (an entry of the Bundle) is not among what that carrier carries.
+  const carrier = container || (await carriedTogether(ctx, resource)) ? ctx.carrier : undefined;
+  let profiles = ctx.conformance.get(resource);
+  if (!profiles) {
+    profiles = new Map();
+    ctx.conformance.set(resource, profiles);
+  }
+  // By the profile itself, not by its url: two versions of one url are two profiles, and
+  // the verdict of one is not the verdict of the other.
+  let asked = profiles.get(profile);
+  if (!asked) {
+    asked = new Map();
+    profiles.set(profile, asked);
+  }
+  const known = asked.get(carrier);
+  // Being answered further up: two resources that require each other's profile.
+  if (known !== undefined) return known === 'asking' ? true : known;
+  asked.set(carrier, 'asking');
   let bundles = ctx.bundlesOf.get(resource);
   if (!bundles) {
     bundles = container ? ctx.bundles : bundlesAround(ctx);
@@ -590,9 +601,7 @@ export async function conformsTo(
     resource,
     rootResource: container ?? resource,
     container,
-    // A resource contained here or carried beside this one has this one's carrier; one
-    // found any other way (an entry of the Bundle) is not among what that carrier carries.
-    carrier: container || carriedTogether(ctx, resource) ? ctx.carrier : undefined,
+    carrier,
     bundles,
     slot: undefined,
     currentResourceType: resource.resourceType as string,
@@ -603,7 +612,7 @@ export async function conformsTo(
   // What the trial deferred (bindings, targets elsewhere) is not part of the verdict: the
   // walk asks no engine, and "conforms" has to be known now, to place the item.
   const conforms = trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
-  asked.set(profile, conforms);
+  asked.set(carrier, conforms);
   return conforms;
 }
 

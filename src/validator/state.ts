@@ -84,9 +84,11 @@ export interface Ctx {
   // written ON the place is the outer resource's — its `%resource` and `%rootResource`
   // are the outer ones; `%context` is the resource in the place. DESIGN.md §5.13.
   slot?: { nodes: Set<SchemaNode>; resource: unknown; rootResource: unknown };
-  // Does this resource conform to that profile? Answered once per validation; a question
-  // that is being answered (a cycle of references) counts as yes.
-  conformance: WeakMap<object, Map<FHIRSchema, boolean | 'asking'>>;
+  // Does this resource conform to that profile, where it is carried? Answered once per
+  // validation; a question that is being answered (a cycle of references) counts as yes.
+  // By the carrier too: one object carried by two resources has other resources beside it
+  // in each, and its references lead to those.
+  conformance: WeakMap<object, Map<FHIRSchema, Map<object | undefined, boolean | 'asking'>>>;
   // What the resource being walked says about itself. Each resource has its own: the
   // root, every contained one, every entry of a Bundle, every trial against a profile.
   own: ResourceState;
@@ -120,7 +122,7 @@ export interface Ctx {
   ruleNodes: WeakMap<RuleAddress, SchemaNode[]>;
   boundValues: WeakSet<object>;
   bundleIndexes: WeakMap<object, BundleIndex>;
-  carriedIndexes: WeakMap<object, Map<string, Record<string, unknown> | null>>;
+  carriedIndexes: WeakMap<object, Promise<Map<string, Record<string, unknown> | null>>>;
   resolveIndexes: WeakMap<object, ResolveIndex>;
   linkTargets: WeakMap<object, LinkTargets>;
   slicesWithoutUrl: WeakMap<object, Set<string>>;

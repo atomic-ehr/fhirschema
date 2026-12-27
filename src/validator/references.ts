@@ -4,9 +4,11 @@ import { isAbsoluteUri } from '../converter/core-url.js';
 import type { FHIRSchema } from '../converter/types.js';
 import { levelFor } from './config.js';
 import type { DeferredReference } from './deferred.js';
+import { findChildSchemas, resolveElementReferences } from './element-types.js';
 import { FS } from './errors.js';
 import { TYPE_AND_ID } from './primitives.js';
 import { basesOfSchema } from './profiles.js';
+import { isResourceInPlace } from './resource.js';
 import { defer } from './run.js';
 import { conformsTo } from './slicing.js';
 import type { Ctx, SchemaNode } from './state.js';
@@ -49,7 +51,7 @@ export async function checkReferenceTarget(
   if (active.length === 0 && ruleOff(ctx, rule)) return;
 
   const refPath = [...path, 'reference'];
-  const target = targetAtHand(ctx, ref);
+  const target = await targetAtHand(ctx, ref);
   const targetType = target ? (target.resourceType as string) : parseReferenceType(ref);
   // A list is a rule of its own: a profile narrows the list of its base, and the
   // reference must pass both. The lists are not united.
@@ -67,7 +69,7 @@ export async function checkReferenceTarget(
   // Deferred: does the target exist, and does it have the profiles required of it? Not
   // asked for a fragment or a URN, nor for a resource carried beside this one or an entry
   // of the same Bundle — that one is here.
-  if (ref.startsWith('#') || ref.startsWith('urn:') || carriedHere(ctx, ref)) return;
+  if (ref.startsWith('#') || ref.startsWith('urn:') || (await carriedHere(ctx, ref))) return;
   const item: DeferredReference = { type: 'reference', path: refPath, reference: ref, rule };
   if (required.length > 0) item.targetProfiles = required;
   const level = levelFor(ctx.config, rule);
@@ -195,32 +197,57 @@ function bundleEntry(ctx: Ctx, ref: string): Record<string, unknown> | null | un
 }
 
 // The resources a resource carries without containing them — the parameters of a
-// `Parameters` — by `Type/id`; `null` where several of them have that type and id. What
-// its `contained` holds is not carried, and what a carried resource carries is its own.
-function carriedBy(ctx: Ctx, carrier: object): Map<string, Record<string, unknown> | null> {
-  const known = ctx.carriedIndexes.get(carrier);
-  if (known) return known;
-  const index = new Map<string, Record<string, unknown> | null>();
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item);
-      return;
-    }
-    if (value === null || typeof value !== 'object') return;
-    const object = value as Record<string, unknown>;
-    if (typeof object.resourceType !== 'string') {
-      for (const inner of Object.values(object)) visit(inner);
-      return;
-    }
-    if (typeof object.id !== 'string') return;
-    const key = `${object.resourceType}/${object.id}`;
-    const other = index.get(key);
-    index.set(key, other === undefined || other === object ? object : null);
-  };
-  for (const [name, value] of Object.entries(carrier)) {
-    if (name !== 'contained') visit(value);
+// `Parameters` — by `Type/id`; `null` where several of them have that type and id. Found as
+// the walk finds them: under the elements the carrier's definition names, where the element
+// is of a resource type. A resource under a property no definition names is not carried, and
+// neither is what `contained` holds; what a carried resource carries is its own. Only
+// elements written in place are followed (a backbone element, and one that refers to it) —
+// no data type carries a resource.
+function carriedBy(
+  ctx: Ctx,
+  carrier: object,
+): Promise<Map<string, Record<string, unknown> | null>> {
+  let known = ctx.carriedIndexes.get(carrier);
+  if (!known) {
+    known = indexOfCarried(ctx, carrier as Record<string, unknown>);
+    ctx.carriedIndexes.set(carrier, known);
   }
-  ctx.carriedIndexes.set(carrier, index);
+  return known;
+}
+
+async function indexOfCarried(
+  ctx: Ctx,
+  carrier: Record<string, unknown>,
+): Promise<Map<string, Record<string, unknown> | null>> {
+  const index = new Map<string, Record<string, unknown> | null>();
+  const inside = async (
+    object: Record<string, unknown>,
+    nodes: SchemaNode[],
+    contained: boolean,
+  ): Promise<void> => {
+    for (const [name, value] of Object.entries(object)) {
+      if (value === null || typeof value !== 'object' || (!contained && name === 'contained')) {
+        continue;
+      }
+      // No definition names the property: nothing below it is an element, so nothing is found.
+      const children = await resolveElementReferences(
+        ctx,
+        await findChildSchemas(ctx, nodes, name),
+      );
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+        const element = item as Record<string, unknown>;
+        if (!(await isResourceInPlace(ctx, children, element))) {
+          await inside(element, children, true);
+        } else if (typeof element.id === 'string') {
+          const key = `${element.resourceType}/${element.id}`;
+          const other = index.get(key);
+          index.set(key, other === undefined || other === element ? element : null);
+        }
+      }
+    }
+  };
+  await inside(carrier, ctx.nodesOf.get(carrier) ?? [], false);
   return index;
 }
 
@@ -228,9 +255,12 @@ function carriedBy(ctx: Ctx, carrier: object): Map<string, Record<string, unknow
 // its `Type/id` as written (FHIR, Parameters: "references … may be resolved between
 // parameters"; the Java validator looks there first too). `null`: several are; `undefined`:
 // none is, or the carrier is a Bundle — that one finds its entries by `fullUrl` (above).
-function carriedBeside(ctx: Ctx, ref: string): Record<string, unknown> | null | undefined {
+async function carriedBeside(
+  ctx: Ctx,
+  ref: string,
+): Promise<Record<string, unknown> | null | undefined> {
   const carrier = carrierByTypeAndId(ctx);
-  return carrier ? carriedBy(ctx, carrier).get(ref) : undefined;
+  return carrier ? (await carriedBy(ctx, carrier)).get(ref) : undefined;
 }
 
 // The carrier of the resource being walked, when what it carries is found by type and id:
@@ -241,23 +271,29 @@ function carrierByTypeAndId(ctx: Ctx): object | undefined {
 }
 
 // Is this resource carried beside the one being walked?
-export function carriedTogether(ctx: Ctx, resource: object): boolean {
-  const carrier = carrierByTypeAndId(ctx);
-  if (!carrier) return false;
-  for (const carried of carriedBy(ctx, carrier).values()) if (carried === resource) return true;
-  return false;
+export async function carriedTogether(
+  ctx: Ctx,
+  resource: Record<string, unknown>,
+): Promise<boolean> {
+  if (typeof resource.id !== 'string') return false;
+  return (await carriedBeside(ctx, `${resource.resourceType}/${resource.id}`)) === resource;
 }
 
 // Is the reference to a resource that is part of what is being validated — carried beside
 // the one it is written in, or by the Bundle being validated?
-function carriedHere(ctx: Ctx, ref: string): boolean {
-  return carriedBeside(ctx, ref) !== undefined || bundleEntry(ctx, ref) !== undefined;
+async function carriedHere(ctx: Ctx, ref: string): Promise<boolean> {
+  return (await carriedBeside(ctx, ref)) !== undefined || bundleEntry(ctx, ref) !== undefined;
 }
 
 // The referenced resource, when it is part of what is being validated: a contained
 // resource (`#id`), a resource carried beside this one, or an entry of the root Bundle.
-export function targetAtHand(ctx: Ctx, ref: string): Record<string, unknown> | undefined {
-  if (!ref.startsWith('#')) return carriedBeside(ctx, ref) ?? bundleEntry(ctx, ref) ?? undefined;
+export async function targetAtHand(
+  ctx: Ctx,
+  ref: string,
+): Promise<Record<string, unknown> | undefined> {
+  if (!ref.startsWith('#')) {
+    return (await carriedBeside(ctx, ref)) ?? bundleEntry(ctx, ref) ?? undefined;
+  }
   const id = ref.slice(1);
   const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
   if (id === '' || holder === null || typeof holder !== 'object') return undefined;
