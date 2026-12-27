@@ -52,6 +52,16 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ### Changed: validator
 
+- **A concept with no coding under a required binding is an error without a terminology
+  engine.** FHIR: under a required binding of a `CodeableConcept` "at least one Coding
+  element SHALL be present … text … is not an acceptable substitute for the required
+  code". Such a value (`text` alone, an empty `coding`) used to be deferred like any other:
+  a server answered `not-in`, `localTerminology` could not tell, and with no engine nothing
+  was said. Now it is `fs501` during the walk and the question is not deferred — the same
+  for an additional binding of purpose `required` or `maximum`. A resource validated
+  without a terminology server may get this error where it had none. `extensible` and
+  `preferred` bindings are asked as before. DESIGN.md §5.23.
+
 - **A reference to a resource carried beside is resolved in place.** In a `Parameters` the
   resource of one parameter that refers by `Type/id` to the resource of another used to be
   deferred: the resolver was asked whether `Patient/1` exists, and the target itself was

@@ -101,6 +101,7 @@ an engine that takes a batch is called once.
 | Check | Where it is made |
 |---|---|
 | a code against a `required`, `extensible` or `preferred` binding | deferred |
+| a `CodeableConcept` with no `coding` under a `required` binding (the main one, or an additional `required` / `maximum`) | during the walk: `fs501`, no engine needed — text is not a substitute for the required code (DESIGN.md §5.23) |
 | an `example` binding | not as a binding; the `Coding` is asked against its code system, as one without a binding |
 | a `Coding` that no `required` / `extensible` / `preferred` binding asks about | deferred as a check of its code system (`type: 'code'`): does the code exist, is the display right — DESIGN.md §5.21 |
 | the referenced resource exists (`fs1002`) | deferred |

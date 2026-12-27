@@ -2706,6 +2706,27 @@ The main binding does not have to be one that is asked: an `example` binding wit
   (§5.21): the additional binding is "in addition", it judges membership in its value set
   and nothing else.
 
+**A concept without a coding under a required binding.** FHIR, "Terminology Binding":
+"The following rules apply when required bindings are used with the CodeableConcept
+datatype: at least one Coding element SHALL be present; one of the Coding values SHALL be
+from the specified value set; text can be provided as well, and is always recommended,
+but is not an acceptable substitute for the required code." No terminology engine is
+needed to tell that, so it is told during the walk and not deferred:
+
+| | |
+|---|---|
+| the value | a `CodeableConcept` with no `coding`: absent, `null` or an empty list — `text` alone, or nothing |
+| the binding | `required`: the main one, or an additional one whose purpose is `required` or `maximum` |
+| the finding | `fs501` at the concept, rule `binding` of the element, `expected` the value set (with the version of `settings.versions`), `got` the value |
+| the question | not deferred: the answer is known, and an engine would only say it a second time |
+| not touched | `extensible` and `preferred` bindings (the specification states no such rule for them; they are asked as before); a `Coding` or a `code`; a value of another shape (a `coding` that is not a list is asked as before — its shape is another finding) |
+
+Until now this depended on the engine: a server answered `not-in`, `localTerminology`
+answered `unknown`, and with no engine nothing was said. Java reports the same without
+asking the server ("No code provided, and a code is required from the value set …"); for
+an `extensible` binding it warns, or errs when there is a max value set — we leave that to
+the engine.
+
 Tests: `test/unit/additional-bindings.test.ts`.
 
 ## 6. Primitives

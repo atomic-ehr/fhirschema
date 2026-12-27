@@ -55,6 +55,10 @@ const DEFINITIONS = [
     'Coding.system': t('uri'),
     'Coding.code': t('code'),
   } as never),
+  sd({ type: 'CodeableConcept', url: `${U}CodeableConcept`, kind: 'complex-type' }, {
+    'CodeableConcept.coding': { min: 0, max: '*', type: [{ code: 'Coding' }] },
+    'CodeableConcept.text': t('string'),
+  } as never),
   sd({ type: 'Thing', url: THING, base: `${U}Resource` }, {
     'Thing.req': field([entry('required', 'urn:vs:letters')]),
     'Thing.max': field([entry('maximum', 'urn:vs:letters')], {
@@ -145,6 +149,30 @@ const DEFINITIONS = [
         ],
       },
     },
+    // Concepts: a main binding of each strength, and additional ones over an example.
+    'Thing.cc': field([], { strength: 'required', valueSet: 'urn:vs:letters' }, 'CodeableConcept'),
+    'Thing.ccext': field(
+      [],
+      { strength: 'extensible', valueSet: 'urn:vs:letters' },
+      'CodeableConcept',
+    ),
+    'Thing.ccpref': field(
+      [],
+      { strength: 'preferred', valueSet: 'urn:vs:letters' },
+      'CodeableConcept',
+    ),
+    'Thing.ccadd': field([entry('required', 'urn:vs:letters')], example, 'CodeableConcept'),
+    'Thing.ccmax': field(
+      [entry('maximum', 'urn:vs:letters')],
+      { strength: 'extensible', valueSet: 'urn:vs:states' },
+      'CodeableConcept',
+    ),
+    'Thing.ccaddext': field([entry('extensible', 'urn:vs:letters')], example, 'CodeableConcept'),
+    'Thing.ccboth': field(
+      [entry('extensible', 'urn:vs:states')],
+      { strength: 'required', valueSet: 'urn:vs:letters' },
+      'CodeableConcept',
+    ),
     'Thing.unread': {
       ...t('code'),
       binding: {
@@ -502,5 +530,112 @@ describe('the cross-version extension of R4 / R4B', () => {
     expect(schema).toEqual(binding as never);
     expect(bindingToFhir(schema, '4.0.1')).toEqual(binding as never);
     expect(binding.extension[0]).toEqual({ url: MAX, valueCanonical: 'urn:vs:letters', id: 'ab' });
+  });
+});
+
+// "The following rules apply when required bindings are used with the CodeableConcept
+// datatype: at least one Coding element SHALL be present … text … is not an acceptable
+// substitute for the required code" (FHIR, terminologies). No engine is needed for that.
+describe('a concept without a coding under a required binding', () => {
+  const fs501 = (r: { issues: Array<{ code: string }> }) =>
+    r.issues.filter((i) => i.code === 'fs501');
+
+  it('text alone is an error at once: nothing is deferred and no engine is asked', async () => {
+    const data = thing({ cc: { text: 'a' } });
+    const r = await check(data);
+    expect(r.issues).toMatchObject([
+      {
+        code: 'fs501',
+        severity: 'error',
+        path: ['cc'],
+        rule: { rule: 'binding', schema: THING, path: 'cc' },
+        schema: THING,
+        expected: 'urn:vs:letters',
+        got: { text: 'a' },
+      },
+    ]);
+    expect(what(r.deferred)).toEqual([]);
+    const e = engine();
+    expect(brief(await check(data, e.options))).toEqual(['fs501 error cc']);
+    expect(e.asked).toEqual([]);
+  });
+
+  it('an empty concept, an empty list of codings and `coding: null` are the same', async () => {
+    for (const cc of [{}, { coding: [] }, { coding: null }]) {
+      const r = await check(thing({ cc }));
+      expect(fs501(r)).toMatchObject([{ path: ['cc'], expected: 'urn:vs:letters' }]);
+      expect(what(r.deferred)).toEqual([]);
+    }
+  });
+
+  it('a concept with a coding is asked as before', async () => {
+    const data = thing({ cc: { coding: [{ system: 'urn:s', code: 'a' }], text: 'a' } });
+    const r = await check(data);
+    expect(fs501(r)).toEqual([]);
+    expect(what(r.deferred)).toEqual(['cc in urn:vs:letters (required)']);
+  });
+
+  it('a value of another shape is asked as before: its shape is a finding of its own', async () => {
+    for (const cc of ['a', { coding: { system: 'urn:s', code: 'a' } }]) {
+      const r = await check(thing({ cc }));
+      expect(fs501(r)).toEqual([]);
+      expect(what(r.deferred)).toContain('cc in urn:vs:letters (required)');
+    }
+  });
+
+  it('an extensible or a preferred binding is asked as before', async () => {
+    const r = await check(thing({ ccext: { text: 'a' }, ccpref: { text: 'a' } }));
+    expect(r.issues).toEqual([]);
+    expect(what(r.deferred)).toEqual([
+      'ccext in urn:vs:letters (extensible)',
+      'ccpref in urn:vs:letters (preferred)',
+    ]);
+  });
+
+  it('a code and a Coding are asked as before: the rule is of the concept', async () => {
+    const r = await check(thing({ both: 'x', held: { system: 'urn:s' } }));
+    expect(r.issues).toEqual([]);
+    expect(what(r.deferred)).toEqual([
+      'both in urn:vs:letters (required)',
+      'both in urn:vs:states (required)',
+      'held in urn:vs:codings (required)',
+      'held in urn:vs:states (required)',
+    ]);
+  });
+
+  it('an additional binding that is a required one says the same', async () => {
+    const r = await check(thing({ ccadd: { text: 'a' }, ccmax: { text: 'a' } }));
+    expect(r.issues).toMatchObject([
+      { code: 'fs501', path: ['ccadd'], expected: 'urn:vs:letters' },
+      { code: 'fs501', path: ['ccmax'], expected: 'urn:vs:letters' },
+    ]);
+    // The extensible main binding of `ccmax` is still asked.
+    expect(what(r.deferred)).toEqual(['ccmax in urn:vs:states (extensible)']);
+  });
+
+  it('the bindings of the element that come after the failed one are still asked', async () => {
+    const r = await check(thing({ ccboth: { text: 'a' } }));
+    expect(r.issues).toMatchObject([
+      { code: 'fs501', path: ['ccboth'], expected: 'urn:vs:letters' },
+    ]);
+    expect(what(r.deferred)).toEqual(['ccboth in urn:vs:states (extensible)']);
+  });
+
+  it('an additional binding that is an extensible one is asked', async () => {
+    const r = await check(thing({ ccaddext: { text: 'a' } }));
+    expect(r.issues).toEqual([]);
+    expect(what(r.deferred)).toEqual(['ccaddext in urn:vs:letters (extensible)']);
+  });
+
+  it('skip, severity and the version manifest reach it', async () => {
+    const data = thing({ cc: { text: 'a' } });
+    const address = { rule: 'binding', schema: THING, path: 'cc' } as const;
+    const skipped = await check(data, {}, { skip: [address] });
+    expect(skipped.issues).toEqual([]);
+    expect(skipped.notChecked).toEqual([{ ...address, count: 1 }]);
+    const quiet = await check(data, {}, { severity: [{ ...address, level: 'warning' }] });
+    expect(brief(quiet)).toEqual(['fs501 warning cc']);
+    const pinned = await check(data, {}, { versions: ['urn:vs:letters|2.0'] });
+    expect(pinned.issues).toMatchObject([{ expected: 'urn:vs:letters|2.0' }]);
   });
 });

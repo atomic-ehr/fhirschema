@@ -72,18 +72,31 @@ export async function deferBindings(
     if (asked.length === 0) continue;
     const rule = addressOf(ctx, 'binding', o);
     if (ruleOff(ctx, rule)) continue;
+    const valueType = fhirTypeOf(o.el) ?? pickType(schemaSet);
     for (const one of asked) {
       if (await bindingExcepted(ctx, o, one.valueSet, value)) continue;
+      // The manifest (`settings.versions`) may say which version of the value set is meant.
+      const valueSet = pinned(ctx.config.versions, one.valueSet);
+      if (one.strength === 'required' && valueType === 'CodeableConcept' && lacksCoding(value)) {
+        // No engine is needed to know the answer, so none is asked.
+        addIssue(ctx, {
+          code: FS.INVALID_CODE_FOR_BINDING,
+          path,
+          rule,
+          ...(o.source ? { schema: o.source } : {}),
+          expected: valueSet,
+          got: value,
+        });
+        continue;
+      }
       const item: Deferred = {
         type: 'terminology',
         path,
         value,
-        // The manifest (`settings.versions`) may say which version of the value set is meant.
-        valueSet: pinned(ctx.config.versions, one.valueSet),
+        valueSet,
         strength: one.strength,
         rule,
       };
-      const valueType = fhirTypeOf(o.el) ?? pickType(schemaSet);
       if (valueType) item.valueType = valueType;
       if (o.source) item.schema = o.source;
       const level = levelFor(ctx.config, rule);
@@ -94,6 +107,18 @@ export async function deferBindings(
       if (!one.additional && value && typeof value === 'object') ctx.boundValues.add(value);
     }
   }
+}
+
+// "The following rules apply when required bindings are used with the CodeableConcept
+// datatype: at least one Coding element SHALL be present … text can be provided as well …
+// but is not an acceptable substitute for the required code" (FHIR, terminologies). A
+// concept without a coding fails a required binding whatever the value set holds. A value
+// of another shape (not an object, `coding` not a list) is a finding of its own and is
+// asked as before.
+function lacksCoding(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const coding = (value as { coding?: unknown }).coding;
+  return Array.isArray(coding) ? coding.length === 0 : coding == null;
 }
 
 // The additional bindings of a node that are checked: with a value set, a purpose that is
