@@ -155,7 +155,8 @@ export interface TerminologyEvaluator {
   /**
    * Optional: every distinct question at once — one call to the terminology server
    * instead of one per code. Answers in the order of the requests. Used instead of
-   * `validateCode`.
+   * `validateCode`. Called a second time for the codings of concepts no binding
+   * answered for (DESIGN.md §5.21).
    */
   validateCodes?(requests: CodeRequest[]): TerminologyResult[] | Promise<TerminologyResult[]>;
 }

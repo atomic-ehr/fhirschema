@@ -213,11 +213,8 @@ export function checkCodeSystemAddress(ctx: Ctx, coded: Coded, path: (string | n
 }
 
 export function deferCode(ctx: Ctx, coded: Coded, path: (string | number)[]): void {
-  // A binding judges the value at this place, or the CodeableConcept this coding is in.
+  // A binding judges the value at this place: its answer is the answer.
   if (ctx.own.bound.has(JSON.stringify(path))) return;
-  if (path.length >= 2 && path[path.length - 2] === 'coding') {
-    if (ctx.own.bound.has(JSON.stringify(path.slice(0, -2)))) return;
-  }
   const rule: RuleAddress = { rule: 'code' };
   if (ruleOff(ctx, rule)) return;
   const asked: DeferredCode['value'] = { system: coded.system, code: coded.code };
@@ -225,6 +222,12 @@ export function deferCode(ctx: Ctx, coded: Coded, path: (string | number)[]): vo
   if (typeof version === 'string') asked.version = version;
   if (typeof display === 'string') asked.display = display;
   const item: DeferredCode = { type: 'code', path, value: asked, rule };
+  // A coding of a CodeableConcept a binding judges waits for that binding: a concept the
+  // binding finds in its value set is answered for, any other leaves the coding unjudged.
+  if (path.length >= 2 && path[path.length - 2] === 'coding') {
+    const concept = path.slice(0, -2);
+    if (ctx.own.bound.has(JSON.stringify(concept))) item.within = concept;
+  }
   const level = levelFor(ctx.config, rule);
   if (level) item.severity = level;
   defer(ctx, item);

@@ -52,7 +52,8 @@ counted again. The input is not changed. A result stored as JSON and read back
 is answered the same way.
 
 With a list, every distinct question is asked once **across all results**, and
-an engine that takes a batch is called once.
+an engine that takes a batch is called once — twice when the codings of a
+concept had to wait for its binding (see below).
 
 ## What a deferred check holds
 
@@ -75,6 +76,15 @@ an engine that takes a batch is called once.
   path: ['component', 0, 'code', 'coding', 0],
   value: { system: 'http://loinc.org', code: '44250-9', display: 'Little interest…' },
   rule: { rule: 'code' },
+}
+
+// a coding of a CodeableConcept a binding asks about: it waits for that binding
+{
+  type: 'code',
+  path: ['category', 0, 'coding', 0],
+  value: { system: 'http://snomed.info/sct', code: '275711006', display: 'Chemistry' },
+  rule: { rule: 'code' },
+  within: ['category', 0],          // the concept; asked only when no binding of it says `in`
 }
 
 // a reference
@@ -104,6 +114,7 @@ an engine that takes a batch is called once.
 | a `CodeableConcept` with no `coding` under a `required` binding (the main one, or an additional `required` / `maximum`) | during the walk: `fs501`, no engine needed — text is not a substitute for the required code (DESIGN.md §5.23) |
 | an `example` binding | not as a binding; the `Coding` is asked against its code system, as one without a binding |
 | a `Coding` that no `required` / `extensible` / `preferred` binding asks about | deferred as a check of its code system (`type: 'code'`): does the code exist, is the display right — DESIGN.md §5.21 |
+| a `coding` of a `CodeableConcept` that a binding asks about | deferred as a check of its code system with `within` — the path of the concept. `resolveDeferred` asks the bindings first: when one of them finds the concept in its value set the coding is not asked and leaves nothing; otherwise (`not-in`, or the engine cannot tell) the coding is asked — `fs504`, `fs505` at the coding. DESIGN.md §5.21 |
 | a `Quantity` (or a type based on it) with a `system` and a `code` that no binding of the element asks about | deferred the same way (`type: 'code'`, `{ system, code }`): does the code exist — the `unit` is not asked as a display. DESIGN.md §5.21 |
 | the referenced resource exists (`fs1002`) | deferred |
 | the **type** of the referenced resource against the allowed targets (`fs1001`, `fs1006`) | by the walk — from the target itself when it is at hand, else from the text of the reference |
@@ -177,7 +188,9 @@ hand is validated instead (DESIGN.md §5.10).
 - `validateCodes` / `resolveMany` are optional. When an engine has one, it gets
   every distinct question in **one call** and answers in the same order; an
   answer of another length throws. Without it the questions are asked one at a
-  time, in the order of the resource.
+  time, in the order of the resource. `validateCodes` is called a second time
+  for the codings of bound concepts that no binding answered for, when there
+  are any.
 
 ## A ready terminology engine
 

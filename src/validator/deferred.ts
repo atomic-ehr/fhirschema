@@ -3,7 +3,8 @@
 // a store of resources (does the referenced resource exist?). The walk only COLLECTS
 // them — `ValidationResult.deferred` — and `settle` answers a list of them with the
 // engines it is given: each distinct question once, in one call when the engine takes a
-// batch. DESIGN.md §12, docs/deferred-checks.md.
+// batch (and a second one for the codings that waited for a binding). DESIGN.md §12,
+// docs/deferred-checks.md.
 
 import { basesOf, MAX_BASES } from '../converter/bases.js';
 import { versionOfDefinition } from '../converter/core-url.js';
@@ -47,7 +48,8 @@ export interface DeferredBinding {
 
 /**
  * A code against its own code system: does the system have the code, with that display?
- * Asked of every Coding no binding judges — no binding, or an example one — as the Java
+ * Asked of every Coding and Quantity no binding judges — no binding, or an example one —
+ * and of the codings of a concept its binding did not find in the value set, as the Java
  * validator does. DESIGN.md §5.21.
  */
 export interface DeferredCode {
@@ -56,6 +58,12 @@ export interface DeferredCode {
   path: (string | number)[];
   /** The Coding: `system` and `code`, `version` and `display` when given. */
   value: { system: string; code: string; version?: string; display?: string };
+  /**
+   * The path of the CodeableConcept this Coding is in, when a binding judges that concept:
+   * the Coding is asked about only when no binding there answers that the concept is in
+   * its value set.
+   */
+  within?: (string | number)[];
   rule: RuleAddress;
   severity?: IssueSeverity;
   /** Why the rule applied here, as on an issue: written when the check is collected. */
@@ -114,12 +122,23 @@ export interface Settled {
   unanswered: Array<{ item: Deferred; reason: string }>;
 }
 
+/** Every check of one call belongs to one result, unless the caller says which. */
+const ONE_RESULT: readonly number[] = [0];
+
 /**
  * Answers deferred checks with the engines given. The same question is asked once: a
  * code in a value set however many elements hold it, a reference however many times it
  * is written. A type of check with no engine is returned in `left`, untouched.
+ *
+ * `resultsOf` tells which results a check belongs to, when the checks of several results
+ * are answered at once: a binding speaks for the codings of its own result only — two
+ * resources have the same paths.
  */
-export async function settle(items: Deferred[], engines: DeferredEngines): Promise<Settled> {
+export async function settle(
+  items: Deferred[],
+  engines: DeferredEngines,
+  resultsOf: (item: Deferred) => readonly number[] = () => ONE_RESULT,
+): Promise<Settled> {
   const found: Settled['found'] = [];
   const left: Deferred[] = [];
   const unanswered: Settled['unanswered'] = [];
@@ -132,8 +151,37 @@ export async function settle(items: Deferred[], engines: DeferredEngines): Promi
     else left.push(item);
   }
   if (engines.terminology && coded.length > 0) {
-    const answers = await askTerminology(engines.terminology, coded);
+    // The codings of a concept a binding judges are asked after the bindings: where one
+    // answered that the concept is in its value set, the code and its display are judged.
+    const waits = (item: DeferredBinding | DeferredCode) =>
+      item.type === 'code' && item.within !== undefined;
+    const first = coded.filter((item) => !waits(item));
+    const answers = await askTerminology(engines.terminology, first);
+    const place = (result: number, path: (string | number)[]) =>
+      `${result} ${JSON.stringify(path)}`;
+    const judged = new Set<string>();
+    for (const item of first) {
+      if (item.type !== 'terminology') continue;
+      const answer = answers.get(codedKey(item));
+      const verdict = typeof answer === 'string' ? answer : answer?.verdict;
+      if (verdict !== 'in') continue;
+      for (const result of resultsOf(item)) judged.add(place(result, item.path));
+    }
+    // A check is in several results only when one result was given twice, and then the
+    // binding of its concept is in the same ones: any of them tells.
+    const covered = (item: DeferredBinding | DeferredCode) => {
+      if (item.type !== 'code' || item.within === undefined) return false;
+      const within = item.within;
+      return resultsOf(item).some((result) => judged.has(place(result, within)));
+    };
+    const second = coded.filter((item) => waits(item) && !covered(item));
+    if (second.length > 0) {
+      for (const [key, answer] of await askTerminology(engines.terminology, second)) {
+        answers.set(key, answer);
+      }
+    }
     for (const item of coded) {
+      if (covered(item)) continue;
       const answer = answers.get(codedKey(item));
       const verdict = typeof answer === 'string' ? { verdict: answer } : answer;
       if (verdict === undefined || verdict.verdict === 'unknown') {

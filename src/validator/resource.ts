@@ -301,8 +301,11 @@ export async function tryInnerResource(
   for (const i of innerCtx.issues) {
     ctx.issues.push({ ...i, path: [...path, ...i.path] });
   }
+  // Every place a check names moves with it: its own, and the concept its coding waits for.
   for (const d of innerCtx.deferred) {
-    ctx.deferred.push({ ...d, path: [...path, ...d.path] });
+    const moved = { ...d, path: [...path, ...d.path] };
+    if (moved.type === 'code' && moved.within) moved.within = [...path, ...moved.within];
+    ctx.deferred.push(moved);
   }
   return true;
 }

@@ -6,6 +6,23 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
 
 ### Added: validator
 
+- **The codings of a concept whose binding did not pass are checked against their code
+  systems.** A `coding` of a `CodeableConcept` under a `required`, `extensible` or
+  `preferred` binding was left to that binding alone, so when the binding answered
+  `not-in`, or could not tell, nothing said whether the code exists and whether its
+  display is right. Such a coding is now asked about its code system after the bindings:
+  `fs504` (wrong display) and `fs505` (unknown code) at `….coding.N`, beside the finding of
+  the binding — a resource that passed may get these. A concept some binding found in its
+  value set is as before: its codings are not asked again. The deferred check carries
+  `within`, the path of the concept; an engine with `validateCodes` is called a second
+  time when codings waited. DESIGN.md §5.21, `docs/deferred-checks.md`. In the official
+  suite 1211 of 1480 runs agree (were 1201): `bad-display` and three
+  `discriminator-type-example-*` cases of STU3, four `pas-diagnosis-type-*` cases and
+  `obs-hgvs-bad` agree now. Three `pas-diagnosis-type-*-notx` cases stopped agreeing: the
+  suite says to run them without a terminology server, and `bun run official-suite` does
+  not read that flag yet. A code a system describes by a pattern is unknown to the server
+  as written (`NNFIN` for `NNxxx` of `v2-0203`) and is `fs505`; the Java validator accepts
+  such codes by a rule of its own.
 - **The code of a Quantity is checked against its code system.** A `Quantity` (and a type
   based on it: `Age`, `Duration`…) with a `system` and a `code` that no binding judges is
   asked about like a `Coding` no binding judges: a unit the system does not have is

@@ -1058,6 +1058,9 @@ describe.skipIf(!REAL)('on real schemas (R4 core + US Core)', () => {
         count: 1,
         reason: 'the terminology engine cannot tell',
       },
+      // maritalStatus is not in its value set, so its coding is asked of its own code
+      // system (DESIGN.md §5.21) — and this engine knows no code system.
+      { rule: 'code', count: 1, reason: 'the terminology engine cannot tell' },
     ]);
   });
 

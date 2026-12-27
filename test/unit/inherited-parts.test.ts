@@ -456,6 +456,9 @@ describe.skipIf(!REAL)('on real schemas (US Core 8.0.0)', () => {
       fhirpath: false,
       terminology: {
         validateCode(valueSet, _value, context) {
+          // The codings of a concept its binding did not accept are asked of their own
+          // code system: this engine knows none.
+          if (valueSet === undefined) return 'unknown';
           asked.push(`${valueSet.slice(valueSet.lastIndexOf('/') + 1)} as ${context.strength}`);
           return 'not-in';
         },

@@ -229,7 +229,8 @@ export function defer(ctx: Ctx, item: Deferred): void {
  * The input is not changed.
  *
  * With many results every distinct question is still asked once, and an engine that
- * takes a batch (`validateCodes`, `resolveMany`) is called once for all of them: validate
+ * takes a batch (`validateCodes`, `resolveMany`) is called once for all of them (the
+ * codings that waited for a binding are a second call, DESIGN.md §5.21): validate
  * a thousand resources first, then ask the terminology server and the database once.
  */
 export async function resolveDeferred(
@@ -263,7 +264,7 @@ export async function resolveDeferred(
     }
   });
   const ownersOf = (item: Deferred) => owners.get(item) ?? [];
-  const { found, left, unanswered } = await settle([...owners.keys()], engines);
+  const { found, left, unanswered } = await settle([...owners.keys()], engines, ownersOf);
   const out = results.map((result): ValidationResult => {
     const { deferred: _deferred, ...rest } = result;
     return { ...rest, issues: [...result.issues] };

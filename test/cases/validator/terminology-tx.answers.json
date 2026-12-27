@@ -1,4 +1,19 @@
 {
+ "\u0000code\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"other\"}": {
+  "verdict": "in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1798347974777
+ },
+ "\u0000code\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"xxx-bad\"}": {
+  "verdict": "not-in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1798347974777
+ },
+ "\u0000code\u0000Coding\u0000{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"yyy-bad\"}": {
+  "verdict": "not-in",
+  "by": "https://tx.health-samurai.io/fhir",
+  "at": 1798347974912
+ },
  "http://hl7.org/fhir/ValueSet/administrative-gender\u0000CodeableConcept\u0000{\"coding\":[{\"system\":\"http://hl7.org/fhir/administrative-gender\",\"code\":\"female\"}]}": {
   "verdict": "in",
   "by": "https://tx.health-samurai.io/fhir",

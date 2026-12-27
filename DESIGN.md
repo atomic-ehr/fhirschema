@@ -2510,10 +2510,33 @@ component:
 
 - **What is asked.** Every `Coding` with a `system` and a `code` — on its own or as a
   `coding` of a `CodeableConcept` — unless a `required`, `extensible` or `preferred`
-  binding already asks about that value (§5.20 judges the display there). A deferred
+  binding asks about that very value (§5.20 judges the display there). A deferred
   check of its own kind: `{ type: 'code', path, value: { system, code, version?,
   display? }, rule: { rule: 'code' } }` — no address, so `skip` and `severity` of the
   rule `code` apply to it as a whole.
+- **The codings of a concept under a binding wait for the binding.** The binding of a
+  `CodeableConcept` asks about the concept, not about each `coding` of it. When no
+  binding of the concept answers `in` — it answers `not-in`, or cannot tell — nothing
+  has judged the codings: is the code one of its system, is the display right. So a
+  `coding` of a bound concept is collected as the same check with one more field,
+  `within` — the path of the concept — and `resolveDeferred` asks the bindings first:
+  a coding whose concept some binding found in its value set is not asked and leaves
+  nothing behind (not in `deferred`, not in `notChecked`); any other is asked about
+  its code system, and what is found (`fs504`, `fs505`, `fs507`, `fs508`) is at the
+  coding, beside the finding of the binding. An engine that takes a batch is therefore
+  called once for the bindings and the codes that wait for nothing, and a second time
+  only when some coding waited and was not answered for. Several results answered at
+  once keep apart: a binding speaks for the concept at its place in its own result.
+  The Java validator asks about every coding of a concept (`checkCodedElement`) and
+  sends the display only when the binding did not pass
+  (`validateBindingCodeableConcept`); limit: when a binding says `in` we do not ask
+  about the codings again — the server found the code in the value set, and asking
+  would double the questions. A `Coding` or a `Quantity` under a binding of its own is
+  left to that binding, as in Java. A code its system describes by a pattern — `NNxxx`
+  of `v2-0203`, where `xxx` is a country code — is not a code of the system as the
+  server sees it (`NNFIN`), so it is `fs505`; the Java validator accepts such codes by a
+  rule in its code (`ValueSetValidator.findSpecialConcept`), and there is no such rule
+  here.
 - **A Quantity too.** A `Quantity` names a code of a code system the same way, by its
   `system` and `code` — a unit of UCUM, a currency — and is asked the same question when
   no binding of the element judges it: `{ system, code }`. Its `unit` is how a person
@@ -2604,9 +2627,10 @@ the `system` of the Coding, without a server:
 
 A supplement is told as the Java validator tells it (`CodeSystem.content` or
 `CodeSystem.supplements`). A Coding that names a `version` is judged by the CodeSystem of
-that version, and by none when it was not given. Limit: a Coding a binding judges is not
-asked about its code system at all (§5.21, "A Coding no binding asks about"), so a
-supplement as the system of a bound code is not reported. In the official suite
+that version, and by none when it was not given. Limit: a Coding under a binding of its
+own, and a coding of a concept a binding found in its value set, is not asked about its
+code system (§5.21, "What is asked"), so a supplement as the system of such a code is not
+reported. In the official suite
 `supplement-1`, `supplement-1a`, `supplement-1b` and `cs-filter-bad` agree now.
 Tests: `test/unit/local-terminology.test.ts`.
 
@@ -3589,7 +3613,9 @@ Rules of the answering:
   answer differently by `strength`.
 - **One call for a batch.** An engine with `validateCodes(requests)` /
   `resolveMany(references)` gets every distinct question in one call; without
-  it they are asked one at a time, in the order of the resource.
+  it they are asked one at a time, in the order of the resource. The codings of a
+  concept under a binding are the one exception: they are asked in a second call,
+  after the bindings answered, and only those no binding answered for (§5.21).
 - **`skip`, `severity`, `versions` are applied at collection.** A skipped rule
   is not deferred (and is counted in `notChecked`); the level travels with the
   check; the value set carries the version of the manifest.

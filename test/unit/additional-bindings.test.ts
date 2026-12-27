@@ -572,7 +572,7 @@ describe('a concept without a coding under a required binding', () => {
     const data = thing({ cc: { coding: [{ system: 'urn:s', code: 'a' }], text: 'a' } });
     const r = await check(data);
     expect(fs501(r)).toEqual([]);
-    expect(what(r.deferred)).toEqual(['cc in urn:vs:letters (required)']);
+    expect(what(r.deferred)).toEqual(['cc in urn:vs:letters (required)', 'cc.coding.0 code']);
   });
 
   it('a value of another shape is asked as before: its shape is a finding of its own', async () => {

@@ -105,7 +105,10 @@ tests:
             code: female
     valid: true
 
-  - desc: 'CC where one of two codings is valid → in (any-wins)'
+  # The server does not say `in` for this concept (it answers result false with an
+  # invalid-code error, which is no verdict about the value set), so the binding is not
+  # checked — and each coding is asked of its own code system: the unknown one is fs505.
+  - desc: 'CC where one of two codings is valid: no fs501, the unknown code is fs505 at its coding'
     profiles: [http://hl7.org/fhir/StructureDefinition/CCResource]
     data:
       gender:
@@ -114,9 +117,10 @@ tests:
             code: xxx-bad
           - system: http://hl7.org/fhir/administrative-gender
             code: other
-    valid: true
+    issues:
+      - { code: fs505, path: [gender, coding, 0] }
 
-  - desc: 'CC where all codings are invalid → not-in → fs501'
+  - desc: 'CC where all codings are invalid → not-in → fs501, and fs505 at each coding'
     profiles: [http://hl7.org/fhir/StructureDefinition/CCResource]
     data:
       gender:
@@ -127,6 +131,8 @@ tests:
             code: yyy-bad
     issues:
       - { code: fs501, path: [gender] }
+      - { code: fs505, path: [gender, coding, 0] }
+      - { code: fs505, path: [gender, coding, 1] }
 
   # ─── bare-code (inferSystem) ─────────────────────────────────────────
   - desc: 'plain-string code on single-system VS — server infers → in'

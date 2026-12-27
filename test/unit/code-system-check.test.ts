@@ -29,6 +29,7 @@ const Thing = sd(
   { type: 'Thing', url: `${U}Thing`, derivation: 'specialization' },
   {
     'Thing.id': t('id'),
+    'Thing.contained': t('Resource', '*'),
     'Thing.coded': t('Coding'),
     'Thing.sample': {
       ...t('Coding'),
@@ -46,6 +47,10 @@ const Thing = sd(
     'Thing.boundConcept': {
       ...t('CodeableConcept'),
       binding: { strength: 'preferred', valueSet: 'urn:vs:letters' },
+    },
+    'Thing.otherConcept': {
+      ...t('CodeableConcept'),
+      binding: { strength: 'required', valueSet: 'urn:vs:states' },
     },
     'Thing.codings': t('Coding', '*'),
     'Thing.amount': t('Quantity'),
@@ -68,6 +73,17 @@ const Thing = sd(
 const UCUM = 'http://unitsofmeasure.org';
 const TYPES: StructureDefinition[] = [
   Thing,
+  sd({ type: 'Resource', url: `${CORE}Resource` }, { 'Resource.id': t('id') }),
+  // A resource found by its `resourceType`, to be contained in a Thing.
+  sd(
+    { type: 'Inner', url: `${CORE}Inner`, base: 'Resource' },
+    {
+      'Inner.boundConcept': {
+        ...t('CodeableConcept'),
+        binding: { strength: 'preferred', valueSet: 'urn:vs:letters' },
+      },
+    },
+  ),
   complex('Quantity', {
     'Quantity.value': t('decimal'),
     'Quantity.unit': t('string'),
@@ -129,7 +145,7 @@ const collect = async (data: unknown, settings?: ValidateSettings) => {
   return {
     asked: (r.deferred ?? []).map((d) =>
       d.type === 'code'
-        ? `code ${d.path.join('.')} ${d.value.system}|${d.value.code}${d.value.display === undefined ? '' : ` '${d.value.display}'`}${d.severity ? ` ${d.severity}` : ''}`
+        ? `code ${d.path.join('.')} ${d.value.system}|${d.value.code}${d.value.display === undefined ? '' : ` '${d.value.display}'`}${d.severity ? ` ${d.severity}` : ''}${d.within ? ` within ${d.within.join('.')}` : ''}`
         : d.type === 'terminology'
           ? `binding ${d.path.join('.')} ${d.valueSet}`
           : `ref ${d.path.join('.')}`,
@@ -138,23 +154,30 @@ const collect = async (data: unknown, settings?: ValidateSettings) => {
   };
 };
 
-// An engine that knows LOINC 8302-2 'Body height', and nothing of other systems.
-function loinc(asked: string[] = []): Pick<DeferredEngines, 'terminology'> {
+// What LOINC says of a code: it knows 8302-2 'Body height', and nothing of other systems.
+function ofLoinc(value: unknown): TerminologyResult {
+  const c = value as { system?: string; code?: string; display?: string };
+  if (c.system !== LOINC) return 'unknown';
+  if (c.code !== '8302-2') return 'not-in';
+  if (c.display !== undefined && c.display !== 'Body height') {
+    return { verdict: 'in', displayMismatch: { provided: c.display, canonical: 'Body height' } };
+  }
+  return 'in';
+}
+type SetAnswer = TerminologyResult | ((value: unknown) => TerminologyResult);
+// An engine that answers about LOINC, and about a value set what `sets` says (`in` when
+// it says nothing).
+function loinc(
+  asked: string[] = [],
+  sets: Record<string, SetAnswer> = {},
+): Pick<DeferredEngines, 'terminology'> {
   return {
     terminology: {
       validateCode(valueSet, value, ctx) {
         asked.push(`${valueSet ?? '-'} ${ctx.type} ${JSON.stringify(value)}`);
-        if (valueSet !== undefined) return 'in';
-        const c = value as { system?: string; code?: string; display?: string };
-        if (c.system !== LOINC) return 'unknown';
-        if (c.code !== '8302-2') return 'not-in';
-        if (c.display !== undefined && c.display !== 'Body height') {
-          return {
-            verdict: 'in',
-            displayMismatch: { provided: c.display, canonical: 'Body height' },
-          } as TerminologyResult;
-        }
-        return 'in';
+        if (valueSet === undefined) return ofLoinc(value);
+        const answer = sets[valueSet] ?? 'in';
+        return typeof answer === 'function' ? answer(value) : answer;
       },
     },
   };
@@ -197,9 +220,25 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
     ]);
   });
 
-  it('the codings of a CodeableConcept a binding judges are not asked about again', async () => {
-    const r = await collect(thing({ boundConcept: { coding: [height()] } }));
-    expect(r.asked).toEqual(['binding boundConcept urn:vs:letters']);
+  it('the codings of a CodeableConcept a binding judges wait for the binding', async () => {
+    const r = await collect(thing({ boundConcept: { coding: [height(), height('x')] } }));
+    expect(r.asked).toEqual([
+      'binding boundConcept urn:vs:letters',
+      `code boundConcept.coding.0 ${LOINC}|8302-2 within boundConcept`,
+      `code boundConcept.coding.1 ${LOINC}|8302-2 'x' within boundConcept`,
+    ]);
+  });
+
+  it('… the codings of a concept no binding judges wait for nothing', async () => {
+    const r = await check(thing({ concept: { coding: [height()] } }), {}, false);
+    expect(r.deferred).toEqual([
+      {
+        type: 'code',
+        path: ['concept', 'coding', 0],
+        value: { system: LOINC, code: '8302-2' },
+        rule: { rule: 'code' },
+      },
+    ]);
   });
 
   it('each item of a list of Codings', async () => {
@@ -273,15 +312,17 @@ describe('the walk asks about the code system of a Coding no binding judges', ()
   it('… and the same CodeableConcept: its codings are asked where no binding is', async () => {
     const concept = { coding: [height()] };
     const r = await collect(thing({ boundConcept: concept, concept }));
-    expect(r.asked).toEqual([
+    expect(r.asked.sort()).toEqual([
       'binding boundConcept urn:vs:letters',
+      `code boundConcept.coding.0 ${LOINC}|8302-2 within boundConcept`,
       `code concept.coding.0 ${LOINC}|8302-2`,
     ]);
     // The coding alone, in a bound concept and at a place of its own.
     const c = height();
     const shared = await collect(thing({ boundConcept: { coding: [c] }, coded: c }));
-    expect(shared.asked).toEqual([
+    expect(shared.asked.sort()).toEqual([
       'binding boundConcept urn:vs:letters',
+      `code boundConcept.coding.0 ${LOINC}|8302-2 within boundConcept`,
       `code coded ${LOINC}|8302-2`,
     ]);
   });
@@ -409,6 +450,256 @@ describe('answered: a wrong display is fs504, an unknown code fs505', () => {
     const r = await run(thing({ codings: [height('x'), height('x')] }), undefined, asked);
     expect(asked).toHaveLength(1);
     expect(brief(r)).toEqual(['fs504 error codings.0', 'fs504 error codings.1']);
+  });
+});
+
+describe('the codings of a concept under a binding: asked when no binding says in', () => {
+  const LETTERS = 'urn:vs:letters';
+  const STATES = 'urn:vs:states';
+  const run = async (
+    data: unknown,
+    sets: Record<string, SetAnswer>,
+    settings?: ValidateSettings,
+  ) => {
+    const asked: string[] = [];
+    const r = await check(data, { settings, ...loinc(asked, sets) });
+    return { r, systems: asked.filter((a) => a.startsWith('- ')) };
+  };
+  const concept = (...coding: unknown[]) => ({ coding });
+  const about = (coding: unknown) => `- Coding ${JSON.stringify(coding)}`;
+
+  it('the binding says in: the codings are not asked, and nothing is left of them', async () => {
+    const { r, systems } = await run(thing({ boundConcept: concept(height('wrong')) }), {});
+    expect(systems).toEqual([]);
+    expect(brief(r)).toEqual([]);
+    expect(r.notChecked).toBeUndefined();
+    expect(r.deferred).toBeUndefined();
+  });
+
+  it('the binding says not in: a wrong display is fs504 at the coding, beside the binding', async () => {
+    const data = thing({ boundConcept: concept(height('wrong')) });
+    const { r, systems } = await run(data, { [LETTERS]: 'not-in' });
+    expect(systems).toEqual([about(height('wrong'))]);
+    expect(brief(r).sort()).toEqual([
+      'fs502 information boundConcept',
+      'fs504 error boundConcept.coding.0',
+    ]);
+  });
+
+  it('… and a code the system does not have is fs505 at the coding', async () => {
+    const unknown = { system: LOINC, code: 'none' };
+    const data = thing({ otherConcept: concept(unknown) });
+    const { r } = await run(data, { [STATES]: 'not-in' });
+    expect(brief(r).sort()).toEqual([
+      'fs501 error otherConcept',
+      'fs505 error otherConcept.coding.0',
+    ]);
+  });
+
+  it('the binding cannot tell: the codings are asked', async () => {
+    const data = thing({ boundConcept: concept(height('wrong')) });
+    const { r, systems } = await run(data, { [LETTERS]: 'unknown' });
+    expect(systems).toEqual([about(height('wrong'))]);
+    expect(brief(r)).toEqual(['fs504 error boundConcept.coding.0']);
+    expect(r.notChecked).toEqual([
+      {
+        rule: 'binding',
+        schema: Thing.url,
+        path: 'boundConcept',
+        count: 1,
+        reason: 'the terminology engine cannot tell',
+      },
+    ]);
+  });
+
+  it('each coding of the concept is asked', async () => {
+    const data = thing({ boundConcept: concept(height('wrong'), { system: LOINC, code: 'none' }) });
+    const { r } = await run(data, { [LETTERS]: 'not-in' });
+    expect(brief(r).sort()).toEqual([
+      'fs502 information boundConcept',
+      'fs504 error boundConcept.coding.0',
+      'fs505 error boundConcept.coding.1',
+    ]);
+  });
+
+  it('a binding speaks for the codings of its own concept only', async () => {
+    const data = thing({
+      boundConcept: concept(height('one')),
+      otherConcept: concept(height('two')),
+    });
+    const { r, systems } = await run(data, { [STATES]: 'not-in' });
+    expect(systems).toEqual([about(height('two'))]);
+    expect(brief(r).sort()).toEqual([
+      'fs501 error otherConcept',
+      'fs504 error otherConcept.coding.0',
+    ]);
+  });
+
+  it('two bindings of one concept: one that says in is enough', async () => {
+    const profile = sd(
+      { type: 'Thing', url: `${U}ConceptProfile`, base: `${U}Thing`, derivation: 'constraint' },
+      { 'Thing.boundConcept': { binding: { strength: 'required', valueSet: STATES } } },
+    );
+    const ask = async (sets: Record<string, SetAnswer>) => {
+      const asked: string[] = [];
+      const data = thing({ boundConcept: concept(height('wrong')) });
+      const r = await check(data, { profiles: [profile], ...loinc(asked, sets) });
+      return { codes: brief(r).sort(), systems: asked.filter((a) => a.startsWith('- ')) };
+    };
+    expect(await ask({ [LETTERS]: 'not-in' })).toEqual({
+      codes: ['fs502 information boundConcept'],
+      systems: [],
+    });
+    expect(await ask({ [STATES]: 'not-in' })).toEqual({
+      codes: ['fs501 error boundConcept'],
+      systems: [],
+    });
+    expect(await ask({ [LETTERS]: 'not-in', [STATES]: 'not-in' })).toEqual({
+      codes: [
+        'fs501 error boundConcept',
+        'fs502 information boundConcept',
+        'fs504 error boundConcept.coding.0',
+      ],
+      systems: [about(height('wrong'))],
+    });
+  });
+
+  it('the rule code skipped: the codings are not asked; its severity reaches them', async () => {
+    const data = thing({ boundConcept: concept(height('wrong')) });
+    const skipped = await run(data, { [LETTERS]: 'not-in' }, { skip: [{ rule: 'code' }] });
+    expect(skipped.systems).toEqual([]);
+    expect(brief(skipped.r)).toEqual(['fs502 information boundConcept']);
+    const mild = await run(
+      data,
+      { [LETTERS]: 'not-in' },
+      { severity: [{ rule: 'code', level: 'warning' }] },
+    );
+    expect(brief(mild.r).sort()).toEqual([
+      'fs502 information boundConcept',
+      'fs504 warning boundConcept.coding.0',
+    ]);
+  });
+
+  it('a resource inside another: the binding speaks for its concept there too', async () => {
+    const inner = (id: string, coding: unknown) => ({
+      resourceType: 'Inner',
+      id,
+      boundConcept: concept(coding),
+    });
+    const sets = {
+      [LETTERS]: (value: unknown) =>
+        JSON.stringify(value).includes('"8302-2"') ? ('in' as const) : ('not-in' as const),
+    };
+    // The binding says in: the coding of the contained resource is not asked.
+    const contained = await run(thing({ contained: [inner('a', height('wrong'))] }), sets);
+    expect(contained.systems).toEqual([]);
+    expect(brief(contained.r)).toEqual([]);
+    expect(contained.r.deferred).toBeUndefined();
+    // The binding says not in: the coding is asked, and found at its place from the root.
+    const other = { system: LOINC, code: '0000-0' };
+    const out = await run(thing({ contained: [inner('b', other)] }), sets);
+    expect(out.systems).toEqual([about(other)]);
+    expect(brief(out.r)).toEqual([
+      'fs502 information contained.0.boundConcept',
+      'fs505 error contained.0.boundConcept.coding.0',
+    ]);
+  });
+
+  it('… and a coding collected inside names its concept from the root', async () => {
+    const data = thing({
+      contained: [{ resourceType: 'Inner', id: 'a', boundConcept: concept(height()) }],
+    });
+    const r = await check(data, {}, false);
+    expect(r.deferred?.filter((d) => d.type === 'code')).toEqual([
+      {
+        type: 'code',
+        path: ['contained', 0, 'boundConcept', 'coding', 0],
+        value: { system: LOINC, code: '8302-2' },
+        rule: { rule: 'code' },
+        within: ['contained', 0, 'boundConcept'],
+      },
+    ]);
+  });
+
+  it('several results answered at once: a binding speaks for its own result', async () => {
+    const asked: string[] = [];
+    const inSet = (value: unknown) =>
+      (value as { text?: string }).text === 'in' ? 'in' : ('not-in' as const);
+    const ctx = await testContext(TYPES, {
+      fhirpath: false,
+      ...loinc(asked, { [LETTERS]: inSet }),
+    });
+    const one = (text: string) =>
+      validate(ctx, thing({ boundConcept: { ...concept(height('wrong')), text } }), {
+        profiles: [Thing.url],
+      });
+    const results = [await one('in'), await one('out')];
+    const [passed, failed] = await resolveDeferred(ctx, results);
+    expect(brief(passed as never)).toEqual([]);
+    expect(brief(failed as never).sort()).toEqual([
+      'fs502 information boundConcept',
+      'fs504 error boundConcept.coding.0',
+    ]);
+    // In the other order the first result is the one that failed.
+    const [first, second] = await resolveDeferred(ctx, [results[1], results[0]] as never);
+    expect(brief(first as never).length).toBe(2);
+    expect(brief(second as never)).toEqual([]);
+  });
+
+  it('an engine that takes a batch: one call, and a second for the codings that waited', async () => {
+    const batch = (calls: string[][], sets: Record<string, TerminologyResult>) => {
+      const engines: Pick<DeferredEngines, 'terminology'> = {
+        terminology: {
+          validateCode: () => {
+            throw new Error('not asked one by one');
+          },
+          validateCodes(requests) {
+            calls.push(
+              requests.map((q) => `${q.valueSet ?? '-'} ${JSON.stringify(q.value)}`).sort(),
+            );
+            return requests.map((q) =>
+              q.valueSet === undefined ? ofLoinc(q.value) : (sets[q.valueSet] ?? 'in'),
+            );
+          },
+        },
+      };
+      return engines;
+    };
+    const data = thing({ coded: height(), boundConcept: concept(height('wrong')) });
+    const binding = `${LETTERS} ${JSON.stringify(concept(height('wrong')))}`;
+    // A Coding no binding judges waits for nothing: it is asked with the bindings.
+    const failed: string[][] = [];
+    const r = await check(data, batch(failed, { [LETTERS]: 'not-in' }));
+    expect(failed).toEqual([
+      [`- ${JSON.stringify(height())}`, binding].sort(),
+      [`- ${JSON.stringify(height('wrong'))}`],
+    ]);
+    expect(brief(r).sort()).toEqual([
+      'fs502 information boundConcept',
+      'fs504 error boundConcept.coding.0',
+    ]);
+    // Nothing waited to be asked: no second call.
+    const passed: string[][] = [];
+    await check(data, batch(passed, {}));
+    expect(passed).toEqual([[`- ${JSON.stringify(height())}`, binding].sort()]);
+  });
+
+  it('only a binding speaks for a concept: a code found at the place named does not', async () => {
+    const ctx = await testContext(TYPES, { fhirpath: false, ...loinc() });
+    const r = await validate(ctx, thing({ coded: height() }), { profiles: [Thing.url] });
+    // The deferred checks are data: one that names a place where no binding was asked.
+    const waiting = {
+      type: 'code',
+      path: ['coded', 'coding', 0],
+      value: height('wrong'),
+      rule: { rule: 'code' },
+      within: ['coded'],
+    };
+    const answered = await resolveDeferred(ctx, {
+      ...r,
+      deferred: [...(r.deferred ?? []), waiting],
+    } as never);
+    expect(brief(answered as never)).toEqual(['fs504 error coded.coding.0']);
   });
 });
 
