@@ -43,6 +43,7 @@ import {
   defaultPackagesFor,
   fileTerminologyCache,
   jsonTerminologyCache,
+  type ReferenceResolver,
   resolveDeferred,
   type TerminologyEvaluator,
   translate,
@@ -200,6 +201,54 @@ export async function caseFcm(
 ): Promise<PackageManager> {
   if (FETCH && fetches) return managerFor(version, settings);
   return xverFor(version, settings) ?? CASE_ONLY;
+}
+
+// `validateReference` of a case: what the Java validator does with a reference that points
+// outside the resource (ReferenceValidationPolicy). Without the setting Java does not ask
+// (IGNORE) and neither do we. With one of these it asks its fetcher, and a target the
+// fetcher does not have is an error — except under CHECK_TYPE_IF_EXISTS.
+const REFERENCE_POLICIES: Record<string, { missing: 'unresolved' | 'unknown' }> = {
+  CHECK_TYPE_IF_EXISTS: { missing: 'unknown' },
+  CHECK_EXISTS: { missing: 'unresolved' },
+  CHECK_EXISTS_AND_TYPE: { missing: 'unresolved' },
+  CHECK_VALID: { missing: 'unresolved' },
+};
+// The one target the fetcher of the Java tests makes up (ValidationTests.fetch).
+const ALWAYS_THERE = 'Patient/test';
+// The example hosts of the configuration. Java looks for the name anywhere in the reference.
+const EXAMPLE_HOSTS = DEFAULT_CONFIG.exampleExtensionUrls.flatMap((match) =>
+  'host' in match ? [match.host] : [],
+);
+
+/** A file of the suite named as the fetcher of the Java tests names a target. */
+function targetFileOf(reference: string): string | undefined {
+  const named = (ref: string) =>
+    ['.json', '.xml']
+      .map((extension) => join(DIR, `${ref.replaceAll('/', '-').toLowerCase()}${extension}`))
+      .find((file) => existsSync(file));
+  const whole = named(reference);
+  if (whole || !reference.includes('/')) return whole;
+  return named(reference.slice(reference.indexOf('/') + 1));
+}
+
+/**
+ * The reference resolver of a case with `validateReference`: a target is there when the
+ * suite has a file for it, as for the fetcher of the Java tests. What Java does not judge
+ * is not judged here either ('unknown'): a conditional reference, and an example host
+ * unless the case says `examples: false`.
+ */
+function referencesOf(test: ManifestTest): ReferenceResolver | undefined {
+  const policy = REFERENCE_POLICIES[String(test.validateReference)];
+  if (!policy) return undefined;
+  const examples = test.examples !== false;
+  return {
+    resolve(reference) {
+      if (reference.includes('?')) return 'unknown';
+      if (examples && EXAMPLE_HOSTS.some((host) => reference.includes(host))) return 'unknown';
+      if (reference === ALWAYS_THERE || targetFileOf(reference)) return 'resolved';
+      return policy.missing;
+    },
+  };
 }
 
 // The settings of every run: DEFAULT_CONFIG.defaultPackages with the versions of the HL7
@@ -557,11 +606,14 @@ async function runOne(
     }
     return core.get(ref);
   };
+  const references = referencesOf(test);
   const settings = {
     ...RUN_SETTINGS,
     errorOnUnknownExtension: true,
     allowedExtensionDomains: domains,
     allowExampleExtensions: test.examples !== false,
+    // A target that is not found is an error for Java once the case asks to look for it.
+    ...(references ? { severity: [{ rule: 'reference' as const, level: 'error' as const }] } : {}),
   };
   const started = performance.now();
   try {
@@ -583,6 +635,7 @@ async function runOne(
       // A context made by hand over the definitions of one case: its own cache.
       cache: createCache(),
       settings,
+      ...(references ? { references } : {}),
       ...(chain.length > 0
         ? {
             terminology:
@@ -594,8 +647,9 @@ async function runOne(
     };
     let answer = await validate(ctx, data, profile ? { profiles: [profile.url] } : {});
     // Bindings: the value sets of the case, then — with --tx — a terminology server. A
-    // question neither can answer stays unanswered.
-    if (chain.length > 0 && (answer.deferred?.length ?? 0) > 0) {
+    // question neither can answer stays unanswered. References: only for a case with
+    // `validateReference`.
+    if ((chain.length > 0 || references) && (answer.deferred?.length ?? 0) > 0) {
       answer = await resolveDeferred(ctx, answer);
     }
     // `suppress`: findings the case tells the validator not to count. Java matches them

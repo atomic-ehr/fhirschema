@@ -50,8 +50,8 @@ the verdict is the same, not that the reason is.
 ## Where we are
 
 fhir-test-cases at `bde5d079` (2026-12-10): 28 suites, 1340 cases, 1548 runs. Measured on
-fhirschema 0.2.0 with the rule `unique-id` (fs217) added, with `--tx` and
-`--fetch-canonicals`.
+fhirschema 0.2.0 with the rule `unique-id` (fs217) and the references between carried
+resources (DESIGN.md §5.10) added, with `--tx` and `--fetch-canonicals`.
 
 | | Runs |
 |---|---|
@@ -59,16 +59,16 @@ fhirschema 0.2.0 with the rule `unique-id` (fs217) added, with `--tx` and
 | Not run | 67 |
 | No recorded Java outcome | 1 |
 | **Compared** | **1480** |
-| **Agree** | **1186 — 80.1 %** |
-| Match | 1032 — 69.7 % |
+| **Agree** | **1188 — 80.3 %** |
+| Match | 1034 — 69.9 % |
 | Both clean | 788 |
-| Both with errors | 398 (the same number in 244) |
+| Both with errors | 400 (the same number in 246) |
 | We report an error, Java none | 14 |
-| Java reports an error, we none | 280 |
+| Java reports an error, we none | 278 |
 
 | Run | Compared | Agree | We miss | Only we report |
 |---|---|---|---|---|
-| the resource against its type (`base`) | 1291 | 1029 | 252 | 10 |
+| the resource against its type (`base`) | 1291 | 1031 | 250 | 10 |
 | against the profile of the case (`profile`) | 189 | 157 | 28 | 4 |
 
 **The runner sets the validator up as the Java suite does.** An unknown extension is an
@@ -101,8 +101,8 @@ run. 96 of them agreed then; 147 of 189 do now.
 
 | FHIR version | Compared | Agree |
 |---|---|---|
-| R4 (4.0) | 934 | 758 |
-| R5 (5.0) | 482 | 378 |
+| R4 (4.0) | 934 | 759 |
+| R5 (5.0) | 482 | 379 |
 | STU3 (3.0) | 55 | 41 |
 | R4B (4.3) | 9 | 9 |
 
@@ -117,7 +117,7 @@ run. 96 of them agreed then; 147 of 189 do now.
 | extensions | 54 | 49 |
 | xhtml | 52 | 43 |
 | bundle | 51 | 44 |
-| references | 48 | 41 |
+| references | 48 | 43 |
 | matchetype | 41 | 40 |
 | fmt | 36 | 25 |
 | measure | 34 | 25 |
@@ -228,7 +228,17 @@ It does:
   of codes; anything else stays unanswered — also a value set or a code system given in
   several versions when the reference names none);
 - read a `supporting5` file with the R5 schemas;
-- leave out a finding whose invariant key the case names in `suppress`.
+- leave out a finding whose invariant key the case names in `suppress`;
+- follow `validateReference` of a case (26 cases), as far as existence goes: whether the
+  target of a reference exists is answered as the fetcher of the Java suite answers it —
+  a file of the suite named by the reference is there (`Patient/x` → `patient-x.json` or
+  `.xml`, then the same for what follows the first `/`), `Patient/test` always is, anything
+  else is not — and a missing target is an error, as in Java (`severity` of the rule
+  `reference`). What Java does not judge is not judged: a conditional reference
+  (`Type?…`), an example host unless the case says `examples: false`, and a target that is
+  not found under `CHECK_TYPE_IF_EXISTS`. A reference Java resolves inside the resource —
+  contained, an entry of the Bundle, the resource of another parameter — is resolved by
+  the validator itself and never reaches this.
 
 It does not:
 
@@ -237,7 +247,7 @@ It does not:
 | `fetcher` | 80 | fetches what a reference points at — from the network, or from a file of the suite |
 | `matchetype` | 39 | reads the resource as a pattern with wildcards |
 | `logical` | 27 | a third run, with its own packages and its own expected outcome |
-| `validateReference` | 26 | follows a reference and checks that the target exists, has the right type, or is valid |
+| `validateReference`, beyond existence | 26 | checks that the fetched target has the right type (`CHECK_EXISTS_AND_TYPE`) or is valid against the profile required of it (`CHECK_VALID`). The resolver of fhirschema says whether a target exists and which profiles it claims, not what it is |
 | `assumeValidRestReferences` | 11 | takes the type of the target from the text of a relative reference |
 | `validateContains` | 2 | checks contained resources, or ignores them |
 

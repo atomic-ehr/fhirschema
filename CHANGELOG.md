@@ -30,6 +30,11 @@ What changes for a user of `@atomic-ehr/fhirschema`. Newest first.
   for any resource that carries others and is not a Bundle; a Bundle finds its entries by
   `fullUrl`, as before. DESIGN.md §5.10, "A resource carried beside". Measured: none of the
   586 examples changed.
+- `bun run official-suite` follows `validateReference` of a case: whether the target of a
+  reference exists is answered as the fetcher of the Java suite answers it (a file of the
+  suite named by the reference), and a missing target is an error. With both changes 1188
+  of 1480 runs agree (were 1186): `reference-bad` and `parameters-reference-bad`.
+  `docs/official-test-suite.md`.
 
 ## 0.2.0
 
