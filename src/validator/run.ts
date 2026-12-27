@@ -16,7 +16,7 @@ import { walkResource } from './resource.js';
 import type { DefinitionResolver, SchemaLookup } from './source.js';
 import { packageRefOf, questionOf, refOfQuestion } from './source.js';
 import type { Ctx } from './state.js';
-import { attachSchemaPaths, derivedOf } from './state.js';
+import { attachSchemaPaths, derivedOf, resourceState } from './state.js';
 import type {
   FHIRPathEvaluator,
   ResolveReference,
@@ -135,7 +135,7 @@ async function validateOnce(
     bundles: [],
     bundlesOf: new WeakMap(),
     conformance: new WeakMap(),
-    own: { refs: new Set() },
+    own: resourceState(),
     refsOf: new WeakMap(),
     issues: [],
     resource: data,

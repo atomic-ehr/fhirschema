@@ -160,7 +160,16 @@ export async function derivedOf(ctx: Context): Promise<Derived> {
   );
 }
 
+// The id of an element, where the walk found it. `scope` is the element whose content has
+// ids of its own (`idScopes`), when the element is inside one.
+export type ElementId = { id: string; path: (string | number)[]; scope?: (string | number)[] };
+
 type ResourceState = {
+  // The ids of the elements of the resource, by the place of each: noted when the walk
+  // takes an object for an element, so a place is counted once however often it is walked,
+  // and an object the walk does not reach — under a property no schema names — is not
+  // counted (`checkIdsAreUnique`).
+  ids: Map<string, ElementId>;
   // Internal references (`#id`, `#`) found in the resource, outside the resources it
   // contains: the value of `Reference.reference`, of a uri / url / canonical / oid /
   // uuid, and `href` / `src` in the narrative.
@@ -179,6 +188,10 @@ type ResourceState = {
   partial?: true;
 };
 
+// The state of a resource whose walk begins: the root, a resource it carries or contains,
+// and a resource walked on trial.
+export const resourceState = (): ResourceState => ({ refs: new Set(), ids: new Map() });
+
 // Single issue-emission point — also the natural hook for logging.
 //
 // Every issue carries the address of the rule it broke (`issue.rule`); a site
@@ -186,6 +199,26 @@ type ResourceState = {
 // and `settings.severity` are applied here, so no site can forget them. Rules
 // that cost real work (FHIRPath, terminology, the resolver, regexes, the Bundle
 // pass) are also tested with `ruleOff` BEFORE the work is done.
+// Notes the id of the element at `path` of the resource being walked. What `_field` says
+// of a primitive is said of the element at `field`. An element under a place of `idScopes`
+// belongs to the nearest such element above it; a place names an element, so the type of
+// the resource alone is none.
+export function noteElementId(ctx: Ctx, element: object, path: (string | number)[]): void {
+  const id = (element as { id?: unknown }).id;
+  if (typeof id !== 'string') return;
+  const at = path.map((s) => (typeof s === 'string' && s.startsWith('_') ? s.slice(1) : s));
+  let scope: (string | number)[] | undefined;
+  let place = ctx.currentResourceType ?? '';
+  for (let k = 0; k < at.length; k++) {
+    // The elements above this one: a list is not one, each of its items is.
+    if (k > 0 && typeof at[k] !== 'number' && ctx.config.idScopes.has(place)) {
+      scope = at.slice(0, k);
+    }
+    if (typeof at[k] === 'string') place += `.${at[k]}`;
+  }
+  ctx.own.ids.set(JSON.stringify(at), { id, path: at, ...(scope ? { scope } : {}) });
+}
+
 export function addIssue(ctx: Ctx, issue: ValidationIssue): void {
   const rule = issue.rule ?? { rule: ruleOfCode(issue.code) };
   issue.rule = rule;

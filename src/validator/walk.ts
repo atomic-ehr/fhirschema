@@ -37,7 +37,7 @@ import { checkPrimitive, checkPrimitiveJsonType, isPrimitiveType } from './primi
 import { checkReferenceTarget } from './references.js';
 import { checkNarrativeText, noteInternalReference, tryInnerResource } from './resource.js';
 import type { Ctx, SchemaNode } from './state.js';
-import { activeAddress, addIssue, addressOf, ruleOff, typeNode } from './state.js';
+import { activeAddress, addIssue, addressOf, noteElementId, ruleOff, typeNode } from './state.js';
 import type { ProfileChoice } from './type-profiles.js';
 import { chooseTypeProfiles, notePrimitiveTypeProfiles } from './type-profiles.js';
 import {
@@ -268,6 +268,8 @@ export async function walkObject(
   // Inner-resource walk (Bundle.entry.resource, contained[], Parameters
   // .parameter.resource). Handled before the rest of the scope.
   if (!atRoot && (await tryInnerResource(ctx, schemaSet, obj, path))) return;
+  // The id of a resource is its logical id, not the id of an element.
+  if (!atRoot) noteElementId(ctx, obj, path);
 
   // Corner-case dispatch by current resource type (e.g. Bundle integrity +
   // entry.fullUrl), at the resource root. Keeps walkObject generic.

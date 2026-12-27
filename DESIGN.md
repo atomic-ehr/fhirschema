@@ -2512,8 +2512,9 @@ resource cannot have the same id as any element in the resource that contains it
 other contained resource. The uniqueness boundary is broken at Bundle.entry.resource and
 Parameters.parameter.resource".
 
-Checked in code once the resource is walked (`checkIdsAreUnique`,
-`src/validator/resource.ts`). A resource has one set of ids: the `id` of each of its
+The walk notes the id of each element it passes, by its place (`noteElementId`,
+`src/validator/state.ts`), and the ids are compared once the resource is walked
+(`checkIdsAreUnique`, `src/validator/resource.ts`). A resource has one set of ids: the `id` of each of its
 elements — what `_field` says of a primitive is the id of the element at `field` —, the
 `id` of each of its contained resources, and the ids of the elements of those. The second
 holder of an id, and each later one, is `fs217` at its own path, with the id as `got` and
@@ -2523,10 +2524,13 @@ an address; `skip` turns it off.
 | Case | Result |
 |---|---|
 | the `id` of the resource itself | not in the set: `Patient.id = "p"` and an element with the id `p` are fine |
-| an object under a property no schema names (`fs201`), `contained` of a resource that has none included | not an element: its `id` is not compared. Only what the walk took for an element counts |
+| an object under a property no schema names (`fs201`), `contained` of a resource that has none included | not an element: the walk does not pass it, so its `id` is not compared |
+| one JavaScript object in two places | counted by place, as after a round trip through JSON: in the place of an element and under a property no schema names it is one element; in the places of two elements it is two, and the second is `fs217` |
+| an `id` that is not a string | not compared: its type is the error |
+| an element walked more than once — on trial against the profiles of its type, or as the target of a reference validated against a profile | counted once: a trial notes into a state of its own |
 | a resource that is carried and not contained — an entry of a Bundle, a parameter, any element of a resource type | a set of its own, checked when that resource is walked |
 | an element named `contained` that is not the `contained` of a resource | carries resources, as the row above |
-| a place named in `settings.idScopes` | what it holds has a set of its own; the element at the place itself is outside |
+| a place named in `settings.idScopes` | what it holds has a set of its own; the element at the place itself is outside. When the place repeats, each item has its set; an element under two places belongs to the nearest |
 
 `DEFAULT_CONFIG.idScopes` is `['StructureDefinition.snapshot']`: a snapshot repeats the ids
 of the differential, in every published definition. A place is written as a context writes

@@ -16,6 +16,7 @@ import {
   addIssue,
   addNode,
   addressOf,
+  noteElementId,
   noteNotChecked,
   ruleOff,
   typeNode,
@@ -258,6 +259,8 @@ export async function walkShadow(
     return;
   }
   ctx.shadowOf.set(payload, schemaSet);
+  // Also when Element has no definition here and the payload is not walked as one.
+  noteElementId(ctx, payload, pair.shadowPath);
   const element = await elementNodes(ctx, typeNode(schemaSet)?.owner, rule);
   if (element) {
     await walkObject(

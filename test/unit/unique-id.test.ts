@@ -15,6 +15,8 @@ const resource = (name: string, rows: SdRows) => sd({ type: name, base: 'DomainR
 const complex = (name: string, rows: SdRows, base = 'Element') =>
   sd({ type: name, kind: 'complex-type', base }, rows);
 
+const NAMED_DOCTOR = 'http://test/StructureDefinition/named-doctor';
+
 // The test's own small model, at the core urls of its types.
 const MODEL: StructureDefinition[] = [
   sd({ type: 'Resource', abstract: true }, { 'Resource.id': typed('string') }),
@@ -46,8 +48,17 @@ const MODEL: StructureDefinition[] = [
     'Patient.name': typed('HumanName', '*'),
     'Patient.active': typed('boolean'),
     'Patient.nick': typed('string', '*'),
+    'Patient.doctor': {
+      min: 0,
+      max: '1',
+      type: [{ code: 'Reference', targetProfile: [NAMED_DOCTOR] }],
+    },
   }),
   resource('Doctor', { 'Doctor.name': typed('HumanName', '*') }),
+  complex('Reference', { 'Reference.reference': typed('string') }),
+  // A profile of Doctor: a reference that allows a Doctor only through it has its target,
+  // when the target is at hand, validated against it — a walk of its own.
+  sd({ type: 'Doctor', url: NAMED_DOCTOR, base: 'http://hl7.org/fhir/StructureDefinition/Doctor' }),
   // A resource that is not a DomainResource: it has no contained resources.
   sd({ type: 'Bare', base: 'Resource' }, { 'Bare.name': typed('HumanName', '*') }),
   resource('Folder', { 'Folder.item': typed('Resource', '*') }),
@@ -148,6 +159,29 @@ describe('an id is unique within its resource (fs217)', () => {
     ).toEqual([]);
   });
 
+  // A resource built in JavaScript may hold one object in two places; one read from JSON
+  // never does. The answer is the same for both.
+  it('one object in the place of an element and under a property no schema names is one element', async () => {
+    const one = name('a');
+    const skip = { skip: [{ rule: 'unknown-element' as const }] };
+    expect(await said(patient({ name: [one], extra: one }), skip)).toEqual([]);
+    expect(await said(patient({ extra: one, name: [one] }), skip)).toEqual([]);
+    expect(
+      await said(JSON.parse(JSON.stringify(patient({ name: [one], extra: one }))), skip),
+    ).toEqual([]);
+    // In two places of an element it is two elements with one id.
+    expect(await said(patient({ name: [one, one] }))).toEqual(['fs217 @name.1 a']);
+    // Under the unknown property of an element that is walked, too.
+    const box = { extra: one };
+    expect(await said(patient({ name: [one], box }), skip)).toEqual([]);
+  });
+
+  it('an object where a primitive is expected is not an element: the shape is the error', async () => {
+    const data = patient({ name: [name('a')], active: { id: 'a' } });
+    expect(await said(data)).toEqual([]);
+    expect((await run(data)).issues.map((i) => i.code)).not.toEqual([]);
+  });
+
   it('`_field` of a primitive is an element also when Element has no definition here', async () => {
     const ctx = await testContext(MODEL.filter((d) => d.type !== 'Element'));
     const result = await validate(
@@ -160,6 +194,10 @@ describe('an id is unique within its resource (fs217)', () => {
   });
 
   // Java: the same (general/5.0/patient-dupl-id-2 of its tests).
+  it('an id that is not a string is not compared: its type is the error', async () => {
+    expect(await said(patient({ name: [{ id: 5 }, { id: 5 }] }))).toEqual([]);
+  });
+
   it("the resource's own id is not the id of an element", async () => {
     expect(await said(patient({ id: 'p', name: [name('p')] }))).toEqual([]);
   });
@@ -191,6 +229,20 @@ describe('an id is unique within its resource (fs217)', () => {
           }),
         ),
       ).toEqual(['fs217 @contained.1.name.0 n']);
+    });
+
+    // The target of a reference that is at hand is validated against the profile the
+    // reference asks for: that walk is a trial, and the ids it passes are not counted again.
+    it('a contained resource walked once more, as the target of a reference, is counted once', async () => {
+      const referred = (own: unknown[]) =>
+        patient({
+          name: own,
+          doctor: { reference: '#d' },
+          contained: [doctor('d', { name: [name('a')] })],
+        });
+      expect(await said(referred([]))).toEqual([]);
+      expect(await said(referred([name('b')]))).toEqual([]);
+      expect(await said(referred([name('a')]))).toEqual(['fs217 @contained.0.name.0 a']);
     });
 
     it('a repeat inside one contained resource is said once', async () => {
@@ -264,6 +316,56 @@ describe('an id is unique within its resource (fs217)', () => {
       expect(
         await said(definition({ id: 's', ...elements('a') }, { id: 's', ...elements('a') })),
       ).toEqual(['fs217 @differential s']);
+    });
+
+    it('a place that repeats: each item is outside, and what each holds has ids of its own', async () => {
+      const item = (id: string, inner: string) => ({ id, _family: { id: inner } });
+      const settings = { idScopes: ['Patient.name'] };
+      expect(await said(patient({ name: [item('a', 'x'), item('b', 'x')] }), settings)).toEqual([]);
+      expect(await said(patient({ name: [item('a', 'x'), item('a', 'y')] }), settings)).toEqual([
+        'fs217 @name.1 a',
+      ]);
+      // An item is outside, as the rest of the resource is.
+      expect(
+        await said(patient({ extension: [ext('a')], name: [item('a', 'x')] }), settings),
+      ).toEqual(['fs217 @name.0 a']);
+    });
+
+    it('a place inside a place: an element belongs to the nearest one above it', async () => {
+      const piece = (id: string) => ({ _path: { id } });
+      const twice = definition({ element: [piece('x'), piece('x')] }, { element: [] });
+      expect(await said(twice)).toEqual(['fs217 @snapshot.element.1.path x']);
+      expect(
+        await said(twice, {
+          idScopes: ['StructureDefinition.snapshot', 'StructureDefinition.snapshot.element'],
+        }),
+      ).toEqual([]);
+    });
+
+    it('two places are two sets', async () => {
+      expect(
+        await said(definition(elements('a'), elements('a')), {
+          idScopes: ['StructureDefinition.snapshot', 'StructureDefinition.differential'],
+        }),
+      ).toEqual([]);
+    });
+
+    it('a place names an element: the type of a resource alone names none', async () => {
+      const data = patient({ name: [name('n')], contained: [doctor('n')] });
+      expect(await said(data, { idScopes: ['Patient'] })).toEqual(['fs217 @contained.0 n']);
+    });
+
+    it('the same place in two contained resources is two sets', async () => {
+      expect(
+        await said(
+          patient({
+            contained: [
+              definition(elements('a'), elements()),
+              definition(elements('a'), elements()),
+            ],
+          }),
+        ),
+      ).toEqual([]);
     });
 
     it('a place is named from the resource the element is in, a contained one too', async () => {

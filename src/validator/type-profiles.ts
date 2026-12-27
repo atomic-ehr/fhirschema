@@ -14,7 +14,7 @@ import { FS } from './errors.js';
 import { collectChain, notFound } from './profiles.js';
 import type { SchemaStep } from './schema-path.js';
 import type { Ctx, SchemaNode } from './state.js';
-import { addIssue, addNode, addressOf, noteNotChecked, ruleOff } from './state.js';
+import { addIssue, addNode, addressOf, noteNotChecked, resourceState, ruleOff } from './state.js';
 import type { ValidationIssue } from './types.js';
 import { walkObject } from './walk.js';
 
@@ -86,7 +86,7 @@ async function trialErrors(
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
     elementProfilesNotResolved: new Set(),
-    own: { refs: new Set() },
+    own: resourceState(),
     ...trialState(ctx),
   };
   await walkObject(trial, schemaSet, obj, path, atRoot, decided);

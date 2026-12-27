@@ -10,7 +10,7 @@ import { addSchemas, basesOfSchema, splitCanonical } from './profiles.js';
 import { targetAtHand } from './references.js';
 import { bundlesAround, walkResource } from './resource.js';
 import type { Ctx, SchemaNode } from './state.js';
-import { addIssue, addressOf, noteNotChecked } from './state.js';
+import { addIssue, addressOf, noteNotChecked, resourceState } from './state.js';
 import { trialState } from './type-profiles.js';
 import { deepEqual, matchPattern } from './values.js';
 
@@ -585,7 +585,7 @@ export async function conformsTo(
     notEvaluated: new Set(),
     targetsNotResolved: new Set(),
     elementProfilesNotResolved: new Set(),
-    own: { refs: new Set() },
+    own: resourceState(),
     ...trialState(ctx),
     resource,
     rootResource: container ?? resource,

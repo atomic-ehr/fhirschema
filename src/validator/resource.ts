@@ -4,7 +4,7 @@ import { pickType } from './element-types.js';
 import { FS } from './errors.js';
 import { collectSchemaSet, isResourceType } from './profiles.js';
 import type { Ctx, SchemaNode } from './state.js';
-import { addIssue, ruleOff } from './state.js';
+import { addIssue, resourceState, ruleOff } from './state.js';
 import type { IssueSeverity } from './types.js';
 import { walkObject } from './walk.js';
 import { checkNarrative, narrativeAnchors } from './xhtml.js';
@@ -17,7 +17,7 @@ export async function walkResource(
 ): Promise<void> {
   await walkObject(ctx, schemaSet, data, [], true);
   checkContainedAreReferenced(ctx, data);
-  checkIdsAreUnique(ctx, data);
+  checkIdsAreUnique(ctx);
 }
 
 const INTERNAL_REFERENCE_TYPES = new Set(['uri', 'url', 'canonical', 'oid', 'uuid']);
@@ -193,17 +193,22 @@ function checkContainedAreReferenced(ctx: Ctx, data: unknown): void {
 // so is checked when it is walked. The `id` of the resource itself is its logical id, not
 // the id of an element. What is under a place of `idScopes` has ids of its own
 // (DEFAULT_CONFIG: the snapshot of a StructureDefinition repeats those of its differential).
-function checkIdsAreUnique(ctx: Ctx, data: unknown): void {
-  // A contained resource is inside the boundary of its container.
-  if (ctx.container || !isObject(data)) return;
-  type Path = (string | number)[];
-  type Scope = Map<string, Path>;
-  const note = (scope: Scope, id: unknown, path: Path): void => {
-    if (typeof id !== 'string') return;
-    const before = scope.get(id);
+//
+// The ids are those the walk noted, by place (`noteElementId`): an object under a property
+// no schema names is not walked, so it is not an element here either — also when the same
+// JavaScript object is an element somewhere else in the resource.
+function checkIdsAreUnique(ctx: Ctx): void {
+  // A contained resource is inside the boundary of its container, which is given its ids.
+  if (ctx.container) return;
+  const scopes = new Map<string, Map<string, (string | number)[]>>();
+  for (const { id, path, scope } of ctx.own.ids.values()) {
+    const key = scope ? JSON.stringify(scope) : '';
+    const seen = scopes.get(key) ?? new Map<string, (string | number)[]>();
+    scopes.set(key, seen);
+    const before = seen.get(id);
     if (!before) {
-      scope.set(id, path);
-      return;
+      seen.set(id, path);
+      continue;
     }
     addIssue(ctx, {
       code: FS.DUPLICATE_ID,
@@ -212,50 +217,7 @@ function checkIdsAreUnique(ctx: Ctx, data: unknown): void {
       got: id,
       message: `The id '${id}' is the id of ${before.join('.')} too`,
     });
-  };
-  // An element is what the walk took for one: an object under a property no schema names
-  // (reported on its own, fs201) has no id to compare.
-  const walked = (value: object) => ctx.nodesOf.has(value) || ctx.shadowOf.has(value);
-  // `place` is the element as a context writes it: the type of the resource, then the names.
-  const element = (value: unknown, path: Path, place: string, scope: Scope): void => {
-    if (Array.isArray(value)) {
-      for (const [i, item] of value.entries()) element(item, [...path, i], place, scope);
-      return;
-    }
-    // A resource that is not contained is a boundary of its own.
-    if (!isObject(value) || typeof value.resourceType === 'string') return;
-    if (!walked(value)) return;
-    note(scope, value.id, path);
-    children(value, path, place, ctx.config.idScopes.has(place) ? new Map() : scope, false);
-  };
-  const children = (
-    object: Record<string, unknown>,
-    path: Path,
-    place: string,
-    scope: Scope,
-    resource: boolean,
-  ): void => {
-    for (const [key, child] of Object.entries(object)) {
-      // What is said of a primitive in `_field` is said of the element at `field`.
-      const name = key.startsWith('_') ? key.slice(1) : key;
-      if (resource && key === 'contained' && Array.isArray(child)) {
-        child.forEach((item, i) => {
-          if (!isObject(item) || !walked(item)) return;
-          note(scope, item.id, [...path, name, i]);
-          children(item, [...path, name, i], typeOf(item), scope, true);
-        });
-      } else {
-        element(child, [...path, name], `${place}.${name}`, scope);
-      }
-    }
-  };
-  const typeOf = (resource: Record<string, unknown>) =>
-    typeof resource.resourceType === 'string' ? resource.resourceType : '';
-  children(data, [], typeOf(data), new Map(), true);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
 }
 
 // Re-validate a nested object that fills a Resource-typed slot and carries its
@@ -288,7 +250,7 @@ export async function tryInnerResource(
     ...ctx,
     issues: [],
     deferred: [],
-    own: { refs: new Set() },
+    own: resourceState(),
     resource: obj,
     rootResource: container ?? obj,
     currentResourceType: obj.resourceType,
@@ -300,6 +262,21 @@ export async function tryInnerResource(
   ctx.bundlesOf.set(obj, innerCtx.bundles);
   const innerOverlays = await collectSchemaSet(innerCtx, [], obj);
   await walkResource(innerCtx, [...schemaSet, ...innerOverlays], obj);
+  // The ids of a contained resource — its own, and those of its elements — are ids of its
+  // container.
+  if (container) {
+    if (typeof obj.id === 'string') {
+      ctx.own.ids.set(JSON.stringify(path), { id: obj.id, path });
+    }
+    for (const { id, path: at, scope } of innerCtx.own.ids.values()) {
+      const inside = [...path, ...at];
+      ctx.own.ids.set(JSON.stringify(inside), {
+        id,
+        path: inside,
+        ...(scope ? { scope: [...path, ...scope] } : {}),
+      });
+    }
+  }
   // Pushed directly, not through addIssue: skip / severity were already
   // applied inside the inner resource.
   for (const i of innerCtx.issues) {
