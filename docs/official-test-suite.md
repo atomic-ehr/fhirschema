@@ -264,8 +264,9 @@ It does not:
   the derived profile's binding is the only one. They differ when the value set of the
   derived profile is not within the one of its base: in `no.gastronet`
   `colonoscopyreport-current-medication-gastronet` binds `medication[x]` to
-  `no-colonoscopy-current-medication`, its base to `no-colonoscopy-medication`, and the
-  two share no code — two `fs501` Java does not report. The verdict of the run agrees.
+  `no-colonoscopy-current-medication`, its base to `no-colonoscopy-medication`; the only
+  code they share is NullFlavor `OTH`, and neither medication in the example is in the
+  base value set — two `fs501` Java does not report. The verdict of the run agrees.
 - **A code a value set of a package lists.** With the value sets of a package answered
   locally, a concept whose code the value set lists is `in`, and its codings are not
   asked about their code system (DESIGN.md §5.21, the limit). Java asks and reports
