@@ -235,6 +235,41 @@ describe('a contained target has the carrier of its container', () => {
       `fs1007 ${HOLDER_0}.reference`,
     );
   });
+
+  const doctor = (named: boolean) => ({
+    resourceType: 'Doctor',
+    id: 'd',
+    ...(named ? { name: ['Bob'] } : {}),
+  });
+
+  it('its fragments are looked for in its container', async () => {
+    // The holder and its doctor are both contained in the coverage.
+    const holder = { ...patient('p', 'Ann'), doctor: { reference: '#d' } };
+    const data = (named: boolean) =>
+      envelope({ ...coverage('holder', '#p'), contained: [holder, doctor(named)] });
+    expect((await run(data(true))).issues).toEqual([]);
+    expect((await run(data(false))).issues).toContain(`fs1007 ${HOLDER_0}.reference`);
+  });
+
+  it('one object contained in two resources is judged in each', async () => {
+    const holder = { ...patient('p', 'Ann'), doctor: { reference: '#d' } };
+    const holding = (id: string, named: boolean) => ({
+      ...coverage('holder', '#p'),
+      id,
+      contained: [holder, doctor(named)],
+    });
+    const at = (i: number) => `fs1007 item.${i}.resource.holder.reference`;
+    for (const [first, second] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      const data = envelope(holding('c1', first), holding('c2', second));
+      const said = await run(data);
+      expect(said.issues.includes(at(0))).toBe(!first);
+      expect(said.issues.includes(at(1))).toBe(!second);
+      expect(said).toEqual(await run(JSON.parse(JSON.stringify(data))));
+    }
+  });
 });
 
 describe('what is not a resource carried beside', () => {
@@ -339,6 +374,26 @@ describe('what is not a resource carried beside', () => {
     expect(await run(data)).toEqual({ issues: [`fs1007 ${HOLDER_0}.reference`], asked: [] });
   });
 
+  it('a list where one resource is declared, or one where a list is: the walk does not enter, nor is it carried', async () => {
+    const holder = coverage('holder', 'Patient/1');
+    // A list in the place of one resource: the shape is the error, and it is no target.
+    expect(await run(envelope(holder, [patient('1')]))).toEqual({
+      issues: ['fs203 item.1.resource'],
+      asked: ['Patient/1'],
+    });
+    // Beside the real one it changes nothing: the patient without a name is the target.
+    expect(await run(envelope(holder, patient('1'), [patient('1', 'Ann')]))).toEqual({
+      issues: [`fs1007 ${HOLDER_0}.reference`, 'fs203 item.2.resource'],
+      asked: [],
+    });
+    // One element where a list of them is declared: what is under it is not carried either.
+    const single = {
+      resourceType: 'Envelope',
+      item: [{ resource: holder, part: { resource: patient('1') } }],
+    };
+    expect(await run(single)).toEqual({ issues: ['fs203 item.0.part'], asked: ['Patient/1'] });
+  });
+
   it('a resource that nothing carries has nothing beside it', async () => {
     expect((await run(coverage('holder', 'Patient/1'))).asked).toEqual(['Patient/1']);
   });
@@ -372,5 +427,31 @@ describe('a Bundle finds its entries by fullUrl, not by what it carries', () => 
     expect((await run(data)).issues).not.toContain(
       'fs1007 entry.0.resource.item.0.resource.holder.reference',
     );
+  });
+
+  it('one object carried beside the reference and an entry too: the place it was found in tells', async () => {
+    // The reference is absolute, so its target is the entry. There the holder has no doctor
+    // beside it — though the same object, carried in the envelope, has one without a name.
+    const holder = { ...patient('1', 'Ann'), doctor: { reference: 'Doctor/d' } };
+    const data = bundle(
+      {
+        fullUrl: 'http://here/Envelope/e',
+        resource: {
+          ...envelope(
+            coverage('holder', 'http://here/Patient/1'),
+            { resourceType: 'Doctor', id: 'd' },
+            holder,
+          ),
+          id: 'e',
+        },
+      },
+      { fullUrl: 'http://here/Patient/1', resource: holder },
+    );
+    const said = await run(data);
+    expect(said.issues).not.toContain('fs1007 entry.0.resource.item.0.resource.holder.reference');
+    // Carried in the envelope, its doctor is the one beside it, who has no name.
+    expect(said.issues).toContain('fs1007 entry.0.resource.item.2.resource.doctor.reference');
+    // As two objects it reads the same.
+    expect(await run(JSON.parse(JSON.stringify(data)))).toEqual(said);
   });
 });

@@ -3,7 +3,7 @@
 import { pickType } from './element-types.js';
 import { FS } from './errors.js';
 import { collectSchemaSet, isResourceType } from './profiles.js';
-import type { Ctx, SchemaNode } from './state.js';
+import type { Ctx, Place, SchemaNode } from './state.js';
 import { addIssue, resourceState, ruleOff } from './state.js';
 import type { IssueSeverity } from './types.js';
 import { walkObject } from './walk.js';
@@ -243,6 +243,14 @@ export async function isResourceInPlace(
   return (await ctx.resolve(obj.resourceType)) !== undefined;
 }
 
+// The place of a resource written at this path of the resource being walked: contained in
+// it, with its carrier — or carried by it.
+export function placeAt(ctx: Ctx, path: (string | number)[]): Place {
+  return path[0] === 'contained'
+    ? { container: ctx.resource, carrier: ctx.carrier }
+    : { carrier: ctx.resource as object };
+}
+
 export async function tryInnerResource(
   ctx: Ctx,
   schemaSet: SchemaNode[],
@@ -255,7 +263,7 @@ export async function tryInnerResource(
   // also when that one is contained itself (dom-2 forbids that; the Java validator roots
   // it the same way). A resource carried any other way (an entry of a Bundle, a
   // parameter) is its own root.
-  const container = path[0] === 'contained' ? ctx.resource : undefined;
+  const { container, carrier } = placeAt(ctx, path);
   const innerCtx: Ctx = {
     ...ctx,
     issues: [],
@@ -265,7 +273,7 @@ export async function tryInnerResource(
     rootResource: container ?? obj,
     currentResourceType: obj.resourceType as string,
     container,
-    carrier: container ? ctx.carrier : (ctx.resource as object),
+    carrier,
     bundles: bundlesAround(ctx),
     slot: { nodes: new Set(schemaSet), resource: ctx.resource, rootResource: ctx.rootResource },
   };

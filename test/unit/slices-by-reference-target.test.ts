@@ -66,12 +66,23 @@ const DEFINITIONS: StructureDefinition[] = [
         [`${type}.active`]: { min: 0, max: '1', type: [{ code: 'boolean' }] },
         [`${type}.code`]: { min: 0, max: '1', type: [{ code: 'string' }] },
         [`${type}.tag`]: { min: 0, max: '1', type: [{ code: 'Coding' }] },
+        [`${type}.about`]: { min: 0, max: '1', type: [{ code: 'Reference' }] },
       },
     ),
   ),
   // `Active<Type>`: the resource has to state `active`.
   ...TYPES.map((type) =>
     sd({ type, url: `${T}Active${type}`, base: type }, { [`${type}.active`]: { min: 1 } }),
+  ),
+  // `AboutActive`: a Condition about an Observation that states `active`.
+  sd(
+    { type: 'Condition', url: `${T}AboutActive`, base: 'Condition' },
+    {
+      'Condition.about': {
+        min: 1,
+        type: [{ code: 'Reference', targetProfile: [`${T}ActiveObservation`] }],
+      },
+    },
   ),
   // `Coded<X>`: an Observation whose `code` is fixed.
   ...['A', 'B'].map((code) =>
@@ -394,6 +405,21 @@ describe('slices by a profile of the target: `profile` + `item.resolve()`', () =
     const r = await run(profile, [], ['Condition/1']);
     expect(r.issues).toEqual([]);
     expect(r.notChecked).toEqual(['entry active x1', 'entry obs x1']);
+  });
+
+  it('the target is judged where it was found: its own fragments are those of its container', async () => {
+    const about = sliced(
+      'profile',
+      'item.resolve()',
+      { about: to([`${T}AboutActive`], { min: 1, max: '1' }) },
+      'open',
+    );
+    const data = (active: boolean) => [
+      C('c', { about: { reference: '#o' } }),
+      O('o', active ? { active: true } : {}),
+    ];
+    expect((await run(about, data(true), ['#c'])).issues).toEqual([]);
+    expect((await run(about, data(false), ['#c'])).issues).toEqual(['fs902 entry about got 0']);
   });
 });
 

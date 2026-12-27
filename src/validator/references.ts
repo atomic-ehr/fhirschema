@@ -11,7 +11,7 @@ import { basesOfSchema } from './profiles.js';
 import { isResourceInPlace } from './resource.js';
 import { defer } from './run.js';
 import { conformsTo } from './slicing.js';
-import type { Ctx, SchemaNode } from './state.js';
+import type { Ctx, Place, SchemaNode } from './state.js';
 import { addIssue, addressOf, ruleOff } from './state.js';
 
 // ─── references ──────────────────────────────────────────────────────────
@@ -52,7 +52,7 @@ export async function checkReferenceTarget(
 
   const refPath = [...path, 'reference'];
   const target = await targetAtHand(ctx, ref);
-  const targetType = target ? (target.resourceType as string) : parseReferenceType(ref);
+  const targetType = target ? (target.resource.resourceType as string) : parseReferenceType(ref);
   // A list is a rule of its own: a profile narrows the list of its base, and the
   // reference must pass both. The lists are not united.
   const required: string[][] = [];
@@ -234,6 +234,9 @@ async function indexOfCarried(
         ctx,
         await findChildSchemas(ctx, nodes, name),
       );
+      // A list where one value is declared, or one value where a list is: the walk reports
+      // the shape (fs203) and does not go in — nor is anything found there.
+      if (Array.isArray(value) !== children.some((o) => o.el.array === true)) continue;
       for (const item of Array.isArray(value) ? value : [value]) {
         if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
         const element = item as Record<string, unknown>;
@@ -270,29 +273,25 @@ function carrierByTypeAndId(ctx: Ctx): object | undefined {
   return carrier && !ctx.bundles.includes(carrier) ? carrier : undefined;
 }
 
-// Is this resource carried beside the one being walked?
-export async function carriedTogether(
-  ctx: Ctx,
-  resource: Record<string, unknown>,
-): Promise<boolean> {
-  if (typeof resource.id !== 'string') return false;
-  return (await carriedBeside(ctx, `${resource.resourceType}/${resource.id}`)) === resource;
-}
-
 // Is the reference to a resource that is part of what is being validated — carried beside
 // the one it is written in, or by the Bundle being validated?
 async function carriedHere(ctx: Ctx, ref: string): Promise<boolean> {
   return (await carriedBeside(ctx, ref)) !== undefined || bundleEntry(ctx, ref) !== undefined;
 }
 
+// A resource at hand, with the place it was found in.
+export type Target = Place & { resource: Record<string, unknown> };
+
 // The referenced resource, when it is part of what is being validated: a contained
-// resource (`#id`), a resource carried beside this one, or an entry of the root Bundle.
-export async function targetAtHand(
-  ctx: Ctx,
-  ref: string,
-): Promise<Record<string, unknown> | undefined> {
+// resource (`#id`), a resource carried beside this one, or an entry of the root Bundle —
+// and its place: a contained one is in its container and has that one's carrier, one
+// carried beside has the same carrier, an entry of the Bundle has none of the two.
+export async function targetAtHand(ctx: Ctx, ref: string): Promise<Target | undefined> {
   if (!ref.startsWith('#')) {
-    return (await carriedBeside(ctx, ref)) ?? bundleEntry(ctx, ref) ?? undefined;
+    const beside = await carriedBeside(ctx, ref);
+    if (beside) return { resource: beside, carrier: ctx.carrier };
+    const entry = bundleEntry(ctx, ref);
+    return entry ? { resource: entry } : undefined;
   }
   const id = ref.slice(1);
   const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
@@ -304,7 +303,11 @@ export async function targetAtHand(
       contained.id === id &&
       typeof contained.resourceType === 'string'
     ) {
-      return contained as Record<string, unknown>;
+      return {
+        resource: contained as Record<string, unknown>,
+        container: holder,
+        carrier: ctx.carrier,
+      };
     }
   }
   return undefined;
@@ -424,17 +427,23 @@ function reportTargetsNotResolved(
 async function checkTargetProfiles(
   ctx: Ctx,
   o: SchemaNode,
-  target: Record<string, unknown>,
+  target: Target,
   through: ThroughProfiles,
   ref: string,
   path: (string | number)[],
 ): Promise<void> {
   for (const profile of through.profiles) {
-    if (await conformsTo(ctx, target, profile)) return;
+    if (await conformsTo(ctx, target.resource, target, profile)) return;
   }
   // It may conform to the one whose schema is not found.
   if (through.unresolved.length > 0) {
-    reportTargetsNotResolved(ctx, o, through.unresolved, target.resourceType as string, path);
+    reportTargetsNotResolved(
+      ctx,
+      o,
+      through.unresolved,
+      target.resource.resourceType as string,
+      path,
+    );
     return;
   }
   addIssue(ctx, {

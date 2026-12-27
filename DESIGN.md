@@ -1610,15 +1610,29 @@ element, and one that refers to it: `parameter.part`). Not carried:
 - what a carried resource carries itself — that is its own;
 - a resource under a property no definition names (it has its `fs201`), or
   where the element is not of a resource type;
+- a list where the definition says one value, or one value where it says a
+  list: the walk reports the shape (`fs203`) and does not enter, so nothing
+  there is carried;
 - anything inside the value of a data type: no data type carries a resource, so
   those are not followed.
 
 A contained resource has the carrier of its container. `#id` does not cross from
 one carried resource to another: a fragment is of the resource it is written
-in. One object carried by two resources is judged in each — the verdict "this
-resource conforms to that profile" is kept per carrier, since the resources
-beside it differ. Java does this for `Parameters` only; here it is any carrier
-that is not a Bundle — nothing in the code names the type.
+in.
+
+**Whoever finds a target says its place.** A target is judged in the place it
+was found in — its container and its carrier: contained (`#id`) → the container
+and the carrier of the container; carried beside → the carrier; an entry of the
+Bundle → neither. The place comes with the target; it is not read off the
+object, because one object may sit in two places (a resource carried beside the
+reference that is an entry of the Bundle too). The verdict "this resource
+conforms to that profile" is kept per place for the same reason: one object
+contained in two resources, or carried by two, is judged in each, since what is
+contained or carried beside it differs. The same holds for a slice by the
+profile of a target (§10.1).
+
+Java does this for `Parameters` only; here it is any carrier that is not a
+Bundle — nothing in the code names the type.
 
 **A type allowed only through profiles.** `us-core-observation-lab` says
 `subject` is a `Reference(us-core-patient)`: a Patient is allowed, but not any

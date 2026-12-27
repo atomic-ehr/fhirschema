@@ -94,7 +94,7 @@ export async function walkArrayItems(
   for (let i = 0; i < arr.length; i++) {
     const item = arr[i];
     const maybe = new Set<string>();
-    const matched = await classifyItem(ctx, valueOfItem(item), slicing, ofExtensions, maybe);
+    const matched = await classifyItem(ctx, valueOfItem(item), slicing, ofExtensions, path, maybe);
     // The item refers to a resource elsewhere: it may belong to these slices. Nothing is
     // said about it, and the minimum of those slices is not checked (below).
     for (const name of maybe) {

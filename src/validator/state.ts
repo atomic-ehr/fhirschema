@@ -30,6 +30,11 @@ import type { NarrativeReport } from './xhtml.js';
 //   resource      — the resource currently being walked (%resource)
 //   rootResource  — the resource that CONTAINS it (%rootResource): itself, unless it is
 //                   in `contained`. An entry of a Bundle is its own root (§5.13).
+// Where a resource is rooted when it is walked: the resource that contains it, and the one
+// that carries it — whose other carried resources are beside it. Whoever finds a resource
+// says its place: the object cannot tell, one object may be in several places.
+export type Place = { container?: unknown; carrier?: object };
+
 export interface Ctx {
   // Version-aware (`versionAware` below): every lookup of a schema goes through it.
   // `from`: the schema the reference is written in (`SchemaNode.owner`).
@@ -84,11 +89,11 @@ export interface Ctx {
   // written ON the place is the outer resource's — its `%resource` and `%rootResource`
   // are the outer ones; `%context` is the resource in the place. DESIGN.md §5.13.
   slot?: { nodes: Set<SchemaNode>; resource: unknown; rootResource: unknown };
-  // Does this resource conform to that profile, where it is carried? Answered once per
+  // Does this resource conform to that profile, in that place? Answered once per
   // validation; a question that is being answered (a cycle of references) counts as yes.
-  // By the carrier too: one object carried by two resources has other resources beside it
+  // By the place too: one object carried by two resources has other resources beside it
   // in each, and its references lead to those.
-  conformance: WeakMap<object, Map<FHIRSchema, Map<object | undefined, boolean | 'asking'>>>;
+  conformance: WeakMap<object, Map<FHIRSchema, (Place & { verdict: boolean | 'asking' })[]>>;
   // What the resource being walked says about itself. Each resource has its own: the
   // root, every contained one, every entry of a Bundle, every trial against a profile.
   own: ResourceState;

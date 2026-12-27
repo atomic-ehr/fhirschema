@@ -7,9 +7,9 @@ import { bindingOf } from './bindings.js';
 import { nodesOfProfileElement, placeOf } from './element-types.js';
 import { FS } from './errors.js';
 import { addSchemas, basesOfSchema, splitCanonical } from './profiles.js';
-import { carriedTogether, targetAtHand } from './references.js';
-import { bundlesAround, walkResource } from './resource.js';
-import type { Ctx, SchemaNode } from './state.js';
+import { type Target, targetAtHand } from './references.js';
+import { bundlesAround, placeAt, walkResource } from './resource.js';
+import type { Ctx, Place, SchemaNode } from './state.js';
 import { addIssue, addressOf, noteNotChecked, resourceState } from './state.js';
 import { trialState } from './type-profiles.js';
 import { deepEqual, matchPattern } from './values.js';
@@ -462,10 +462,7 @@ async function referenceAlternatives(
 // contained resource, an entry of the root Bundle. `null`: it leads to nothing (no
 // `reference`, or `#id` of no contained resource). `undefined`: to something elsewhere,
 // which the walk cannot look at.
-async function referencedAtHand(
-  ctx: Ctx,
-  value: unknown,
-): Promise<Record<string, unknown> | null | undefined> {
+async function referencedAtHand(ctx: Ctx, value: unknown): Promise<Target | null | undefined> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const ref = (value as { reference?: unknown }).reference;
   if (typeof ref !== 'string' || ref === '') return null;
@@ -520,15 +517,21 @@ async function isResourceOf(
   ctx: Ctx,
   item: unknown,
   alternatives: ResourceAlternative[],
+  // Where the list of the item is in the resource being walked.
+  path: (string | number)[],
 ): Promise<boolean | undefined> {
   let elsewhere = false;
   for (const { at, type, profiles, reference, match } of alternatives) {
     let value: unknown = item;
     for (const part of at) value = (value as Record<string, unknown> | null | undefined)?.[part];
+    // A resource written in the item is where the item is; one the item refers to is where
+    // it was found.
+    let place = placeAt(ctx, path);
     if (reference) {
       const target = await referencedAtHand(ctx, value);
       if (target === undefined) elsewhere = true;
-      value = target;
+      value = target?.resource;
+      if (target) place = target;
     }
     if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
     const resource = value as Record<string, unknown>;
@@ -537,35 +540,24 @@ async function isResourceOf(
     if (match !== undefined && !matchPattern(match, resource)) continue;
     if (profiles.length === 0) return true;
     for (const profile of profiles) {
-      if (await conformsTo(ctx, resource, profile)) return true;
+      if (await conformsTo(ctx, resource, place, profile)) return true;
     }
   }
   return elsewhere ? undefined : false;
 }
 
-// Does the resource conform to the profile? A validation of its own: nothing it finds
+// Does the resource conform to the profile, in the place it was found in — the trial is
+// rooted there, as the walk of the same resource is? A validation of its own: nothing it finds
 // is reported, and what it leaves unchecked is not listed. The resource conforms when
 // that validation has no error — under the settings in effect, so a rule that is
 // skipped or lowered to a warning does not keep a resource out of a slice.
 export async function conformsTo(
   ctx: Ctx,
   resource: Record<string, unknown>,
+  { container, carrier }: Place,
   profile: FHIRSchema,
 ): Promise<boolean> {
   if (profile.type !== resource.resourceType) return false;
-  // Rooted like the same resource in the walk: in its container when it is one of the
-  // contained resources at hand, in itself otherwise.
-  const holder = (ctx.container ?? ctx.resource) as { contained?: unknown } | null;
-  const container =
-    holder !== null &&
-    typeof holder === 'object' &&
-    Array.isArray(holder.contained) &&
-    holder.contained.includes(resource)
-      ? holder
-      : undefined;
-  // A resource contained here or carried beside this one has this one's carrier; one
-  // found any other way (an entry of the Bundle) is not among what that carrier carries.
-  const carrier = container || (await carriedTogether(ctx, resource)) ? ctx.carrier : undefined;
   let profiles = ctx.conformance.get(resource);
   if (!profiles) {
     profiles = new Map();
@@ -575,13 +567,14 @@ export async function conformsTo(
   // the verdict of one is not the verdict of the other.
   let asked = profiles.get(profile);
   if (!asked) {
-    asked = new Map();
+    asked = [];
     profiles.set(profile, asked);
   }
-  const known = asked.get(carrier);
+  const known = asked.find((a) => a.container === container && a.carrier === carrier);
   // Being answered further up: two resources that require each other's profile.
-  if (known !== undefined) return known === 'asking' ? true : known;
-  asked.set(carrier, 'asking');
+  if (known) return known.verdict === 'asking' ? true : known.verdict;
+  const answer: Place & { verdict: boolean | 'asking' } = { container, carrier, verdict: 'asking' };
+  asked.push(answer);
   let bundles = ctx.bundlesOf.get(resource);
   if (!bundles) {
     bundles = container ? ctx.bundles : bundlesAround(ctx);
@@ -612,7 +605,7 @@ export async function conformsTo(
   // What the trial deferred (bindings, targets elsewhere) is not part of the verdict: the
   // walk asks no engine, and "conforms" has to be known now, to place the item.
   const conforms = trial.issues.every((issue) => (issue.severity ?? 'error') !== 'error');
-  asked.set(carrier, conforms);
+  answer.verdict = conforms;
   return conforms;
 }
 
@@ -625,6 +618,8 @@ export async function classifyItem(
   item: unknown,
   slicing: Slicing,
   ofExtensions: boolean,
+  // Where the list of the item is in the resource being walked.
+  path: (string | number)[],
   // Slices the item may belong to, which cannot be told: it refers to a resource elsewhere.
   undecided?: Set<string>,
 ): Promise<string[]> {
@@ -632,7 +627,7 @@ export async function classifyItem(
   for (const [name, def] of Object.entries(slicing.slices ?? {})) {
     if (name === '@default') continue;
     if (def.resources) {
-      const is = await isResourceOf(ctx, item, def.resources);
+      const is = await isResourceOf(ctx, item, def.resources, path);
       if (is) out.push(name);
       else if (is === undefined) undecided?.add(name);
       continue;
